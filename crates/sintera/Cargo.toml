@@ -10,9 +10,9 @@ readme = "../../README.md"
 
 [features]
 default = ["oidc", "s3", "admin-ui"]
+# OIDC login (`/auth/login`, `/auth/callback`, `/auth/logout`).
+oidc = ["sintera-http/oidc"]
 # Reserved so host Cargo.toml files stay stable; each gains its code in a later milestone.
-# OIDC login for the standalone shape (M2).
-oidc = []
 # S3 media backend (M6).
 s3 = []
 # Embedded admin UI assets (M3).
@@ -41,3 +41,9 @@ tempfile.workspace = true
 figment = { version = "0.10", features = ["toml", "env", "test"] }
 sintera-store.workspace = true
 sqlx.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+openidconnect.workspace = true
+reqwest.workspace = true
+base64.workspace = true
+serde_urlencoded = "0.7"
+sha2.workspace = true

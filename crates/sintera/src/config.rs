@@ -22,6 +22,8 @@ pub struct Config {
     pub models_dir: PathBuf,
     /// Where uploaded media go. Default: `<data_dir>/media`. Used from M6.
     pub media_dir: Option<PathBuf>,
+    /// Login, sessions and API keys (`[cms.auth]`).
+    pub auth: sintera_http::AuthConfig,
 }
 
 impl Default for Config {
@@ -33,6 +35,7 @@ impl Default for Config {
             database: None,
             models_dir: PathBuf::from("models"),
             media_dir: None,
+            auth: sintera_http::AuthConfig::default(),
         }
     }
 }

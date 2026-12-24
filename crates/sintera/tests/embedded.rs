@@ -17,8 +17,11 @@ struct HostIdentity;
 impl sintera::Identity for HostIdentity {
     async fn principal(&self, parts: &http::request::Parts) -> Option<sintera::Principal> {
         let user = parts.headers.get("x-host-user")?.to_str().ok()?;
+        // The host decides roles for its own staff; others get one from the CMS's role table.
+        let roles = (user == "ana").then(|| vec![sintera::Role::Admin]);
         Some(sintera::Principal {
             name: Some(user.to_uppercase()),
+            roles,
             ..sintera::Principal::new(format!("host|{user}"))
         })
     }

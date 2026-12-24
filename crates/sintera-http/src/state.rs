@@ -1,13 +1,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::FromRequestParts;
-use http::request::Parts;
 use sintera_core::{Model, Models, SchemaValidator};
 use sintera_store::Store;
 
-use crate::error::ApiError;
-use crate::identity::{Identity, Principal};
+use crate::auth::AuthConfig;
+use crate::identity::Identity;
 use crate::openapi;
 
 /// Settings the router needs beyond the store and models.
@@ -15,8 +13,10 @@ use crate::openapi;
 pub struct StateConfig {
     /// Where the router is nested, e.g. `/cms`, or empty for the root.
     pub base_path: String,
-    /// The public origin, e.g. `https://cms.example.com`, for absolute URLs in the specs.
+    /// The public origin, e.g. `https://cms.example.com`. Required for the OIDC login, whose
+    /// redirect URI is `<public_url><base_path>/auth/callback`.
     pub public_url: Option<String>,
+    pub auth: AuthConfig,
 }
 
 /// Request validators derived from one model, compiled once.
@@ -32,12 +32,22 @@ pub(crate) struct Spec {
     pub etag: String,
 }
 
+/// Authentication settings resolved at startup.
+pub(crate) struct AuthRuntime {
+    pub config: AuthConfig,
+    #[cfg_attr(not(feature = "oidc"), allow(dead_code))]
+    pub secure_cookies: bool,
+    #[cfg(feature = "oidc")]
+    pub providers: Vec<crate::auth::oidc::Provider>,
+}
+
 struct Inner {
     store: Arc<dyn Store>,
     models: Models,
     apis: HashMap<String, ModelApi>,
     identity: Option<Arc<dyn Identity>>,
     config: StateConfig,
+    auth: AuthRuntime,
     public_spec: Spec,
     admin_spec: Spec,
 }
@@ -68,19 +78,21 @@ impl AppState {
                 },
             );
         }
+        let auth = auth_runtime(&config)?;
         let server = server_url(&config);
         let spec = |v: serde_json::Value, which: &str| Spec {
             json: serde_json::to_vec_pretty(&v).expect("spec serializes").into(),
             etag: format!("\"{}-{which}\"", models.revision()),
         };
-        let public_spec = spec(openapi::public_spec(&models, &server), "public");
-        let admin_spec = spec(openapi::admin_spec(&models, &server), "admin");
+        let public_spec = spec(openapi::public_spec(&models, &server, &config.auth), "public");
+        let admin_spec = spec(openapi::admin_spec(&models, &server, &config.auth), "admin");
         Ok(Self(Arc::new(Inner {
             store,
             models,
             apis,
             identity,
             config,
+            auth,
             public_spec,
             admin_spec,
         })))
@@ -98,6 +110,27 @@ impl AppState {
         &self.0.config.base_path
     }
 
+    #[cfg_attr(not(feature = "oidc"), allow(dead_code))]
+    pub(crate) fn public_url(&self) -> Option<&str> {
+        self.0.config.public_url.as_deref()
+    }
+
+    pub(crate) fn identity(&self) -> Option<&Arc<dyn Identity>> {
+        self.0.identity.as_ref()
+    }
+
+    pub(crate) fn auth(&self) -> &AuthRuntime {
+        &self.0.auth
+    }
+
+    /// Where an unauthenticated admin client should send its user.
+    pub(crate) fn login_url(&self) -> Option<String> {
+        if let Some(identity) = self.identity() {
+            return identity.login_url();
+        }
+        (!self.0.config.auth.providers.is_empty()).then(|| self.url("/auth/login"))
+    }
+
     pub(crate) fn api(&self, name: &str) -> Option<&ModelApi> {
         self.0.apis.get(name)
     }
@@ -110,10 +143,78 @@ impl AppState {
         &self.0.admin_spec
     }
 
-    /// The absolute or root-relative path of a CMS route.
+    /// The root-relative path of a CMS route.
     pub(crate) fn url(&self, path: &str) -> String {
         format!("{}{}", self.0.config.base_path, path)
     }
+
+    /// Records an admin action. Failures are logged, never returned: the action already
+    /// happened.
+    pub(crate) async fn audit(
+        &self,
+        actor: &str,
+        action: &str,
+        collection: Option<&str>,
+        target: Option<&str>,
+        detail: Option<serde_json::Value>,
+    ) {
+        let entry = sintera_store::AuditEntry {
+            seq: 0,
+            at: sintera_core::time::now(),
+            actor: actor.to_owned(),
+            action: action.to_owned(),
+            collection: collection.map(str::to_owned),
+            target_id: target.map(str::to_owned),
+            detail,
+        };
+        if let Err(e) = self.0.store.append_audit(entry).await {
+            tracing::error!(error = %e, action, "could not write the audit log");
+        }
+    }
+}
+
+fn auth_runtime(config: &StateConfig) -> Result<AuthRuntime, String> {
+    let auth = config.auth.clone();
+    let secure_cookies = auth
+        .secure_cookies
+        .unwrap_or_else(|| !config.public_url.as_deref().is_some_and(|u| u.starts_with("http://")));
+    let mut ids = std::collections::HashSet::new();
+    for p in &auth.providers {
+        if !ids.insert(p.id.as_str()) {
+            return Err(format!("auth: provider id `{}` is used twice", p.id));
+        }
+        if p.id.is_empty() || !p.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err(format!(
+                "auth: provider id `{}` may only use letters, digits, `-` and `_`",
+                p.id
+            ));
+        }
+    }
+    if !auth.providers.is_empty() && config.public_url.is_none() {
+        return Err("auth: OIDC login needs `public_url`, to build the redirect URI".into());
+    }
+    #[cfg(feature = "oidc")]
+    let providers = {
+        let callback = format!(
+            "{}{}/auth/callback",
+            config.public_url.as_deref().unwrap_or("").trim_end_matches('/'),
+            config.base_path
+        );
+        auth.providers
+            .iter()
+            .map(|p| crate::auth::oidc::Provider::new(p.clone(), &callback))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    #[cfg(not(feature = "oidc"))]
+    if !auth.providers.is_empty() {
+        return Err("auth: OIDC providers are configured, but sintera was built without the `oidc` feature".into());
+    }
+    Ok(AuthRuntime {
+        config: auth,
+        secure_cookies,
+        #[cfg(feature = "oidc")]
+        providers,
+    })
 }
 
 /// The `servers[0].url` of both specs.
@@ -121,24 +222,4 @@ pub fn server_url(config: &StateConfig) -> String {
     let origin = config.public_url.as_deref().unwrap_or("").trim_end_matches('/');
     let url = format!("{origin}{}", config.base_path);
     if url.is_empty() { "/".into() } else { url }
-}
-
-/// The caller of an admin endpoint.
-///
-/// With an [`Identity`] configured, a request without a principal is refused with 401. Without
-/// one (the standalone binary until OIDC lands in M2), callers act as `anonymous`.
-pub(crate) struct Actor(pub Principal);
-
-impl FromRequestParts<AppState> for Actor {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        match &state.0.identity {
-            None => Ok(Actor(Principal::new("anonymous"))),
-            Some(identity) => match identity.principal(parts).await {
-                Some(p) => Ok(Actor(p)),
-                None => Err(ApiError::unauthenticated(identity.login_url())),
-            },
-        }
-    }
 }

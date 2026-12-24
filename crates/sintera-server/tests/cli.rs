@@ -107,15 +107,35 @@ fn start(data: &std::path::Path, base: &str) -> Server {
     Server { child, addr }
 }
 
+/// Creates an API key with the CLI.
+fn api_key(data: &std::path::Path, scopes: &[&str]) -> String {
+    let mut c = bin();
+    c.args(["api-key", "create", "--name", "test"])
+        .env("SINTERA_CMS__DATA_DIR", data);
+    for s in scopes {
+        c.args(["--scope", s]);
+    }
+    let out = c.output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
 /// A minimal HTTP/1.1 client, enough for these tests.
 fn request(addr: &str, method: &str, path: &str, body: Option<&str>) -> (u16, String) {
+    request_with(addr, method, path, body, None)
+}
+
+fn request_with(addr: &str, method: &str, path: &str, body: Option<&str>, key: Option<&str>) -> (u16, String) {
     let mut s = TcpStream::connect(addr).unwrap();
     let body = body.unwrap_or("");
-    let ct = if body.is_empty() {
-        ""
+    let mut ct = if body.is_empty() {
+        String::new()
     } else {
-        "Content-Type: application/json\r\n"
+        "Content-Type: application/json\r\n".to_owned()
     };
+    if let Some(k) = key {
+        ct.push_str(&format!("Authorization: Bearer {k}\r\n"));
+    }
     write!(
         s,
         "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{ct}Content-Length: {}\r\n\r\n{body}",
@@ -135,22 +155,24 @@ fn request(addr: &str, method: &str, path: &str, body: Option<&str>) -> (u16, St
 #[test]
 fn serves_crud_and_keeps_data_across_restarts() {
     let data = tempfile::tempdir().unwrap();
+    let key = api_key(data.path(), &["write:pages"]);
+    assert!(key.starts_with("sintera_"), "{key}");
     let id = {
         let server = start(data.path(), "/cms");
-        let (status, body) = request(
-            &server.addr,
-            "POST",
-            "/cms/admin/api/collections/pages/entries",
-            Some(r#"{"data":{"title":"Hello"}}"#),
-        );
+        let new_page = Some(r#"{"data":{"title":"Hello"}}"#);
+        let path = "/cms/admin/api/collections/pages/entries";
+        let (status, _) = request(&server.addr, "POST", path, new_page);
+        assert_eq!(status, 401, "the admin API needs a key or a session");
+        let (status, body) = request_with(&server.addr, "POST", path, new_page, Some(&key));
         assert_eq!(status, 201, "{body}");
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         let id = v["id"].as_str().unwrap().to_owned();
-        let (status, _) = request(
+        let (status, _) = request_with(
             &server.addr,
             "POST",
             &format!("/cms/admin/api/collections/pages/entries/{id}/publish"),
             None,
+            Some(&key),
         );
         assert_eq!(status, 200);
         let (status, _) = request(&server.addr, "GET", "/admin/api/models", None);

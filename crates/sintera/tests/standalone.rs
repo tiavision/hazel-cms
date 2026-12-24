@@ -1,4 +1,5 @@
-//! The CMS at the root of its own router, as the standalone binary serves it.
+//! The API at the root of its own router, as the standalone binary serves it. Callers are
+//! admins through a test identity; access rules have their own tests in `permissions.rs`.
 
 mod common;
 
@@ -12,6 +13,7 @@ async fn cms() -> (sintera::Cms, Router, tempfile::TempDir) {
     let cms = sintera::Cms::builder()
         .models_dir(models_dir())
         .database(sintera::Database::path(dir.path().join("cms.db")))
+        .identity(TestIdentity)
         .build()
         .await
         .unwrap();
@@ -360,6 +362,9 @@ async fn models_and_specs() {
         .map(|m| m["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["pages", "settings"]);
+    let me = get(&app, "/admin/api/me").await;
+    assert_eq!(me.body["role"], "admin");
+    assert_eq!(me.body["via"], "host");
     let pages = get(&app, "/admin/api/models/pages").await;
     assert_eq!(pages.body["kind"], "tree");
     assert_eq!(pages.body["schema"]["properties"]["body"]["x-cms-widget"], "markdown");
@@ -409,11 +414,11 @@ async fn models_and_specs() {
 async fn specs_without_a_server_match_the_served_ones() {
     let (cms, app, _dir) = cms().await;
     assert_eq!(
-        sintera::openapi::public(cms.models(), "", None),
+        sintera::openapi::public(cms.models(), &sintera::Config::default()),
         get(&app, "/api/v1/openapi.json").await.body
     );
     assert_eq!(
-        sintera::openapi::admin(cms.models(), "", None),
+        sintera::openapi::admin(cms.models(), &sintera::Config::default()),
         get(&app, "/admin/api/openapi.json").await.body
     );
 }

@@ -2,13 +2,13 @@
 # SINTERA_LISTEN, SINTERA_CMS__BASE_PATH, SINTERA_CMS__DATA_DIR, ...
 # Run with: sintera serve --config sintera.toml
 
-# Address to listen on. Keep the admin API on a private address until auth lands (M2).
+# Address to listen on.
 listen = "127.0.0.1:8080"
 
 [cms]
 # Mount point of the CMS. Empty for the root.
 base_path = ""
-# Public origin, used for absolute URLs in the OpenAPI specs.
+# Public origin, used for absolute URLs and the OIDC redirect URI. Required for OIDC login.
 # public_url = "https://cms.example.com"
 # Holds the database (sintera.db) and media unless they are set separately.
 data_dir = "data"
@@ -16,3 +16,26 @@ data_dir = "data"
 # media_dir = "data/media"
 # Model files: *.yaml, *.yml or *.schema.json.
 models_dir = "models"
+
+[cms.auth]
+# Who becomes admin on first login: "<issuer>|<subject>", or an email the provider has verified.
+# bootstrap_admins = ["https://id.example.com|<pocket-id-user-id>"]
+# session_idle_minutes = 720
+# session_max_hours = 168
+# Require an API key with `read:public` for the public API.
+# public_api_key_required = false
+
+# Optional: set the role from an ID token claim on every login.
+# [cms.auth.role_from_claim]
+# claim = "groups"
+# map = { cms-admins = "admin", cms-editors = "editor", writers = "author" }
+
+# One block per OIDC provider. Pocket ID: add an OIDC client with the callback URL
+# {public_url}{base_path}/auth/callback and logout callback URL {public_url}{base_path}/admin/.
+# [[cms.auth.providers]]
+# id = "pocketid"
+# name = "Pocket ID"
+# issuer = "https://id.example.com"
+# client_id = "<client id>"
+# client_secret_env = "POCKET_ID_CLIENT_SECRET"
+# scopes = ["openid", "email", "profile", "groups"]

@@ -16,10 +16,13 @@ if [[ ! -x "$bin" ]]; then
   cargo build --manifest-path "$root/Cargo.toml" -p sintera-server
 fi
 
-SINTERA_LISTEN="127.0.0.1:$port" \
-SINTERA_CMS__DATA_DIR="$work/data" \
-SINTERA_CMS__MODELS_DIR="$root/models" \
-  "$bin" serve >"$work/server.log" 2>&1 &
+export SINTERA_CMS__DATA_DIR="$work/data" SINTERA_CMS__MODELS_DIR="$root/models"
+# The admin API needs a key (or a session); this one may do everything a key can.
+key=$("$bin" api-key create --name contract-tests \
+  --scope read:public --scope read:drafts --scope 'write:*' 2>/dev/null)
+auth="Authorization: Bearer $key"
+
+SINTERA_LISTEN="127.0.0.1:$port" "$bin" serve >"$work/server.log" 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true; rm -rf "$work"' EXIT
 
@@ -30,7 +33,7 @@ for _ in $(seq 1 50); do
 done
 
 # Seed published content, so the public API's tests reach real entries, not only 404s.
-json=(-sf -H "content-type: application/json")
+json=(-sf -H "content-type: application/json" -H "$auth")
 page=$(curl "${json[@]}" -X POST "$base/admin/api/collections/pages/entries" \
   -d '{"data":{"title":"Guides","summary":"How-tos","body":"# Guides","tags":["docs"]}}')
 id=$(printf '%s' "$page" | sed -E 's/^\{"id":"([^"]+)".*/\1/')
@@ -50,7 +53,7 @@ cd "$root"
 status=0
 for spec in api/v1 admin/api; do
   echo "== Schemathesis: /$spec/openapi.json"
-  st run "$base/$spec/openapi.json" --url "$base" --checks all \
+  st run "$base/$spec/openapi.json" --url "$base" --checks all -H "$auth" \
     --max-examples "$max_examples" --suppress-health-check all || status=1
 done
 if [[ $status -ne 0 ]]; then

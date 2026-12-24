@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use sintera_core::{Model, Models};
-use sintera_http::{AppState, BASE_PATH_HEADER, Identity, StateConfig};
+use sintera_http::{AppState, AuthConfig, BASE_PATH_HEADER, Identity, StateConfig};
 use sintera_store::{ListQuery, Sort, SortKey, Source, SqliteStore, Store};
 use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
@@ -75,6 +75,7 @@ pub struct CmsBuilder {
     database: Option<Database>,
     media: Media,
     identity: Option<Arc<dyn Identity>>,
+    auth: AuthConfig,
 }
 
 impl CmsBuilder {
@@ -112,10 +113,17 @@ impl CmsBuilder {
         self
     }
 
-    /// Who is calling the admin API. Without one, every caller acts as `anonymous` (M1 only;
-    /// the standalone binary switches to OIDC in M2).
+    /// Who is calling the admin API, decided by the host app (its own sessions). Without one,
+    /// the CMS uses its built-in OIDC login (see [`CmsBuilder::auth`]). API keys work either
+    /// way.
     pub fn identity(mut self, identity: impl Identity) -> Self {
         self.identity = Some(Arc::new(identity));
+        self
+    }
+
+    /// Login providers, bootstrap admins, session lifetimes and API key rules.
+    pub fn auth(mut self, auth: AuthConfig) -> Self {
+        self.auth = auth;
         self
     }
 
@@ -125,7 +133,8 @@ impl CmsBuilder {
             .base_path(config.base_path.clone())
             .models_dir(config.models_dir.clone())
             .database(Database::path(config.database_path()))
-            .media(Media::fs(config.media_path()));
+            .media(Media::fs(config.media_path()))
+            .auth(config.auth.clone());
         b.public_url = config.public_url.clone();
         b
     }
@@ -147,6 +156,7 @@ impl CmsBuilder {
         report_invalid_entries(store.as_ref(), &models).await?;
 
         let base_path = normalize_base_path(&self.base_path);
+        let auth_copy = self.auth.clone();
         let state = AppState::new(
             store,
             models,
@@ -154,12 +164,14 @@ impl CmsBuilder {
             StateConfig {
                 base_path: base_path.clone(),
                 public_url: self.public_url,
+                auth: self.auth,
             },
         )
         .map_err(Error::Config)?;
         Ok(Cms {
             inner: Arc::new(Inner {
                 state,
+                auth: auth_copy,
                 media: self.media,
             }),
         })
@@ -218,6 +230,7 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
 
 struct Inner {
     state: AppState,
+    auth: AuthConfig,
     #[allow(dead_code)] // used from M6
     media: Media,
 }
@@ -237,6 +250,7 @@ impl Cms {
             database: None,
             media: Media::None,
             identity: None,
+            auth: AuthConfig::default(),
         }
     }
 
@@ -248,12 +262,39 @@ impl Cms {
 
     /// Runs the CMS's background work until `shutdown` is cancelled. Spawn it once.
     ///
-    /// In M1 there is no background work yet; the future simply waits. From M5 it holds the
-    /// event broadcast pump, webhook delivery and pruning.
+    /// Today that is pruning expired sessions and abandoned logins every 15 minutes. From M5 it
+    /// also holds the event broadcast pump and webhook delivery.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), Error> {
-        shutdown.cancelled().await;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(15 * 60));
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = tick.tick() => self.prune().await,
+            }
+        }
         tracing::debug!("sintera background tasks stopped");
         Ok(())
+    }
+
+    async fn prune(&self) {
+        let store = self.store();
+        let idle = self.inner.auth.session_idle_minutes as i64 * 60;
+        let now = sintera_core::time::now();
+        if let Err(e) = store.prune_sessions(&now, &sintera_core::time::from_now(-idle)).await {
+            tracing::warn!(error = %e, "could not prune sessions");
+        }
+        if let Err(e) = store.prune_login_states(&sintera_core::time::from_now(-600)).await {
+            tracing::warn!(error = %e, "could not prune login states");
+        }
+    }
+
+    /// Creates an API key, e.g. for a first machine client before anyone has signed in.
+    /// Returns the key's id and the full key, which is shown only here.
+    pub async fn create_api_key(&self, name: &str, scopes: Vec<String>) -> Result<(String, String), Error> {
+        let (key, secret) = sintera_http::issue_api_key(self.store().as_ref(), self.models(), name, scopes, "cli")
+            .await
+            .map_err(|e| Error::Config(e.body["errors"].to_string()))?;
+        Ok((key.id, secret))
     }
 
     /// The normalized base path, e.g. `/cms`, or empty for the root.

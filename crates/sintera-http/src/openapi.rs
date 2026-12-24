@@ -9,6 +9,11 @@ use sintera_core::{Model, ModelKind, Models};
 use utoipa::OpenApi;
 
 use crate::admin::{ModelInfo, ModelList};
+use crate::admin_auth::{
+    ApiKeyBody, ApiKeyCreate, ApiKeyCreated, ApiKeyList, AuditEntryBody, AuditList, MeBody, RoleName, UserBody,
+    UserList, UserUpdate,
+};
+use crate::auth::AuthConfig;
 use crate::error::{ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};
 use crate::listing::MAX_LIMIT;
 
@@ -18,7 +23,19 @@ struct PublicFixed;
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(crate::admin::openapi, crate::admin::list_models, crate::admin::get_model),
+    paths(
+        crate::admin::openapi,
+        crate::admin::list_models,
+        crate::admin::get_model,
+        crate::admin_auth::me,
+        crate::admin_auth::list_users,
+        crate::admin_auth::update_user,
+        crate::admin_auth::delete_user,
+        crate::admin_auth::list_api_keys,
+        crate::admin_auth::create_api_key,
+        crate::admin_auth::revoke_api_key,
+        crate::admin_auth::list_audit,
+    ),
     components(schemas(
         ErrorBody,
         FieldErrorBody,
@@ -26,7 +43,18 @@ struct PublicFixed;
         ConflictBody,
         UnauthenticatedBody,
         ModelInfo,
-        ModelList
+        ModelList,
+        MeBody,
+        UserBody,
+        UserList,
+        UserUpdate,
+        RoleName,
+        ApiKeyBody,
+        ApiKeyList,
+        ApiKeyCreate,
+        ApiKeyCreated,
+        AuditEntryBody,
+        AuditList,
     ))
 )]
 struct AdminFixed;
@@ -315,7 +343,7 @@ fn base_spec(fixed: utoipa::openapi::OpenApi, title: &str, description: &str, mo
 }
 
 /// The public read API: published content only.
-pub fn public_spec(models: &Models, server: &str) -> Value {
+pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
     let mut spec = base_spec(
         PublicFixed::openapi(),
         "sintera CMS public API",
@@ -323,7 +351,25 @@ pub fn public_spec(models: &Models, server: &str) -> Value {
         models,
         server,
     );
-    let get_responses = |ok: Value| json!({ "200": ok, "304": resp_ref("NotModified"), "404": resp_ref("NotFound") });
+    let key_required = auth.public_api_key_required;
+    if key_required {
+        spec["components"]["securitySchemes"]["apiKey"] = api_key_scheme();
+        spec["components"]["responses"]["Unauthenticated"] = json!({
+            "description": "No API key, or not a valid one.", "content": json_content(schema_ref("ErrorBody")),
+        });
+        spec["components"]["responses"]["Forbidden"] = json!({
+            "description": "The API key lacks `read:public`.", "content": json_content(schema_ref("ErrorBody")),
+        });
+        spec["security"] = json!([{ "apiKey": [] }]);
+    }
+    let get_responses = |ok: Value| {
+        let mut r = json!({ "200": ok, "304": resp_ref("NotModified"), "404": resp_ref("NotFound") });
+        if key_required {
+            r["401"] = resp_ref("Unauthenticated");
+            r["403"] = resp_ref("Forbidden");
+        }
+        r
+    };
     let mut schemas = spec["components"]["schemas"].take();
     let mut paths = spec["paths"].take();
     for m in models.iter().filter(|m| m.public) {
@@ -402,7 +448,7 @@ pub fn public_spec(models: &Models, server: &str) -> Value {
 }
 
 /// The admin API: drafts, publishing and models, for the backoffice and machine clients.
-pub fn admin_spec(models: &Models, server: &str) -> Value {
+pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
     let mut spec = base_spec(
         AdminFixed::openapi(),
         "sintera CMS admin API",
@@ -414,10 +460,19 @@ pub fn admin_spec(models: &Models, server: &str) -> Value {
         let c = &mut spec["components"]["responses"];
         c["Unauthenticated"] =
             json!({ "description": "Not signed in.", "content": json_content(schema_ref("UnauthenticatedBody")) });
+        c["Forbidden"] = json!({ "description": "Not allowed for this role or API key, or the `X-CMS-Request` header is missing.", "content": json_content(schema_ref("ErrorBody")) });
         c["Conflict"] = json!({ "description": "Stale `If-Match` revision, or not possible in the entry's state.", "content": json_content(schema_ref("ConflictBody")) });
         c["ValidationFailed"] = json!({ "description": "The body does not match the model.", "content": json_content(schema_ref("ValidationErrorBody")) });
         c["UnsupportedMediaType"] =
             json!({ "description": "The body is not JSON.", "content": json_content(schema_ref("ErrorBody")) });
+        spec["components"]["securitySchemes"]["session"] = json!({
+            "type": "apiKey",
+            "in": "cookie",
+            "name": auth.cookie_name,
+            "description": "The session of the built-in OIDC login (`/auth/login`). State-changing requests also need the header `X-CMS-Request: 1`.",
+        });
+        spec["components"]["securitySchemes"]["apiKey"] = api_key_scheme();
+        spec["security"] = json!([{ "session": [] }, { "apiKey": [] }]);
         spec["components"]["parameters"]["IfMatch"] = json!({
             "name": "If-Match", "in": "header",
             "description": "The `rev` you last read. The write fails with 409 if the entry changed since.",
@@ -556,8 +611,36 @@ pub fn admin_spec(models: &Models, server: &str) -> Value {
         publish_ops(paths, &item, &t, &m.label, &entry, &tags, true);
     }
     spec["components"]["schemas"] = schemas;
+    add_auth_responses(&mut paths);
     spec["paths"] = paths;
     spec
+}
+
+fn api_key_scheme() -> Value {
+    json!({
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An API key, `sintera_<prefix>_<secret>`, with scopes such as `read:drafts` or `write:<collection>`.",
+    })
+}
+
+/// Every generated admin operation can answer 401 and 403.
+fn add_auth_responses(paths: &mut Value) {
+    if let Value::Object(paths) = paths {
+        for (_, item) in paths.iter_mut() {
+            if let Value::Object(ops) = item {
+                for (method, op) in ops.iter_mut() {
+                    if method == "parameters" {
+                        continue;
+                    }
+                    if let Some(Value::Object(r)) = op.get_mut("responses") {
+                        r.entry("401").or_insert_with(|| resp_ref("Unauthenticated"));
+                        r.entry("403").or_insert_with(|| resp_ref("Forbidden"));
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn publish_ops(paths: &mut Value, base: &str, t: &str, label: &str, entry: &Value, tags: &Value, has_id: bool) {

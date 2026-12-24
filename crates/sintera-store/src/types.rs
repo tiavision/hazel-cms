@@ -137,3 +137,74 @@ pub fn sort_value(entry: &Entry, key: &SortKey, source: Source) -> Value {
         }
     }
 }
+
+/// Someone who signed in (or a host principal the CMS has seen).
+#[derive(Debug, Clone, PartialEq)]
+pub struct User {
+    pub id: String,
+    pub issuer: String,
+    pub subject: String,
+    pub email: Option<String>,
+    pub name: Option<String>,
+    pub role: Option<sintera_core::Role>,
+    /// Limits an editor or author to these collections; `None` means all.
+    pub collections: Option<Vec<String>>,
+    pub created_at: String,
+    pub last_seen_at: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewSession {
+    pub token_hash: String,
+    pub user_id: String,
+    pub provider: String,
+    pub id_token: Option<String>,
+    pub at: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub token_hash: String,
+    pub user_id: String,
+    pub provider: String,
+    pub id_token: Option<String>,
+    pub created_at: String,
+    pub last_seen_at: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoginState {
+    pub state: String,
+    pub provider: String,
+    pub nonce: String,
+    pub pkce_verifier: String,
+    pub return_to: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiKey {
+    pub id: String,
+    pub name: String,
+    pub prefix: String,
+    pub secret_hash: String,
+    pub scopes: Vec<String>,
+    pub created_by: String,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+    pub revoked_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditEntry {
+    /// Set by the store.
+    pub seq: i64,
+    pub at: String,
+    pub actor: String,
+    pub action: String,
+    pub collection: Option<String>,
+    pub target_id: Option<String>,
+    pub detail: Option<Value>,
+}

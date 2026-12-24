@@ -5,14 +5,16 @@ A small, self-hosted headless CMS: one Rust binary on SQLite, a JSON API describ
 app can embed it and still ship one binary. Its first content models are a wiki: a `pages`
 tree and a `settings` singleton.
 
-Status: **milestone M1** (library shape, models, CRUD, OpenAPI). Auth, the admin UI, revisions,
-live updates, media, webhooks and the wiki features follow in M2 to M8; see [Roadmap](#roadmap).
+Status: **milestone M2** (library shape, models, CRUD, OpenAPI, login, roles, API keys). The
+admin UI, revisions, live updates, media, webhooks and the wiki features follow in M3 to M8; see
+[Roadmap](#roadmap).
 
 ## Quick start
 
 ```sh
+KEY=$(cargo run -q -p sintera-server -- api-key create --name dev --scope 'write:*')
 cargo run -p sintera-server -- serve            # http://127.0.0.1:8080, models from ./models
-curl -s localhost:8080/admin/api/collections/pages/entries \
+curl -s localhost:8080/admin/api/collections/pages/entries -H "Authorization: Bearer $KEY" \
   -H 'content-type: application/json' -d '{"data":{"title":"Guides"}}'
 ```
 
@@ -25,9 +27,71 @@ The server reads an optional TOML config (`--config sintera.toml`, see
 | `sintera serve` | Runs the server. |
 | `sintera openapi --public` / `--admin` | Prints a spec without starting the server, for sinter's template type checks. |
 | `sintera check-models` | Checks the model files and prints a summary. |
+| `sintera api-key create --name ci --scope write:pages` | Creates an API key and prints it once. |
 
-> Until OIDC login lands in M2, the standalone admin API has **no authentication**. Keep it on
-> a private address.
+## Sign-in, roles and API keys
+
+The admin API answers only to a signed-in user (OIDC session cookie), an API key, or, when
+embedded, the host's `Identity`. Anonymous requests get 401 with a `login_url`.
+
+**OIDC login** (any OpenID Connect provider; tested against [Pocket ID](https://pocket-id.org)):
+
+```toml
+[cms]
+public_url = "https://cms.example.com"          # required: the redirect URI is built from it
+
+[cms.auth]
+# First admins: "<issuer>|<subject>", or an email the provider marks as verified.
+bootstrap_admins = ["https://id.example.com|9332ee67-fd8d-435d-880b-9aa03e08d807"]
+# Optional: take the role from a claim on every login.
+role_from_claim = { claim = "groups", map = { cms-admins = "admin", writers = "author" } }
+
+[[cms.auth.providers]]
+id = "pocketid"
+name = "Pocket ID"
+issuer = "https://id.example.com"
+client_id = "…"
+client_secret_env = "POCKET_ID_CLIENT_SECRET"   # or client_secret = "…"
+scopes = ["openid", "email", "profile", "groups"]
+```
+
+In Pocket ID, add an OIDC client with the callback URL `{public_url}{base_path}/auth/callback`
+and the logout callback URL `{public_url}{base_path}/admin/`, and keep PKCE on. Pocket ID marks
+emails as unverified unless the user verified them, so prefer `issuer|subject` (the user's id
+in Pocket ID) for `bootstrap_admins`.
+
+| Route | |
+|---|---|
+| `GET /auth/providers` | The configured providers with their login URLs. |
+| `GET /auth/login?provider=<id>&return_to=/path` | Starts a login (authorization code with PKCE and a nonce). |
+| `GET /auth/callback` | Verifies the ID token, signs the user in with an `HttpOnly` `SameSite=Lax` cookie. |
+| `POST /auth/logout` | Ends the session; returns `{ "redirect": "<provider end-session URL>" \| null }`. |
+
+Sessions are stored in SQLite (idle timeout `session_idle_minutes`, default 12 hours; absolute
+limit `session_max_hours`, default 7 days). Requests that change state with a session cookie
+must send `X-CMS-Request: 1`, which a cross-site form cannot.
+
+**Roles.** A new user has no role (403 `no_access`) until an admin gives one, a bootstrap rule
+or `role_from_claim` applies.
+
+| Role | May |
+|---|---|
+| `admin` | Everything, including users, API keys and the audit log. |
+| `editor` | Create, edit, publish and delete any entry, edit singletons. Optionally limited to some collections. |
+| `author` | Create entries, edit their own, delete their own unpublished ones. No publishing, no singletons. |
+
+**API keys** (`Authorization: Bearer sintera_…`, only a hash is stored) carry scopes:
+`read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing).
+Keys never manage users, keys or the audit log. Create them with the CLI, `Cms::create_api_key`,
+or `POST /admin/api/api-keys`. Set `public_api_key_required = true` to make the public API need
+a key with `read:public`.
+
+| Admin route | |
+|---|---|
+| `GET /admin/api/me` | Who is asking, with role, collections and scopes. |
+| `GET /admin/api/users`, `PATCH, DELETE /admin/api/users/{id}` | Users; PATCH sets `role` and `collections`. The last admin cannot be removed. |
+| `GET, POST /admin/api/api-keys`, `DELETE …/{id}` | API keys; POST returns the key once. |
+| `GET /admin/api/audit?limit=&before=` | Logins, writes, publishes, role and key changes. |
 
 ## Content models
 
@@ -111,7 +175,9 @@ tasks.await??;
 ```
 
 - **Identity.** Implement `sintera::Identity` (given the request parts, return a `Principal`
-  or `None`). Without a principal the admin API answers 401 with the host's `login_url`.
+  or `None`). Without a principal the admin API answers 401 with the host's `login_url`. A
+  principal with `roles: None` takes its role from the CMS's users table, which admins edit.
+  API keys work alongside the host identity; the built-in OIDC login is optional.
 - **Database.** A separate SQLite file is recommended (SQLite has one writer at a time). A
   shared file works too: every CMS table is prefixed `sintera_`, and the CMS records its
   migrations in `sintera_migrations`, never in sqlx's `_sqlx_migrations`.
@@ -119,8 +185,9 @@ tasks.await??;
   emits `tracing` events and never installs a subscriber.
 - **Config.** `sintera::Config` is a plain serde struct: read it from a `[cms]` section of your
   own config (`sintera::config::load`) or set it in code.
-- Cargo features `oidc`, `s3` and `admin-ui` (on by default) are reserved now and gain their
-  code in M2, M6 and M3, so host `Cargo.toml` files stay stable.
+- Cargo features (on by default): `oidc` for the built-in login; `s3` and `admin-ui` are
+  reserved and gain their code in M6 and M3, so host `Cargo.toml` files stay stable. A host
+  with its own login can use `default-features = false`.
 
 ## Crates
 
@@ -139,7 +206,7 @@ trait, so a Postgres backend can reuse it.
 ## Development
 
 ```sh
-cargo test --workspace               # unit, store, API, embedded-host and binary tests
+cargo test --workspace               # unit, store, API, permissions, OIDC, embedded-host and binary tests
 pip install "schemathesis>=4,<5" openapi-spec-validator
 scripts/contract-tests.sh            # validates both specs and runs Schemathesis against them
 ```
@@ -151,7 +218,7 @@ CI runs formatting, clippy, all tests, docs and the Schemathesis contract tests.
 | | Milestone |
 |---|---|
 | ✅ M1 | Library shape, models, CRUD, both OpenAPI specs, `sintera openapi`. |
-| M2 | OIDC login (tested against Pocket ID), sessions, roles admin/editor/author, API keys. |
+| ✅ M2 | OIDC login (tested against Pocket ID), sessions, roles admin/editor/author, API keys. |
 | M3 | Admin UI built with sinter and temper, first usable version. |
 | M4 | Drafts and revisions: history, restore. |
 | M5 | Live updates over SSE with resume. |

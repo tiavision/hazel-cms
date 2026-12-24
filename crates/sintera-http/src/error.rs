@@ -35,7 +35,7 @@ pub struct ValidationErrorBody {
 /// in the entry's current state.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ConflictBody {
-    /// `conflict` (stale revision) or `has_children`.
+    /// `conflict` (stale revision), `has_children` or `last_admin`.
     pub code: String,
     pub message: String,
     /// The entry as it is now, for a stale revision.
@@ -44,10 +44,10 @@ pub struct ConflictBody {
     pub current: Option<Value>,
 }
 
-/// 401: no session. Send the user to `login_url`, then retry.
+/// 401: no session, or an invalid API key. Send the user to `login_url`, then retry.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct UnauthenticatedBody {
-    /// Always `unauthenticated`.
+    /// `unauthenticated`, `invalid_api_key` or `api_key_required`.
     pub code: String,
     pub message: String,
     #[schema(nullable)]
@@ -80,6 +80,9 @@ impl ApiError {
             "unsupported_media_type",
             "the request body must be JSON with `Content-Type: application/json`",
         )
+    }
+    pub fn bad_gateway(message: impl Into<String>) -> Self {
+        Self::plain(StatusCode::BAD_GATEWAY, "provider_unavailable", message)
     }
     pub fn internal(message: impl Into<String>) -> Self {
         Self::plain(StatusCode::INTERNAL_SERVER_ERROR, "internal", message)
@@ -116,10 +119,23 @@ impl ApiError {
         )
     }
     pub fn unauthenticated(login_url: Option<String>) -> Self {
+        Self::unauthenticated_with("unauthenticated", "sign in to continue", login_url)
+    }
+    pub fn unauthenticated_with(code: &str, message: &str, login_url: Option<String>) -> Self {
         Self {
             status: StatusCode::UNAUTHORIZED,
-            body: json!({ "code": "unauthenticated", "message": "sign in to continue", "login_url": login_url }),
+            body: json!({ "code": code, "message": message, "login_url": login_url }),
         }
+    }
+    pub fn forbidden(code: &str, message: impl Into<String>) -> Self {
+        Self::plain(StatusCode::FORBIDDEN, code, message)
+    }
+    pub fn last_admin() -> Self {
+        Self::plain(
+            StatusCode::CONFLICT,
+            "last_admin",
+            "this would leave the CMS without an admin",
+        )
     }
 }
 
@@ -134,6 +150,7 @@ impl From<StoreError> for ApiError {
         match e {
             StoreError::NotFound => ApiError::not_found("no such entry"),
             StoreError::HasChildren => ApiError::has_children(),
+            StoreError::LastAdmin => ApiError::last_admin(),
             StoreError::ParentNotFound => ApiError::field("/parent_id", "no such parent entry in this collection"),
             StoreError::Cycle => ApiError::field("/parent_id", "an entry cannot be moved below itself"),
             // Conflict and Duplicate need model context; handlers map them first.

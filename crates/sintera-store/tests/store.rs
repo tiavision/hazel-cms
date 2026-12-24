@@ -454,3 +454,138 @@ async fn sqlite_migrations_use_their_own_table_and_are_idempotent() {
         .unwrap();
     assert_eq!(mode, "wal");
 }
+
+async fn auth(store: &dyn Store) {
+    use sintera_core::Role;
+    let a = store
+        .upsert_user("https://id", "a", Some("a@x"), Some("A"), "2026-01-01T00:00:00.000Z")
+        .await
+        .unwrap();
+    let again = store
+        .upsert_user("https://id", "a", None, Some("A2"), "2026-01-02T00:00:00.000Z")
+        .await
+        .unwrap();
+    assert_eq!(again.id, a.id);
+    assert_eq!(
+        again.email.as_deref(),
+        Some("a@x"),
+        "a missing claim keeps the stored value"
+    );
+    assert_eq!(again.name.as_deref(), Some("A2"));
+    assert_eq!(again.role, None);
+
+    let a = store.set_user_role(&a.id, Some(Role::Admin), None).await.unwrap();
+    assert_eq!(a.role, Some(Role::Admin));
+    assert!(matches!(
+        store.set_user_role(&a.id, Some(Role::Editor), None).await,
+        Err(StoreError::LastAdmin)
+    ));
+    assert!(matches!(store.delete_user(&a.id).await, Err(StoreError::LastAdmin)));
+    let b = store
+        .upsert_user("https://id", "b", None, None, "2026-01-01T00:00:00.000Z")
+        .await
+        .unwrap();
+    let b = store
+        .set_user_role(&b.id, Some(Role::Editor), Some(vec!["pages".into()]))
+        .await
+        .unwrap();
+    assert_eq!(b.collections.as_deref(), Some(&["pages".to_string()][..]));
+    store.set_user_role(&b.id, Some(Role::Admin), None).await.unwrap();
+    store.set_user_role(&a.id, Some(Role::Author), None).await.unwrap();
+    assert_eq!(store.list_users().await.unwrap().len(), 2);
+    assert!(matches!(
+        store.set_user_role("nope", None, None).await,
+        Err(StoreError::NotFound)
+    ));
+
+    store
+        .create_session(NewSession {
+            token_hash: "h1".into(),
+            user_id: a.id.clone(),
+            provider: "p".into(),
+            id_token: Some("tok".into()),
+            at: "2026-01-01T00:00:00.000Z".into(),
+            expires_at: "2026-01-08T00:00:00.000Z".into(),
+        })
+        .await
+        .unwrap();
+    let s = store.get_session("h1").await.unwrap().unwrap();
+    assert_eq!(s.user_id, a.id);
+    store.touch_session("h1", "2026-01-02T00:00:00.000Z").await.unwrap();
+    assert_eq!(
+        store
+            .prune_sessions("2026-01-03T00:00:00.000Z", "2026-01-01T12:00:00.000Z")
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        store
+            .prune_sessions("2026-01-09T00:00:00.000Z", "2026-01-01T12:00:00.000Z")
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(store.get_session("h1").await.unwrap().is_none());
+
+    let state = LoginState {
+        state: "st".into(),
+        provider: "p".into(),
+        nonce: "n".into(),
+        pkce_verifier: "v".into(),
+        return_to: None,
+        created_at: "2026-01-01T00:00:00.000Z".into(),
+    };
+    store.put_login_state(state.clone()).await.unwrap();
+    assert_eq!(store.take_login_state("st").await.unwrap(), Some(state));
+    assert_eq!(
+        store.take_login_state("st").await.unwrap(),
+        None,
+        "a login state works once"
+    );
+
+    let key = ApiKey {
+        id: "k1".into(),
+        name: "ci".into(),
+        prefix: "abcd1234".into(),
+        secret_hash: "hash".into(),
+        scopes: vec!["read:drafts".into()],
+        created_by: a.id.clone(),
+        created_at: "2026-01-01T00:00:00.000Z".into(),
+        last_used_at: None,
+        revoked_at: None,
+    };
+    store.create_api_key(key.clone()).await.unwrap();
+    assert_eq!(store.find_api_key("abcd1234").await.unwrap(), Some(key));
+    let revoked = store.revoke_api_key("k1", "2026-01-02T00:00:00.000Z").await.unwrap();
+    assert!(revoked.revoked_at.is_some());
+    assert_eq!(store.list_api_keys().await.unwrap().len(), 1);
+
+    for i in 0..3 {
+        store
+            .append_audit(AuditEntry {
+                seq: 0,
+                at: "2026-01-01T00:00:00.000Z".into(),
+                actor: "a".into(),
+                action: format!("act{i}"),
+                collection: None,
+                target_id: None,
+                detail: Some(serde_json::json!({ "i": i })),
+            })
+            .await
+            .unwrap();
+    }
+    let page = store.list_audit(None, 2).await.unwrap();
+    assert_eq!(
+        page.iter().map(|e| e.action.as_str()).collect::<Vec<_>>(),
+        ["act2", "act1"]
+    );
+    let rest = store.list_audit(Some(page[1].seq), 2).await.unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].detail, Some(serde_json::json!({ "i": 0 })));
+}
+
+#[tokio::test]
+async fn sqlite_auth() {
+    auth(&sqlite().await).await;
+}

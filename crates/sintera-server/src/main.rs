@@ -34,6 +34,21 @@ enum Command {
     },
     /// Check the model files and print a summary.
     CheckModels,
+    /// Manage API keys.
+    #[command(subcommand)]
+    ApiKey(ApiKeyCommand),
+}
+
+#[derive(Subcommand)]
+enum ApiKeyCommand {
+    /// Create a key and print it (shown only once). Useful before anyone has signed in.
+    Create {
+        #[arg(long)]
+        name: String,
+        /// read:public, read:drafts, write:* or write:<collection>. Repeat for several.
+        #[arg(long = "scope", required = true)]
+        scopes: Vec<String>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -61,11 +76,10 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve => serve(config).await,
         Command::Openapi { admin, .. } => {
             let models = sintera::Models::load_dir(&config.cms.models_dir)?;
-            let (base, url) = (&config.cms.base_path, config.cms.public_url.as_deref());
             let spec = if admin {
-                sintera::openapi::admin(&models, base, url)
+                sintera::openapi::admin(&models, &config.cms)
             } else {
-                sintera::openapi::public(&models, base, url)
+                sintera::openapi::public(&models, &config.cms)
             };
             println!("{}", serde_json::to_string_pretty(&spec)?);
             Ok(())
@@ -76,6 +90,13 @@ async fn main() -> anyhow::Result<()> {
                 println!("{:<24} {:<10} {} field(s)", m.name, m.kind.as_str(), m.fields.len());
             }
             println!("{} model(s) OK, revision {}", models.len(), models.revision());
+            Ok(())
+        }
+        Command::ApiKey(ApiKeyCommand::Create { name, scopes }) => {
+            let cms = sintera::Cms::builder().config(&config.cms).build().await?;
+            let (id, key) = cms.create_api_key(&name, scopes).await?;
+            eprintln!("Created API key {id}. It is shown only now:");
+            println!("{key}");
             Ok(())
         }
     }
@@ -94,7 +115,9 @@ async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         base => axum::Router::new().nest(base, cms.router()),
     };
     cms.verify_mount(&app).await?;
-    tracing::warn!("the admin API has no authentication until OIDC lands (M2); keep it on a private address");
+    if config.cms.auth.providers.is_empty() {
+        tracing::warn!("no OIDC provider in [[cms.auth.providers]]; only API keys can use the admin API");
+    }
 
     let shutdown = CancellationToken::new();
     let tasks = tokio::spawn(cms.clone().run(shutdown.clone()));

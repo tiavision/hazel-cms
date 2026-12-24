@@ -1,0 +1,537 @@
+//! The permission matrix: every admin endpoint, called as every kind of caller, allowed or
+//! refused as the role and key rules say. A new admin endpoint must be added here; the last
+//! test fails otherwise.
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use axum::Router;
+use common::*;
+use http::{Method, StatusCode};
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Who {
+    Anonymous,
+    NoRole,
+    Admin,
+    Editor,
+    /// An editor limited to the `settings` singleton.
+    EditorSettingsOnly,
+    Author,
+    KeyReadDrafts,
+    KeyWritePages,
+    KeyReadPublic,
+}
+
+use Who::*;
+
+const EVERYONE: &[Who] = &[
+    Anonymous,
+    NoRole,
+    Admin,
+    Editor,
+    EditorSettingsOnly,
+    Author,
+    KeyReadDrafts,
+    KeyWritePages,
+    KeyReadPublic,
+];
+
+struct Fixture {
+    app: Router,
+    admin_page: String,
+    author_page: String,
+    victim_user: String,
+    victim_key: String,
+    keys: Vec<(Who, String)>,
+    _dir: tempfile::TempDir,
+}
+
+async fn as_admin(app: &Router, method: Method, uri: &str, body: Option<Value>) -> Res {
+    let r = send(app, method, uri, body, &[]).await;
+    assert!(r.status.is_success(), "fixture {uri}: {} {}", r.status, r.body);
+    r
+}
+
+async fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let cms = sintera::Cms::builder()
+        .models_dir(models_dir())
+        .database(sintera::Database::path(dir.path().join("cms.db")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
+    let app = cms.router();
+    let pages = "/admin/api/collections/pages/entries";
+    let admin_page = as_admin(
+        &app,
+        Method::POST,
+        pages,
+        Some(json!({ "data": { "title": "By admin" } })),
+    )
+    .await
+    .body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let r = send(
+        &app,
+        Method::POST,
+        pages,
+        Some(json!({ "data": { "title": "By author" } })),
+        &[("x-test-user", "author"), ("x-test-role", "author")],
+    )
+    .await;
+    let author_page = r.body["id"].as_str().unwrap().to_owned();
+    as_admin(
+        &app,
+        Method::PUT,
+        "/admin/api/singletons/settings",
+        Some(json!({ "data": { "site_title": "S" } })),
+    )
+    .await;
+
+    // Principals whose role comes from the role table.
+    for user in ["nobody", "victim", "limited"] {
+        send(
+            &app,
+            Method::GET,
+            "/admin/api/me",
+            None,
+            &[("x-test-user", user), ("x-test-role", "table")],
+        )
+        .await;
+    }
+    let users = as_admin(&app, Method::GET, "/admin/api/users", None).await.body;
+    let id_of = |subject: &str| {
+        users["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["subject"] == subject)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let victim_user = id_of("victim");
+    as_admin(
+        &app,
+        Method::PATCH,
+        &format!("/admin/api/users/{}", id_of("limited")),
+        Some(json!({ "role": "editor", "collections": ["settings"] })),
+    )
+    .await;
+
+    let mut keys = vec![];
+    for (who, scopes) in [
+        (KeyReadDrafts, json!(["read:drafts"])),
+        (KeyWritePages, json!(["write:pages"])),
+        (KeyReadPublic, json!(["read:public"])),
+    ] {
+        let r = as_admin(
+            &app,
+            Method::POST,
+            "/admin/api/api-keys",
+            Some(json!({ "name": "k", "scopes": scopes })),
+        )
+        .await;
+        keys.push((who, r.body["key"].as_str().unwrap().to_owned()));
+    }
+    let victim_key = as_admin(
+        &app,
+        Method::POST,
+        "/admin/api/api-keys",
+        Some(json!({ "name": "v", "scopes": ["read:public"] })),
+    )
+    .await
+    .body["api_key"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    Fixture {
+        app,
+        admin_page,
+        author_page,
+        victim_user,
+        victim_key,
+        keys,
+        _dir: dir,
+    }
+}
+
+async fn call(f: &Fixture, who: Who, method: Method, uri: &str, body: Option<Value>) -> Res {
+    let bearer;
+    let headers: Vec<(&str, &str)> = match who {
+        Anonymous => vec![("x-test-anonymous", "1")],
+        NoRole => vec![("x-test-user", "nobody"), ("x-test-role", "table")],
+        Admin => vec![],
+        Editor => vec![("x-test-user", "editor"), ("x-test-role", "editor")],
+        EditorSettingsOnly => vec![("x-test-user", "limited"), ("x-test-role", "table")],
+        Author => vec![("x-test-user", "author"), ("x-test-role", "author")],
+        KeyReadDrafts | KeyWritePages | KeyReadPublic => {
+            bearer = format!("Bearer {}", f.keys.iter().find(|(w, _)| *w == who).unwrap().1);
+            vec![("authorization", bearer.as_str())]
+        }
+    };
+    send(&f.app, method, uri, body, &headers).await
+}
+
+struct Case {
+    method: Method,
+    /// With `{admin_page}`, `{author_page}`, `{user}` and `{key}` placeholders.
+    path: &'static str,
+    body: Option<Value>,
+    allowed: &'static [Who],
+}
+
+fn cases() -> Vec<Case> {
+    let c = |method: Method, path: &'static str, body: Option<Value>, allowed: &'static [Who]| Case {
+        method,
+        path,
+        body,
+        allowed,
+    };
+    let readers: &[Who] = &[Admin, Editor, Author, KeyReadDrafts, KeyWritePages];
+    let page_writers: &[Who] = &[Admin, Editor, KeyWritePages];
+    let settings_editors: &[Who] = &[Admin, Editor, EditorSettingsOnly];
+    let signed_in: &[Who] = &[
+        NoRole,
+        Admin,
+        Editor,
+        EditorSettingsOnly,
+        Author,
+        KeyReadDrafts,
+        KeyWritePages,
+        KeyReadPublic,
+    ];
+    vec![
+        c(Method::GET, "/admin/api/openapi.json", None, EVERYONE),
+        c(Method::GET, "/admin/api/me", None, signed_in),
+        c(
+            Method::GET,
+            "/admin/api/models",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages],
+        ),
+        c(Method::GET, "/admin/api/models/{name}", None, readers),
+        c(Method::GET, "/admin/api/collections/pages/entries", None, readers),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries",
+            Some(json!({ "data": { "title": "New" } })),
+            &[Admin, Editor, Author, KeyWritePages],
+        ),
+        c(
+            Method::GET,
+            "/admin/api/collections/pages/entries/{admin_page}",
+            None,
+            readers,
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/collections/pages/entries/{admin_page}",
+            Some(json!({ "data": { "summary": "x" } })),
+            page_writers,
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/collections/pages/entries/{author_page}",
+            Some(json!({ "data": { "summary": "x" } })),
+            &[Admin, Editor, Author, KeyWritePages],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/collections/pages/entries/{admin_page}",
+            None,
+            page_writers,
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/collections/pages/entries/{author_page}",
+            None,
+            &[Admin, Editor, Author, KeyWritePages],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{admin_page}/publish",
+            None,
+            page_writers,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{author_page}/publish",
+            None,
+            page_writers,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{admin_page}/unpublish",
+            None,
+            page_writers,
+        ),
+        c(
+            Method::GET,
+            "/admin/api/singletons/settings",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts],
+        ),
+        c(
+            Method::PUT,
+            "/admin/api/singletons/settings",
+            Some(json!({ "data": { "site_title": "T" } })),
+            settings_editors,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/singletons/settings/publish",
+            None,
+            settings_editors,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/singletons/settings/unpublish",
+            None,
+            settings_editors,
+        ),
+        c(Method::GET, "/admin/api/users", None, &[Admin]),
+        c(
+            Method::PATCH,
+            "/admin/api/users/{user}",
+            Some(json!({ "role": "author" })),
+            &[Admin],
+        ),
+        c(Method::DELETE, "/admin/api/users/{user}", None, &[Admin]),
+        c(Method::GET, "/admin/api/api-keys", None, &[Admin]),
+        c(
+            Method::POST,
+            "/admin/api/api-keys",
+            Some(json!({ "name": "n", "scopes": ["read:public"] })),
+            &[Admin],
+        ),
+        c(Method::DELETE, "/admin/api/api-keys/{key}", None, &[Admin]),
+        c(Method::GET, "/admin/api/audit", None, &[Admin]),
+    ]
+}
+
+#[tokio::test]
+async fn permission_matrix() {
+    let mut failures = vec![];
+    for case in cases() {
+        for &who in EVERYONE {
+            let f = fixture().await;
+            let uri = case
+                .path
+                .replace("{admin_page}", &f.admin_page)
+                .replace("{author_page}", &f.author_page)
+                .replace("{user}", &f.victim_user)
+                .replace("{key}", &f.victim_key)
+                .replace("{name}", "pages");
+            let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
+            let allowed = case.allowed.contains(&who);
+            let ok = if allowed {
+                r.status != StatusCode::UNAUTHORIZED && r.status != StatusCode::FORBIDDEN && !r.status.is_server_error()
+            } else if who == Anonymous {
+                r.status == StatusCode::UNAUTHORIZED
+            } else {
+                r.status == StatusCode::FORBIDDEN
+            };
+            if !ok {
+                failures.push(format!(
+                    "{} {} as {who:?}: got {} {}, expected {}",
+                    case.method,
+                    case.path,
+                    r.status,
+                    r.body,
+                    if allowed { "allowed" } else { "refused" }
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[tokio::test]
+async fn matrix_covers_every_admin_operation() {
+    let f = fixture().await;
+    let spec = send(&f.app, Method::GET, "/admin/api/openapi.json", None, &[])
+        .await
+        .body;
+    let mut in_spec = BTreeSet::new();
+    for (path, item) in spec["paths"].as_object().unwrap() {
+        for method in item.as_object().unwrap().keys().filter(|m| *m != "parameters") {
+            in_spec.insert(format!("{} {}", method.to_uppercase(), path));
+        }
+    }
+    let tested: BTreeSet<String> = cases()
+        .iter()
+        .map(|c| {
+            let p = c
+                .path
+                .replace("{admin_page}", "{id}")
+                .replace("{author_page}", "{id}")
+                .replace("{user}", "{id}")
+                .replace("{key}", "{id}");
+            format!("{} {}", c.method, p)
+        })
+        .collect();
+    let missing: Vec<_> = in_spec.difference(&tested).collect();
+    assert!(
+        missing.is_empty(),
+        "admin operations missing from the permission matrix: {missing:?}"
+    );
+}
+
+#[tokio::test]
+async fn csrf_header_is_required_for_session_writes_but_not_for_keys() {
+    let f = fixture().await;
+    let req = http::Request::post("/admin/api/collections/pages/entries")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(r#"{"data":{"title":"x"}}"#))
+        .unwrap();
+    let res = tower::ServiceExt::oneshot(f.app.clone(), req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    let key = &f.keys.iter().find(|(w, _)| *w == KeyWritePages).unwrap().1;
+    let req = http::Request::post("/admin/api/collections/pages/entries")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {key}"))
+        .body(axum::body::Body::from(r#"{"data":{"title":"x"}}"#))
+        .unwrap();
+    let res = tower::ServiceExt::oneshot(f.app.clone(), req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn keys_are_checked_and_revocable() {
+    let f = fixture().await;
+    let key = f.keys.iter().find(|(w, _)| *w == KeyReadDrafts).unwrap().1.clone();
+    let bearer = format!("Bearer {key}");
+    let r = send(
+        &f.app,
+        Method::GET,
+        "/admin/api/me",
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(r.body["via"], "api_key");
+    assert_eq!(r.body["scopes"], json!(["read:drafts"]));
+
+    let tampered = format!("Bearer {}x", key);
+    let r = send(
+        &f.app,
+        Method::GET,
+        "/admin/api/me",
+        None,
+        &[("authorization", &tampered)],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.body["code"], "invalid_api_key");
+
+    let list = send(&f.app, Method::GET, "/admin/api/api-keys", None, &[]).await.body;
+    assert!(list.to_string().find(&key[20..]).is_none(), "secrets are never listed");
+    let id = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["scopes"] == json!(["read:drafts"]))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let r = send(&f.app, Method::DELETE, &format!("/admin/api/api-keys/{id}"), None, &[]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let r = send(
+        &f.app,
+        Method::GET,
+        "/admin/api/me",
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "a revoked key stops working");
+
+    let bad = send(
+        &f.app,
+        Method::POST,
+        "/admin/api/api-keys",
+        Some(json!({ "name": "x", "scopes": ["write:nope"] })),
+        &[],
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad.body["errors"][0]["path"], "/scopes");
+}
+
+#[tokio::test]
+async fn the_last_admin_cannot_be_removed() {
+    let f = fixture().await;
+    // `tester` is admin through the host identity, not the table; make a table admin.
+    let users = send(&f.app, Method::GET, "/admin/api/users", None, &[]).await.body;
+    let victim = &f.victim_user;
+    let r = send(
+        &f.app,
+        Method::PATCH,
+        &format!("/admin/api/users/{victim}"),
+        Some(json!({ "role": "admin" })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = send(
+        &f.app,
+        Method::PATCH,
+        &format!("/admin/api/users/{victim}"),
+        Some(json!({ "role": null })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(r.body["code"], "last_admin");
+    let r = send(&f.app, Method::DELETE, &format!("/admin/api/users/{victim}"), None, &[]).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    let bad = send(
+        &f.app,
+        Method::PATCH,
+        &format!("/admin/api/users/{victim}"),
+        Some(json!({ "collections": ["nope"] })),
+        &[],
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(users["items"].as_array().unwrap().len() >= 3);
+}
+
+#[tokio::test]
+async fn audit_log_records_admin_actions() {
+    let f = fixture().await;
+    let r = send(&f.app, Method::GET, "/admin/api/audit?limit=100", None, &[]).await;
+    let actions: Vec<&str> = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    for a in ["entry.create", "singleton.put", "user.update", "api_key.create"] {
+        assert!(actions.contains(&a), "{a} missing from {actions:?}");
+    }
+    let page = send(&f.app, Method::GET, "/admin/api/audit?limit=2", None, &[])
+        .await
+        .body;
+    let next = page["next"].as_str().unwrap();
+    let older = send(
+        &f.app,
+        Method::GET,
+        &format!("/admin/api/audit?limit=2&before={next}"),
+        None,
+        &[],
+    )
+    .await
+    .body;
+    assert!(older["items"][0]["seq"].as_i64().unwrap() < page["items"][1]["seq"].as_i64().unwrap() + 1);
+}

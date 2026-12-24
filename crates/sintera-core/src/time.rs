@@ -17,6 +17,16 @@ pub fn format(t: OffsetDateTime) -> String {
         .expect("a UTC timestamp always formats")
 }
 
+/// The time `seconds` from now (negative for the past), in the same format as [`now`].
+pub fn from_now(seconds: i64) -> String {
+    format(OffsetDateTime::now_utc() + time::Duration::seconds(seconds))
+}
+
+/// Parses a timestamp written by [`now`] or [`from_now`].
+pub fn parse(s: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -24,5 +34,7 @@ mod tests {
         let s = super::now();
         assert_eq!(s.len(), 24, "{s}");
         assert!(s.ends_with('Z'));
+        assert!(super::from_now(-60) < s && s < super::from_now(60));
+        assert!(super::parse(&s).is_some());
     }
 }

@@ -6,6 +6,7 @@
 //! backend later means implementing the trait, not rewriting the CMS.
 
 mod sqlite;
+mod sqlite_auth;
 mod types;
 
 pub use sqlite::{MIGRATIONS_TABLE, SqliteStore};
@@ -31,6 +32,8 @@ pub enum StoreError {
     Cycle,
     #[error("the entry has child entries; move or delete them first")]
     HasChildren,
+    #[error("this would leave the CMS without an admin")]
+    LastAdmin,
     #[error("stored data is corrupt: {0}")]
     Corrupt(String),
     #[error(transparent)]
@@ -73,6 +76,55 @@ pub trait Store: Send + Sync + 'static {
 
     /// Clears the published copy.
     async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, at: &str) -> Result<Entry>;
+
+    // --- Users, sessions, API keys, audit (M2) ---
+
+    /// Creates the user on first sight, else refreshes email, name and `last_seen_at`.
+    async fn upsert_user(
+        &self,
+        issuer: &str,
+        subject: &str,
+        email: Option<&str>,
+        name: Option<&str>,
+        at: &str,
+    ) -> Result<User>;
+    async fn get_user(&self, id: &str) -> Result<Option<User>>;
+    async fn find_user(&self, issuer: &str, subject: &str) -> Result<Option<User>>;
+    async fn list_users(&self) -> Result<Vec<User>>;
+    /// Sets a user's role and collection limit. Refuses with [`StoreError::LastAdmin`] to leave
+    /// the CMS without an admin, once it has one.
+    async fn set_user_role(
+        &self,
+        id: &str,
+        role: Option<sintera_core::Role>,
+        collections: Option<Vec<String>>,
+    ) -> Result<User>;
+    /// Deletes a user and their sessions. Refuses to delete the last admin.
+    async fn delete_user(&self, id: &str) -> Result<()>;
+    async fn touch_user(&self, id: &str, at: &str) -> Result<()>;
+
+    async fn create_session(&self, session: NewSession) -> Result<()>;
+    async fn get_session(&self, token_hash: &str) -> Result<Option<Session>>;
+    async fn touch_session(&self, token_hash: &str, at: &str) -> Result<()>;
+    async fn delete_session(&self, token_hash: &str) -> Result<()>;
+    /// Removes sessions whose absolute lifetime ended before `now`, or idle since `idle_before`.
+    async fn prune_sessions(&self, now: &str, idle_before: &str) -> Result<u64>;
+
+    async fn put_login_state(&self, state: LoginState) -> Result<()>;
+    /// Returns and removes a login state (each can be used once).
+    async fn take_login_state(&self, state: &str) -> Result<Option<LoginState>>;
+    async fn prune_login_states(&self, created_before: &str) -> Result<u64>;
+
+    async fn create_api_key(&self, key: ApiKey) -> Result<()>;
+    async fn find_api_key(&self, prefix: &str) -> Result<Option<ApiKey>>;
+    async fn list_api_keys(&self) -> Result<Vec<ApiKey>>;
+    async fn revoke_api_key(&self, id: &str, at: &str) -> Result<ApiKey>;
+    async fn touch_api_key(&self, id: &str, at: &str) -> Result<()>;
+
+    /// Appends to the audit log; returns the entry's `seq`.
+    async fn append_audit(&self, entry: AuditEntry) -> Result<i64>;
+    /// Newest first, entries with `seq < before` when given.
+    async fn list_audit(&self, before: Option<i64>, limit: u32) -> Result<Vec<AuditEntry>>;
 }
 
 pub(crate) fn json_object(text: &str) -> Result<Map<String, Value>> {

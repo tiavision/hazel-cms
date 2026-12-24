@@ -1,7 +1,7 @@
 //! The admin API (`/admin/api`): drafts, publishing and models.
 //!
-//! M1 has no role checks yet: with an `Identity` configured every signed-in principal may do
-//! everything; without one, callers act as `anonymous`. Roles arrive in M2.
+//! Every handler takes an [`Access`] (401 without a caller) and asks it for its [`Action`]
+//! (403 when the role or API key scope does not allow it).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -14,12 +14,13 @@ use sintera_core::{Entry, FieldError, Model, merge_data, slugify};
 use sintera_store::{EntryUpdate, Lookup, NewEntry, SingletonPut, StoreError};
 use utoipa::ToSchema;
 
+use crate::auth::{Access, Action};
 use crate::body::{if_match, json_body};
 use crate::entry_json::admin_entry;
-use crate::error::{ApiError, UnauthenticatedBody};
+use crate::error::ApiError;
 use crate::listing;
 use crate::public::cached;
-use crate::state::{Actor, AppState, ModelApi};
+use crate::state::{AppState, ModelApi};
 
 /// A model as the admin UI reads it.
 #[derive(Debug, Serialize, ToSchema)]
@@ -73,21 +74,27 @@ pub async fn openapi(State(state): State<AppState>, headers: HeaderMap) -> Respo
     cached(&headers, spec.json.clone(), &spec.etag)
 }
 
-/// All models.
+/// All models the caller may read.
 #[utoipa::path(
     get,
     path = "/admin/api/models",
     operation_id = "listModels",
     tags = ["Models"],
     responses(
-        (status = 200, description = "Every model", body = ModelList),
-        (status = 401, description = "Not signed in", body = UnauthenticatedBody),
+        (status = 200, description = "Every model the caller may read", body = ModelList),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed for this role or key", body = crate::error::ErrorBody),
     )
 )]
-pub async fn list_models(State(state): State<AppState>, _actor: Actor) -> Json<ModelList> {
-    Json(ModelList {
-        items: state.models().iter().map(|m| model_info(m)).collect(),
-    })
+pub async fn list_models(State(state): State<AppState>, access: Access) -> Result<Json<ModelList>, ApiError> {
+    access.require(Action::ReadModels)?;
+    let items = state
+        .models()
+        .iter()
+        .filter(|m| access.may_read(&m.name))
+        .map(|m| model_info(m))
+        .collect();
+    Ok(Json(ModelList { items }))
 }
 
 /// One model.
@@ -99,19 +106,22 @@ pub async fn list_models(State(state): State<AppState>, _actor: Actor) -> Json<M
     params(("name" = String, Path, description = "Model name")),
     responses(
         (status = 200, description = "The model", body = ModelInfo),
-        (status = 401, description = "Not signed in", body = UnauthenticatedBody),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed for this role or key", body = crate::error::ErrorBody),
         (status = 404, description = "No such model", body = crate::error::ErrorBody),
     )
 )]
 pub async fn get_model(
     State(state): State<AppState>,
-    _actor: Actor,
+    access: Access,
     Path(name): Path<String>,
 ) -> Result<Json<ModelInfo>, ApiError> {
+    access.require(Action::ReadModels)?;
     let m = state
         .models()
         .get(&name)
         .ok_or_else(|| ApiError::not_found(format!("no model `{name}`")))?;
+    access.require(Action::Read { collection: &m.name })?;
     Ok(Json(model_info(m)))
 }
 
@@ -204,12 +214,13 @@ fn take_object(body: &mut Value, key: &str) -> Map<String, Value> {
 
 pub async fn list_entries(
     State(state): State<AppState>,
-    _actor: Actor,
+    access: Access,
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Value>, ApiError> {
     let api = collection_api(&state, &name)?;
     let m = &api.model;
+    access.require(Action::Read { collection: &m.name })?;
     let parsed = listing::parse(m, query.as_deref(), true)?;
     let page = state.store().list_entries(&parsed.query).await?;
     let items: Vec<Value> = page
@@ -235,13 +246,14 @@ pub async fn list_entries(
 
 pub async fn create_entry(
     State(state): State<AppState>,
-    Actor(actor): Actor,
+    access: Access,
     Path(name): Path<String>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &name)?;
     let m = &api.model;
+    access.require(Action::Create { collection: &m.name })?;
     let mut body = json_body(&headers, &bytes)?;
     let errors = api.create.errors(&body, "");
     if !errors.is_empty() {
@@ -261,11 +273,14 @@ pub async fn create_entry(
             data,
             tree: m.is_tree(),
             parent_id,
-            by: actor.id,
+            by: access.id.clone(),
             at: sintera_core::time::now(),
         })
         .await
         .map_err(|e| store_error(m, e))?;
+    state
+        .audit(&access.id, "entry.create", Some(&m.name), Some(&e.id), None)
+        .await;
     let location = state.url(&format!("/admin/api/collections/{}/entries/{id}", m.name));
     Ok(entry_response(StatusCode::CREATED, m, &e, Some(location)))
 }
@@ -280,23 +295,27 @@ async fn load(state: &AppState, m: &Model, id: &str) -> Result<Entry, ApiError> 
 
 pub async fn get_entry(
     State(state): State<AppState>,
-    _actor: Actor,
+    access: Access,
     Path((name, id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &name)?;
+    access.require(Action::Read {
+        collection: &api.model.name,
+    })?;
     let e = load(&state, &api.model, &id).await?;
     Ok(entry_response(StatusCode::OK, &api.model, &e, None))
 }
 
 pub async fn update_entry(
     State(state): State<AppState>,
-    Actor(actor): Actor,
+    access: Access,
     Path((name, id)): Path<(String, String)>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &name)?;
     let m = &api.model;
+    access.require(Action::Read { collection: &m.name })?;
     let expected = if_match(&headers)?;
     let mut body = json_body(&headers, &bytes)?;
     let errors = api.patch.errors(&body, "");
@@ -304,6 +323,10 @@ pub async fn update_entry(
         return Err(ApiError::validation(errors));
     }
     let current = load(&state, m, &id).await?;
+    access.require(Action::Update {
+        collection: &m.name,
+        owner: &current.created_by,
+    })?;
     if let Some(rev) = expected
         && rev != current.rev
     {
@@ -331,27 +354,47 @@ pub async fn update_entry(
             slug,
             tree: m.is_tree(),
             parent_id,
-            by: actor.id,
+            by: access.id.clone(),
             at: sintera_core::time::now(),
         })
         .await
         .map_err(|e| store_error(m, e))?;
+    state
+        .audit(
+            &access.id,
+            "entry.update",
+            Some(&m.name),
+            Some(&e.id),
+            Some(json!({ "rev": e.rev })),
+        )
+        .await;
     Ok(entry_response(StatusCode::OK, m, &e, None))
 }
 
 pub async fn delete_entry(
     State(state): State<AppState>,
-    _actor: Actor,
+    access: Access,
     Path((name, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let api = collection_api(&state, &name)?;
+    let m = &api.model;
+    access.require(Action::Read { collection: &m.name })?;
     let expected = if_match(&headers)?;
+    let current = load(&state, m, &id).await?;
+    access.require(Action::Delete {
+        collection: &m.name,
+        owner: &current.created_by,
+        published: current.published.is_some(),
+    })?;
     state
         .store()
-        .delete_entry(&api.model.name, &id, expected)
+        .delete_entry(&m.name, &id, expected)
         .await
-        .map_err(|e| store_error(&api.model, e))?;
+        .map_err(|e| store_error(m, e))?;
+    state
+        .audit(&access.id, "entry.delete", Some(&m.name), Some(&id), None)
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -367,33 +410,53 @@ async fn publish(state: &AppState, m: &Model, e: Entry, expected: Option<i64>, b
         .publish_entry(&m.name, &e.id, e.rev, by, &sintera_core::time::now())
         .await
         .map_err(|err| store_error(m, err))?;
+    state
+        .audit(
+            by,
+            "entry.publish",
+            Some(&m.name),
+            Some(&e.id),
+            Some(json!({ "rev": e.rev })),
+        )
+        .await;
+    Ok(entry_response(StatusCode::OK, m, &e, None))
+}
+
+async fn unpublish(state: &AppState, m: &Model, id: &str, by: &str) -> Result<Response, ApiError> {
+    let e = state
+        .store()
+        .unpublish_entry(&m.name, id, by, &sintera_core::time::now())
+        .await
+        .map_err(|err| store_error(m, err))?;
+    state.audit(by, "entry.unpublish", Some(&m.name), Some(id), None).await;
     Ok(entry_response(StatusCode::OK, m, &e, None))
 }
 
 pub async fn publish_entry(
     State(state): State<AppState>,
-    Actor(actor): Actor,
+    access: Access,
     Path((name, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &name)?;
+    access.require(Action::Publish {
+        collection: &api.model.name,
+    })?;
     let expected = if_match(&headers)?;
     let e = load(&state, &api.model, &id).await?;
-    publish(&state, &api.model, e, expected, &actor.id).await
+    publish(&state, &api.model, e, expected, &access.id).await
 }
 
 pub async fn unpublish_entry(
     State(state): State<AppState>,
-    Actor(actor): Actor,
+    access: Access,
     Path((name, id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &name)?;
-    let e = state
-        .store()
-        .unpublish_entry(&api.model.name, &id, &actor.id, &sintera_core::time::now())
-        .await
-        .map_err(|e| store_error(&api.model, e))?;
-    Ok(entry_response(StatusCode::OK, &api.model, &e, None))
+    access.require(Action::Publish {
+        collection: &api.model.name,
+    })?;
+    unpublish(&state, &api.model, &id, &access.id).await
 }
 
 async fn load_singleton(state: &AppState, m: &Model) -> Result<Entry, ApiError> {
@@ -406,23 +469,27 @@ async fn load_singleton(state: &AppState, m: &Model) -> Result<Entry, ApiError> 
 
 pub async fn get_singleton(
     State(state): State<AppState>,
-    _actor: Actor,
+    access: Access,
     Path(name): Path<String>,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
+    access.require(Action::Read {
+        collection: &api.model.name,
+    })?;
     let e = load_singleton(&state, &api.model).await?;
     Ok(entry_response(StatusCode::OK, &api.model, &e, None))
 }
 
 pub async fn put_singleton(
     State(state): State<AppState>,
-    Actor(actor): Actor,
+    access: Access,
     Path(name): Path<String>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
     let m = &api.model;
+    access.require(Action::EditSingleton { collection: &m.name })?;
     let expected = if_match(&headers)?;
     let mut body = json_body(&headers, &bytes)?;
     let errors = api.put.errors(&body, "");
@@ -437,11 +504,20 @@ pub async fn put_singleton(
             collection: m.name.clone(),
             expected_rev: expected,
             data,
-            by: actor.id,
+            by: access.id.clone(),
             at: sintera_core::time::now(),
         })
         .await
         .map_err(|e| store_error(m, e))?;
+    state
+        .audit(
+            &access.id,
+            "singleton.put",
+            Some(&m.name),
+            Some(&e.id),
+            Some(json!({ "rev": e.rev })),
+        )
+        .await;
     Ok(entry_response(
         if created { StatusCode::CREATED } else { StatusCode::OK },
         m,
@@ -452,27 +528,28 @@ pub async fn put_singleton(
 
 pub async fn publish_singleton(
     State(state): State<AppState>,
-    Actor(actor): Actor,
+    access: Access,
     Path(name): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
+    access.require(Action::Publish {
+        collection: &api.model.name,
+    })?;
     let expected = if_match(&headers)?;
     let e = load_singleton(&state, &api.model).await?;
-    publish(&state, &api.model, e, expected, &actor.id).await
+    publish(&state, &api.model, e, expected, &access.id).await
 }
 
 pub async fn unpublish_singleton(
     State(state): State<AppState>,
-    Actor(actor): Actor,
+    access: Access,
     Path(name): Path<String>,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
+    access.require(Action::Publish {
+        collection: &api.model.name,
+    })?;
     let e = load_singleton(&state, &api.model).await?;
-    let e = state
-        .store()
-        .unpublish_entry(&api.model.name, &e.id, &actor.id, &sintera_core::time::now())
-        .await
-        .map_err(|err| store_error(&api.model, err))?;
-    Ok(entry_response(StatusCode::OK, &api.model, &e, None))
+    unpublish(&state, &api.model, &e.id, &access.id).await
 }

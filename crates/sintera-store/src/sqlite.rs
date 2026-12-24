@@ -576,4 +576,104 @@ impl Store for SqliteStore {
         tx.commit().await?;
         Ok(entry)
     }
+
+    async fn upsert_user(
+        &self,
+        issuer: &str,
+        subject: &str,
+        email: Option<&str>,
+        name: Option<&str>,
+        at: &str,
+    ) -> Result<User> {
+        crate::sqlite_auth::upsert_user(&self.pool, issuer, subject, email, name, at).await
+    }
+
+    async fn get_user(&self, id: &str) -> Result<Option<User>> {
+        crate::sqlite_auth::get_user(&self.pool, id).await
+    }
+
+    async fn find_user(&self, issuer: &str, subject: &str) -> Result<Option<User>> {
+        crate::sqlite_auth::find_user(&self.pool, issuer, subject).await
+    }
+
+    async fn list_users(&self) -> Result<Vec<User>> {
+        crate::sqlite_auth::list_users(&self.pool).await
+    }
+
+    async fn set_user_role(
+        &self,
+        id: &str,
+        role: Option<sintera_core::Role>,
+        collections: Option<Vec<String>>,
+    ) -> Result<User> {
+        crate::sqlite_auth::set_user_role(&self.pool, id, role, collections).await
+    }
+
+    async fn delete_user(&self, id: &str) -> Result<()> {
+        crate::sqlite_auth::delete_user(&self.pool, id).await
+    }
+
+    async fn touch_user(&self, id: &str, at: &str) -> Result<()> {
+        crate::sqlite_auth::touch_user(&self.pool, id, at).await
+    }
+
+    async fn create_session(&self, session: NewSession) -> Result<()> {
+        crate::sqlite_auth::create_session(&self.pool, session).await
+    }
+
+    async fn get_session(&self, token_hash: &str) -> Result<Option<Session>> {
+        crate::sqlite_auth::get_session(&self.pool, token_hash).await
+    }
+
+    async fn touch_session(&self, token_hash: &str, at: &str) -> Result<()> {
+        crate::sqlite_auth::touch_session(&self.pool, token_hash, at).await
+    }
+
+    async fn delete_session(&self, token_hash: &str) -> Result<()> {
+        crate::sqlite_auth::delete_session(&self.pool, token_hash).await
+    }
+
+    async fn prune_sessions(&self, now: &str, idle_before: &str) -> Result<u64> {
+        crate::sqlite_auth::prune_sessions(&self.pool, now, idle_before).await
+    }
+
+    async fn put_login_state(&self, state: LoginState) -> Result<()> {
+        crate::sqlite_auth::put_login_state(&self.pool, state).await
+    }
+
+    async fn take_login_state(&self, state: &str) -> Result<Option<LoginState>> {
+        crate::sqlite_auth::take_login_state(&self.pool, state).await
+    }
+
+    async fn prune_login_states(&self, created_before: &str) -> Result<u64> {
+        crate::sqlite_auth::prune_login_states(&self.pool, created_before).await
+    }
+
+    async fn create_api_key(&self, key: ApiKey) -> Result<()> {
+        crate::sqlite_auth::create_api_key(&self.pool, key).await
+    }
+
+    async fn find_api_key(&self, prefix: &str) -> Result<Option<ApiKey>> {
+        crate::sqlite_auth::find_api_key(&self.pool, prefix).await
+    }
+
+    async fn list_api_keys(&self) -> Result<Vec<ApiKey>> {
+        crate::sqlite_auth::list_api_keys(&self.pool).await
+    }
+
+    async fn revoke_api_key(&self, id: &str, at: &str) -> Result<ApiKey> {
+        crate::sqlite_auth::revoke_api_key(&self.pool, id, at).await
+    }
+
+    async fn touch_api_key(&self, id: &str, at: &str) -> Result<()> {
+        crate::sqlite_auth::touch_api_key(&self.pool, id, at).await
+    }
+
+    async fn append_audit(&self, entry: AuditEntry) -> Result<i64> {
+        crate::sqlite_auth::append_audit(&self.pool, entry).await
+    }
+
+    async fn list_audit(&self, before: Option<i64>, limit: u32) -> Result<Vec<AuditEntry>> {
+        crate::sqlite_auth::list_audit(&self.pool, before, limit).await
+    }
 }

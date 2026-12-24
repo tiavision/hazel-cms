@@ -3,6 +3,8 @@
 //! [`router`] returns a `Router` with its state applied; a host nests it under any prefix.
 
 mod admin;
+mod admin_auth;
+pub mod auth;
 mod body;
 mod entry_json;
 mod error;
@@ -12,6 +14,8 @@ pub mod openapi;
 mod public;
 mod state;
 
+pub use admin_auth::issue_api_key;
+pub use auth::{AuthConfig, OidcProviderConfig, RoleFromClaim};
 pub use error::{ApiError, ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};
 pub use identity::{Identity, Principal};
 pub use state::{AppState, StateConfig, server_url as state_server_url};
@@ -27,7 +31,14 @@ pub const BASE_PATH_HEADER: &str = "x-sintera-base-path";
 /// The CMS router: public API under `/api/v1`, admin API under `/admin/api`.
 pub fn router(state: AppState) -> Router {
     let base = state.base_path().to_owned();
-    Router::new()
+    let router = Router::new();
+    #[cfg(feature = "oidc")]
+    let router = router
+        .route("/auth/login", get(auth::oidc::login))
+        .route("/auth/callback", get(auth::oidc::callback))
+        .route("/auth/logout", post(auth::oidc::logout))
+        .route("/auth/providers", get(auth::oidc::providers));
+    router
         // Public API
         .route("/api/v1/openapi.json", get(public::openapi))
         .route("/api/v1/{collection}", get(public::collection))
@@ -36,6 +47,21 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/{collection}/{id}", get(public::by_id))
         // Admin API
         .route("/admin/api/openapi.json", get(admin::openapi))
+        .route("/admin/api/me", get(admin_auth::me))
+        .route("/admin/api/users", get(admin_auth::list_users))
+        .route(
+            "/admin/api/users/{id}",
+            axum::routing::patch(admin_auth::update_user).delete(admin_auth::delete_user),
+        )
+        .route(
+            "/admin/api/api-keys",
+            get(admin_auth::list_api_keys).post(admin_auth::create_api_key),
+        )
+        .route(
+            "/admin/api/api-keys/{id}",
+            axum::routing::delete(admin_auth::revoke_api_key),
+        )
+        .route("/admin/api/audit", get(admin_auth::list_audit))
         .route("/admin/api/models", get(admin::list_models))
         .route("/admin/api/models/{name}", get(admin::get_model))
         .route(

@@ -38,27 +38,28 @@ pub use cms::{Cms, CmsBuilder, Database, Error, Media};
 pub use config::Config;
 
 pub use sintera_core::{Model, ModelKind, Models, Role};
-pub use sintera_http::{BASE_PATH_HEADER, Identity, Principal};
+pub use sintera_http::{AuthConfig, BASE_PATH_HEADER, Identity, OidcProviderConfig, Principal, RoleFromClaim};
 
 /// OpenAPI specs without a running server, as `sintera openapi` writes them.
 pub mod openapi {
     use sintera_core::Models;
     use sintera_http::{StateConfig, openapi, state_server_url};
 
-    /// The public API spec for a set of models.
-    pub fn public(models: &Models, base_path: &str, public_url: Option<&str>) -> serde_json::Value {
-        openapi::public_spec(models, &server(base_path, public_url))
+    /// The public API spec for the models of a config.
+    pub fn public(models: &Models, config: &crate::Config) -> serde_json::Value {
+        openapi::public_spec(models, &server(config), &config.auth)
     }
 
-    /// The admin API spec for a set of models.
-    pub fn admin(models: &Models, base_path: &str, public_url: Option<&str>) -> serde_json::Value {
-        openapi::admin_spec(models, &server(base_path, public_url))
+    /// The admin API spec for the models of a config.
+    pub fn admin(models: &Models, config: &crate::Config) -> serde_json::Value {
+        openapi::admin_spec(models, &server(config), &config.auth)
     }
 
-    fn server(base_path: &str, public_url: Option<&str>) -> String {
+    fn server(config: &crate::Config) -> String {
         state_server_url(&StateConfig {
-            base_path: crate::cms::normalize_base_path(base_path),
-            public_url: public_url.map(str::to_owned),
+            base_path: crate::cms::normalize_base_path(&config.base_path),
+            public_url: config.public_url.clone(),
+            auth: config.auth.clone(),
         })
     }
 }

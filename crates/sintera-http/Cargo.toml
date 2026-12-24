@@ -9,6 +9,9 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+getrandom.workspace = true
+openidconnect = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
 bytes = "1"
 serde_urlencoded = "0.7"
 axum.workspace = true
@@ -26,3 +29,7 @@ utoipa.workspace = true
 http-body-util.workspace = true
 tokio.workspace = true
 tower.workspace = true
+
+[features]
+default = ["oidc"]
+oidc = ["dep:openidconnect", "dep:reqwest"]

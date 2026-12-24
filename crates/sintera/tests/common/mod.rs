@@ -9,6 +9,26 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 
+/// A host identity for tests: `x-test-user` names the principal (default `tester`), and
+/// `x-test-role` gives its role (default `admin`; `table` leaves it to the CMS's role table).
+pub struct TestIdentity;
+
+#[async_trait::async_trait]
+impl sintera::Identity for TestIdentity {
+    async fn principal(&self, parts: &http::request::Parts) -> Option<sintera::Principal> {
+        let h = |k: &str| parts.headers.get(k).and_then(|v| v.to_str().ok());
+        if h("x-test-anonymous").is_some() {
+            return None;
+        }
+        let mut p = sintera::Principal::new(h("x-test-user").unwrap_or("tester"));
+        p.roles = match h("x-test-role").unwrap_or("admin") {
+            "table" => None,
+            r => Some(vec![r.parse().expect("a role")]),
+        };
+        Some(p)
+    }
+}
+
 pub fn models_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models")
 }
@@ -19,9 +39,9 @@ pub struct Res {
     pub body: Value,
 }
 
-/// Sends one request through the router.
+/// Sends one request through the router, with the CSRF header.
 pub async fn send(app: &Router, method: Method, uri: &str, body: Option<Value>, headers: &[(&str, &str)]) -> Res {
-    let mut req = Request::builder().method(method).uri(uri);
+    let mut req = Request::builder().method(method).uri(uri).header("x-cms-request", "1");
     for (k, v) in headers {
         req = req.header(*k, *v);
     }

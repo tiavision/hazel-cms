@@ -13,12 +13,15 @@ repository = "https://github.com/tiavision/sintera"
 sintera = { path = "crates/sintera", version = "0.1.0" }
 sintera-core = { path = "crates/sintera-core", version = "0.1.0" }
 sintera-store = { path = "crates/sintera-store", version = "0.1.0" }
-sintera-http = { path = "crates/sintera-http", version = "0.1.0" }
+sintera-http = { path = "crates/sintera-http", version = "0.1.0", default-features = false }
 
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path", "original-uri"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
+getrandom = "0.3"
+openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 figment = { version = "0.10", features = ["toml", "env"] }
 http = "1"
 http-body-util = "0.1"

@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use sintera_core::Model;
 use sintera_store::Lookup;
 
+use crate::auth::PublicAccess;
 use crate::entry_json::public_entry;
 use crate::error::ApiError;
 use crate::listing;
@@ -79,6 +80,7 @@ pub async fn openapi(State(state): State<AppState>, headers: HeaderMap) -> Respo
 /// `GET /api/v1/{collection}`: a page of a collection, or a singleton.
 pub async fn collection(
     State(state): State<AppState>,
+    _access: PublicAccess,
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
@@ -112,6 +114,7 @@ async fn one(state: &AppState, headers: &HeaderMap, m: &Model, lookup: Lookup<'_
 
 pub async fn by_id(
     State(state): State<AppState>,
+    _access: PublicAccess,
     Path((name, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
@@ -124,6 +127,7 @@ pub async fn by_id(
 
 pub async fn by_slug(
     State(state): State<AppState>,
+    _access: PublicAccess,
     Path((name, slug)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
@@ -136,6 +140,7 @@ pub async fn by_slug(
 
 pub async fn by_path(
     State(state): State<AppState>,
+    _access: PublicAccess,
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
