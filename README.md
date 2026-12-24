@@ -777,7 +777,7 @@ The CMS POSTs JSON to the URL:
 ```
 POST /rebuild HTTP/1.1
 Content-Type: application/json
-User-Agent: hazel-cms/0.1.0
+User-Agent: hazel-cms/0.2.0
 X-CMS-Webhook: 01JF…
 X-CMS-Delivery: 01JG…
 X-CMS-Signature: sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843

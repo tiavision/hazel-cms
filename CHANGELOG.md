@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.2.0
 
 - Shared spaces: a collection with `spaces: true` has separate pages, files, search and history for every
   space that people create, and for each person. Members are owners, editors or viewers; nobody else sees
@@ -20,7 +20,7 @@ section here says what to do. Patch versions do not.
   names every model. **To do:** tools that fetch it need a key now, or use `hazel-cms openapi --admin`.
 - The database is migrated at the first start. An older version does not open it afterwards, so back it up
   before you update.
-- For Rust hosts: `Role` has the variant `Viewer`, `MediaQuery` a field `scope`, and the `Store` trait a method
+- **To do for Rust hosts:** `Role` has the variant `Viewer`, `MediaQuery` a field `scope`, and the `Store` trait a method
   `media_is_used`. `Media` and `MediaQuery` name a `space` instead of `personal` and `viewer`, `upsert_user`
   takes whether the email address is verified, and `PersonalData` is `SpaceData`. New: `Cms::delete_user`, which
   a host should call when it deletes an account, and `Identity::find_person`, which it needs so that people can be

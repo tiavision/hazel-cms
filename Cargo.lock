@@ -1428,7 +1428,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jsonschema",
  "pulldown-cmark",
@@ -1477,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-http"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-images"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -1524,7 +1524,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
