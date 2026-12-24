@@ -12,9 +12,9 @@
     "e2e": "vitest run --config e2e/vitest.config.ts"
   },
   "dependencies": {
-    "@tiaforge-ui/sinter": "0.25.0",
-    "@tiaforge-ui/sinter-markdown": "file:../vendor/sinter-markdown",
-    "@tiavision/sinter-richtext": "file:../vendor/sinter-richtext",
+    "@tiaforge-ui/sinter": "0.26.0",
+    "@tiaforge-ui/sinter-markdown": "0.26.0",
+    "@tiavision/sinter-richtext": "0.1.0",
     "@tiaforge-ui/temper": "0.5.0",
     "@tiavision/sinter-alloy": "0.3.0",
     "diff": "9.0.0"

@@ -5,9 +5,8 @@ A small, self-hosted headless CMS: one Rust binary on SQLite, a JSON API describ
 app can embed it and still ship one binary. Its first content models are a wiki: a `pages`
 tree and a `settings` singleton.
 
-Status: **milestone M7** (library shape, models, CRUD, OpenAPI, login, roles, API keys, an
-admin UI, drafts and revisions, live updates, media, webhooks, release builds). The wiki
-features follow in M8; see [Roadmap](#roadmap).
+Status: 0.x. It does what this page describes, and minor versions may still change the APIs, the
+config and the Rust library; [CHANGELOG.md](CHANGELOG.md) says what changed.
 
 ## Install
 
@@ -19,12 +18,20 @@ at `ghcr.io/tiavision/sintera`:
 docker run -p 8080:8080 -v sintera-data:/data ghcr.io/tiavision/sintera
 ```
 
+To embed it in a Rust app, depend on the tag (the crates are not on crates.io):
+
+```toml
+sintera = { git = "https://github.com/tiavision/sintera", tag = "v0.1.0" }
+```
+
 [docs/deploy.md](docs/deploy.md) covers configuration, a reverse proxy, backups and upgrades.
 
 [examples/site](examples/site) is a small wiki built with sinter against the exported public
 spec: pages by path, breadcrumbs, Markdown, and live reload on publish.
 
 ## Quick start
+
+From a checkout; with a release binary, write `sintera` for `cargo run -q -p sintera-server --`.
 
 ```sh
 KEY=$(cargo run -q -p sintera-server -- api-key create --name dev --scope 'write:*')
@@ -120,8 +127,8 @@ The admin is served at `{base_path}/admin/` (open `http://127.0.0.1:8080/admin/`
 `sintera serve`). It is one generic [sinter](https://github.com/tiaforge/sinter) app styled with
 temper that reads the models at runtime: a list per collection (search by title, status filter,
 sortable columns, "show more"), and a form per entry with a widget per field (text, textarea,
-number, toggle, date, date-time, select, tags, Markdown with preview, relation picker, JSON;
-media arrives in M6). Validation errors appear at their fields and in a summary that links to
+number, toggle, date, date-time, select, tags, Markdown with preview, relation picker, media
+picker, JSON). Validation errors appear at their fields and in a summary that links to
 them; a save over someone else's newer revision offers "Load their version" or "Save mine over
 it". Authors are not offered Publish. Under the form, the history lists each revision with its
 author, time and edit summary, shows an old one's fields, and restores it as the draft. "Changes"
@@ -165,14 +172,14 @@ all content.
 Working on it: `cd admin && npm ci && npm run dev` (proxies the API to `sintera serve` on
 :8080), then `npm run check`, `npm run typecheck`, `npm test` and `npm run build`, and commit
 the build. `npm run e2e` drives it in Chromium against the host example
-(`cargo build -p sintera --example host` first). The Markdown editor,
-`@tiavision/sinter-richtext`, is vendored under `vendor/` until it is on npm.
+(`cargo build -p sintera --example host` first). The Markdown editor is
+[sinter-richtext](https://github.com/tiavision/sinter-richtext).
 
 ## Content models
 
 One file per model in the models directory: YAML (`*.yaml`), or a ready JSON Schema
 (`*.schema.json`). A model compiles to JSON Schema draft 2020-12, which drives validation, both
-OpenAPI specs and, from M3, the admin forms.
+OpenAPI specs and the admin forms.
 
 ```yaml
 # models/pages.yaml
@@ -697,8 +704,8 @@ X-CMS-Signature: sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b9
 - **Batching.** A delivery waits until no change has come for `debounce_ms` (default 2000;
   `[cms.webhooks] debounce_ms`), then sends every change since in one delivery (up to 100
   events), oldest first; a steady stream of changes still sends every ten windows. A subtree move
-  is one `move` event whose `affected` lists the pages below it. `locale` is always null until
-  content localization (M11).
+  is one `move` event whose `affected` lists the pages below it. `locale` is the
+  language of the version that changed, and null for models that are not localized.
 - **Retries.** A delivery succeeds on any 2xx answer within 10 seconds. Otherwise it is tried
   again after 10 s, 1 min, 5 min and 25 min, then marked failed. Retries keep the delivery id,
   so a receiver can skip one it has seen. Redirects are not followed, and link-local
@@ -788,28 +795,22 @@ admin: `sinter check --strict`, `temper check`, type checks, unit tests, a check
 committed build matches the source, and the browser tests. See [Admin UI](#admin-ui) for its
 commands.
 
+## Releasing
+
+1. Set the version in `Cargo.toml` (`[workspace.package]` and the `sintera*` dependencies), run
+   `cargo build` so `Cargo.lock` follows, and give the version a section in `CHANGELOG.md`.
+2. Run the Release workflow by hand on `main`: it runs CI and builds everything, and publishes nothing.
+3. Push the tag, `v` and the version. The workflow stops if the tag, `Cargo.toml` and
+   `CHANGELOG.md` disagree or CI fails. Then it pushes the image, and publishes the GitHub release
+   with that section as its notes.
+
 ## Roadmap
 
-| | Milestone |
-|---|---|
-| ✅ M1 | Library shape, models, CRUD, both OpenAPI specs, `sintera openapi`. |
-| ✅ M2 | OIDC login (tested against Pocket ID), sessions, roles admin/editor/author, API keys. |
-| ✅ M3 | Admin UI built with sinter and temper, first usable version. |
-| ✅ M4 | Drafts and revisions: history, restore. |
-| ✅ M5 | Live updates over SSE with resume. |
-| ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
-| ✅ M7 | Signed webhooks with retries and a delivery log, static binaries, container image, example site. |
-| ✅ M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events, export. |
-| ✅ M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter. `sintera import` (the other half of export). |
-| ✅ M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
-| ✅ M11 | Localization: a version per language, each with its own draft and publish. |
-| ✅ M12 | Content blocks: a list of typed items with a sortable admin widget (no page builder); drag and drop in the page tree. |
-| ✅ M13 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
-| ✅ M14 | Preview links for drafts, scheduled publish and unpublish. |
-| ✅ M15 | Content types created and changed through the admin API, stored in the database, with a dry run; fields renamed, removed and filled in together with their content. |
-
-M9 to M14 are planned in [docs/roadmap.md](docs/roadmap.md).
+Next is a "Content types" page in the admin, so people can create and change types without the
+API. The design notes, and what was left out on purpose, are in
+[docs/roadmap.md](https://github.com/tiavision/sintera/blob/main/docs/roadmap.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Release archives and the image include the licences of the software
+compiled in (`THIRD-PARTY-NOTICES.txt`, written by `scripts/third-party-notices.py`).

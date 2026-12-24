@@ -1,8 +1,9 @@
 name: Release
 
-# A tag `v*` builds static Linux binaries (x86_64 and ARM64, musl), publishes them as a GitHub
-# release, and pushes a multi-arch image to ghcr.io/<owner>/sintera. Run by hand
-# (workflow_dispatch), it builds everything and publishes nothing.
+# A tag `v*` runs CI, builds static Linux binaries (x86_64 and ARM64, musl), pushes a multi-arch
+# image to ghcr.io/<owner>/sintera, and then publishes the binaries as a GitHub release with the
+# version's section of CHANGELOG.md. Run by hand (workflow_dispatch), it builds everything and
+# publishes nothing.
 on:
   push:
     tags: ["v*"]
@@ -15,6 +16,30 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    name: version and release notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag, Cargo.toml and CHANGELOG.md name the same version
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, Cargo.toml says $version"
+            exit 1
+          fi
+          awk -v heading="## $version" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "::error::CHANGELOG.md has no section $version"; exit 1; }
+          cat notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
+
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   binaries:
     name: binary (${{ matrix.arch }})
     runs-on: ubuntu-latest
@@ -35,15 +60,26 @@ jobs:
           key: ${{ matrix.target }}
       - run: pip install ziglang cargo-zigbuild
       - run: cargo zigbuild --release --locked -p sintera-server --target ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Licences of what is compiled in
+        run: |
+          npm ci --prefix admin --ignore-scripts
+          mkdir -p dist/${{ matrix.arch }}/licenses
+          scripts/third-party-notices.py --target ${{ matrix.target }} > dist/${{ matrix.arch }}/licenses/THIRD-PARTY-NOTICES.txt
+          cp LICENSE dist/${{ matrix.arch }}/licenses/
       - name: Package
         run: |
           version="${GITHUB_REF_NAME#v}"
           [ "$GITHUB_REF_TYPE" = tag ] || version="dev"
           name="sintera-${version}-${{ matrix.target }}"
-          mkdir -p "pkg/$name" "dist/${{ matrix.arch }}"
+          mkdir -p "pkg/$name/docs"
           cp target/${{ matrix.target }}/release/sintera "dist/${{ matrix.arch }}/"
-          cp target/${{ matrix.target }}/release/sintera LICENSE README.md sintera.example.toml "pkg/$name/"
-          cp -r models docs "pkg/$name/"
+          cp target/${{ matrix.target }}/release/sintera LICENSE README.md CHANGELOG.md sintera.example.toml "pkg/$name/"
+          cp dist/${{ matrix.arch }}/licenses/THIRD-PARTY-NOTICES.txt "pkg/$name/"
+          cp -r models "pkg/$name/"
+          cp docs/deploy.md "pkg/$name/docs/"
           tar -C pkg -czf "pkg/$name.tar.gz" "$name"
           (cd pkg && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
       - name: The binary is static and runs
@@ -62,7 +98,7 @@ jobs:
 
   release:
     name: GitHub release
-    needs: binaries
+    needs: [version, ci, binaries, image]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -72,13 +108,19 @@ jobs:
         with:
           pattern: binary-*
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" pkg/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+      - uses: actions/download-artifact@v4
+        with:
+          name: notes
+      - run: |
+          case "$GITHUB_REF_NAME" in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac
+          gh release create "$GITHUB_REF_NAME" pkg/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md $prerelease
         env:
           GH_TOKEN: ${{ github.token }}
 
   image:
     name: container image
-    needs: binaries
+    needs: [version, ci, binaries]
     runs-on: ubuntu-latest
     permissions:
       contents: read

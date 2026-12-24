@@ -1,0 +1,1 @@
+import{C as e}from"./vendor-CksAEtMW.js";var t=class extends e{},n=class extends t{#e=e=>{this.props.dirty&&(e.preventDefault(),e.returnValue=``)};connected(){window.addEventListener(`beforeunload`,this.#e)}disconnected(){window.removeEventListener(`beforeunload`,this.#e)}};export{n as t};

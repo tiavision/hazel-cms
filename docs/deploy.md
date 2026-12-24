@@ -114,7 +114,7 @@ size is encoded once).
 ## File permissions
 
 The database holds sessions and drafts. sintera creates it, and `sintera.key`, readable by its own
-user only. A database made by an older build keeps its mode: `chmod 600 data/sintera.db*`.
+user only.
 
 ## Back up
 
