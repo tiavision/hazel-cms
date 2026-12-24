@@ -1,0 +1,42 @@
+<!-- The pages directly under `parent` ('' for the top level) as one sinter-alloy sortable, each with its own
+     group below it while open. Reordering (the handle, by pointer or keyboard) emits `reorder` with the move;
+     the row is a drop target for <alloy-drop> around the tree (`data-al-drop`) and its title what is dragged
+     (`data-al-drag`), apart from the handle, so the two drags never start from the same press. `dragged` is
+     the page being dragged onto another, to refuse targets it cannot go to. The toggle and Move… buttons emit
+     `toggle` and `plan`. Events of the groups inside bubble up to the tree. -->
+<template data-sn-props="{ collection: string; items: CmsTreeNode[]; parent: string; closed: string[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; dragged: string }"
+          data-sn-emits="{ flip: string; plan: CmsTreeNode; reorder: CmsMovePlan }">
+  <div class="cms-tree-group">
+  <alloy-sortable
+                  data-sn-with="{ items: cms.treeChildren(items, parent), keyOf: (n) => n.id, nameOf: (n) => cms.nodeLabel(n), label: parent ? 'Pages under ' + cms.dragLabel(items, parent) : 'Pages', quiet: true, text: { handle: (name) => 'Reorder ' + name } }"
+                  data-sn-on-move="$event.preventDefault(); emit('reorder', cms.reorderPlan(items, parent, $event.detail))">
+    <div slot="item" data-tm-grow data-tm-layout="stack" data-tm-gap="none"
+         data-sn-let="{ n: $slot.item, label: cms.nodeLabel($slot.item), open: !closed.includes($slot.item.id) }">
+      <div class="cms-tree-row"
+           data-sn-attr="{ 'data-al-drop': n.id, 'aria-disabled': dragged && cms.dropRefused(items, dragged, n.id, types ?? [], roots ?? null) ? 'true' : null }">
+        <template data-sn-if="n.children > 0">
+          <button type="button" data-tm-variant="ghost" data-tm-size="sm"
+                  data-sn-attr="{ 'data-tm-icon': open ? 'chevron-down' : 'chevron-right', 'aria-expanded': String(open), 'aria-label': (open ? 'Close ' : 'Open ') + label }"
+                  data-sn-on-click="emit('flip', n.id)"></button>
+        </template>
+        <template data-sn-else><span class="cms-tree-leaf" aria-hidden="true"></span></template>
+        <span class="cms-tree-title" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{ 'data-al-drag': n.id }">
+          <a data-sn-href="/__sintera__/admin/c/{collection}/{n.id}?locale={locale || null}" data-sn-text="label"></a>
+          <small data-tm-muted data-tm-truncate data-sn-text="(n.type && types?.length ? cms.typeLabel(types, n.type) + ' · ' : '') + '/' + n.path"></small>
+        </span>
+        <span data-tm-badge data-sn-let="{ s: cms.statusOf({ status: n.status, changed: false }) }"
+              data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
+        <a role="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
+           data-sn-href="/__sintera__/admin/c/{collection}/new?parent={n.id}&type={cms.childType(types ?? [], n.type) || null}&locale={locale || null}"
+           data-sn-attr="{ 'aria-label': 'Add a page under ' + label, title: 'Add a page under ' + label }"></a>
+        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="arrow-right"
+                data-sn-attr="{ 'aria-label': 'Move ' + label, title: 'Move ' + label + ' (another parent or place)' }"
+                data-sn-on-click="emit('plan', n)"></button>
+      </div>
+      <template data-sn-if="open && n.children > 0">
+        <cms-tree-group data-sn-with="{ collection, items, parent: n.id, closed, types, roots, locale, dragged }"></cms-tree-group>
+      </template>
+    </div>
+  </alloy-sortable>
+  </div>
+</template>

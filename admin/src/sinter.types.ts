@@ -24,6 +24,7 @@ export type {
   Variant as CmsVariant,
   LocaleChip as CmsLocaleChip,
   BlockKind as CmsBlockKind,
+  MovePlan as CmsMovePlan,
   BlockRow as CmsBlockRow,
   ModelLike as CmsModelLike,
 } from './model';

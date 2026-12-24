@@ -189,7 +189,7 @@ written to every variant in the same transaction.
 `locale` field or column from the start (always the default until M11), so M11 changes no public
 shape and needs no table rebuild beyond the entries' unique indexes.
 
-## M12: List widget for typed objects
+## M12: List widget for typed objects (built: content blocks)
 
 Scope trimmed by Tia: no page builder. JSON Schema already allows arrays of typed
 objects (`type: array` whose items are `oneOf` objects told apart by a `type` const), and Markdown

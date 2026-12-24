@@ -58,7 +58,7 @@ test('the page tree: open and close, add a child page, move a page', async () =>
   const guides = await write(page, 'post', '/collections/pages/entries', { data: { title: 'Guides' } });
   await write(page, 'post', '/collections/pages/entries', { data: { title: 'Setup' }, parent_id: guides.id });
   await page.goto(`${ORIGIN}/cms/admin/c/pages`);
-  const item = (name: string) => page.getByRole('listitem').filter({ has: page.getByRole('link', { name, exact: true }) });
+  const item = (name: string) => page.locator('.cms-tree-row').filter({ has: page.getByRole('link', { name, exact: true }) });
   await expect.poll(() => item('Setup').count()).toBe(1);
   expect(await item('Setup').innerText()).toContain('/guides/setup');
 
@@ -92,6 +92,82 @@ test('the page tree: open and close, add a child page, move a page', async () =>
   // A search shows a flat list with paths instead.
   await page.getByRole('searchbox', { name: 'Search titles' }).fill('Linux');
   await expect.poll(() => page.getByRole('row').filter({ hasText: 'guides/linux' }).count()).toBe(1);
+  done();
+});
+
+test('the page tree by drag and drop: reorder a group, drop a page onto another or to the top', async () => {
+  const { page, done } = await signedIn('eli');
+  const add = (title: string, parent?: string) =>
+    write(page, 'post', '/collections/pages/entries', { data: { title }, parent_id: parent ?? null });
+  const shelf = await add('Shelf');
+  const alpha = await add('Alpha', shelf.id);
+  await add('Alpha one', alpha.id);
+  await add('Beta', shelf.id);
+  await add('Gamma', shelf.id);
+  await page.setViewportSize({ width: 1100, height: 1200 });
+  await page.goto(`${ORIGIN}/cms/admin/c/pages`);
+  const row = (name: string) => page.locator('.cms-tree-row').filter({ has: page.getByRole('link', { name, exact: true }) });
+  await expect.poll(() => row('Alpha one').count()).toBe(1);
+  const under = async (id: string) =>
+    ((await api(page, '/collections/pages/tree')).items as { parent_id: string | null; title: string }[])
+      .filter((n) => (n.parent_id ?? '') == id)
+      .map((n) => n.title);
+
+  // A pointer on Gamma's handle, between Alpha (whose own page is open below it) and Beta.
+  const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 10, from.y + 10, { steps: 3 });
+    await page.mouse.move(to.x, to.y, { steps: 12 });
+    await page.mouse.up();
+  };
+  const centre = async (l: ReturnType<Page['locator']>) => {
+    const b = (await l.boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  await row('Gamma').hover();
+  const gamma = await centre(page.getByRole('button', { name: 'Reorder Gamma', exact: true }));
+  const betaBox = (await row('Beta').boundingBox())!;
+  await drag(gamma, { x: gamma.x, y: betaBox.y + 3 });
+  await expect.poll(() => under(shelf.id)).toEqual(['Alpha', 'Gamma', 'Beta']);
+
+  // The tree follows once the move is saved.
+  const shown = () => page.locator('.cms-tree-row a').allInnerTexts();
+  const order = async () => (await shown()).filter((t) => ['Alpha', 'Beta', 'Gamma'].includes(t));
+  await expect.poll(order).toEqual(['Alpha', 'Gamma', 'Beta']);
+
+  // The keyboard: Beta up one place.
+  await page.getByRole('button', { name: 'Reorder Beta', exact: true }).focus();
+  for (const key of ['Space', 'ArrowUp', 'Space']) await page.keyboard.press(key);
+  await expect.poll(() => under(shelf.id)).toEqual(['Alpha', 'Beta', 'Gamma']);
+  await expect.poll(order).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+  // A title dropped onto a page goes last below it; a page cannot go below itself.
+  await drag(await centre(row('Gamma').locator('.cms-tree-title')), await centre(row('Alpha')));
+  await expect.poll(() => under(alpha.id)).toEqual(['Alpha one', 'Gamma']);
+  const alphaTitle = await centre(row('Alpha').locator('.cms-tree-title'));
+  await page.mouse.move(alphaTitle.x, alphaTitle.y);
+  await page.mouse.down();
+  await page.mouse.move(alphaTitle.x + 10, alphaTitle.y + 10, { steps: 3 });
+  const one = await centre(row('Alpha one'));
+  await page.mouse.move(one.x, one.y, { steps: 12 });
+  expect(await row('Alpha one').getAttribute('aria-disabled')).toBe('true');
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await under(alpha.id)).toEqual(['Alpha one', 'Gamma']);
+
+  // Onto "Top level", which shows while a page is dragged.
+  const from = await centre(row('Alpha one').locator('.cms-tree-title'));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 10, from.y + 10, { steps: 3 });
+  const top = page.getByText('Top level', { exact: true });
+  await top.waitFor();
+  const t = await centre(top);
+  await page.mouse.move(t.x, t.y, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(async () => (await under('')).includes('Alpha one')).toBe(true);
+  expect(await top.count()).toBe(0);
   done();
 });
 
@@ -180,7 +256,7 @@ test('page types: pick a type, its own fields, children get an allowed type', as
 
   // The tree shows the type; a page added under a runbook starts as a runbook.
   await page.goto(`${ORIGIN}/cms/admin/c/pages`);
-  const item = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Deploys', exact: true }) });
+  const item = page.locator('.cms-tree-row').filter({ has: page.getByRole('link', { name: 'Deploys', exact: true }) });
   await expect.poll(() => item.innerText()).toContain('Runbook');
   await page.getByRole('button', { name: 'Add a page under Deploys' }).click();
   await page.waitForURL(/\/c\/pages\/new\?parent=.*type=runbook/);

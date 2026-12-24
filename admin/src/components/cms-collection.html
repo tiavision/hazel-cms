@@ -67,7 +67,7 @@
     </search>
 
     <template data-sn-if="cms.showTree(cmsModel, $url)">
-      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel), locale: $url.locale ?? '' }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
+      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel), roots: cms.rootTypes(cmsModel), locale: $url.locale ?? '' }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
     </template>
     <template data-sn-else>
     <div data-tm-scroll>

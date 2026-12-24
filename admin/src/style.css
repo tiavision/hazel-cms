@@ -28,7 +28,7 @@
 .cms-media-list .cms-thumb {
   max-block-size: 7.5rem;
 }
-/* The page tree: one row per page, indented by depth. */
+/* The page tree: one row per page; groups below a page are indented (below). */
 .cms-tree {
   list-style: none;
   margin: 0;
@@ -39,7 +39,6 @@
   align-items: center;
   gap: var(--tm-space-sm);
   padding-block: var(--tm-space-xs);
-  padding-inline-start: calc(var(--depth, 0) * 1.5rem);
   border-block-end: 1px solid color-mix(in oklab, currentColor 10%, transparent);
 }
 .cms-tree-leaf {
@@ -67,7 +66,7 @@
 }
 .cms-blocks li[data-al-key] > .al-handle {
   align-self: flex-start;
-  margin-block-start: var(--tm-space-sm);
+  translate: 0 var(--tm-space-sm);
 }
 .cms-block {
   min-inline-size: 0;
@@ -77,4 +76,28 @@
 }
 .cms-block-fields {
   padding-inline-start: var(--tm-space-sm);
+}
+/* The page tree: a group below a page is indented; the handle sits at the page's row, not mid-subtree. */
+.cms-tree-group .cms-tree-group {
+  padding-inline-start: var(--tm-space-lg);
+}
+.cms-tree-group li[data-al-key] > .al-handle {
+  align-self: flex-start;
+  translate: 0 var(--tm-space-xs);
+}
+.cms-tree-top {
+  padding: var(--tm-space-xs) var(--tm-space-sm);
+  border: 1px dashed color-mix(in oklab, currentColor 30%, transparent);
+  border-radius: var(--tm-radius);
+}
+.cms-tree-row[data-tm-drop], .cms-tree-top[data-tm-drop] {
+  outline: 2px solid var(--tm-accent);
+  outline-offset: -2px;
+  border-radius: var(--tm-radius);
+}
+.cms-tree-row[aria-disabled='true'], .cms-tree-top[aria-disabled='true'] {
+  opacity: 0.5;
+}
+.cms-tree-title[data-al-drag] {
+  cursor: grab;
 }

@@ -125,7 +125,13 @@ it". Authors are not offered Publish. Under the form, the history lists each rev
 author, time and edit summary, shows an old one's fields, and restores it as the draft.
 
 Tree collections list their pages as a tree: open and close a page's children, add a page under
-one, or move a page to another parent or place among its siblings. A search or filter switches to
+one, and move pages: drag a page's handle to reorder it among its siblings (or Space, the arrow
+keys and Space again), drag its title onto another page to put it below that page (or onto "Top
+level"), or use "Move…" to pick a parent and place with the keyboard. Every move is one call of the
+move endpoint. Blocks fields show their items as cards: add an item of a kind, edit it inline,
+close it, remove it, and reorder by dragging or with the keyboard. The sortable lists and drag and
+drop come from [sinter-alloy](https://github.com/tiavision/sinter-alloy) (patched at install by
+`admin/scripts/patch-alloy.mjs` so the tree's nested lists measure only their own rows). A search or filter switches to
 a flat table with paths. Markdown fields have "Link page" (find a page, insert an `entry:` link);
 the form shows which pages link here ("Linked from") and asks before deleting a linked page. The
 list filters pages with broken links and pages nothing links to, and Search (in the rail) searches
@@ -200,6 +206,29 @@ had types count as the default type. In both OpenAPI specs a typed entry is a `o
 so in a sinter site `doc.type == 'runbook'` narrows `doc.data` to the runbook's fields. Tree
 nodes and events carry `type`, lists filter by `?type=runbook,page`, and export writes `type` into
 the front matter.
+
+**Blocks** are a field holding a list of items, each of one kind with its own fields (no page
+builder, no nesting: items hold no blocks):
+
+```yaml
+steps:
+  type: blocks
+  maxItems: 50
+  blocks:
+    step:    { label: Step, fields: { title: { type: string, required: true }, body: { type: string, x-cms-widget: markdown } } }
+    command: { label: Command, fields: { command: { type: string, required: true } } }
+```
+
+The API stores and serves the list as plain JSON, each item naming its kind:
+`[{ "type": "step", "title": "Prepare" }, { "type": "command", "command": "make deploy" }]`.
+Each item is checked against its own kind (errors such as `/data/steps/1/command`). Markdown,
+`entry:` links, media and relations inside items work like top-level fields (backlinks, search,
+link rewriting in public responses, unpublished relations left out); with `?md=tree`,
+`md.steps` is a list beside the items, the trees of each item's Markdown fields or null. Both
+OpenAPI specs have a schema per kind (`PagesStepsCommandBlock`) and a union with a discriminator
+on `type` (`PagesStepsBlock`), so in a sinter site `item.type == 'command'` narrows the item.
+A `*.schema.json` model writes the same shape directly: an array whose `items` are a `oneOf` of
+objects, each with a `type` constant.
 
 ## APIs
 
@@ -615,7 +644,7 @@ commands.
 | ✅ M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter. `sintera import` (the other half of export). |
 | ✅ M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
 | ✅ M11 | Localization: a version per language, each with its own draft and publish. |
-| M12 | Admin list widget for arrays of typed objects (no page builder). |
+| ✅ M12 | Content blocks: a list of typed items with a sortable admin widget (no page builder); drag and drop in the page tree. |
 | ✅ M13 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
 | M14 | Preview links for drafts, scheduled publish and unpublish. |
 

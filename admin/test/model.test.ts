@@ -426,3 +426,32 @@ describe('blocks', () => {
     expect((cms.draftWithMedia(draft, pick, 'm2')['steps'] as { shot: string }[])[0]!.shot).toBe('m2');
   });
 });
+
+describe('page tree drag and drop', () => {
+  const node = (id: string, parent: string | null, type = 'page') =>
+    ({ id, parent_id: parent, title: id.toUpperCase(), slug: id, path: id, position: '', depth: 1, children: 0, status: 'draft', published: false, type });
+  const items = [node('a', null, 'section'), node('a1', 'a'), node('a2', 'a', 'runbook'), node('b', null), node('r', null, 'runbook')];
+  const types = [
+    { name: 'section', label: 'Section', fields: [], required: [], children: ['page'] },
+    { name: 'page', label: 'Page', fields: [], required: [], children: null },
+    { name: 'runbook', label: 'Runbook', fields: [], required: [], children: ['runbook'] },
+  ];
+
+  test('groups, reorders and drops', () => {
+    expect(cms.treeChildren(items, 'a').map((n) => n.id)).toEqual(['a1', 'a2']);
+    expect(cms.reorderPlan(items, 'a', { key: 'a2', after: null })).toEqual({ id: 'a2', title: 'A2', parent: 'a', after: '' });
+    expect(cms.dropPlan(items, 'b', 'a')).toEqual({ id: 'b', title: 'B', parent: 'a', after: 'a2' });
+    expect(cms.dropPlan(items, 'a1', '')).toEqual({ id: 'a1', title: 'A1', parent: '', after: 'r' });
+  });
+
+  test('refuses itself, its own subtree, its parent and types the target does not take', () => {
+    expect(cms.dropRefused(items, 'a', 'a1', types)).toBe(true);
+    expect(cms.dropRefused(items, 'a1', 'a', types)).toBe(true);
+    expect(cms.dropRefused(items, 'b', 'a', types)).toBe(false);
+    expect(cms.dropRefused(items, 'r', 'a', types)).toBe(true);
+    expect(cms.dropRefused(items, 'b', 'r', types)).toBe(true);
+    expect(cms.dropRefused(items, 'a2', 'r', types)).toBe(false);
+    expect(cms.dropRefused(items, 'a1', '', types, ['section'])).toBe(true);
+    expect(cms.dropRefused(items, 'a1', '', types)).toBe(false);
+  });
+});

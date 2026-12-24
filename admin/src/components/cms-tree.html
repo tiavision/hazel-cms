@@ -1,45 +1,44 @@
 <!-- A tree collection's pages (`items`, from `GET …/tree`) as an indented tree: open and close a page's
-     children, add a child page, and move a page under another parent or among its siblings ("Move…"),
-     after which it emits `moved`. -->
-<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; locale?: string }" data-sn-emits="{ moved: CmsSaved }">
+     children, add a child page, and move a page: reorder a group by its handles (pointer or keyboard), drag a
+     page's title onto another page or onto "Top level", or "Move…" (another parent and place, by keyboard).
+     Each move is one request to the move endpoint; after it the tree emits `moved`. -->
+<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string }" data-sn-emits="{ moved: CmsSaved }">
   <div data-tm-layout="stack" data-tm-gap="sm"
-       data-sn-state="{ closed: cms.noIds(), plan: cms.noMove(), error: '' }">
+       data-sn-state="{ closed: cms.noIds(), plan: cms.noMove(), error: '', dragged: cms.noDrag(), op: cms.noPlan() }">
 
-    <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
-      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="minus"
-              data-sn-on-click="closed = cms.allClosed(items)">Collapse all</button>
-      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
-              data-sn-on-click="closed = []">Expand all</button>
-    </div>
+    <!-- Drag a page's title onto another page to put it there (last below it), or onto "Top level" (in the
+         toolbar while dragging, so nothing below moves). The handles reorder a group (cms-tree-group); "Move…"
+         does both with the keyboard. -->
+    <alloy-drop data-sn-with="{ ghost: cms.dragLabel(items, dragged) }"
+                data-sn-on-lift="dragged = $event.detail; error = ''"
+                data-sn-on-move="op = cms.dropPlan(items, $event.detail.key, $event.detail.target); dragged = ''; run('cms-tree-move')"
+                data-sn-on-cancel="dragged = ''">
+      <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="minus"
+                data-sn-on-click="closed = cms.allClosed(items)">Collapse all</button>
+        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
+                data-sn-on-click="closed = []">Expand all</button>
+        <template data-sn-if="dragged">
+          <div class="cms-tree-top" data-al-drop=""
+               data-sn-attr="{ 'aria-disabled': cms.dropRefused(items, dragged, '', types ?? [], roots ?? null) ? 'true' : null }">Top level</div>
+        </template>
+      </div>
 
-    <div role="alert">
-      <template data-sn-if="error"><p data-tm-tone="danger" data-sn-text="error"></p></template>
-    </div>
+      <div role="alert">
+        <template data-sn-if="error"><p data-tm-tone="danger" data-sn-text="error"></p></template>
+      </div>
 
-    <ul class="cms-tree" role="list" aria-label="Pages">
-      <template data-sn-for="r in cms.treeRows(items, closed)">
-        <li class="cms-tree-row" data-sn-style="{ '--depth': String(r.node.depth - 1) }">
-          <template data-sn-if="r.node.children > 0">
-            <button type="button" data-tm-variant="ghost" data-tm-size="sm"
-                    data-sn-attr="{ 'data-tm-icon': r.open ? 'chevron-down' : 'chevron-right', 'aria-expanded': String(r.open), 'aria-label': (r.open ? 'Close ' : 'Open ') + r.label }"
-                    data-sn-on-click="closed = cms.flipped(closed, r.node.id)"></button>
-          </template>
-          <template data-sn-else><span class="cms-tree-leaf" aria-hidden="true"></span></template>
-          <span class="cms-tree-title" data-tm-layout="stack" data-tm-gap="none">
-            <a data-sn-href="/__sintera__/admin/c/{collection}/{r.node.id}?locale={locale || null}" data-sn-text="r.label"></a>
-            <small data-tm-muted data-tm-truncate data-sn-text="(r.node.type && types?.length ? cms.typeLabel(types, r.node.type) + ' · ' : '') + '/' + r.node.path"></small>
-          </span>
-          <span data-tm-badge data-sn-let="{ s: cms.statusOf({ status: r.node.status, changed: false }) }"
-                data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
-          <a role="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
-             data-sn-href="/__sintera__/admin/c/{collection}/new?parent={r.node.id}&type={cms.childType(types ?? [], r.node.type) || null}&locale={locale || null}"
-             data-sn-attr="{ 'aria-label': 'Add a page under ' + r.label, title: 'Add a page under ' + r.label }"></a>
-          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="arrow-right"
-                  data-sn-attr="{ 'aria-label': 'Move ' + r.label, title: 'Move ' + r.label }"
-                  data-sn-on-click="plan = cms.movePlan(items, r.node); error = ''; openDialog('cms-move')"></button>
-        </li>
-      </template>
-    </ul>
+      <div class="cms-tree" data-tm-layout="stack" data-tm-gap="none"
+           data-sn-on-flip="closed = cms.flipped(closed, $event.detail)"
+           data-sn-on-plan="plan = cms.movePlan(items, $event.detail); error = ''; openDialog('cms-move')"
+           data-sn-on-reorder="op = $event.detail; error = ''; run('cms-tree-move')">
+        <cms-tree-group data-sn-with="{ collection, items, parent: '', closed, types, roots, locale, dragged }"></cms-tree-group>
+      </div>
+    </alloy-drop>
+    <span hidden id="cms-tree-move" data-sn-when="op"
+          data-sn-call="cmsApi.move(collection, op?.id ?? '', op?.parent ?? '', op?.after ?? '', locale ?? '')"
+          data-sn-then="op = null; emit('moved', $result)"
+          data-sn-catch="error = 'Could not move “' + (op?.title ?? '') + '”: ' + cms.errorText($error); op = null"></span>
 
     <dialog id="cms-move" aria-labelledby="cms-move-title" closedby="any" data-tm-layout="stack">
       <header>

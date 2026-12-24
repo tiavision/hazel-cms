@@ -1349,3 +1349,56 @@ export function blockSet(value: unknown, name: string, v: unknown): Item[] {
 export function noKeys(): string[] {
   return [];
 }
+
+// The page tree by drag and drop: one sortable per sibling group, and pages dropped onto a page ----
+
+/** The pages directly under `parent` (`''`: the top level), in order. */
+export function treeChildren(items: readonly TreeNode[] | null | undefined, parent: string): TreeNode[] {
+  return (items ?? []).filter((n) => (n.parent_id ?? '') == parent);
+}
+
+/** A page's name in the tree. */
+export function nodeLabel(n: TreeNode): string {
+  return n.title || n.slug || n.id;
+}
+
+/** The move a sortable's drop makes in the group under `parent`: after its new previous sibling. */
+export function reorderPlan(items: readonly TreeNode[] | null | undefined, parent: string, move: { key: string; after: string | null }): MovePlan {
+  const n = (items ?? []).find((x) => x.id == move.key);
+  return { id: move.key, title: n ? nodeLabel(n) : move.key, parent, after: move.after ?? '' };
+}
+
+/** The move of page `id` dropped onto page `target` (`''`: the top level): last below it. */
+export function dropPlan(items: readonly TreeNode[] | null | undefined, id: string, target: string): MovePlan {
+  const n = (items ?? []).find((x) => x.id == id);
+  const after = treeChildren(items, target).filter((x) => x.id != id).pop()?.id ?? '';
+  return { id, title: n ? nodeLabel(n) : id, parent: target, after };
+}
+
+/** Whether page `id` may not be dropped onto `target` (`''`: the top level): itself, a page below it, its own
+ *  parent (nothing would change), or a page whose type does not take it. */
+export function dropRefused(items: readonly TreeNode[] | null | undefined, id: string, target: string, types: readonly PageType[], rootTypes: readonly string[] | null = null): boolean {
+  if (!id) return false;
+  const all = items ?? [];
+  const n = all.find((x) => x.id == id);
+  if (!n || (n.parent_id ?? '') == target) return true;
+  if (target && subtree(all, id).has(target)) return true;
+  if (!types.length || !n.type) return false;
+  const allowed = target ? types.find((t) => t.name == all.find((x) => x.id == target)?.type)?.children : rootTypes;
+  return !!allowed && !allowed.includes(n.type);
+}
+
+/** The model's `root_types`, or null when every type may be at the top. */
+export function rootTypes(model: ModelLike | null | undefined): string[] | null {
+  const r = model?.schema['x-cms-root-types'];
+  return Array.isArray(r) ? r.filter((x): x is string => typeof x == 'string') : null;
+}
+
+/** The label that follows a dragged page. */
+export function dragLabel(items: readonly TreeNode[] | null | undefined, id: string): string {
+  const n = (items ?? []).find((x) => x.id == id);
+  return n ? nodeLabel(n) : '';
+}
+
+export const noDrag = (): string => '';
+export const noPlan = (): MovePlan | null => null;

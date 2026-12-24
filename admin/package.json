@@ -9,7 +9,8 @@
     "check": "sinter check --strict && temper check .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "test": "vitest run",
-    "e2e": "vitest run --config e2e/vitest.config.ts"
+    "e2e": "vitest run --config e2e/vitest.config.ts",
+    "postinstall": "node scripts/patch-alloy.mjs"
   },
   "dependencies": {
     "@tiaforge-ui/sinter": "0.24.0",
