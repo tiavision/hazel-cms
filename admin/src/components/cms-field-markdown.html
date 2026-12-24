@@ -1,12 +1,14 @@
-<!-- Markdown, edited with sinter-richtext's <rt-editor>, with a live preview beside the text (below it when narrow)
-     drawn the way the site draws it.
+<!-- Markdown, edited with sinter-richtext's <rt-visual>: the text as it will look, or its Markdown with a live preview
+     beside it (below it when narrow) drawn the way the site draws it. A field opens the way the person last chose
+     ("Markdown" / "Show as text"), kept in their browser.
      "Insert file" asks the editor for the media picker (`pick`); the chosen file goes in at the cursor.
      "Link page" asks for the link picker (`linkto`, with the field's name); the link goes in at the cursor.
-     The textarea's own native `change` (on blur) bubbles through the tag too and carries no detail: only
-     the editor's event, with the text, is passed on. -->
+     Native `change` events from inside the editor (its link panel) carry no detail: only the editor's own, with the
+     text, is passed on. -->
 <template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown; pick: CmsPick; linkto: string }">
-  <div data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }">
-    <!-- rt-editor names its textarea itself (label); the label above it is only visible text. -->
+  <div data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }"
+       data-sn-state="{ mode: cms.textMode() }" data-sn-persist="markdown-editor">
+    <!-- rt-visual names its field itself (label); the label above it is only visible text. -->
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-align="center">
       <label data-tm-grow data-sn-text="field.label"></label>
       <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="link"
@@ -17,10 +19,11 @@
               data-sn-attr="{ 'aria-label': 'Insert an image or file into ' + field.label }"
               data-sn-on-click="emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })">Insert file</button>
     </div>
-    <rt-editor data-sn-with="{ label: field.label, value: String(value ?? ''), layout: 'split', rows: 12, maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error }"
+    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', rows: 12, maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error }"
+               data-sn-on-mode="mode = $event.detail"
                data-sn-on-change="typeof $event.detail === 'string' && emit('edit', $event.detail)">
       <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: md.parse(String(value ?? '')) }"></md-doc>
-    </rt-editor>
+    </rt-visual>
     <template data-sn-if="field.help">
       <small data-tm-muted data-sn-attr="{ id: 'cms-' + field.name + '-help' }" data-sn-text="field.help"></small>
     </template>

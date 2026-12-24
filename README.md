@@ -142,7 +142,10 @@ level"), or use "Move…" to pick a parent and place with the keyboard. Every mo
 move endpoint. Blocks fields show their items as cards: add an item of a kind, edit it inline,
 close it, remove it, and reorder by dragging or with the keyboard. The sortable lists and drag and
 drop come from [sinter-alloy](https://github.com/tiavision/sinter-alloy). A search or filter switches to
-a flat table with paths. Markdown fields have "Link page" (find a page, insert an `entry:` link);
+a flat table with paths. Markdown fields show the text as it will look, with buttons for headings, lists, links
+and so on; "Markdown" switches to the Markdown with a live preview beside it, and each person's last choice is
+kept in their browser. A save changes only the parts of the text that were edited: the rest stays as it was
+written. Tables and HTML are shown as Markdown in place. Markdown fields have "Link page" (find a page, insert an `entry:` link);
 the form shows which pages link here ("Linked from") and asks before deleting a linked page. The
 list filters pages with broken links and pages nothing links to, and Search (in the rail) searches
 all content.

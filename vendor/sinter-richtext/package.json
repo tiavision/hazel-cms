@@ -1,7 +1,7 @@
 {
   "name": "@tiaforge-ui/sinter-richtext",
   "version": "0.1.0",
-  "description": "A markdown editor for sinter: the source in a textarea, a toolbar and keys that edit it, and a preview drawn by sinter-markdown's components.",
+  "description": "Markdown editors for sinter: a visual one that shows the finished text, and one for the source in a textarea with a toolbar and a preview. Both keep the markdown.",
   "license": "MIT",
   "author": "Tia Heinrich",
   "keywords": [
@@ -9,7 +9,9 @@
     "markdown",
     "editor",
     "textarea",
-    "components"
+    "components",
+    "wysiwyg",
+    "prosemirror"
   ],
   "type": "module",
   "sideEffects": false,
@@ -23,9 +25,20 @@
     "!sinter/sinter.components.d.ts",
     "README.md"
   ],
+  "dependencies": {
+    "prosemirror-commands": "^1.7.3",
+    "prosemirror-gapcursor": "^1.4.0",
+    "prosemirror-history": "^1.5.3",
+    "prosemirror-inputrules": "^1.7.0",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.26.0",
+    "prosemirror-schema-list": "^1.6.1",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-view": "^1.45.0"
+  },
   "peerDependencies": {
-    "@tiaforge-ui/sinter": ">=0.20.0 <1",
-    "@tiaforge-ui/sinter-markdown": ">=0.20.0 <1"
+    "@tiaforge-ui/sinter": ">=0.25.0 <1",
+    "@tiaforge-ui/sinter-markdown": ">=0.25.0 <1"
   },
   "peerDependenciesMeta": {
     "@tiaforge-ui/sinter-markdown": {

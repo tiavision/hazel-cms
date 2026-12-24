@@ -1,16 +1,20 @@
 # @tiaforge-ui/sinter-richtext
 
-A markdown editor for [sinter](https://github.com/tiaforge/sinter). The source is in a `<textarea>`,
-and a toolbar and keys edit it. The preview is drawn by
-[sinter-markdown](https://github.com/tiaforge/sinter/tree/main/packages/sinter-markdown)'s `<md-doc>`
-with the app's own fills, so it shows what the page will. The value is the markdown that was typed:
-it is what the app stores, and it round-trips exactly.
+Two markdown editors for [sinter](https://github.com/tiaforge/sinter):
+
+- **`<rt-visual>`** shows the finished text, for writers who should not have to know markdown. Bold is bold, a
+  heading is large, a picture is there. A button switches to the markdown.
+- **`<rt-editor>`** is the markdown in a `<textarea>`, with a toolbar, keys and a preview, for writers who know it.
+
+The value of both is markdown, and what nobody touched is saved as it was written, to the character. The preview is
+drawn by [sinter-markdown](https://github.com/tiaforge/sinter/tree/main/packages/sinter-markdown)'s `<md-doc>` with
+the app's own fills, so it shows what the page will.
 
 ```html
 <main data-sn-state="{ draft: '' }">
-  <rt-editor data-sn-model="draft" data-sn-with="{ label: 'Comment' }">
+  <rt-visual data-sn-model="draft" data-sn-with="{ label: 'Text' }">
     <md-doc slot="preview" data-sn-with="{ doc: md.parse(draft) }"></md-doc>
-  </rt-editor>
+  </rt-visual>
 </main>
 ```
 
@@ -30,8 +34,73 @@ sinter({ libraries: ['@tiaforge-ui/sinter-markdown', '@tiaforge-ui/sinter-richte
 export * as md from '@tiaforge-ui/sinter-markdown';
 ```
 
-The editor needs no helpers of its own. `sinter-markdown` is an optional peer: the preview is a slot,
-so any display can fill it.
+The editors need no helpers of their own. For `<rt-editor>` alone `sinter-markdown` is an optional peer: the preview is
+a slot, so any display can fill it. `<rt-visual>` reads the text with sinter-markdown's parser and needs the version
+that gives each block's lines (the first after 0.25.0).
+
+A page that uses only `<rt-editor>` needs nothing of the visual one. But in an app where several pages use `<rt-visual>`,
+sinter's build puts it in the `vendor` chunk that every page loads. A chunk of its own keeps it from the others:
+
+```js
+// vite.config.js, in `plugins` after sinter()
+{
+  name: 'editor-chunk',
+  config: () => ({ build: { rollupOptions: { output: { codeSplitting: { groups: [{
+    name: 'editor', priority: 5, includeDependenciesRecursively: false,
+    test: /[\\/]node_modules[\\/](?:prosemirror-|orderedmap|w3c-keyname|rope-sequence|@tiaforge-ui[\\/]sinter-(?:markdown|richtext[\\/]sinter[\\/](?:components|visual)))/,
+  }] } } } } }),
+}
+```
+
+## `<rt-visual>`
+
+| | |
+| --- | --- |
+| `value` / `change` | The markdown, bound with `data-sn-model`. A value set by the page replaces only the blocks that differ, so a cursor elsewhere in the text stays. |
+| `label` | The accessible name of the text. Required. |
+| `mode` / `mode` | `'visual'` (the default) or `'markdown'`: what it starts with. The event of the same name says what the writer switched to, for an app that remembers it. |
+| `fixed` | No button for the markdown. |
+| `allow` | The formats a text may have, of `heading`, `bold`, `italic`, `strikethrough`, `code`, `link`, `bulletList`, `orderedList`, `taskList`, `quote`, `codeBlock`, `divider`, `image` (the type `RtFormat`). Buttons, keys and pastes know no others. All of them without it. |
+| `links` | Places a link can lead to (`{ value, label }[]`, the type `RtLink`), offered beside an address of one's own. |
+| `complete` | Links lead to complete addresses only (`https:`, `mailto:`, `tel:`; `example.com` becomes `https://example.com`) or to one of `links`. |
+| `layout`, `rows` | `<rt-editor>`'s, for the markdown. |
+| `placeholder`, `required`, `disabled`, `maxlength`, `describedby`, `invalid` | As `<rt-editor>`'s. `maxlength` counts the markdown; past it a message says by how much, and nothing is cut. |
+| slot `preview` | `<rt-editor>`'s, for the markdown. |
+| slot `toolbar` | Replaces the buttons. An element with `data-rt-command="…"` runs that command and gets `aria-pressed`. A `<select data-rt-command="style">` with the values `p`, `1` to `6` and `code` says what the line is, and changes it. |
+
+The commands are `bold`, `italic`, `strikethrough`, `code`, `link`, `bulletList`, `orderedList`, `taskList`, `quote`,
+`codeBlock`, `divider` and `style`. The keys are Ctrl/⌘ with B, I, E (code), K (link), Z and Shift+Z or Y; Enter and Tab work in lists as
+in `<rt-editor>`. Typing `# `, `- `, `1. `, `[ ] `, `> ` or three backticks at the start of a line makes what it says, and Backspace
+at the start of the line takes it back. An address pasted over selected words links them.
+
+### What is saved
+
+- Each block of the text (a paragraph, a list, a table) keeps the markdown it came from. Only an edited one is written
+  anew, in the markers it had; every other stays as it is, with the blank lines between them. Opening a text and
+  leaving it changes nothing.
+- A block is shown as it looks only when writing it and reading it back gives the same. One that would not come
+  back (a table, HTML, a link to a definition elsewhere in the text) is shown as its markdown in a box, and edited there.
+- `[[Page]]` and `![[file]]` are saved as they are typed, for apps that give them a meaning.
+- Marks that overlap in a way markdown cannot say lose one of them, never a letter.
+
+### Inserting from outside
+
+A picker of the app's own (a page to link to, a file) puts markdown in at the cursor, in either editor:
+
+```ts
+import { insertMarkdown } from '@tiaforge-ui/sinter-richtext';
+insertMarkdown(field, '![A boat](/media/boat.jpg)', { block: true }); // field: the editor, or an element around it
+```
+
+It returns `false` when there is no editor in `field`.
+
+## `<rt-editor>`
+
+```html
+<rt-editor data-sn-model="draft" data-sn-with="{ label: 'Comment' }">
+  <md-doc slot="preview" data-sn-with="{ doc: md.parse(draft) }"></md-doc>
+</rt-editor>
+```
 
 ### Props, events, slots
 
@@ -93,29 +162,39 @@ bold({ text: 'a b c', start: 2, end: 3 }); // { text: 'a **b** c', start: 4, end
 The preview uses the same `md.parse` options and fills as the page that shows the comments, so the
 preview and the published comment match.
 
-## Why a textarea
+## Which one
 
-The editor edits the markdown source instead of a WYSIWYG document. That keeps it small and exact: the
-value is the text the user typed, with nothing serialized back, and the browser handles the cursor,
-IME, spellcheck, undo, autofill and accessibility for a textarea as it does for any field.
-sinter-markdown's tree has no source positions, by design. A WYSIWYG editor would need its own document
-model and a mapping back to markdown, and would lose formatting on the way back.
+`<rt-editor>` is small and exact: the value is the text that was typed, and the browser handles the cursor, IME,
+spellcheck, undo and accessibility as for any textarea. It suits comments, and people who write markdown.
+
+`<rt-visual>` suits everyone else. It is built on [ProseMirror](https://prosemirror.net) and costs a page about
+85 KB (gzip) more. Such an editor usually rewrites a whole text on the way back to markdown; this one keeps
+the source of every block it did not change (above).
 
 ## The package
 
 ```
 sinter/
   components/
-    rt-editor.html     the markup, the contract (props, events, slots) and the scoped styles
-    rt-editor.ts       its script: keys, toolbar clicks and pastes, run as commands on the textarea
-  commands.ts          the commands: pure functions of the text and selection
-  index.ts             the entry: the commands
-  sinter.types.ts      the components' types (none yet)
-fixtures/              pages using the editor: tabs, split, a form with its own toolbar
+    rt-editor.html/.ts   the textarea: markup, contract (props, events, slots), styles; keys, toolbar and pastes as commands
+    rt-visual.html/.ts   the visual editor: its toolbar and link panel, around a ProseMirror view
+  commands.ts            the commands on the markdown source: pure functions of the text and selection
+  insert.ts              insertMarkdown, for either editor
+  visual/
+    schema.ts            what a text can hold, by the formats allowed
+    document.ts          a markdown text as a document and back, each block with its source
+    read.ts, write.ts    a block from markdown, and to markdown
+    commands.ts          the buttons, keys and typing rules
+    address.ts           the addresses a link takes
+  index.ts               the entry: the commands and insertMarkdown
+  sinter.types.ts        the components' types
+fixtures/                pages using the editors: tabs, split, a form with its own toolbar, the visual editor
 test/
-  commands.test.ts     every command, on text written with its selection («»)
-  check.test.ts        `sinter check` over the fixture pages: no error, no warning
-  browser.test.ts      the fixtures built as an app, in Chromium under a strict CSP and Trusted Types
+  commands.test.ts       every command, on text written with its selection («»)
+  visual.test.ts         reading, writing and saving, also with random texts and random edits
+  check.test.ts          `sinter check` over the fixture pages: no error, no warning
+  browser.test.ts        the fixtures built as an app, in Chromium under a strict CSP and Trusted Types
+vendor/                  sinter-markdown ahead of its release, for development (vendor/README.md)
 ```
 
 ## Developing

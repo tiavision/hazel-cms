@@ -4,7 +4,8 @@
 // the markup, emits `change` as typing does. It writes no node sinter renders: it edits the text of the
 // textarea it was handed as a ref, as a user would.
 import { RtEditorComponent } from './rt-editor.html';
-import { bold, code, commands, diff, indent, italic, link, newline, pasteLink, type Command, type TextState } from '../commands.js';
+import type { RtInsert } from '../insert.js';
+import { bold, code, commands, diff, indent, insert, italic, link, newline, pasteLink, type Command, type TextState } from '../commands.js';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -33,6 +34,13 @@ export class RtEditor extends RtEditorComponent {
     input.addEventListener('paste', (e) => {
       const url = e.clipboardData?.getData('text/plain');
       if (url && this.#run(pasteLink(url))) e.preventDefault();
+    }, { signal });
+
+    // markdown put in by the app (insertMarkdown): the root's own, not one from a slot
+    this.root.addEventListener('rt-insert', (e) => {
+      if (e.target !== this.root) return;
+      const { markdown, block } = (e as CustomEvent<RtInsert>).detail;
+      if (this.#run(insert(markdown, block), input.offsetParent !== null)) e.preventDefault();
     }, { signal });
 
     // split: `rows` as the least height, which `field-sizing: content` would ignore; set here, as a strict

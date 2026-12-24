@@ -30,6 +30,30 @@ export default defineConfig({
     }),
     // temper's icon set plus src/icons: `grip-vertical` (Lucide, ISC), the handle of sinter-alloy's sortable.
     temper({ icons: { dir: 'src/icons', lucide: false } }),
+    // sinter puts the packages several pages use in one chunk that every page loads. The Markdown editor (most of it
+    // ProseMirror) gets its own: only an entry's page needs it.
+    {
+      name: 'cms:editor-chunk',
+      config: () => ({
+        build: {
+          rollupOptions: {
+            output: {
+              codeSplitting: {
+                groups: [
+                  {
+                    name: 'editor',
+                    priority: 5,
+                    // what it shares with the other pages (sinter's runtime) stays in the shared chunk
+                    includeDependenciesRecursively: false,
+                    test: /[\\/]node_modules[\\/](?:prosemirror-|orderedmap|w3c-keyname|rope-sequence|@tiaforge-ui[\\/]sinter-(?:markdown|richtext[\\/]sinter[\\/](?:components|visual)))/,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    },
   ],
   // One sinter for the app and its libraries.
   resolve: { dedupe: ['@tiaforge-ui/sinter', '@tiaforge-ui/temper'] },

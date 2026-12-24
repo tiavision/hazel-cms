@@ -177,22 +177,24 @@ test('links: the picker, "Linked from", and the warning before deleting a linked
   const { page, done } = await signedIn('eli');
   page.on('dialog', (d) => void d.accept());
   const target = await write(page, 'post', '/collections/pages/entries', { data: { title: 'Glossary' } });
-  const home = await write(page, 'post', '/collections/pages/entries', { data: { title: 'Welcome', body: 'Read this. ' } });
+  const home = await write(page, 'post', '/collections/pages/entries', { data: { title: 'Welcome', body: 'Read this:' } });
 
   // Insert a link with the picker.
   await page.goto(`${ORIGIN}/cms/admin/c/pages/${home.id}`);
   const body = page.getByRole('textbox', { name: 'Body' });
-  await expect.poll(() => body.inputValue()).toBe('Read this. ');
-  await body.press('End');
+  await expect.poll(() => body.innerText()).toBe('Read this:');
+  await body.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' ');
   await page.getByRole('button', { name: 'Link to a page from Body' }).click();
   const picker = page.getByRole('dialog', { name: 'Link to a page' });
   await picker.getByLabel('Find a page').fill('Glossary');
   await picker.getByRole('button', { name: 'Link to Glossary' }).click();
-  await expect.poll(() => body.inputValue()).toBe(`Read this. [Glossary](entry:${target.id})`);
+  await expect.poll(() => body.locator('a', { hasText: 'Glossary' }).getAttribute('data-href')).toBe(`entry:${target.id}`);
   await page.getByPlaceholder('What changed? (optional)').fill('Linked the glossary');
   await save(page);
   await expect.poll(async () => (await api(page, `/collections/pages/entries/${home.id}`)).data.body).toBe(
-    `Read this. [Glossary](entry:${target.id}~glossary)`,
+    `Read this: [Glossary](entry:${target.id}~glossary)`,
   );
   const revs = await api(page, `/collections/pages/entries/${home.id}/revisions`);
   expect(revs.items[0].message).toBe('Linked the glossary');

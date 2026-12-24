@@ -1,6 +1,7 @@
 // Requests that need more than an action attribute gives: an `If-Match` header with the revision the
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
+import { insertMarkdown } from '@tiaforge-ui/sinter-richtext';
 import { createData, fieldsOf, formDirty, fromLocalInput, mediaIdsOf, patchBody, putData, refTargets, type Comparison, type Form, type ModelLike, type PublishResult, type SavedLike, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 
@@ -275,42 +276,15 @@ export async function mediaByIds(ids: string[], ctx: Ctx): Promise<MediaItem[]> 
   return found.filter((m): m is MediaItem => m != null);
 }
 
-/**
- * Inserts `text` at the cursor of the textarea inside the element `#targetId` (a Markdown field),
- * as typing would: one undo step, and the editor hears its `input` event.
- */
+/** Puts `text` in at the cursor of the Markdown field `#targetId`, in a paragraph of its own (a file). */
 export async function insertText(targetId: string, text: string, _ctx: Ctx): Promise<null> {
-  const el = document.getElementById(targetId)?.querySelector('textarea');
-  if (!el) return null;
-  const { selectionStart: start, selectionEnd: end, value } = el;
-  // In a paragraph of its own: a blank line before and after, unless at the start or the end.
-  const newlines = (s: string) => s.length - s.replace(/^\n{0,2}/, '').length;
-  const before = start == 0 ? '' : '\n'.repeat(2 - newlines([...value.slice(Math.max(0, start - 2), start)].reverse().join('')));
-  const after = end == value.length ? '' : '\n'.repeat(2 - newlines(value.slice(end, end + 2)));
-  const insert = before + text + after;
-  if (el.offsetParent != null) el.focus();
-  // Only typed into the textarea when it has the focus (not while a dialog holds it).
-  if (document.activeElement !== el || !document.execCommand('insertText', false, insert)) {
-    el.setRangeText(insert, start, end, 'end');
-    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: insert }));
-  }
+  insertMarkdown(document.getElementById(targetId), text, { block: true });
   return null;
 }
 
-/**
- * Inserts `text` at the cursor of the textarea inside `#targetId`, within the line (a link), as
- * typing would.
- */
+/** Puts `text` in at the cursor of the Markdown field `#targetId`, within the line (a link). */
 export async function insertInline(targetId: string, text: string, _ctx: Ctx): Promise<null> {
-  const el = document.getElementById(targetId)?.querySelector('textarea');
-  if (!el) return null;
-  const { selectionStart: start, selectionEnd: end } = el;
-  if (el.offsetParent != null) el.focus();
-  // Only typed into the textarea when it has the focus (not while a dialog holds it).
-  if (document.activeElement !== el || !document.execCommand('insertText', false, text)) {
-    el.setRangeText(text, start, end, 'end');
-    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-  }
+  insertMarkdown(document.getElementById(targetId), text);
   return null;
 }
 

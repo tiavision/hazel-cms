@@ -82,7 +82,13 @@ test('an editor creates, edits and saves a page, with validation errors and a co
   // Every widget of the page model, by keyboard and label only.
   await title.fill('Getting started');
   await page.getByLabel('Summary').fill('First steps.');
-  await page.getByRole('textbox', { name: 'Body' }).fill('Hello **world**');
+  // The text as it will look: bold is bold, and saved as Markdown.
+  const text = page.getByRole('textbox', { name: 'Body' });
+  await text.click();
+  await page.keyboard.type('Hello ');
+  await page.keyboard.press('Control+b');
+  await page.keyboard.type('world');
+  expect(await text.locator('strong').textContent()).toBe('world');
   await page.getByRole('textbox', { name: 'Tags' }).fill('intro');
   await page.keyboard.press('Enter');
   await save(page);
@@ -322,16 +328,54 @@ test('the list follows changes made by someone else, without a reload', async ()
   eli.done();
 });
 
-test('the Markdown preview follows the text as it is typed', async () => {
+test('Markdown: as the text looks or as Markdown with a live preview, the way the person chose last', async () => {
   const { page, done } = await signedIn('eli');
   await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
   const body = page.getByRole('textbox', { name: 'Body' });
   await body.click();
-  await page.keyboard.type('## Live\n\nSome **bold** words');
+  await page.keyboard.type('## Live');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Some words');
+  await expect.poll(() => body.getByRole('heading', { level: 2 }).textContent()).toBe('Live');
+
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+  await expect.poll(() => body.inputValue()).toBe('## Live\n\nSome words');
+  await body.press('Control+End');
+  await page.keyboard.type(', **bold** ones');
   const preview = page.getByRole('region', { name: 'Body: preview' });
   await expect.poll(() => preview.getByRole('heading', { level: 2 }).textContent()).toBe('Live');
   await expect.poll(() => preview.locator('strong').textContent()).toBe('bold');
   expect(await body.isVisible()).toBe(true);
+
+  await page.getByRole('button', { name: 'Show as text' }).click();
+  await expect.poll(() => body.locator('strong').textContent()).toBe('bold');
+
+  // The next page opens the way the person left this one.
+  const tag = () => body.evaluate((el) => el.tagName);
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+  page.on('dialog', (d) => void d.accept());
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  await expect.poll(tag).toBe('TEXTAREA');
+  await page.getByRole('button', { name: 'Show as text' }).click();
+  await page.reload();
+  await expect.poll(tag).toBe('DIV');
+  done();
+  await page.close();
+});
+
+test('a text is saved as it was written, but for the part that was edited', async () => {
+  const { page, done } = await signedIn('eli');
+  const body = 'Title\n=====\n\n* one\n* two\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n\nThe _end_ of it\\\nall.  \n';
+  const made = await page.request
+    .post(`${ORIGIN}/cms/admin/api/collections/pages/entries`, { data: { data: { title: 'As written', body } }, headers: { 'x-cms-request': '1' } })
+    .then((r) => r.json());
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/${made.id}`);
+  const text = page.getByRole('textbox', { name: 'Body' });
+  await text.getByText('two').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' and more');
+  await save(page);
+  await expect.poll(async () => (await api(page, `/collections/pages/entries/${made.id}`)).data.body).toBe(body.replace('two', 'two and more'));
   done();
   await page.close();
 });

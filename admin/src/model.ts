@@ -831,6 +831,8 @@ export interface Pick {
   multiple: boolean;
 }
 
+/** How a Markdown field opens before the person has chosen: as the text will look. */
+export const textMode = (): 'visual' | 'markdown' => 'visual';
 export const noPick = (): Pick | null => null;
 export const noMedia = (): MediaItem | null => null;
 export const noFile = (): File | null => null;

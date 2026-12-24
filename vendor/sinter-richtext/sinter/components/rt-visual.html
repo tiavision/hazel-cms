@@ -1,0 +1,196 @@
+<!--
+  A markdown text shown as it will look: headings, bold, lists, links and pictures, edited in place, with buttons and
+  the usual keys. The value is markdown, as <rt-editor>'s is, and a button shows it there. What nobody touched is
+  saved as it was written, to the character; a block this editor cannot show (a table, HTML) is its markdown, in place.
+
+  <rt-visual data-sn-model="draft" data-sn-with="{ label: 'Text' }">
+    <md-doc slot="preview" data-sn-with="{ doc: md.parse(draft) }"></md-doc>
+  </rt-visual>
+
+  - value / change: data-sn-model binds the markdown (a `change` per edit).
+  - label: the accessible name of the text.
+  - mode / its event: 'visual' (default) or 'markdown', where it starts; the event says what the writer chose, for an
+    app that remembers it.
+  - fixed: no button for the markdown.
+  - allow: the formats a text may have (RtFormat); the buttons, the keys and a paste know no others, and a block
+    that has one is its markdown.
+  - links: places a link can lead to, offered beside an address of one's own.
+  - complete: links lead to complete addresses only (https, mailto, tel) or to one of `links`.
+  - layout, rows: <rt-editor>'s, for the markdown.
+  - placeholder, required, disabled, maxlength, describedby, invalid: as <rt-editor>'s. `maxlength` counts the
+    markdown; past it a message says by how much, and nothing is cut.
+  - slot preview: <rt-editor>'s, for the markdown.
+  - slot toolbar: replaces the buttons. An element with `data-rt-command` runs that command and gets `aria-pressed`;
+    a <select data-rt-command="style"> with the values p, 1 to 6 and code says what the line is.
+-->
+<template data-sn-props="{ value: string; label: string; mode?: 'visual' | 'markdown'; fixed?: boolean; allow?: RtFormat[]; links?: RtLink[]; complete?: boolean; layout?: 'tabs' | 'split'; placeholder?: string; rows?: number; required?: boolean; disabled?: boolean; maxlength?: number; describedby?: string; invalid?: boolean }" data-sn-emits="{ change: string; mode: 'visual' | 'markdown' }">
+  <div class="rv" data-rt-editor data-sn-state="{ chosen: '', linking: false, inLink: false, to: '', href: '', wrong: false, over: 0 }">
+    <div class="field" data-sn-show="(chosen || mode) !== 'markdown'" data-sn-class="{ off: disabled }">
+      <div class="bar">
+        <div class="tools" role="toolbar" data-sn-attr="{ 'aria-label': label + ': formatting' }" data-sn-ref="toolbar">
+          <slot name="toolbar">
+            <select data-rt-command="style" aria-label="Kind of text">
+              <option value="p">Text</option>
+              <template data-sn-if="!allow || allow.includes('heading')">
+                <option value="1">Heading 1</option>
+              </template>
+              <template data-sn-if="!allow || allow.includes('heading')">
+                <option value="2">Heading 2</option>
+              </template>
+              <template data-sn-if="!allow || allow.includes('heading')">
+                <option value="3">Heading 3</option>
+              </template>
+              <template data-sn-if="!allow || allow.includes('heading')">
+                <option value="4">Heading 4</option>
+              </template>
+              <template data-sn-if="!allow || allow.includes('codeBlock')">
+                <option value="code">Code</option>
+              </template>
+            </select>
+            <span class="group">
+              <template data-sn-if="!allow || allow.includes('bold')"><button type="button" data-rt-command="bold" aria-label="Bold" title="Bold (Ctrl+B)" class="b">B</button></template>
+              <template data-sn-if="!allow || allow.includes('italic')"><button type="button" data-rt-command="italic" aria-label="Italic" title="Italic (Ctrl+I)" class="i">I</button></template>
+              <template data-sn-if="!allow || allow.includes('strikethrough')"><button type="button" data-rt-command="strikethrough" aria-label="Strikethrough" title="Strikethrough" class="s">S</button></template>
+              <template data-sn-if="!allow || allow.includes('code')"><button type="button" data-rt-command="code" aria-label="Code" title="Code (Ctrl+E)" class="mono">&lt;/&gt;</button></template>
+              <template data-sn-if="!allow || allow.includes('link')"><button type="button" data-rt-command="link" aria-label="Link" title="Link (Ctrl+K)">Link</button></template>
+            </span>
+            <span class="group">
+              <template data-sn-if="!allow || allow.includes('bulletList')"><button type="button" data-rt-command="bulletList" aria-label="Bulleted list" title="Bulleted list">•</button></template>
+              <template data-sn-if="!allow || allow.includes('orderedList')"><button type="button" data-rt-command="orderedList" aria-label="Numbered list" title="Numbered list" class="mono">1.</button></template>
+              <template data-sn-if="!allow || allow.includes('taskList')"><button type="button" data-rt-command="taskList" aria-label="Task list" title="Task list">☐</button></template>
+              <template data-sn-if="!allow || allow.includes('quote')"><button type="button" data-rt-command="quote" aria-label="Quote" title="Quote">“</button></template>
+              <template data-sn-if="!allow || allow.includes('divider')"><button type="button" data-rt-command="divider" aria-label="Divider" title="Divider">―</button></template>
+            </span>
+          </slot>
+        </div>
+        <template data-sn-if="!fixed"><button type="button" class="switch" data-rt-mode="markdown">Markdown</button></template>
+      </div>
+      <div class="link" role="group" aria-label="Link" data-sn-ref="panel" data-sn-show="linking">
+        <template data-sn-if="links && links.length">
+          <label>Leads to
+            <select data-sn-model="to" data-rt-link="to">
+              <option value="">An address</option>
+              <template data-sn-for="l in links" data-sn-key="l.value"><option data-sn-attr="{ value: l.value }" data-sn-text="l.label"></option></template>
+            </select>
+          </label>
+        </template>
+        <label data-sn-show="!to">Address
+          <input autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="example.com or name@example.com" data-sn-model="href" data-rt-link="address" data-sn-attr="{ 'aria-invalid': wrong ? 'true' : null }">
+        </label>
+        <template data-sn-if="wrong"><small role="alert">This is no address. Try one such as example.com, name@example.com or a phone number.</small></template>
+        <span class="group">
+          <button type="button" class="main" data-rt-link="set" data-sn-text="inLink ? 'Change the link' : 'Make it a link'"></button>
+          <template data-sn-if="inLink"><button type="button" class="main" data-rt-link="remove">Remove the link</button></template>
+          <button type="button" class="main" data-rt-link="cancel">Cancel</button>
+        </span>
+      </div>
+      <div class="text" data-sn-ref="host" data-sn-attr="{ 'data-placeholder': placeholder }"></div>
+      <input class="check" tabindex="-1" aria-hidden="true" autocomplete="off" data-sn-ref="check" data-sn-attr="{ value, required: required && !disabled && (chosen || mode) !== 'markdown' }">
+    </div>
+    <template data-sn-if="(chosen || mode) === 'markdown'">
+      <div class="source">
+        <template data-sn-if="!fixed"><button type="button" class="switch" data-rt-mode="visual">Show as text</button></template>
+        <rt-editor data-sn-with="{ value, label, layout, placeholder, rows, required, disabled, maxlength, describedby, invalid }">
+          <slot name="preview" slot="preview"><p class="empty">Nothing to preview.</p></slot>
+        </rt-editor>
+      </div>
+    </template>
+    <div role="status">
+      <template data-sn-if="over > 0 && (chosen || mode) !== 'markdown'">
+        <small class="over" data-sn-text="'Too long by ' + over + (over === 1 ? ' character' : ' characters') + ', counted as markdown.'"></small>
+      </template>
+    </div>
+  </div>
+</template>
+<style>
+  .rv {
+    --rt-line: color-mix(in srgb, currentColor 22%, transparent);
+    --rt-soft: color-mix(in srgb, currentColor 6%, transparent);
+    min-width: 0;
+  }
+  .field { position: relative; border: 1px solid var(--rt-line); border-radius: 6px; min-width: 0; }
+  .field[hidden] { display: none; }
+  .field:focus-within { border-color: color-mix(in srgb, Highlight 70%, transparent); }
+  .off { opacity: 0.7; }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--rt-line);
+    background: var(--rt-soft);
+    border-radius: 6px 6px 0 0;
+  }
+  .tools, .group { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+  .tools { gap: 2px 10px; }
+  .bar button, .switch, .link button {
+    font: inherit;
+    font-size: 0.875em;
+    color: inherit;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 2px 8px;
+    min-width: 2em;
+    min-height: 2em;
+    cursor: pointer;
+  }
+  /* its look is the app's, or the browser's */
+  .bar select { font: inherit; font-size: 0.875em; width: auto; min-height: 2em; }
+  .bar button:hover, .switch:hover, .link button:hover { background: var(--rt-soft); border-color: var(--rt-line); }
+  .bar button[aria-pressed='true'] { background: color-mix(in srgb, currentColor 14%, transparent); border-color: var(--rt-line); }
+  button:focus-visible, .bar select:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+  .bar .b { font-weight: 700; }
+  .bar .i { font-style: italic; }
+  .bar .s { text-decoration: line-through; }
+  .bar .mono { font-family: ui-monospace, monospace; }
+  .source { display: grid; gap: 4px; }
+  .source > .switch { justify-self: end; border-color: var(--rt-line); }
+  .link { display: grid; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--rt-line); background: var(--rt-soft); }
+  .link[hidden] { display: none; }
+  .link label { display: grid; gap: 2px; font-size: 0.875em; }
+  .link label[hidden] { display: none; }
+  .link input, .link select { box-sizing: border-box; width: 100%; font: inherit; padding: 4px 8px; }
+  .link .main { border-color: var(--rt-line); }
+  .over, .link small { color: light-dark(#b3261e, #ffb4ab); }
+  .empty { opacity: 0.6; margin: 0; }
+  /* stands for the text in the form's own check, and takes the focus when that finds it empty */
+  .check { position: absolute; inset: auto 0 0 12px; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+  /* the text, which the script draws */
+  .text { position: relative; }
+  .ProseMirror { position: relative; min-height: 8em; max-height: 75vh; overflow-y: auto; padding: 10px 12px; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-variant-ligatures: none; }
+  .ProseMirror > * { margin: 0; }
+  .ProseMirror > * + * { margin-top: 0.75em; }
+  .ProseMirror :is(li, blockquote) > * { margin: 0; }
+  .ProseMirror :is(li, blockquote) > * + * { margin-top: 0.4em; }
+  .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; line-height: 1.25; }
+  .ProseMirror h1 { font-size: 1.6em; }
+  .ProseMirror h2 { font-size: 1.35em; }
+  .ProseMirror h3 { font-size: 1.15em; }
+  .ProseMirror :is(h4, h5, h6) { font-size: 1em; }
+  .ProseMirror :is(ul, ol) { padding-inline-start: 1.75em; }
+  .ProseMirror ul { list-style: disc; }
+  .ProseMirror ol { list-style: decimal; }
+  .ProseMirror li.task { list-style: none; position: relative; }
+  .ProseMirror li.task > .box { position: absolute; inset-inline-start: -1.6em; top: 0.3em; margin: 0; width: 1em; height: 1em; }
+  .ProseMirror .item > * { margin: 0; }
+  .ProseMirror .item > * + * { margin-top: 0.4em; }
+  .ProseMirror a { text-decoration: underline; text-underline-offset: 0.15em; cursor: text; color: LinkText; }
+  .ProseMirror code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; background: var(--rt-soft); border-radius: 4px; padding: 0.1em 0.3em; }
+  .ProseMirror pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; background: var(--rt-soft); border-radius: 4px; padding: 8px 10px; white-space: pre-wrap; }
+  .ProseMirror pre code { background: none; padding: 0; font-size: 1em; }
+  .ProseMirror pre[data-rt-markdown] { background: none; border: 1px dashed var(--rt-line); }
+  .ProseMirror pre[data-rt-markdown]::before { content: 'Markdown'; display: block; font-family: system-ui, sans-serif; font-size: 0.8em; opacity: 0.7; user-select: none; }
+  .ProseMirror blockquote { border-inline-start: 3px solid var(--rt-line); padding-inline-start: 0.9em; }
+  .ProseMirror hr { border: 0; border-top: 1px solid var(--rt-line); padding-block: 0.3em; }
+  .ProseMirror img { max-width: 100%; max-height: 20em; height: auto; }
+  .ProseMirror :is(img, hr, code).ProseMirror-selectednode { outline: 2px solid Highlight; outline-offset: 2px; }
+  .ProseMirror .ProseMirror-separator { display: inline; border: 0; margin: 0; width: 0; height: 0; }
+  .ProseMirror-gapcursor { display: none; pointer-events: none; position: absolute; }
+  .ProseMirror-gapcursor::after { content: ''; display: block; position: absolute; top: -2px; width: 20px; border-top: 1px solid currentColor; }
+  .ProseMirror-focused .ProseMirror-gapcursor { display: block; }
+  .text[data-empty]::before { content: attr(data-placeholder); position: absolute; padding: 10px 12px; line-height: 1.5; opacity: 0.6; pointer-events: none; }
+</style>

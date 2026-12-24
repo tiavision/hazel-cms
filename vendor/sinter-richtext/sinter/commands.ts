@@ -155,6 +155,14 @@ export const pasteLink = (url: string): Command => (s) => {
   return { text: text.slice(0, start) + md + text.slice(end), start: start + md.length, end: start + md.length };
 };
 
+/** `markdown` in place of the selection; `block`: in a paragraph of its own, with a blank line before and after. */
+export const insert = (markdown: string, block = false): Command => ({ text, start, end }) => {
+  const before = text.slice(0, start), after = text.slice(end);
+  const md = !block ? markdown
+    : '\n'.repeat(before ? 2 - /\n{0,2}$/.exec(before)![0].length : 0) + markdown + '\n'.repeat(after ? 2 - /^\n{0,2}/.exec(after)![0].length : 0);
+  return { text: before + md + after, start: start + md.length, end: start + md.length };
+};
+
 // ---------------------------------------------------------------------------------------------------
 // Line commands: each applies to the lines the selection touches
 

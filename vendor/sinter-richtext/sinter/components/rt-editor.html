@@ -21,7 +21,7 @@
     that command, so an app's own buttons keep the keys and the undo.
 -->
 <template data-sn-props="{ value: string; label: string; layout?: 'tabs' | 'split'; placeholder?: string; rows?: number; required?: boolean; disabled?: boolean; maxlength?: number; describedby?: string; invalid?: boolean }" data-sn-emits="{ change: string }">
-  <div class="rt" data-sn-state="{ tab: 'write' }" data-sn-class="{ split: layout === 'split' }">
+  <div class="rt" data-rt-editor data-sn-state="{ tab: 'write' }" data-sn-class="{ split: layout === 'split' }">
     <div class="bar">
       <template data-sn-if="layout !== 'split'">
         <div class="tabs" role="tablist" data-sn-attr="{ 'aria-label': label }">

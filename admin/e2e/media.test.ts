@@ -125,18 +125,22 @@ test('a page gets a cover and an inline image through the picker, and a used fil
 
   // An image in the body, at the cursor: chosen from the library.
   const body = page.getByRole('textbox', { name: 'Body' });
-  await body.fill('Before.\nAfter.');
-  await body.evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(7, 7));
+  await body.click();
+  await page.keyboard.type('Before.');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('After.');
+  await body.getByText('Before.').click();
+  await page.keyboard.press('End');
   await page.getByRole('button', { name: 'Insert an image or file into Body' }).click();
   await picker.getByRole('button', { name: 'Choose cover.png' }).click();
-  await expect.poll(() => body.inputValue()).toMatch(/^Before\.\n\n!\[\]\(\/cms\/media\/[0-9A-Z]{26}\/cover\.png\)\n\nAfter\.$/);
+  await expect.poll(() => body.locator('img:not(.ProseMirror-separator)').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(64);
 
   await page.getByRole('button', { name: 'Create draft' }).click();
   await page.waitForURL(/\/c\/pages\/(?!new)[A-Z0-9]+$/);
   const id = page.url().split('/').pop()!;
   const entry = await (await page.request.get(`${ORIGIN}/cms/admin/api/collections/pages/entries/${id}`)).json();
   const mediaId = entry.data.cover as string;
-  expect(entry.data.body).toContain(`/cms/media/${mediaId}/cover.png`);
+  expect(entry.data.body).toBe(`Before.\n\n![](/cms/media/${mediaId}/cover.png)\n\nAfter.`);
 
   // Not public until published.
   const anon = await browser.newContext();
