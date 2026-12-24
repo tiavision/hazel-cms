@@ -280,7 +280,7 @@ async fn tools_read_published_content() {
     let (_, text, data) = call(&s.app, "describe_model", json!({ "name": "pages" }), ANON).await;
     assert!(text.contains("`title` (string, required): Title"), "{text}");
     assert!(
-        text.contains("`runbook` (Runbook): own fields owner, last_tested; children: runbook"),
+        text.contains("`runbook` (Runbook): own fields owner, last_tested, steps; children: runbook"),
         "{text}"
     );
     assert_eq!(data["types"].as_array().unwrap().len(), 2);

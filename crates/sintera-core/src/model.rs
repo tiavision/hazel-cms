@@ -171,6 +171,23 @@ pub struct Model {
     default_type: Option<String>,
 }
 
+/// A value in entry data with its schema (see [`Model::field_values`]).
+#[derive(Debug, Clone)]
+pub struct FieldValue<'a> {
+    /// The top-level field it is in.
+    pub field: &'a str,
+    /// Where it is, as a JSON Pointer into the data: `/body`, `/content/2/body`.
+    pub pointer: String,
+    pub schema: &'a Value,
+    pub value: &'a Value,
+    /// Whether it is a field of a block item (else a top-level field).
+    pub in_block: bool,
+}
+
+fn is_markdown(schema: &Value) -> bool {
+    schema.get("x-cms-widget").and_then(Value::as_str) == Some("markdown")
+}
+
 /// One page type of a tree model: its own fields beside the shared ones, and what may go below it.
 #[derive(Debug)]
 pub struct PageType {
@@ -268,6 +285,9 @@ impl Model {
                     fschema.insert("required".into(), other);
                 }
             }
+            if fschema.get("type").and_then(Value::as_str) == Some(crate::blocks::WIDGET) {
+                fschema = crate::blocks::compile_field(&fname, fschema).map_err(err)?;
+            }
             properties.insert(fname, Value::Object(fschema));
         }
         // Page types: their fields join the union of properties; which type owns which field, and
@@ -303,6 +323,9 @@ impl Model {
                                 Some(other) => {
                                     fschema.insert("required".into(), other);
                                 }
+                            }
+                            if fschema.get("type").and_then(Value::as_str) == Some(crate::blocks::WIDGET) {
+                                fschema = crate::blocks::compile_field(&fname, fschema).map_err(err)?;
                             }
                             let fschema = Value::Object(fschema);
                             match properties.get(&fname) {
@@ -461,6 +484,11 @@ impl Model {
             let Value::Object(f) = fschema else {
                 return Err(err(format!("field `{fname}` must be a schema object")));
             };
+            let probe = Value::Object(f.clone());
+            if crate::blocks::is_blocks(&probe) || crate::blocks::kinds(&probe).is_some() {
+                f.insert("x-cms-widget".into(), json!(crate::blocks::WIDGET));
+                crate::blocks::check_field(fname, f, default_widget, valid_field_name).map_err(err)?;
+            }
             if !f.contains_key("x-cms-widget")
                 && let Some(w) = default_widget(f)
             {
@@ -520,7 +548,8 @@ impl Model {
 
         let (types, root_types, default_type) = compile_types(&schema, kind, &fields).map_err(err)?;
         let schema = Value::Object(schema);
-        let validator = SchemaValidator::new(&schema).map_err(|e| err(format!("invalid JSON Schema: {e}")))?;
+        let validator = SchemaValidator::new(&crate::blocks::for_validation(&schema))
+            .map_err(|e| err(format!("invalid JSON Schema: {e}")))?;
         Ok(Model {
             name: name.to_owned(),
             label,
@@ -661,6 +690,23 @@ impl Model {
         pascal_case(&self.name)
     }
 
+    /// Relation targets in fields of blocks: `(blocks field, kind, field, target)`.
+    pub fn block_relation_targets(&self) -> Vec<(&str, &str, &str, &str)> {
+        let mut out = Vec::new();
+        for f in self.blocks_fields() {
+            for k in crate::blocks::kinds(&f.schema).unwrap_or_default() {
+                for (sub, s) in k.fields() {
+                    for s in [Some(s), s.get("items")].into_iter().flatten() {
+                        if let Some(t) = s.get("x-cms-relation").and_then(Value::as_str) {
+                            out.push((f.name.as_str(), k.name, sub, t));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Relation targets named by `x-cms-relation`, on a field or on its items.
     pub fn relation_targets(&self) -> Vec<(&str, &str)> {
         let mut out = Vec::new();
@@ -668,6 +714,79 @@ impl Model {
             for s in [Some(&f.schema), f.schema.get("items")].into_iter().flatten() {
                 if let Some(t) = s.get("x-cms-relation").and_then(Value::as_str) {
                     out.push((f.name.as_str(), t));
+                }
+            }
+        }
+        out
+    }
+
+    /// Every value in the data with the schema it has there: each top-level field's value, and
+    /// for blocks fields also the value of each field of each item, in data order.
+    pub fn field_values<'a>(&'a self, data: &'a Map<String, Value>) -> Vec<FieldValue<'a>> {
+        let mut out = Vec::new();
+        for f in &self.fields {
+            let Some(value) = data.get(&f.name) else { continue };
+            out.push(FieldValue {
+                field: &f.name,
+                pointer: format!("/{}", f.name),
+                schema: &f.schema,
+                value,
+                in_block: false,
+            });
+            if crate::blocks::is_blocks(&f.schema)
+                && let Some(items) = value.as_array()
+            {
+                for (i, item) in items.iter().enumerate() {
+                    let Some(kind) = crate::blocks::kind_of(&f.schema, item) else {
+                        continue;
+                    };
+                    for (sub, schema) in kind.fields() {
+                        if let Some(value) = item.get(sub) {
+                            out.push(FieldValue {
+                                field: &f.name,
+                                pointer: format!("/{}/{i}/{sub}", f.name),
+                                schema,
+                                value,
+                                in_block: true,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The Markdown strings of the data: top-level Markdown fields and those of block items.
+    pub fn markdown_values<'a>(&'a self, data: &'a Map<String, Value>) -> Vec<FieldValue<'a>> {
+        self.field_values(data)
+            .into_iter()
+            .filter(|v| is_markdown(v.schema) && v.value.is_string())
+            .collect()
+    }
+
+    /// Whether entries can hold Markdown: a Markdown field, or one in a kind of block.
+    pub fn has_markdown(&self) -> bool {
+        !self.markdown_fields().is_empty() || !self.block_markdown_fields().is_empty()
+    }
+
+    /// The blocks fields (`x-cms-widget: blocks`).
+    pub fn blocks_fields(&self) -> Vec<&Field> {
+        self.fields
+            .iter()
+            .filter(|f| crate::blocks::is_blocks(&f.schema))
+            .collect()
+    }
+
+    /// Markdown fields inside blocks: `(blocks field, kind, field)`.
+    pub fn block_markdown_fields(&self) -> Vec<(&str, &str, &str)> {
+        let mut out = Vec::new();
+        for f in self.blocks_fields() {
+            for k in crate::blocks::kinds(&f.schema).unwrap_or_default() {
+                for (sub, s) in k.fields() {
+                    if is_markdown(s) {
+                        out.push((f.name.as_str(), k.name, sub));
+                    }
                 }
             }
         }
@@ -822,7 +941,8 @@ impl PageType {
     }
 }
 
-fn pascal_case(name: &str) -> String {
+/// `content_blocks` → `ContentBlocks`, for generated type names.
+pub fn pascal_case(name: &str) -> String {
     name.split(['_', '-'])
         .filter(|p| !p.is_empty())
         .map(|p| {
@@ -870,7 +990,17 @@ impl Models {
             }
         }
         for m in &models {
-            for (field, target) in m.relation_targets() {
+            let in_blocks = m
+                .block_relation_targets()
+                .into_iter()
+                .map(|(f, k, sub, t)| (format!("{f}` (block `{k}`, field `{sub}"), t));
+            let targets: Vec<(String, &str)> = m
+                .relation_targets()
+                .into_iter()
+                .map(|(f, t)| (f.to_owned(), t))
+                .chain(in_blocks)
+                .collect();
+            for (field, target) in targets {
                 match models.iter().find(|x| x.name == target) {
                     None => {
                         return Err(ModelError::Invalid {
@@ -1068,7 +1198,8 @@ fn compile_types(schema: &Map<String, Value>, kind: ModelKind, fields: &[Field])
         let label = t.get("label").and_then(Value::as_str).unwrap_or(tname).to_owned();
         ts.insert("title".into(), json!(label));
         let ts = Value::Object(ts);
-        let validator = SchemaValidator::new(&ts).map_err(|e| format!("type `{tname}`: invalid JSON Schema: {e}"))?;
+        let validator = SchemaValidator::new(&crate::blocks::for_validation(&ts))
+            .map_err(|e| format!("type `{tname}`: invalid JSON Schema: {e}"))?;
         out.push(PageType {
             name: tname.clone(),
             label,

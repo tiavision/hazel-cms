@@ -68,5 +68,34 @@ types:
         type: string
         format: date
         x-cms-label: Last tested
+      # Blocks: a list of items, each of one kind with its own fields. The API serves each item
+      # as an object whose `type` names its kind: { "type": "command", "command": "…" }.
+      steps:
+        type: blocks
+        maxItems: 50
+        x-cms-label: Steps
+        x-cms-help: What to do, in order.
+        x-cms-search: true
+        blocks:
+          step:
+            label: Step
+            fields:
+              title: { type: string, minLength: 1, maxLength: 200, required: true, x-cms-label: Title }
+              body: { type: string, x-cms-widget: markdown, x-cms-label: Details }
+          command:
+            label: Command
+            fields:
+              command: { type: string, minLength: 1, maxLength: 2000, required: true, x-cms-widget: textarea, x-cms-label: Command }
+              expect: { type: string, maxLength: 500, x-cms-label: Expected output }
+          check:
+            label: Check
+            fields:
+              what: { type: string, minLength: 1, maxLength: 200, required: true, x-cms-label: What to check }
+              page: { type: string, x-cms-relation: pages, x-cms-label: Details page }
+          screenshot:
+            label: Screenshot
+            fields:
+              image: { type: string, x-cms-media: image/*, required: true, x-cms-label: Image }
+              caption: { type: string, maxLength: 200, x-cms-label: Caption }
     children: [runbook]
 default_type: page

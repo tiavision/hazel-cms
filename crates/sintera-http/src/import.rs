@@ -661,8 +661,10 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             dir
         };
         let mut data = plan[i].data.clone();
-        for f in m.markdown_fields() {
-            let Some(Value::String(src)) = data.get(f) else {
+        // Markdown fields, and those of block items (from the front matter).
+        let spots: Vec<String> = m.markdown_values(&data).into_iter().map(|v| v.pointer).collect();
+        for pointer in spots {
+            let Some(Value::String(src)) = crate::wiki::data_at(&data, &pointer) else {
                 continue;
             };
             let ctx = LinkCtx {
@@ -675,7 +677,9 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             };
             match rewrite_links(state, &ctx, src, opts.dry_run, &mut uploaded, &mut report).await {
                 Ok(new) => {
-                    data.insert(f.to_owned(), Value::String(new));
+                    if let Some(v) = crate::wiki::data_at_mut(&mut data, &pointer) {
+                        *v = Value::String(new);
+                    }
                 }
                 Err(e) => return Err(e),
             }

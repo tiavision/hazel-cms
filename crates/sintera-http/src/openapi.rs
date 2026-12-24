@@ -5,7 +5,8 @@
 //! OpenAPI 3.1 accepts as is; `x-cms-*` keywords pass through.
 
 use serde_json::{Map, Value, json};
-use sintera_core::{Model, ModelKind, Models, PageType};
+use sintera_core::model::pascal_case;
+use sintera_core::{Model, ModelKind, Models, PageType, blocks};
 use utoipa::OpenApi;
 
 use crate::admin::{ModelInfo, ModelList};
@@ -130,18 +131,80 @@ fn json_content(schema: Value) -> Value {
     json!({ "application/json": { "schema": schema } })
 }
 
-/// The model's data schema as a component: the compiled schema without `$schema`.
+/// The model's data schema, self-contained, for validating request bodies: the compiled schema
+/// without `$schema`, blocks checked item by item ([`blocks::for_validation`]).
 pub fn inline_data(m: &Model) -> Value {
-    data_of(m, None)
-}
-
-/// The data schema of page type `ty`, or of the whole model.
-fn data_of(m: &Model, ty: Option<&PageType>) -> Value {
-    let mut s = ty.map_or_else(|| m.schema.clone(), |t| t.schema.clone());
+    let mut s = blocks::for_validation(&m.schema);
     if let Value::Object(o) = &mut s {
         o.remove("$schema");
     }
     s
+}
+
+/// The data schema of page type `ty`, or of the whole model. A blocks field's items refer to
+/// the field's union of kinds (see [`block_components`]).
+fn data_of(m: &Model, ty: Option<&PageType>) -> Value {
+    let mut s = ty.map_or_else(|| m.schema.clone(), |t| t.schema.clone());
+    if let Value::Object(o) = &mut s {
+        o.remove("$schema");
+        if let Some(Value::Object(props)) = o.get_mut("properties") {
+            for (name, p) in props.iter_mut() {
+                if blocks::kinds(p).is_some() && blocks::is_blocks(p) {
+                    p["items"] = schema_ref(&block_union_name(m, name));
+                }
+            }
+        }
+    }
+    s
+}
+
+/// `{T}{Field}Block`: the union of a blocks field's kinds.
+fn block_union_name(m: &Model, field: &str) -> String {
+    format!("{}{}Block", m.type_name(), pascal_case(field))
+}
+
+/// `{T}{Field}{Kind}Block`: one kind of item of a blocks field.
+fn block_kind_name(m: &Model, field: &str, kind: &str) -> String {
+    format!("{}{}{}Block", m.type_name(), pascal_case(field), pascal_case(kind))
+}
+
+/// Registers, for each blocks field, a schema per kind and their union, a `oneOf` with a
+/// discriminator on `type` (sinter narrows an item by `item.type == 'hero'`). In the public API a
+/// relation in an item may be dropped (unpublished target), so none is required there.
+fn block_components(schemas: &mut Value, m: &Model, public: bool) {
+    for f in m.blocks_fields() {
+        let Some(kinds) = blocks::kinds(&f.schema) else {
+            continue;
+        };
+        let mut refs = Vec::new();
+        let mut mapping = Map::new();
+        for k in kinds {
+            let name = block_kind_name(m, &f.name, k.name);
+            let mut s = k.schema.clone();
+            if public {
+                let relations: Vec<String> = k
+                    .fields()
+                    .filter(|(_, s)| {
+                        [Some(*s), s.get("items")]
+                            .into_iter()
+                            .flatten()
+                            .any(|x| x.get("x-cms-relation").is_some())
+                    })
+                    .map(|(n, _)| n.to_owned())
+                    .collect();
+                if let Some(Value::Array(req)) = s.get_mut("required") {
+                    req.retain(|r| !r.as_str().is_some_and(|r| relations.iter().any(|x| x == r)));
+                }
+            }
+            mapping.insert(k.name.to_owned(), json!(format!("#/components/schemas/{name}")));
+            refs.push(schema_ref(&name));
+            schemas[name] = s;
+        }
+        schemas[block_union_name(m, &f.name)] = json!({
+            "oneOf": refs,
+            "discriminator": { "propertyName": blocks::KIND_KEY, "mapping": mapping },
+        });
+    }
 }
 
 /// The data of a published entry: relations to unpublished entries are dropped, so relation
@@ -168,14 +231,23 @@ fn partial_data(m: &Model, ty: Option<&PageType>) -> Value {
     s
 }
 
-/// The data of a PATCH: any subset of fields, where `null` removes a field.
+/// The data of a PATCH, self-contained (for validating requests).
 pub fn patch_data(m: &Model) -> Value {
-    let mut s = inline_data(m);
+    patch_of(inline_data(m))
+}
+
+/// The data of a PATCH: any subset of fields, where `null` removes a field.
+fn patch_of(mut s: Value) -> Value {
     if let Value::Object(o) = &mut s {
         o.remove("required");
         if let Some(Value::Object(props)) = o.get_mut("properties") {
             for (_, p) in props.iter_mut() {
-                *p = json!({ "anyOf": [p.clone(), { "type": "null" }] });
+                if blocks::is_blocks(p) {
+                    // Not an `anyOf`, so an item's errors still point at its field.
+                    p["type"] = json!(["array", "null"]);
+                } else {
+                    *p = json!({ "anyOf": [p.clone(), { "type": "null" }] });
+                }
             }
         }
     }
@@ -333,18 +405,29 @@ fn admin_entry_schema(m: &Model, data: Value) -> Value {
 
 fn public_entry_schema(m: &Model, data: Value, single: bool) -> Value {
     let mut s = public_entry_schema_base(m, data, single);
-    if !m.markdown_fields().is_empty() {
+    if m.has_markdown() {
         let p = &mut s["properties"];
         p["links"] = json!({
             "type": "object",
             "description": "Every entry its Markdown fields link to, by id.",
             "additionalProperties": schema_ref("LinkInfo"),
         });
-        let fields: Map<String, Value> = m
+        let mut fields: Map<String, Value> = m
             .markdown_fields()
             .into_iter()
             .map(|f| (f.to_owned(), schema_ref("MdRoot")))
             .collect();
+        // A blocks field: per item, its Markdown fields' trees, or null.
+        for (field, _, sub) in m.block_markdown_fields() {
+            let entry = fields.entry(field.to_owned()).or_insert_with(|| {
+                json!({
+                    "type": "array",
+                    "description": "One entry per item: its Markdown fields as trees, or null when it has none.",
+                    "items": { "type": ["object", "null"], "properties": {}, "additionalProperties": false },
+                })
+            });
+            entry["items"]["properties"][sub] = schema_ref("MdRoot");
+        }
         p["md"] = json!({
             "type": "object",
             "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
@@ -508,7 +591,7 @@ fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locale
 
 /// `links=raw` and `md=tree` for a model with Markdown fields.
 fn view_params(m: &Model) -> Vec<Value> {
-    if m.markdown_fields().is_empty() {
+    if !m.has_markdown() {
         return vec![];
     }
     vec![
@@ -706,6 +789,7 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
     for m in models.iter().filter(|m| m.public) {
         let t = m.type_name();
         let schemas = &mut schemas;
+        block_components(schemas, m, true);
         schemas[format!("{t}Data")] = public_data(m, None);
         type_data(schemas, m, "Data", public_data);
         schemas[&t] = by_type(m, |ty| {
@@ -979,7 +1063,8 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
         let t = m.type_name();
         let data_ref = schema_ref(&format!("{t}Data"));
         let schemas = &mut schemas;
-        schemas[format!("{t}Data")] = inline_data(m);
+        block_components(schemas, m, false);
+        schemas[format!("{t}Data")] = data_of(m, None);
         type_data(schemas, m, "Data", data_of);
         schemas[&t] = by_type(m, |ty| admin_entry_schema(m, schema_ref(&data_name(m, ty, "Data"))));
         let entry = schema_ref(&t);
@@ -1024,7 +1109,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
         }
 
         schemas[format!("{t}Create")] = create_body_schema(m, data_ref.clone());
-        schemas[format!("{t}Patch")] = patch_body_schema(m, patch_data(m));
+        schemas[format!("{t}Patch")] = patch_body_schema(m, patch_of(data_of(m, None)));
         schemas[format!("{t}Fields")] = partial_data(m, None);
         type_data(schemas, m, "Fields", partial_data);
         schemas[format!("{t}ListItem")] = list_item(by_type(m, |ty| {

@@ -74,13 +74,14 @@ pub fn public_entry(model: &Model, e: &Entry, fields: Option<&[String]>) -> Opti
 
 /// The relation ids in public entries' data, for [`drop_unpublished_relations`].
 pub fn relation_ids(model: &Model, entries: &[Value]) -> Vec<String> {
-    let fields: Vec<&str> = model.relation_targets().into_iter().map(|(f, _)| f).collect();
+    let empty = serde_json::Map::new();
     let mut ids = Vec::new();
     for e in entries {
-        for f in &fields {
-            match e["data"].get(*f) {
-                Some(Value::String(id)) => ids.push(id.clone()),
-                Some(Value::Array(list)) => ids.extend(list.iter().filter_map(Value::as_str).map(str::to_owned)),
+        let data = e["data"].as_object().unwrap_or(&empty);
+        for v in relation_values(model, data) {
+            match v.value {
+                Value::String(id) => ids.push(id.clone()),
+                Value::Array(list) => ids.extend(list.iter().filter_map(Value::as_str).map(str::to_owned)),
                 _ => {}
             }
         }
@@ -96,13 +97,41 @@ pub fn drop_unpublished_relations(model: &Model, entry: &mut Value, published: &
     let Some(data) = entry.get_mut("data").and_then(Value::as_object_mut) else {
         return;
     };
-    for (f, _) in model.relation_targets() {
-        match data.get_mut(f) {
-            Some(Value::String(id)) if !published.contains(id.as_str()) => {
-                data.remove(f);
+    let spots: Vec<String> = relation_values(model, data).into_iter().map(|v| v.pointer).collect();
+    for pointer in spots {
+        // A single relation is left out: of the data, or of its block item.
+        let (parent, key) = pointer.rsplit_once('/').expect("pointers start with /");
+        let drop_it = match crate::wiki::data_at_mut(data, &pointer) {
+            Some(Value::String(id)) => !published.contains(id.as_str()),
+            Some(Value::Array(list)) => {
+                list.retain(|v| v.as_str().is_some_and(|id| published.contains(id)));
+                false
             }
-            Some(Value::Array(list)) => list.retain(|v| v.as_str().is_some_and(|id| published.contains(id))),
-            _ => {}
+            _ => false,
+        };
+        if drop_it {
+            if parent.is_empty() {
+                data.remove(key);
+            } else if let Some(Value::Object(item)) = crate::wiki::data_at_mut(data, parent) {
+                item.remove(key);
+            }
         }
     }
+}
+
+/// The relation values of the data: relation fields, and relation fields of block items.
+fn relation_values<'a>(
+    model: &'a Model,
+    data: &'a serde_json::Map<String, Value>,
+) -> Vec<sintera_core::FieldValue<'a>> {
+    model
+        .field_values(data)
+        .into_iter()
+        .filter(|v| {
+            [Some(v.schema), v.schema.get("items")]
+                .into_iter()
+                .flatten()
+                .any(|s| s.get("x-cms-relation").is_some())
+        })
+        .collect()
 }

@@ -112,8 +112,9 @@ pub(crate) async fn prepare_save(
     locale: &str,
     data: &mut Map<String, Value>,
 ) -> Result<(), ApiError> {
-    for field in m.markdown_fields() {
-        let Some(Value::String(source)) = data.get(field) else {
+    let spots: Vec<String> = m.markdown_values(data).into_iter().map(|v| v.pointer).collect();
+    for pointer in spots {
+        let Some(Value::String(source)) = data_at(data, &pointer) else {
             continue;
         };
         let mut source = source.clone();
@@ -141,7 +142,7 @@ pub(crate) async fn prepare_save(
                         })
                         .collect();
                     return Err(ApiError::field(
-                        format!("/data/{field}"),
+                        format!("/data{pointer}"),
                         format!(
                             "`[[{}]]` matches more than one page: {}. Link the one you mean with the link picker, or write its path.",
                             w.target,
@@ -168,9 +169,35 @@ pub(crate) async fn prepare_save(
                 (source_slice(r) != href).then_some(href)
             });
         }
-        data.insert(field.to_owned(), Value::String(source));
+        if let Some(v) = data_at_mut(data, &pointer) {
+            *v = Value::String(source);
+        }
     }
     Ok(())
+}
+
+/// The value at a JSON Pointer into entry data (`/body`, `/content/2/body`).
+pub(crate) fn data_at<'a>(data: &'a Map<String, Value>, pointer: &str) -> Option<&'a Value> {
+    let rest = pointer.strip_prefix('/')?;
+    let (first, rest) = rest.split_once('/').map_or((rest, ""), |(a, b)| (a, b));
+    let v = data.get(first)?;
+    if rest.is_empty() {
+        Some(v)
+    } else {
+        v.pointer(&format!("/{rest}"))
+    }
+}
+
+/// The value at a JSON Pointer into entry data, to change it.
+pub(crate) fn data_at_mut<'a>(data: &'a mut Map<String, Value>, pointer: &str) -> Option<&'a mut Value> {
+    let rest = pointer.strip_prefix('/')?;
+    let (first, rest) = rest.split_once('/').map_or((rest, ""), |(a, b)| (a, b));
+    let v = data.get_mut(first)?;
+    if rest.is_empty() {
+        Some(v)
+    } else {
+        v.pointer_mut(&format!("/{rest}"))
+    }
 }
 
 fn source_slice(r: &EntryRef) -> String {
@@ -187,12 +214,33 @@ fn unique(ids: impl Iterator<Item = String>) -> Vec<String> {
 /// What a copy of the data derives: its outgoing links and its search document.
 pub(crate) fn derive(mode: SearchMode, m: &Model, data: &Map<String, Value>) -> Derived {
     let mut links = Vec::new();
-    for field in m.markdown_fields() {
-        if let Some(Value::String(s)) = data.get(field) {
+    for v in m.markdown_values(data) {
+        if let Value::String(s) = v.value {
             links.extend(markdown::entry_refs(s).into_iter().map(|r| LinkRow {
                 target_id: r.id,
-                field: field.to_owned(),
+                field: v.field.to_owned(),
             }));
+        }
+    }
+    // Relations in block items count as links of their blocks field.
+    for v in m.field_values(data).into_iter().filter(|v| v.in_block) {
+        let rel = [Some(v.schema), v.schema.get("items")]
+            .into_iter()
+            .flatten()
+            .any(|s| s.get("x-cms-relation").is_some());
+        if !rel {
+            continue;
+        }
+        match v.value {
+            Value::String(id) => links.push(LinkRow {
+                target_id: id.clone(),
+                field: v.field.to_owned(),
+            }),
+            Value::Array(ids) => links.extend(ids.iter().filter_map(Value::as_str).map(|id| LinkRow {
+                target_id: id.to_owned(),
+                field: v.field.to_owned(),
+            })),
+            _ => {}
         }
     }
     for (field, _) in m.relation_targets() {
@@ -213,7 +261,12 @@ pub(crate) fn derive(mode: SearchMode, m: &Model, data: &Map<String, Value>) -> 
         let (mut lead, mut body) = (Vec::new(), Vec::new());
         for (field, weight, md) in m.search_fields() {
             if let Some(v) = data.get(field) {
-                let text = field_text(v, md);
+                let text = match m.field(field) {
+                    Some(f) if sintera_core::blocks::is_blocks(&f.schema) => {
+                        sintera_core::blocks::search_text(&f.schema, v)
+                    }
+                    _ => field_text(v, md),
+                };
                 if !text.is_empty() {
                     if weight >= 2 { &mut lead } else { &mut body }.push(text);
                 }
@@ -233,8 +286,10 @@ pub(crate) fn derive(mode: SearchMode, m: &Model, data: &Map<String, Value>) -> 
 }
 
 /// The Markdown fields of the data as parsed trees, as stored with the published copy.
+/// A blocks field's trees are a list beside its items: for each item, an object of its Markdown
+/// fields' trees, or null when it has none (`md.content[2].body`).
 pub(crate) fn md_trees(m: &Model, data: &Map<String, Value>) -> Option<String> {
-    let fields: Map<String, Value> = m
+    let mut fields: Map<String, Value> = m
         .markdown_fields()
         .into_iter()
         .filter_map(|f| match data.get(f) {
@@ -242,6 +297,34 @@ pub(crate) fn md_trees(m: &Model, data: &Map<String, Value>) -> Option<String> {
             _ => None,
         })
         .collect();
+    for f in m.blocks_fields() {
+        let Some(Value::Array(items)) = data.get(&f.name) else {
+            continue;
+        };
+        let mut any = false;
+        let trees: Vec<Value> = items
+            .iter()
+            .map(|item| {
+                let Some(kind) = sintera_core::blocks::kind_of(&f.schema, item) else {
+                    return Value::Null;
+                };
+                let t: Map<String, Value> = kind
+                    .fields()
+                    .filter(|(_, s)| s.get("x-cms-widget").and_then(Value::as_str) == Some("markdown"))
+                    .filter_map(|(sub, _)| Some((sub.to_owned(), markdown::tree(item.get(sub)?.as_str()?))))
+                    .collect();
+                if t.is_empty() {
+                    Value::Null
+                } else {
+                    any = true;
+                    Value::Object(t)
+                }
+            })
+            .collect();
+        if any {
+            fields.insert(f.name.clone(), Value::Array(trees));
+        }
+    }
     if fields.is_empty() {
         return None;
     }
@@ -366,19 +449,24 @@ pub(crate) async fn decorate(
     values: &mut [Value],
     opts: ViewOptions,
 ) -> Result<(), ApiError> {
-    let fields = m.markdown_fields();
-    if fields.is_empty() {
+    if !m.has_markdown() {
         return Ok(());
     }
+    let empty = Map::new();
     let mut per_entry: Vec<Vec<String>> = Vec::with_capacity(values.len());
+    let mut spots: Vec<Vec<String>> = Vec::with_capacity(values.len());
     for v in values.iter() {
+        let data = v["data"].as_object().unwrap_or(&empty);
         let mut ids = Vec::new();
-        for f in &fields {
-            if let Some(Value::String(s)) = v["data"].get(*f) {
+        let mut here = Vec::new();
+        for mv in m.markdown_values(data) {
+            if let Value::String(s) = mv.value {
                 ids.extend(markdown::entry_refs(s).into_iter().map(|r| r.id));
             }
+            here.push(mv.pointer);
         }
         per_entry.push(unique(ids.into_iter()));
+        spots.push(here);
     }
     // Links resolve in each page's own language (a list may mix languages with `fallback`).
     let mut by_locale: HashMap<&str, HashMap<String, LinkInfo>> = HashMap::new();
@@ -394,9 +482,9 @@ pub(crate) async fn decorate(
         let key = sources.iter().find(|s| s.locale == l).map_or("", |s| s.locale.as_str());
         by_locale.insert(key, targets);
     }
-    let empty = HashMap::new();
-    for ((v, ids), src) in values.iter_mut().zip(&per_entry).zip(sources) {
-        let targets = by_locale.get(src.locale.as_str()).unwrap_or(&empty);
+    let no_targets = HashMap::new();
+    for (((v, ids), src), here) in values.iter_mut().zip(&per_entry).zip(sources).zip(&spots) {
+        let targets = by_locale.get(src.locale.as_str()).unwrap_or(&no_targets);
         let url_for = |id: &str| targets.get(id).and_then(|t| t.url.clone());
         let links: Map<String, Value> = ids
             .iter()
@@ -405,8 +493,8 @@ pub(crate) async fn decorate(
         if !opts.raw_links
             && let Some(data) = v.get_mut("data").and_then(Value::as_object_mut)
         {
-            for f in &fields {
-                if let Some(Value::String(s)) = data.get_mut(*f) {
+            for pointer in here {
+                if let Some(Value::String(s)) = data_at_mut(data, pointer) {
                     *s = markdown::rewrite_entry_refs(s, |r| url_for(&r.id));
                 }
             }
@@ -423,7 +511,16 @@ pub(crate) async fn decorate(
             if let (Some(o), Some(data)) = (md.as_object_mut(), v["data"].as_object()) {
                 o.retain(|k, _| data.contains_key(k));
                 if !opts.raw_links {
-                    for tree in o.values_mut() {
+                    // A blocks field's value is a list of objects of trees.
+                    let trees = o.values_mut().flat_map(|t| match t {
+                        Value::Array(items) => items
+                            .iter_mut()
+                            .filter_map(Value::as_object_mut)
+                            .flat_map(|x| x.values_mut())
+                            .collect::<Vec<_>>(),
+                        t => vec![t],
+                    });
+                    for tree in trees {
                         markdown::map_tree_links(tree, &mut |link| {
                             let Some(url) = link.get("url").and_then(Value::as_str) else {
                                 return;

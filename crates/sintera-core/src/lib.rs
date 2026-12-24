@@ -3,6 +3,7 @@
 //! This crate has no HTTP and no database code. `sintera-store` persists what it defines and
 //! `sintera-http` serves it.
 
+pub mod blocks;
 pub mod entry;
 pub mod fractional;
 pub mod markdown;
@@ -13,6 +14,6 @@ pub mod time;
 pub mod validate;
 
 pub use entry::{Entry, EntryStatus, merge_data, slugify};
-pub use model::{FieldKind, Model, ModelError, ModelKind, Models, PageType};
+pub use model::{FieldKind, FieldValue, Model, ModelError, ModelKind, Models, PageType};
 pub use role::Role;
 pub use validate::{FieldError, SchemaValidator};

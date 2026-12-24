@@ -187,8 +187,10 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
         let file = &files[&(e.id.clone(), e.locale.clone())];
         let mut data: Map<String, Value> = e.published.clone().unwrap_or_default();
         mentioned.push_str(&Value::Object(data.clone()).to_string());
-        for f in m.markdown_fields() {
-            if let Some(Value::String(s)) = data.get_mut(f) {
+        // Markdown fields, and those of block items (which stay in the front matter).
+        let spots: Vec<String> = m.markdown_values(&data).into_iter().map(|v| v.pointer).collect();
+        for pointer in spots {
+            if let Some(Value::String(s)) = crate::wiki::data_at_mut(&mut data, &pointer) {
                 *s = markdown::rewrite_entry_refs(s, |r| target(&r.id, &e.locale).map(|to| relative(file, to)));
             }
         }

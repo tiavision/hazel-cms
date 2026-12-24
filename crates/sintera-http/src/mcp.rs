@@ -780,11 +780,7 @@ async fn get_page(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
         if drafts {
             ctx.get(&format!("/admin/api/singletons/{}", enc(&m.name))).await?
         } else {
-            let raw = if m.markdown_fields().is_empty() {
-                ""
-            } else {
-                "?links=raw"
-            };
+            let raw = if !m.has_markdown() { "" } else { "?links=raw" };
             ctx.get(&format!("/api/v1/{}{raw}", enc(&m.name))).await?
         }
     } else if drafts {
@@ -792,11 +788,7 @@ async fn get_page(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
         ctx.get(&format!("/admin/api/collections/{}/entries/{}", enc(&m.name), enc(&id)))
             .await?
     } else {
-        let raw = if m.markdown_fields().is_empty() {
-            ""
-        } else {
-            "?links=raw"
-        };
+        let raw = if !m.has_markdown() { "" } else { "?links=raw" };
         match (arg(args, "id"), arg(args, "path")) {
             (None, Some(p)) if m.is_tree() => {
                 ctx.get(&format!(
@@ -814,6 +806,39 @@ async fn get_page(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
         }
     };
     Ok((page_markdown(m, &e), e))
+}
+
+/// A blocks field as a section with one subsection per item: its fields as a list, then its
+/// Markdown fields as text.
+fn blocks_markdown(f: &sintera_core::model::Field, items: &[Value]) -> String {
+    let label = f.schema["x-cms-label"].as_str().unwrap_or(&f.name);
+    let mut out = format!("\n## {label}\n");
+    for (i, item) in items.iter().enumerate() {
+        let Some(kind) = sintera_core::blocks::kind_of(&f.schema, item) else {
+            continue;
+        };
+        out.push_str(&format!("\n### {}. {}\n\n", i + 1, kind.label));
+        let mut texts = Vec::new();
+        for (sub, schema) in kind.fields() {
+            let Some(v) = item.get(sub) else { continue };
+            if schema["x-cms-widget"] == "markdown"
+                && let Some(t) = v.as_str()
+            {
+                texts.push(t.trim_end().to_owned());
+                continue;
+            }
+            let sub_label = schema["x-cms-label"].as_str().unwrap_or(sub);
+            let text = match v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            out.push_str(&format!("- {sub_label} (`{sub}`): {text}\n"));
+        }
+        for t in texts {
+            out.push_str(&format!("\n{t}\n"));
+        }
+    }
+    out
 }
 
 /// An entry as a Markdown document: title, facts, other fields, then the Markdown fields.
@@ -843,6 +868,7 @@ fn page_markdown(m: &Model, e: &Value) -> String {
     let others: Vec<(&String, &Value)> = data
         .iter()
         .filter(|(k, _)| Some(k.as_str()) != shown_title && !md.contains(&k.as_str()))
+        .filter(|(k, _)| !m.field(k).is_some_and(|f| sintera_core::blocks::is_blocks(&f.schema)))
         .collect();
     if !others.is_empty() {
         out.push_str("\n## Fields\n\n");
@@ -863,6 +889,11 @@ fn page_markdown(m: &Model, e: &Value) -> String {
             out.push_str(&format!("\n---\n\n{}\n", text.trim_end()));
         } else {
             out.push_str(&format!("\n## {f}\n\n{}\n", text.trim_end()));
+        }
+    }
+    for f in m.blocks_fields() {
+        if let Some(Value::Array(items)) = data.get(&f.name) {
+            out.push_str(&blocks_markdown(f, items));
         }
     }
     if let Some(links) = e["links"].as_object().filter(|l| !l.is_empty()) {
@@ -1037,7 +1068,12 @@ async fn describe_model(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
     let mut fields = Vec::new();
     for f in &m.fields {
         let s = &f.schema;
-        let mut line = format!("- `{}` ({}", f.name, kind_word(&f.kind));
+        let word = if sintera_core::blocks::is_blocks(s) {
+            "blocks".to_owned()
+        } else {
+            kind_word(&f.kind)
+        };
+        let mut line = format!("- `{}` ({word}", f.name);
         if f.required {
             line.push_str(", required");
         }
@@ -1060,10 +1096,35 @@ async fn describe_model(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
         }
         text.push_str(&line);
         text.push('\n');
-        fields.push(json!({
+        let mut field = json!({
             "name": f.name, "kind": kind_word(&f.kind), "required": f.required,
             "label": s["x-cms-label"], "help": s["x-cms-help"],
-        }));
+        });
+        if let Some(kinds) = sintera_core::blocks::kinds(s).filter(|_| sintera_core::blocks::is_blocks(s)) {
+            text.push_str("  A list of items; each is an object whose `type` is one of:\n");
+            let mut out = Vec::new();
+            for k in kinds {
+                let required: Vec<&str> = k.schema["required"]
+                    .as_array()
+                    .map(|r| r.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                let subs: Vec<String> = k
+                    .fields()
+                    .map(|(n, _)| {
+                        if required.contains(&n) {
+                            format!("{n} (required)")
+                        } else {
+                            n.to_owned()
+                        }
+                    })
+                    .collect();
+                text.push_str(&format!("  - `{}` ({}): {}\n", k.name, k.label, subs.join(", ")));
+                out.push(json!({ "type": k.name, "label": k.label, "fields": k.fields().map(|(n, _)| n).collect::<Vec<_>>() }));
+            }
+            field["kind"] = json!("blocks");
+            field["blocks"] = Value::Array(out);
+        }
+        fields.push(field);
     }
     let mut types = Vec::new();
     if m.has_types() {
@@ -1144,11 +1205,7 @@ async fn read_resource(ctx: &Ctx, params: &Map<String, Value>, modern: bool) -> 
         .filter(|m| m.public && m.is_tree())
         .ok_or_else(not_found)?
         .clone();
-    let raw = if m.markdown_fields().is_empty() {
-        ""
-    } else {
-        "&links=raw"
-    };
+    let raw = if !m.has_markdown() { "" } else { "&links=raw" };
     let e = ctx
         .get(&format!(
             "/api/v1/{}/by-path?path={}{raw}",

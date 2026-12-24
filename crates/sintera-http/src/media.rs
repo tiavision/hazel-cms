@@ -785,18 +785,21 @@ pub async fn serve_file(
 
 /// Checks the media fields of an entry's data: each id names a media item of an accepted type.
 pub(crate) async fn check_media_fields(state: &AppState, m: &Model, data: &Map<String, Value>) -> Result<(), ApiError> {
-    let fields = m.media_fields();
-    if fields.is_empty() {
-        return Ok(());
-    }
     let mut wanted: Vec<(String, String, &str)> = vec![]; // (pointer, id, accept)
-    for (name, accept, many) in fields {
-        match (data.get(name), many) {
-            (Some(Value::String(id)), false) => wanted.push((format!("/data/{name}"), id.clone(), accept)),
-            (Some(Value::Array(ids)), true) => {
-                for (i, v) in ids.iter().enumerate() {
-                    if let Value::String(id) = v {
-                        wanted.push((format!("/data/{name}/{i}"), id.clone(), accept));
+    // Media fields at the top and in block items.
+    for v in m.field_values(data) {
+        let one = v.schema.get("x-cms-media").and_then(Value::as_str);
+        let many = v
+            .schema
+            .get("items")
+            .and_then(|i| i.get("x-cms-media"))
+            .and_then(Value::as_str);
+        match (v.value, one, many) {
+            (Value::String(id), Some(accept), _) => wanted.push((format!("/data{}", v.pointer), id.clone(), accept)),
+            (Value::Array(ids), None, Some(accept)) => {
+                for (i, x) in ids.iter().enumerate() {
+                    if let Value::String(id) = x {
+                        wanted.push((format!("/data{}/{i}", v.pointer), id.clone(), accept));
                     }
                 }
             }

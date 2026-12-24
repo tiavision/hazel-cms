@@ -3,7 +3,7 @@
   "info": {
     "title": "sintera CMS public API",
     "description": "Published content. Lists use cursor pagination; responses carry an ETag.",
-    "version": "0be46b5c3932ecd3",
+    "version": "8514cd5bc6d85138",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -203,7 +203,7 @@
             "description": "Comma-separated fields to include in `data`.",
             "schema": {
               "type": "string",
-              "pattern": "^(title|slug|summary|cover|body|tags|owner|last_tested)(,(title|slug|summary|cover|body|tags|owner|last_tested))*$"
+              "pattern": "^(title|slug|summary|cover|body|tags|owner|last_tested|steps)(,(title|slug|summary|cover|body|tags|owner|last_tested|steps))*$"
             }
           },
           {
@@ -523,7 +523,7 @@
             "description": "Comma-separated fields to include in `data`.",
             "schema": {
               "type": "string",
-              "pattern": "^(title|slug|summary|cover|body|tags|owner|last_tested)(,(title|slug|summary|cover|body|tags|owner|last_tested))*$"
+              "pattern": "^(title|slug|summary|cover|body|tags|owner|last_tested|steps)(,(title|slug|summary|cover|body|tags|owner|last_tested|steps))*$"
             }
           },
           {
@@ -1348,6 +1348,141 @@
           }
         }
       },
+      "PagesStepsStepBlock": {
+        "title": "Step",
+        "type": "object",
+        "x-cms-block": "step",
+        "properties": {
+          "type": {
+            "const": "step"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-cms-label": "Title",
+            "x-cms-widget": "text"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-widget": "markdown",
+            "x-cms-label": "Details"
+          }
+        },
+        "required": [
+          "type",
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "PagesStepsCommandBlock": {
+        "title": "Command",
+        "type": "object",
+        "x-cms-block": "command",
+        "properties": {
+          "type": {
+            "const": "command"
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "x-cms-label": "Command",
+            "x-cms-widget": "textarea"
+          },
+          "expect": {
+            "type": "string",
+            "maxLength": 500,
+            "x-cms-label": "Expected output",
+            "x-cms-widget": "text"
+          }
+        },
+        "required": [
+          "type",
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "PagesStepsCheckBlock": {
+        "title": "Check",
+        "type": "object",
+        "x-cms-block": "check",
+        "properties": {
+          "type": {
+            "const": "check"
+          },
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-cms-label": "What to check",
+            "x-cms-widget": "text"
+          },
+          "page": {
+            "type": "string",
+            "x-cms-relation": "pages",
+            "x-cms-label": "Details page",
+            "x-cms-widget": "relation"
+          }
+        },
+        "required": [
+          "type",
+          "what"
+        ],
+        "additionalProperties": false
+      },
+      "PagesStepsScreenshotBlock": {
+        "title": "Screenshot",
+        "type": "object",
+        "x-cms-block": "screenshot",
+        "properties": {
+          "type": {
+            "const": "screenshot"
+          },
+          "image": {
+            "type": "string",
+            "x-cms-media": "image/*",
+            "x-cms-label": "Image",
+            "x-cms-widget": "media"
+          },
+          "caption": {
+            "type": "string",
+            "maxLength": 200,
+            "x-cms-label": "Caption",
+            "x-cms-widget": "text"
+          }
+        },
+        "required": [
+          "type",
+          "image"
+        ],
+        "additionalProperties": false
+      },
+      "PagesStepsBlock": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PagesStepsStepBlock"
+          },
+          {
+            "$ref": "#/components/schemas/PagesStepsCommandBlock"
+          },
+          {
+            "$ref": "#/components/schemas/PagesStepsCheckBlock"
+          },
+          {
+            "$ref": "#/components/schemas/PagesStepsScreenshotBlock"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "step": "#/components/schemas/PagesStepsStepBlock",
+            "command": "#/components/schemas/PagesStepsCommandBlock",
+            "check": "#/components/schemas/PagesStepsCheckBlock",
+            "screenshot": "#/components/schemas/PagesStepsScreenshotBlock"
+          }
+        }
+      },
       "PagesData": {
         "x-cms-name": "pages",
         "title": "Pages",
@@ -1362,7 +1497,8 @@
             "label": "Runbook",
             "fields": [
               "owner",
-              "last_tested"
+              "last_tested",
+              "steps"
             ],
             "required": [
               "owner"
@@ -1435,6 +1571,17 @@
             "format": "date",
             "x-cms-label": "Last tested",
             "x-cms-widget": "date"
+          },
+          "steps": {
+            "type": "array",
+            "x-cms-widget": "blocks",
+            "items": {
+              "$ref": "#/components/schemas/PagesStepsBlock"
+            },
+            "x-cms-search": true,
+            "maxItems": 50,
+            "x-cms-label": "Steps",
+            "x-cms-help": "What to do, in order."
           }
         },
         "required": [
@@ -1599,6 +1746,17 @@
             "format": "date",
             "x-cms-label": "Last tested",
             "x-cms-widget": "date"
+          },
+          "steps": {
+            "type": "array",
+            "x-cms-widget": "blocks",
+            "items": {
+              "$ref": "#/components/schemas/PagesStepsBlock"
+            },
+            "x-cms-search": true,
+            "maxItems": 50,
+            "x-cms-label": "Steps",
+            "x-cms-help": "What to do, in order."
           }
         },
         "required": [
@@ -1690,6 +1848,22 @@
                 "properties": {
                   "body": {
                     "$ref": "#/components/schemas/MdRoot"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: its Markdown fields as trees, or null when it has none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "body": {
+                          "$ref": "#/components/schemas/MdRoot"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "additionalProperties": false
@@ -1771,6 +1945,22 @@
                 "properties": {
                   "body": {
                     "$ref": "#/components/schemas/MdRoot"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: its Markdown fields as trees, or null when it has none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "body": {
+                          "$ref": "#/components/schemas/MdRoot"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "additionalProperties": false
@@ -1799,7 +1989,8 @@
             "label": "Runbook",
             "fields": [
               "owner",
-              "last_tested"
+              "last_tested",
+              "steps"
             ],
             "required": [
               "owner"
@@ -1872,6 +2063,17 @@
             "format": "date",
             "x-cms-label": "Last tested",
             "x-cms-widget": "date"
+          },
+          "steps": {
+            "type": "array",
+            "x-cms-widget": "blocks",
+            "items": {
+              "$ref": "#/components/schemas/PagesStepsBlock"
+            },
+            "x-cms-search": true,
+            "maxItems": 50,
+            "x-cms-label": "Steps",
+            "x-cms-help": "What to do, in order."
           }
         },
         "x-cms-revisions": "all",
@@ -2030,6 +2232,17 @@
             "format": "date",
             "x-cms-label": "Last tested",
             "x-cms-widget": "date"
+          },
+          "steps": {
+            "type": "array",
+            "x-cms-widget": "blocks",
+            "items": {
+              "$ref": "#/components/schemas/PagesStepsBlock"
+            },
+            "x-cms-search": true,
+            "maxItems": 50,
+            "x-cms-label": "Steps",
+            "x-cms-help": "What to do, in order."
           }
         },
         "x-cms-missing-url": "#missing",
@@ -2109,6 +2322,22 @@
                 "properties": {
                   "body": {
                     "$ref": "#/components/schemas/MdRoot"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: its Markdown fields as trees, or null when it has none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "body": {
+                          "$ref": "#/components/schemas/MdRoot"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "additionalProperties": false
@@ -2182,6 +2411,22 @@
                 "properties": {
                   "body": {
                     "$ref": "#/components/schemas/MdRoot"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: its Markdown fields as trees, or null when it has none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "body": {
+                          "$ref": "#/components/schemas/MdRoot"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "additionalProperties": false
