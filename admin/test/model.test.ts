@@ -317,7 +317,7 @@ describe('page types', () => {
   test('saving sends the type and only its fields', () => {
     const form = { ...cms.newForm(null, 'page'), draft: { title: 'A', owner: 'ops' } };
     expect(cms.typedForm(form, typed).draft).toEqual({ title: 'A' });
-    const saved = cms.savedForm({ id: '1', rev: 1, type: 'page', data: { title: 'A' } } as cms.SavedLike);
+    const saved = cms.savedForm({ id: '1', rev: 1, status: 'draft', changed: false, type: 'page', data: { title: 'A' } });
     expect(cms.formDirty(saved)).toBe(false);
     const changed = { ...saved, type: 'runbook' };
     expect(cms.formDirty(changed)).toBe(true);
