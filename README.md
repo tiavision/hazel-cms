@@ -475,7 +475,7 @@ commands.
 | ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
 | ✅ M7 | Signed webhooks with retries and a delivery log, static binaries, container image, example site. |
 | ✅ M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events, export. |
-| M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter. |
+| M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter. `sintera import` (the other half of export). |
 | M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
 | M11 | Localization: a variant per locale, each with its own draft and publish. |
 | M12 | Admin list widget for arrays of typed objects (no page builder). |

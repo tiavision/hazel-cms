@@ -1,7 +1,7 @@
 # Milestones after the wiki (M9 to M14)
 
 Added after M6 and trimmed since (see M12 and the note at the end). Order: M9 page
-types, M10 read-only MCP endpoint, M11 localization, M12 list widget, M13 image sizes, M14 preview
+types (with `sintera import`), M10 read-only MCP endpoint, M11 localization, M12 list widget, M13 image sizes, M14 preview
 and scheduling. Each ends, like the earlier ones, in something that runs and is tested.
 
 ## M9: Page types for tree collections
@@ -57,6 +57,49 @@ The tree view shows each page's type.
 **Done when:** the example wiki has a `runbook` type with its own fields and template, a runbook
 cannot be created under a page whose type forbids it, and `sinter check` narrows `doc.data` by
 `doc.type` against the exported spec.
+
+### M9, second part: `sintera import`
+
+Added at Tia's request, next to M8's export. One-way like export, no two-way sync,
+but export and import together round-trip: a wiki can start from an existing folder of Markdown
+(an Obsidian vault, a docs folder, a GitHub wiki), move between instances (staging to production,
+standalone to embedded), or be edited in bulk with scripts and imported again. It comes with page
+types because an imported page may name its `type`.
+
+**Command.** `sintera import --from <dir> [--collection pages] [--publish] [--dry-run]`, the same
+as `Cms::import(dir, options) -> ImportReport` in the library. `--dry-run` prints what would be
+created, updated and skipped, and every problem, without writing.
+
+**Reads the export layout** (M8): `<collection>/<path>.md`, `<collection>/<path>/index.md` for a
+page with children, `<singleton>.md`, and `media/<id>/<file>`. A folder of plain Markdown with no
+collection folder goes into `--collection`.
+
+- **Front matter.** `id`, `path` or `slug`, `type` and `published_at` are system fields; the rest are
+  the model's fields, validated as usual (problems listed per file, the file skipped). The body
+  goes into the model's main Markdown field (`body`, else its first Markdown field).
+- **Ids.** A file with an `id` that exists updates that entry's draft (one revision, edit summary
+  "Imported"); an `id` that does not exist creates the entry with that id, so links into it keep
+  working across instances; a file without one is a new page. Export already writes `id`.
+- **Tree.** Folders become the page tree: `guides/index.md` is the `guides` page, `guides/setup.md`
+  its child. A folder without `index.md` gets a page titled from the folder name. A file's slug is
+  its file name unless the front matter says otherwise; the title is `title`, else the first `#`
+  heading, else the file name.
+- **Links,** in two passes (create every page first, then save the bodies): relative links to
+  imported `.md` files become `entry:` links; `[[Page]]`, `[[folder/page]]` and `[[Page|label]]`
+  resolve as on save (unknown ones stay as text, ambiguous ones are reported); everything else is
+  kept.
+- **Media.** `media/<id>/<file>` is uploaded with that id unless it exists (files are stored by
+  hash, so nothing is stored twice). Obsidian embeds `![[diagram.png]]` and relative image paths
+  are uploaded from beside the file and become Markdown images of the new media.
+- **Publishing.** `--publish` publishes the imported pages that have `published_at` (all of them
+  when the files carry none). Without it everything stays a draft.
+- **Events and webhooks** fire as for any save; a large import arrives in few deliveries thanks
+  to M8's debounce.
+
+**Done when:** exporting a wiki and importing it into an empty instance gives the same pages,
+paths, types, links, backlinks and media (a test compares the two), importing the export again
+changes nothing, and an Obsidian-style folder imports as a tree with its `[[links]]` and embedded
+images resolved.
 
 ## M10: Read-only MCP endpoint
 
