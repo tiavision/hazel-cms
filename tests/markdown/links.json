@@ -1,0 +1,315 @@
+{
+  "type": "root",
+  "children": [
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "An "
+        },
+        {
+          "type": "link",
+          "url": "https://example.org",
+          "title": "Title",
+          "children": [
+            {
+              "type": "text",
+              "value": "inline link"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " and an "
+        },
+        {
+          "type": "link",
+          "url": "entry:01JF3K8Z7Q2M4N5P6R7S8T9V0W~setup-linux#install",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "entry link"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "A "
+        },
+        {
+          "type": "link",
+          "url": "https://example.org/ref",
+          "title": "Ref title",
+          "children": [
+            {
+              "type": "text",
+              "value": "reference link"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " and a "
+        },
+        {
+          "type": "link",
+          "url": "/docs/collapsed",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "collapsed one"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " and a "
+        },
+        {
+          "type": "link",
+          "url": "./relative.md",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "shortcut"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Autolinks: "
+        },
+        {
+          "type": "link",
+          "url": "https://sintera.dev/docs",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "https://sintera.dev/docs"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ", "
+        },
+        {
+          "type": "link",
+          "url": "mailto:mail@example.org",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "mail@example.org"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ", "
+        },
+        {
+          "type": "link",
+          "url": "https://bare.example.org/path?x=1",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "https://bare.example.org/path?x=1"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ", "
+        },
+        {
+          "type": "link",
+          "url": "http://www.example.com",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "www.example.com"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " and "
+        },
+        {
+          "type": "link",
+          "url": "mailto:someone@example.de",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "someone@example.de"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Not a link: example.com, foo.txt."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Bad: "
+        },
+        {
+          "type": "link",
+          "url": "javascript:alert(1)",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "click"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " stays text."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Spaces and umlauts: "
+        },
+        {
+          "type": "link",
+          "url": "a b",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "x"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " "
+        },
+        {
+          "type": "link",
+          "url": "/wiki/über",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "y"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "image",
+          "url": "/media/abc/pic.png",
+          "title": "Pic",
+          "alt": "An image"
+        },
+        {
+          "type": "text",
+          "value": " and "
+        },
+        {
+          "type": "image",
+          "url": "pic.jpg",
+          "title": null,
+          "alt": "alt with emphasis and code"
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "link",
+          "url": "https://example.org",
+          "title": null,
+          "children": [
+            {
+              "type": "image",
+              "url": "/i.png",
+              "title": null,
+              "alt": "image in link"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "~single tilde~ and "
+        },
+        {
+          "type": "delete",
+          "children": [
+            {
+              "type": "text",
+              "value": "strikethrough"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ]
+    }
+  ]
+}

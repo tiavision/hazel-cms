@@ -1,0 +1,296 @@
+{
+  "type": "root",
+  "children": [
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Visit "
+        },
+        {
+          "type": "link",
+          "url": "https://example.org/path_(with)_parens",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "https://example.org/path_(with)_parens"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ". Or ("
+        },
+        {
+          "type": "link",
+          "url": "https://example.org/x",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "https://example.org/x"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ") in parens!"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Trailing punctuation: "
+        },
+        {
+          "type": "link",
+          "url": "https://example.org/a",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "https://example.org/a"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": "?, "
+        },
+        {
+          "type": "link",
+          "url": "http://www.example.org",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "www.example.org"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ". and "
+        },
+        {
+          "type": "link",
+          "url": "https://ex.org/a&",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "https://ex.org/a&"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " done."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Mail "
+        },
+        {
+          "type": "link",
+          "url": "mailto:first.last+tag@sub.example.co.uk",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "first.last+tag@sub.example.co.uk"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ", "
+        },
+        {
+          "type": "link",
+          "url": "mailto:info@example.de",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "mailto:info@example.de"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " and "
+        },
+        {
+          "type": "link",
+          "url": "xmpp:me@chat.example.org/home",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "xmpp:me@chat.example.org/home"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Not linked: www.example, foo_bar@x, xhttps://nope.org, a.b@c and http://under_score.ex_ample."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "strong",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://bold.example.org",
+              "title": null,
+              "children": [
+                {
+                  "type": "text",
+                  "value": "https://bold.example.org"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " and "
+        },
+        {
+          "type": "emphasis",
+          "children": [
+            {
+              "type": "link",
+              "url": "http://www.under.example.org",
+              "title": null,
+              "children": [
+                {
+                  "type": "text",
+                  "value": "www.under.example.org"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " and "
+        },
+        {
+          "type": "delete",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://struck.example.org",
+              "title": null,
+              "children": [
+                {
+                  "type": "text",
+                  "value": "https://struck.example.org"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Über die Straße: "
+        },
+        {
+          "type": "link",
+          "url": "https://de.wikipedia.org/wiki/Straße",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "https://de.wikipedia.org/wiki/Straße"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " und "
+        },
+        {
+          "type": "link",
+          "url": "http://www.müller-shop.de/größe",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "www.müller-shop.de/größe"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "link",
+          "url": "HTTPS://UPPER.EXAMPLE.ORG",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "HTTPS://UPPER.EXAMPLE.ORG"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": " and "
+        },
+        {
+          "type": "link",
+          "url": "http://WWW.UPPER.EXAMPLE.ORG",
+          "title": null,
+          "children": [
+            {
+              "type": "text",
+              "value": "WWW.UPPER.EXAMPLE.ORG"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

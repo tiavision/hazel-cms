@@ -1,0 +1,54 @@
+{
+  "type": "root",
+  "children": [
+    {
+      "type": "code",
+      "lang": "ts",
+      "meta": "title=\"x.ts\"",
+      "value": "const a = 1;"
+    },
+    {
+      "type": "code",
+      "lang": null,
+      "meta": null,
+      "value": "plain fence"
+    },
+    {
+      "type": "code",
+      "lang": null,
+      "meta": null,
+      "value": "indented code\nsecond line"
+    },
+    {
+      "type": "code",
+      "lang": null,
+      "meta": null,
+      "value": "tilde fence"
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Text with "
+        },
+        {
+          "type": "inlineCode",
+          "value": "code with *stars*"
+        },
+        {
+          "type": "text",
+          "value": " and "
+        },
+        {
+          "type": "inlineCode",
+          "value": "double `tick` code"
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ]
+    }
+  ]
+}

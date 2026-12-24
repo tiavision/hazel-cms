@@ -1,0 +1,155 @@
+{
+  "type": "root",
+  "children": [
+    {
+      "type": "heading",
+      "depth": 1,
+      "slug": "getting-started",
+      "children": [
+        {
+          "type": "text",
+          "value": "Getting started"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Welcome to the "
+        },
+        {
+          "type": "strong",
+          "children": [
+            {
+              "type": "text",
+              "value": "wiki"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ". This is "
+        },
+        {
+          "type": "emphasis",
+          "children": [
+            {
+              "type": "text",
+              "value": "emphasis"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ", "
+        },
+        {
+          "type": "emphasis",
+          "children": [
+            {
+              "type": "strong",
+              "children": [
+                {
+                  "type": "text",
+                  "value": "both"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "value": ", and "
+        },
+        {
+          "type": "inlineCode",
+          "value": "inline code"
+        },
+        {
+          "type": "text",
+          "value": ".\nA soft break continues the paragraph."
+        },
+        {
+          "type": "break"
+        },
+        {
+          "type": "text",
+          "value": "A hard break comes before this line."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "depth": 2,
+      "slug": "getting-started-1",
+      "children": [
+        {
+          "type": "text",
+          "value": "Getting started"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Heading ids repeat with a suffix."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "depth": 3,
+      "slug": "ümlaute--sonderzeichen",
+      "children": [
+        {
+          "type": "text",
+          "value": "Ümlaute & Sonderzeichen!"
+        }
+      ]
+    },
+    {
+      "type": "thematicBreak"
+    },
+    {
+      "type": "blockquote",
+      "children": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "A quote with "
+            },
+            {
+              "type": "strong",
+              "children": [
+                {
+                  "type": "text",
+                  "value": "bold"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "value": "and a nested quote."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

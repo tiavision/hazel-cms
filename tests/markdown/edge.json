@@ -1,0 +1,188 @@
+{
+  "type": "root",
+  "children": [
+    {
+      "type": "heading",
+      "depth": 1,
+      "slug": "setext-heading",
+      "children": [
+        {
+          "type": "text",
+          "value": "Setext heading"
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "depth": 2,
+      "slug": "second-setext",
+      "children": [
+        {
+          "type": "text",
+          "value": "Second setext"
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "depth": 1,
+      "slug": "section",
+      "children": []
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "# not a heading, *not emphasis*"
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "ordered": false,
+      "start": null,
+      "spread": false,
+      "children": [
+        {
+          "type": "listItem",
+          "checked": null,
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "value": "[x]"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "checked": false,
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "value": "two spaces"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "ordered": true,
+      "start": 1,
+      "spread": false,
+      "children": [
+        {
+          "type": "listItem",
+          "checked": null,
+          "children": []
+        },
+        {
+          "type": "listItem",
+          "checked": null,
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "value": "empty first item above"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "value": "Line one\nLine two with trailing backslash"
+        },
+        {
+          "type": "break"
+        },
+        {
+          "type": "text",
+          "value": "Line three"
+        }
+      ]
+    },
+    {
+      "type": "blockquote",
+      "children": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "text",
+                      "value": "list in quote"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "text",
+                      "value": "second"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "strong",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://x.y",
+              "title": null,
+              "children": [
+                {
+                  "type": "text",
+                  "value": "link in strong"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

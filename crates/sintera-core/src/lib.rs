@@ -5,6 +5,7 @@
 
 pub mod entry;
 pub mod fractional;
+pub mod markdown;
 pub mod model;
 pub mod role;
 pub mod time;
