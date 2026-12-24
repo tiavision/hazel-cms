@@ -5,8 +5,8 @@
 //! `Content-Disposition`; only raster images, PDF, audio and video are ever inline, so an
 //! uploaded SVG or HTML file is always a download.
 //!
-//! A media file is public once a published entry refers to it (a media field, or its URL in
-//! Markdown). Until then only callers who may read the media library can fetch it.
+//! A media file is public once a published entry of a public model refers to it (a media field,
+//! or its URL in Markdown). Until then only callers who may read the media library can fetch it.
 
 use axum::Json;
 use axum::extract::{Multipart, Path, RawQuery, State};
@@ -737,10 +737,17 @@ pub async fn public_media(
         .get_media(&id)
         .await?
         .ok_or_else(|| ApiError::not_found("no such media"))?;
-    if !state.store().media_is_published(&m.id).await? {
+    if !is_public(&state, &m.id).await? {
         return Err(ApiError::not_found("no such media"));
     }
     Ok(Json(MediaBody::new(&state, &m, false)))
+}
+
+/// Whether anyone may fetch a media file: a published entry the public API serves refers to it.
+pub(crate) async fn is_public(state: &AppState, id: &str) -> Result<bool, ApiError> {
+    let models = state.models();
+    let public: Vec<&str> = models.iter().filter(|m| m.public).map(|m| m.name.as_str()).collect();
+    Ok(state.store().media_is_published(id, &public).await?)
 }
 
 /// `GET /media/{id}/{filename}` (and `/media/{id}`): the file. The filename in the URL is for
@@ -758,7 +765,7 @@ pub async fn serve_file(
         .unwrap_or("");
     let not_found = || ApiError::not_found("no such file");
     let m = state.store().get_media(id).await?.ok_or_else(not_found)?;
-    let public = state.store().media_is_published(&m.id).await?;
+    let public = is_public(&state, &m.id).await?;
     if !public && !access.is_ok_and(|a| a.check(Action::ReadMedia).is_ok()) {
         return Err(not_found());
     }

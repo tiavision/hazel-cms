@@ -55,6 +55,15 @@ async fn served_under_the_base_path() {
     assert_eq!(status, StatusCode::OK);
     assert!(headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"));
     assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+    let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(csp.contains("script-src 'self' 'inline-speculation-rules';"), "{csp}");
+    // The one kind of inline script the policy allows is all the build has.
+    for tag in html.split("<script").skip(1).filter_map(|s| s.split('>').next()) {
+        assert!(
+            tag.contains(" src=") || tag.contains("speculationrules") || tag.contains("application/json"),
+            "{tag}"
+        );
+    }
     assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
     assert!(!html.contains("__sintera__"), "the placeholder is replaced");
     assert!(html.contains("/cms/admin/assets/"), "assets are under the base path");

@@ -810,6 +810,12 @@ async fn sqlite_migrations_use_their_own_table_and_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("cms.db");
     let s = SqliteStore::open(&path).await.unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "sessions and drafts are for the owner only");
+    }
     s.migrate().await.unwrap();
     s.migrate().await.unwrap();
     let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")

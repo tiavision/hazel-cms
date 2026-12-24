@@ -43,6 +43,59 @@ async fn setup(tune: impl FnOnce(sintera::CmsBuilder) -> sintera::CmsBuilder) ->
 
 const ANON: &[(&str, &str)] = &[("x-test-anonymous", "1")];
 
+/// What a model the public API does not serve refers to stays private, and so do its titles for
+/// people who may not read it.
+#[tokio::test]
+async fn an_internal_model_does_not_publish_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = "kind: collection\ntitle_field: title\nx-cms-public: false\nfields:\n  title:\n    type: string\n    \
+                 required: true\n  scan:\n    type: string\n    x-cms-media: image/*\n";
+    let cms = sintera::Cms::builder()
+        .models(vec![sintera::Model::from_yaml("cases", model).unwrap()])
+        .database(sintera::Database::path(dir.path().join("cms.db")))
+        .media(sintera::Media::fs(dir.path().join("media")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
+    let app = cms.router();
+    let m = upload(&app, "scan.png", "image/png", &png(3, 2, 10), None, &[])
+        .await
+        .body;
+    let (id, url) = (m["id"].as_str().unwrap(), m["url"].as_str().unwrap());
+    let cases = "/admin/api/collections/cases/entries";
+    let case = post(&app, cases, json!({ "data": { "title": "Secret case", "scan": id } })).await;
+    let case = case.body["id"].as_str().unwrap();
+    let r = post(&app, &format!("{cases}/{case}/publish"), json!(null)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(get_raw(&app, url, ANON).await.0, StatusCode::NOT_FOUND);
+    let img = format!("/img?url={url}&w=64");
+    assert_eq!(get_raw(&app, &img, ANON).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get_raw(&app, url, &[]).await.0, StatusCode::OK);
+
+    // An editor of other collections sees that the file is in use, not by what.
+    let limited = &[("x-test-user", "lim"), ("x-test-role", "table")];
+    send(&app, Method::GET, "/admin/api/me", None, limited).await;
+    let users = get(&app, "/admin/api/users").await.body;
+    let user = users["items"][0]["id"].as_str().unwrap();
+    let r = send(
+        &app,
+        Method::PATCH,
+        &format!("/admin/api/users/{user}"),
+        Some(json!({ "role": "editor", "collections": [] })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let usage = format!("/admin/api/media/{id}/usage");
+    let r = get(&app, &usage).await;
+    assert_eq!(r.body["items"][0]["title"], "Secret case");
+    assert_eq!(r.headers["cache-control"], "private, no-store");
+    let r = send(&app, Method::GET, &usage, None, limited).await;
+    assert_eq!(r.body["items"][0]["id"], case);
+    assert_eq!(r.body["items"][0]["title"], json!(null));
+}
+
 #[tokio::test]
 async fn upload_sniffs_the_type_and_a_file_is_public_once_a_published_entry_uses_it() {
     let s = setup(|b| b).await;

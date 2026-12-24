@@ -38,6 +38,8 @@ async function signedIn(user: string): Promise<{ page: Page; done: () => void }>
   const page = await browser.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // Something the admin's Content-Security-Policy refused.
+  page.on('console', (m) => void (/Content Security Policy/.test(m.text()) && errors.push(m.text())));
   await page.goto(`${ORIGIN}/login?as=${user}`);
   await page.waitForURL(`${ORIGIN}/cms/admin/`);
   return { page, done: () => expect(errors).toEqual([]) };

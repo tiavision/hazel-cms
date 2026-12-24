@@ -21,6 +21,12 @@ static DIST: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/admin-dist");
 /// What the build writes where the base path goes.
 pub const PLACEHOLDER: &str = "/__sintera__";
 
+/// What the admin's pages may load. Scripts come from the build alone (its speculation rules are
+/// inline); a Markdown preview may show images and video from anywhere.
+const CSP: &str = "default-src 'self'; script-src 'self' 'inline-speculation-rules'; \
+    style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * data: blob:; object-src 'none'; \
+    base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
 struct Asset {
     body: bytes::Bytes,
     mime: &'static str,
@@ -188,6 +194,7 @@ impl AdminUi {
             h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
         }
         if asset.mime.starts_with("text/html") {
+            h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
             h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
             h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
         }

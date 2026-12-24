@@ -105,6 +105,19 @@ impl TryFrom<Row> for Entry {
     }
 }
 
+/// Creates a missing database file readable by its owner only: it holds sessions and drafts.
+/// SQLite gives its journal files the same mode. An existing file keeps the mode it has.
+fn create_private(path: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
+        _ => Ok(()),
+    }
+}
+
 impl SqliteStore {
     /// Opens (creating if missing) a database file of its own, in WAL mode.
     pub async fn open(path: &Path) -> Result<Self> {
@@ -113,6 +126,7 @@ impl SqliteStore {
         {
             std::fs::create_dir_all(dir).map_err(|e| StoreError::Database(sqlx::Error::Io(e)))?;
         }
+        create_private(path).map_err(|e| StoreError::Database(sqlx::Error::Io(e)))?;
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
@@ -2165,8 +2179,8 @@ impl Store for SqliteStore {
         crate::sqlite_media::uses(&self.pool, id).await
     }
 
-    async fn media_is_published(&self, id: &str) -> Result<bool> {
-        crate::sqlite_media::is_published(&self.pool, id).await
+    async fn media_is_published(&self, id: &str, collections: &[&str]) -> Result<bool> {
+        crate::sqlite_media::is_published(&self.pool, id, collections).await
     }
 
     async fn set_media_image_info(&self, hash: &str, info: &MediaImageInfo) -> Result<()> {

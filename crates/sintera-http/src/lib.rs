@@ -236,9 +236,28 @@ pub fn router(state: AppState) -> Router {
                     if let Ok(v) = http::HeaderValue::from_str(&base) {
                         res.headers_mut().insert(BASE_PATH_HEADER, v);
                     }
+                    // JSON with someone's text in it is never to be read as a page or script.
+                    res.headers_mut().insert(
+                        http::header::X_CONTENT_TYPE_OPTIONS,
+                        http::HeaderValue::from_static("nosniff"),
+                    );
                     res
                 }
             },
         ))
+        .layer(axum::middleware::from_fn(private_responses))
         .with_state(state)
+}
+
+/// Keeps drafts, users and sign-in answers out of every cache.
+async fn private_responses(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    let path = req.uri().path();
+    let private = path.starts_with("/admin/api/") || path.starts_with("/auth/");
+    let mut res = next.run(req).await;
+    if private {
+        res.headers_mut()
+            .entry(http::header::CACHE_CONTROL)
+            .or_insert(http::HeaderValue::from_static("private, no-store"));
+    }
+    res
 }

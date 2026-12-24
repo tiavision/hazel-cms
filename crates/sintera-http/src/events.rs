@@ -30,7 +30,10 @@ use crate::state::AppState;
 pub const HEARTBEAT: Duration = Duration::from_secs(25);
 /// Rows read from the log at a time.
 const BATCH: u32 = 500;
-/// The reconnect delay a stream suggests when the server shuts down.
+/// How long an admin stream lasts. The client then reconnects and resumes, which checks its
+/// access again: a sign-out or a lost role ends the stream at the latest then.
+const ADMIN_STREAM: Duration = Duration::from_secs(5 * 60);
+/// The reconnect delay a stream suggests when it ends.
 const RETRY_ON_SHUTDOWN: Duration = Duration::from_secs(2);
 
 /// One `content` event of a stream. Events carry no content: fetch the entry to see it.
@@ -284,6 +287,7 @@ async fn stream(
         queue,
         heartbeat,
         closing: state.closing().clone(),
+        ends: admin.then(|| tokio::time::Instant::now() + ADMIN_STREAM),
         done: false,
     };
     let events = futures_util::stream::unfold(feed, |mut f| async move {
@@ -301,6 +305,7 @@ struct Feed {
     queue: VecDeque<Event>,
     heartbeat: tokio::time::Interval,
     closing: CancellationToken,
+    ends: Option<tokio::time::Instant>,
     done: bool,
 }
 
@@ -312,6 +317,10 @@ impl Feed {
             }
             if self.done {
                 return None;
+            }
+            if self.ends.is_some_and(|t| tokio::time::Instant::now() >= t) {
+                self.close();
+                continue;
             }
             // Mark the newest commit as seen before reading: a later commit wakes us below.
             self.changes.borrow_and_update();
@@ -366,4 +375,29 @@ fn content_event(e: &ContentEvent, admin: bool) -> Event {
         .event("content")
         .id(e.seq.to_string())
         .data(serde_json::to_string(&body).expect("event serializes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_admin_stream_ends_so_that_access_is_checked_again() {
+        let store = Arc::new(sintera_store::SqliteStore::memory().await.unwrap());
+        store.migrate().await.unwrap();
+        let mut feed = Feed {
+            changes: store.changes(),
+            store,
+            allowed: HashSet::new(),
+            admin: true,
+            cursor: 0,
+            queue: VecDeque::new(),
+            heartbeat: tokio::time::interval(HEARTBEAT),
+            closing: CancellationToken::new(),
+            ends: Some(tokio::time::Instant::now()),
+            done: false,
+        };
+        assert!(feed.next().await.is_some(), "a last event with the reconnect delay");
+        assert!(feed.next().await.is_none());
+    }
 }

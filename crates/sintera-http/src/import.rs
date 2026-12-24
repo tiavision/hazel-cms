@@ -641,6 +641,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 acc.entry(name).or_default().push(f.clone());
                 acc
             });
+    let all_files: HashSet<&str> = files.iter().map(String::as_str).collect();
     let mut uploaded: HashMap<String, sintera_store::Media> = HashMap::new();
 
     // Write, parents first.
@@ -674,6 +675,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 by_file: &by_file,
                 by_name: &by_name,
                 other_files: &other_files,
+                files: &all_files,
             };
             match rewrite_links(state, &ctx, src, opts.dry_run, &mut uploaded, &mut report).await {
                 Ok(new) => {
@@ -863,6 +865,8 @@ struct LinkCtx<'a> {
     by_file: &'a HashMap<String, (String, Option<String>)>,
     by_name: &'a HashMap<String, Vec<(String, Option<String>)>>,
     other_files: &'a HashMap<String, Vec<String>>,
+    /// Every file of the folder: no hidden ones, nothing behind a symbolic link.
+    files: &'a HashSet<&'a str>,
 }
 
 impl LinkCtx<'_> {
@@ -874,7 +878,7 @@ impl LinkCtx<'_> {
             format!("{}/{target}", self.dir)
         };
         if let Some(p) = normalize(&joined)
-            && self.from.join(&p).is_file()
+            && self.files.contains(p.as_str())
         {
             return Some(p);
         }

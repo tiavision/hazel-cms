@@ -6,6 +6,7 @@
 //! attempts in all. Each webhook remembers the newest event it has looked at, so nothing is
 //! lost or sent twice across restarts.
 
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -350,6 +351,8 @@ fn check_fields(
             && reqwest::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some());
         if !ok {
             errors.push(FieldError::new("/url", "give an http or https URL"));
+        } else if refused_host(url) {
+            errors.push(FieldError::new("/url", REFUSED));
         }
     }
     for (i, c) in collections.unwrap_or_default().iter().enumerate() {
@@ -898,12 +901,51 @@ pub fn backoff(attempts: i64) -> Option<Duration> {
     Some(Duration::from_secs(BACKOFF[i] as u64))
 }
 
-/// The HTTP client webhooks are sent with: no redirects, a 10 second timeout.
+const REFUSED: &str = "webhooks are not sent to link-local addresses";
+
+/// Addresses no webhook receiver has: link-local ones, where cloud machines find their metadata
+/// service and its credentials. Other private networks are fine, a receiver may well be there.
+fn refused_ip(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.is_link_local(),
+        // fd00:ec2::254 is the metadata service of AWS on IPv6.
+        IpAddr::V6(v6) => v6.is_unicast_link_local() || v6 == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254),
+    }
+}
+
+/// Whether a URL names such an address itself; names are checked by [`Resolver`].
+fn refused_host(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or("");
+    host.trim_matches(['[', ']']).parse().is_ok_and(refused_ip)
+}
+
+/// Looks names up as usual, without the addresses [`refused_ip`] names.
+struct Resolver;
+
+impl reqwest::dns::Resolve for Resolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let all = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let ok: Vec<SocketAddr> = all.filter(|a| !refused_ip(a.ip())).collect();
+            if ok.is_empty() {
+                return Err(REFUSED.into());
+            }
+            Ok(Box::new(ok.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// The HTTP client webhooks are sent with: no redirects, a 10 second timeout, and no link-local
+/// addresses.
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(TIMEOUT)
         .connect_timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(Arc::new(Resolver))
         .user_agent(concat!("sintera/", env!("CARGO_PKG_VERSION")))
         .build()
         .expect("the HTTP client builds")
@@ -922,8 +964,11 @@ async fn attempt(state: &AppState, client: &reqwest::Client, d: WebhookDelivery)
             None,
             "the signing secret cannot be read with this secret key; rotate it".to_string(),
         ))?;
+        if refused_host(&w.url) {
+            return Err((None, REFUSED.to_string()));
+        }
         let body = d.payload.clone().into_bytes();
-        let res = client
+        let mut res = client
             .post(&w.url)
             .header(http::header::CONTENT_TYPE, "application/json")
             .header("X-CMS-Delivery", &d.id)
@@ -937,7 +982,14 @@ async fn attempt(state: &AppState, client: &reqwest::Client, d: WebhookDelivery)
         if status.is_success() {
             return Ok(i64::from(status.as_u16()));
         }
-        let snippet: String = res.text().await.unwrap_or_default().chars().take(300).collect();
+        // The start is enough, however much the receiver sends.
+        let mut start = Vec::new();
+        while start.len() < 1200
+            && let Ok(Some(chunk)) = res.chunk().await
+        {
+            start.extend_from_slice(&chunk[..chunk.len().min(1200)]);
+        }
+        let snippet: String = String::from_utf8_lossy(&start).chars().take(300).collect();
         let reason = status.canonical_reason().unwrap_or("");
         let msg = if snippet.trim().is_empty() {
             format!("HTTP {} {reason}", status.as_u16())
@@ -1076,6 +1128,27 @@ mod tests {
             signature("Jefe", b"what do ya want for nothing?"),
             "sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    #[test]
+    fn link_local_receivers_are_refused() {
+        for url in [
+            "http://169.254.169.254/latest/meta-data",
+            "http://2852039166/", // the same address as a number
+            "http://[::ffff:169.254.169.254]/",
+            "http://[fe80::1]/",
+            "http://[fd00:ec2::254]/",
+        ] {
+            assert!(refused_host(url), "{url}");
+        }
+        for url in [
+            "http://127.0.0.1:9000/",
+            "http://10.0.0.5/",
+            "http://[::1]/",
+            "https://example.com/",
+        ] {
+            assert!(!refused_host(url), "{url}");
+        }
     }
 
     #[test]

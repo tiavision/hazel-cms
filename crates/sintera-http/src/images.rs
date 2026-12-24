@@ -41,8 +41,48 @@ pub const MAX_STORED_VARIANTS: u64 = 100;
 /// Encodes at a time. An AVIF encode already uses every core.
 static ENCODES: Semaphore = Semaphore::const_new(2);
 
+/// Requests that wait for an encode, or run one. More than this get a 503.
+static WAITING: Semaphore = Semaphore::const_new(256);
+
+/// Image analyses at a time (uploads, and old files on their first `/img`). Each holds a decoded
+/// image in memory.
+static ANALYSES: Semaphore = Semaphore::const_new(2);
+
 /// One encode per variant at a time: a page's first visitors wait for the same encode.
 static IN_FLIGHT: LazyLock<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>> = LazyLock::new(Default::default);
+
+/// A place in [`IN_FLIGHT`], given up when the last request for the variant ends or goes away.
+struct Flight {
+    key: String,
+    lock: Arc<Mutex<()>>,
+}
+
+impl Flight {
+    fn join(key: &str) -> Self {
+        let mut map = IN_FLIGHT.lock().expect("not poisoned");
+        Self {
+            key: key.to_owned(),
+            lock: map.entry(key.to_owned()).or_default().clone(),
+        }
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        let mut map = IN_FLIGHT.lock().expect("not poisoned");
+        if Arc::strong_count(&self.lock) == 2 {
+            map.remove(&self.key);
+        }
+    }
+}
+
+fn busy() -> Response {
+    let e = ApiError::unavailable("busy", "too many images are being resized; try again shortly");
+    let mut res = e.into_response();
+    res.headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("10"));
+    res
+}
 
 #[derive(Debug, Deserialize)]
 pub struct ImgQuery {
@@ -118,11 +158,16 @@ fn info_of(m: &Media) -> Option<Info> {
 /// Analyses an image's bytes (on a blocking thread). `None` when they are not an image this
 /// server reads.
 pub(crate) async fn analyze(bytes: Bytes) -> Option<MediaImageInfo> {
-    let info = tokio::task::spawn_blocking(move || sintera_images::analyze(&bytes))
-        .await
-        .ok()?
-        .map_err(|e| tracing::debug!(error = %e, "image analysis failed"))
-        .ok()?;
+    let permit = ANALYSES.acquire().await.expect("never closed");
+    // The permit goes along: the work goes on when the request is cancelled.
+    let info = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        sintera_images::analyze(&bytes)
+    })
+    .await
+    .ok()?
+    .map_err(|e| tracing::debug!(error = %e, "image analysis failed"))
+    .ok()?;
     Some(MediaImageInfo {
         width: i64::from(info.width),
         height: i64::from(info.height),
@@ -193,7 +238,7 @@ pub async fn image(
     let id = media_id(url, state.base_path())
         .ok_or_else(|| ApiError::bad_request("`url` is not a media file of this CMS (`/media/<id>/<file>`)"))?;
     let mut m = state.store().get_media(id).await?.ok_or_else(not_found)?;
-    let public = state.store().media_is_published(&m.id).await?;
+    let public = crate::media::is_public(&state, &m.id).await?;
     if !public && !access.is_ok_and(|a| a.check(Action::ReadMedia).is_ok()) {
         return Err(not_found());
     }
@@ -264,52 +309,43 @@ pub async fn image(
     }
 
     // Not made yet: one encode of it at a time, at most ENCODES encodes in all.
-    let lock = IN_FLIGHT
-        .lock()
-        .expect("not poisoned")
-        .entry(key.clone())
-        .or_default()
-        .clone();
-    let guard = lock.lock().await;
-    let result = async {
-        if let Some(bytes) = blobs.get(&key).await? {
-            return Ok::<_, ApiError>(bytes);
-        }
-        let source = match original.take() {
-            Some(b) => b,
-            None => blobs.get(&m.hash).await?.ok_or_else(missing)?,
-        };
-        let _permit = ENCODES.acquire().await.expect("never closed");
-        let started = std::time::Instant::now();
-        let encoded = tokio::task::spawn_blocking(move || sintera_images::resize(&source, &info, format, vw, vh))
-            .await
-            .map_err(|e| ApiError::internal(format!("image encode stopped: {e}")))?
-            .map_err(|e| {
-                tracing::warn!(error = %e, id = %m.id, "could not resize an image");
-                unprocessable("this image cannot be resized")
-            })?;
-        tracing::debug!(id = %m.id, format = format.as_str(), vw, vh, ms = started.elapsed().as_millis() as u64, "encoded an image variant");
-        let bytes = Bytes::from(encoded);
-        if state.store().media_variant_count(&m.hash).await? < MAX_STORED_VARIANTS {
-            blobs.put(&key, bytes.clone()).await?;
-            state
-                .store()
-                .add_media_variant(&m.hash, &key, bytes.len() as i64, &sintera_core::time::now())
-                .await?;
-        } else {
-            tracing::warn!(id = %m.id, "an image has {MAX_STORED_VARIANTS} stored variants; this one is not stored");
-        }
-        Ok(bytes)
+    let Ok(_waiting) = WAITING.try_acquire() else {
+        return Ok(busy());
+    };
+    let flight = Flight::join(&key);
+    let _guard = flight.lock.lock().await;
+    if let Some(bytes) = blobs.get(&key).await? {
+        return Ok((h, bytes).into_response());
     }
-    .await;
-    drop(guard);
-    {
-        let mut map = IN_FLIGHT.lock().expect("not poisoned");
-        if Arc::strong_count(&lock) == 2 {
-            map.remove(&key);
-        }
+    // Before the original is read, so that waiting requests hold no image.
+    let permit = ENCODES.acquire().await.expect("never closed");
+    let source = match original.take() {
+        Some(b) => b,
+        None => blobs.get(&m.hash).await?.ok_or_else(missing)?,
+    };
+    let started = std::time::Instant::now();
+    let encoded = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        sintera_images::resize(&source, &info, format, vw, vh)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("image encode stopped: {e}")))?
+    .map_err(|e| {
+        tracing::warn!(error = %e, id = %m.id, "could not resize an image");
+        unprocessable("this image cannot be resized")
+    })?;
+    tracing::debug!(id = %m.id, format = format.as_str(), vw, vh, ms = started.elapsed().as_millis() as u64, "encoded an image variant");
+    let bytes = Bytes::from(encoded);
+    if state.store().media_variant_count(&m.hash).await? < MAX_STORED_VARIANTS {
+        blobs.put(&key, bytes.clone()).await?;
+        state
+            .store()
+            .add_media_variant(&m.hash, &key, bytes.len() as i64, &sintera_core::time::now())
+            .await?;
+    } else {
+        tracing::warn!(id = %m.id, "an image has {MAX_STORED_VARIANTS} stored variants; this one is not stored");
     }
-    Ok((h, result?).into_response())
+    Ok((h, bytes).into_response())
 }
 
 #[cfg(test)]

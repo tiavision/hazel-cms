@@ -446,8 +446,9 @@ region = "eu-central-1"
 - **Serving.** Files are served with `X-Content-Type-Options: nosniff`, a
   `Content-Disposition` (inline only for raster images, PDF, audio and video), a sandboxing
   `Content-Security-Policy` and the hash as `ETag`.
-- **Who can fetch a file.** A file is public once a published entry refers to it. Until then
-  only people who can see the media library can fetch it.
+- **Who can fetch a file.** A file is public once a published entry of a public model refers to it. Until then
+  only people who can see the media library can fetch it. `public_api_key_required` does not
+  cover public files or `/img`, so that pages can show them.
 - **References.** A media field (`x-cms-media: image/*`) holds a media id. On save, the id must
   exist and have an accepted type. Markdown refers to a file by its URL: the editor's
   "Insert file" puts `![alt](/media/<id>/<name>)` at the cursor. Deleting a file that an entry
@@ -581,7 +582,8 @@ X-CMS-Signature: sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b9
   content localization (M11).
 - **Retries.** A delivery succeeds on any 2xx answer within 10 seconds. Otherwise it is tried
   again after 10 s, 1 min, 5 min and 25 min, then marked failed. Retries keep the delivery id,
-  so a receiver can skip one it has seen. Redirects are not followed.
+  so a receiver can skip one it has seen. Redirects are not followed, and link-local
+  addresses (cloud metadata services) are refused.
 - **Restarts.** Deliveries are stored before they are sent, and each webhook remembers the
   newest change it has looked at, so changes made while the server was down are sent when it
   starts, once.

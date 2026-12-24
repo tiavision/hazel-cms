@@ -107,6 +107,15 @@ location / {
 
 With a mount point (`cms.base_path = "/cms"`), forward that prefix unchanged.
 
+sintera has no rate limits of its own. On a public address, limit requests per client at the
+proxy, above all to `/auth/login` (each request stores a short-lived sign-in) and `/img` (each new
+size is encoded once).
+
+## File permissions
+
+The database holds sessions and drafts. sintera creates it, and `sintera.key`, readable by its own
+user only. A database made by an older build keeps its mode: `chmod 600 data/sintera.db*`.
+
 ## Back up
 
 Back up the data directory: the database, `media/` and `sintera.key`.

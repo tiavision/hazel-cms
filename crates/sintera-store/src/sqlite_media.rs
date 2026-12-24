@@ -155,17 +155,19 @@ pub(crate) async fn uses(pool: &SqlitePool, id: &str) -> Result<Vec<MediaUse>> {
         .collect())
 }
 
-pub(crate) async fn is_published(pool: &SqlitePool, id: &str) -> Result<bool> {
-    let pattern = format!("%{}%", like_escape(id));
-    Ok(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT EXISTS (SELECT 1 FROM sintera_entries WHERE published LIKE ? ESCAPE '\\')",
-        )
-        .bind(pattern)
-        .fetch_one(pool)
-        .await?
-            != 0,
-    )
+pub(crate) async fn is_published(pool: &SqlitePool, id: &str, collections: &[&str]) -> Result<bool> {
+    if collections.is_empty() {
+        return Ok(false);
+    }
+    let marks = vec!["?"; collections.len()].join(", ");
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM sintera_entries WHERE published LIKE ? ESCAPE '\\' AND collection IN ({marks}))"
+    );
+    let mut q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(format!("%{}%", like_escape(id)));
+    for c in collections {
+        q = q.bind(*c);
+    }
+    Ok(q.fetch_one(pool).await? != 0)
 }
 
 pub(crate) async fn set_image_info(pool: &SqlitePool, hash: &str, info: &MediaImageInfo) -> Result<()> {
