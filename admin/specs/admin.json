@@ -1368,7 +1368,7 @@
         "tags": [
           "Spec"
         ],
-        "summary": "The admin OpenAPI spec.",
+        "summary": "The admin OpenAPI spec. It names every model, so it needs a sign-in, unlike the public one.",
         "operationId": "getAdminOpenApi",
         "responses": {
           "200": {
@@ -1383,10 +1383,24 @@
             "description": "Not modified"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "Not allowed for this role or key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -3444,6 +3458,18 @@
             }
           },
           {
+            "name": "published",
+            "in": "query",
+            "description": "`true` lists only the published pages, with the titles and paths they were published with: the navigation of a site for signed-in people.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
             "name": "locale",
             "in": "query",
             "description": "Localized models: the language version (default: the default language).",
@@ -4930,11 +4956,11 @@
           "back_link": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/BackLinkBody",
                 "description": "For a host's sign-in: a link back to the host's own pages (`Identity::back_link`)."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -5348,7 +5374,8 @@
         "enum": [
           "admin",
           "editor",
-          "author"
+          "author",
+          "viewer"
         ]
       },
       "SnippetBody": {
@@ -5500,11 +5527,11 @@
           "role": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/RoleName",
                 "description": "The role, or null to take access away."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -5516,7 +5543,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Limit an editor or author to these collections, or null for all."
+            "description": "Limit an editor, author or viewer to these collections, or null for all."
           }
         },
         "additionalProperties": false

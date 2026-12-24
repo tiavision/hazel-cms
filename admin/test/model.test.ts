@@ -504,10 +504,17 @@ describe('users', () => {
     expect(cms.userName(u('1', null, null, 'al@example.com'))).toBe('al@example.com');
     expect(cms.userName(u('1', null, null))).toBe('s-1');
     expect(cms.roleLabel('editor')).toBe('an editor');
+    expect(cms.roleLabel('viewer')).toBe('a viewer');
     expect(cms.roleLabel(null)).toBe('without a role');
     expect(cms.roleOrNull('')).toBeNull();
     expect(cms.roleOrNull('author')).toBe('author');
+    expect(cms.roleOrNull('viewer')).toBe('viewer');
     expect(cms.roleOrNull('owner')).toBeNull();
+  });
+
+  test('who may write and publish', () => {
+    const can = (role: string | null) => [cms.canWrite({ role }), cms.canPublish({ role })];
+    expect(['admin', 'editor', 'author', 'viewer'].map(can)).toEqual([[true, true], [true, true], [true, false], [false, false]]);
   });
 });
 

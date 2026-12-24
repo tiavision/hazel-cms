@@ -1,0 +1,11 @@
+<!-- The files of a media field to look at: previews and names. -->
+<template data-sn-props="{ field: CmsField; value: unknown; titles?: CmsTitles; media?: CmsMedia[] }">
+  <ul class="cms-media-list" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-sn-attr="{ 'aria-label': field.label }">
+    <template data-sn-for="id in cms.listOf(value)" data-sn-key="id">
+      <li data-tm-layout="stack" data-tm-gap="xs" data-sn-let="{ m: (media ?? []).find((x) => x.id == id) ?? null }">
+        <template data-sn-if="m"><cms-media-thumb data-sn-with="{ media: m }"></cms-media-thumb></template>
+        <small data-tm-truncate data-sn-text="m?.filename ?? id"></small>
+      </li>
+    </template>
+  </ul>
+</template>

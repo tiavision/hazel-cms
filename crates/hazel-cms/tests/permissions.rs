@@ -20,6 +20,7 @@ enum Who {
     /// An editor limited to the `settings` singleton.
     EditorSettingsOnly,
     Author,
+    Viewer,
     KeyReadDrafts,
     KeyWritePages,
     KeyReadPublic,
@@ -34,6 +35,7 @@ const EVERYONE: &[Who] = &[
     Editor,
     EditorSettingsOnly,
     Author,
+    Viewer,
     KeyReadDrafts,
     KeyWritePages,
     KeyReadPublic,
@@ -133,6 +135,14 @@ async fn fixture() -> Fixture {
     let r = upload(&app, "a.png", "image/png", &png(1, 1, 0), None, &[]).await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
     let media = r.body["id"].as_str().unwrap().to_owned();
+    // Used by a page, so that whoever reads the pages may see it (others get a 404 before any role check).
+    as_admin(
+        &app,
+        Method::POST,
+        "/admin/api/collections/pages/entries",
+        Some(json!({ "data": { "title": "Uses it", "slug": "uses-it", "body": format!("![](media:{media})") } })),
+    )
+    .await;
 
     let hook = as_admin(
         &app,
@@ -201,6 +211,7 @@ async fn call(f: &Fixture, who: Who, method: Method, uri: &str, body: Option<Val
         Editor => vec![("x-test-user", "editor"), ("x-test-role", "editor")],
         EditorSettingsOnly => vec![("x-test-user", "limited"), ("x-test-role", "table")],
         Author => vec![("x-test-user", "author"), ("x-test-role", "author")],
+        Viewer => vec![("x-test-user", "viewer"), ("x-test-role", "viewer")],
         KeyReadDrafts | KeyWritePages | KeyReadPublic => {
             bearer = format!("Bearer {}", f.keys.iter().find(|(w, _)| *w == who).unwrap().1);
             vec![("authorization", bearer.as_str())]
@@ -224,8 +235,16 @@ fn cases() -> Vec<Case> {
         body,
         allowed,
     };
-    let readers: &[Who] = &[Admin, Editor, Author, KeyReadDrafts, KeyWritePages];
-    let media_readers: &[Who] = &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages];
+    let readers: &[Who] = &[Admin, Editor, Author, Viewer, KeyReadDrafts, KeyWritePages];
+    let media_readers: &[Who] = &[
+        Admin,
+        Editor,
+        EditorSettingsOnly,
+        Author,
+        Viewer,
+        KeyReadDrafts,
+        KeyWritePages,
+    ];
     let page_writers: &[Who] = &[Admin, Editor, KeyWritePages];
     let settings_editors: &[Who] = &[Admin, Editor, EditorSettingsOnly];
     let signed_in: &[Who] = &[
@@ -234,18 +253,27 @@ fn cases() -> Vec<Case> {
         Editor,
         EditorSettingsOnly,
         Author,
+        Viewer,
         KeyReadDrafts,
         KeyWritePages,
         KeyReadPublic,
     ];
     vec![
-        c(Method::GET, "/admin/api/openapi.json", None, EVERYONE),
+        c(Method::GET, "/admin/api/openapi.json", None, media_readers),
         c(Method::GET, "/admin/api/me", None, signed_in),
         c(
             Method::GET,
             "/admin/api/models",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages],
+            &[
+                Admin,
+                Editor,
+                EditorSettingsOnly,
+                Author,
+                Viewer,
+                KeyReadDrafts,
+                KeyWritePages,
+            ],
         ),
         c(Method::GET, "/admin/api/models/{name}", None, readers),
         // Content types: admins only (no key in the fixture has `manage:models`). `pages` comes
@@ -261,7 +289,15 @@ fn cases() -> Vec<Case> {
             Method::GET,
             "/admin/api/events",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages],
+            &[
+                Admin,
+                Editor,
+                EditorSettingsOnly,
+                Author,
+                Viewer,
+                KeyReadDrafts,
+                KeyWritePages,
+            ],
         ),
         c(Method::GET, "/admin/api/events?collections=pages", None, readers),
         c(Method::GET, "/admin/api/changes", None, media_readers),
@@ -291,6 +327,12 @@ fn cases() -> Vec<Case> {
         ),
         c(Method::GET, "/admin/api/collections/pages/entries", None, readers),
         c(Method::GET, "/admin/api/collections/pages/tree", None, readers),
+        c(
+            Method::GET,
+            "/admin/api/collections/pages/by-path?path=x",
+            None,
+            readers,
+        ),
         c(
             Method::GET,
             "/admin/api/collections/pages/entries/{admin_page}/backlinks",
@@ -374,7 +416,7 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/collections/pages/entries/{admin_page}/preview",
             None,
-            readers,
+            &[Admin, Editor, Author, KeyReadDrafts, KeyWritePages],
         ),
         c(
             Method::PUT,
@@ -392,7 +434,7 @@ fn cases() -> Vec<Case> {
             Method::GET,
             "/admin/api/singletons/settings",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts],
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyReadDrafts],
         ),
         c(
             Method::PUT,
@@ -440,13 +482,13 @@ fn cases() -> Vec<Case> {
             Method::GET,
             "/admin/api/singletons/settings/revisions",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts],
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyReadDrafts],
         ),
         c(
             Method::GET,
             "/admin/api/singletons/settings/revisions/1",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts],
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyReadDrafts],
         ),
         c(
             Method::POST,

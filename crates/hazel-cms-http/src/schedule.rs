@@ -195,7 +195,7 @@ pub async fn preview_entry(
     lp: LocaleParams,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &access, &name)?;
-    access.require(Action::Read {
+    access.require(Action::Preview {
         collection: &api.model.name,
     })?;
     let locale = lp.resolve(&state, &api.model)?;
@@ -211,7 +211,7 @@ pub async fn preview_singleton(
     lp: LocaleParams,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
-    access.require(Action::Read {
+    access.require(Action::Preview {
         collection: &api.model.name,
     })?;
     let locale = lp.resolve(&state, &api.model)?;

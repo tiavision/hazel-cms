@@ -79,6 +79,33 @@ pub async fn get(app: &Router, uri: &str) -> Res {
     send(app, Method::GET, uri, None, &[]).await
 }
 
+/// Gives `user` a role limited to `collections` in the CMS's own role table, and returns the headers
+/// that make a request as them.
+pub async fn limited<'a>(app: &Router, user: &'a str, role: &str, collections: &[&str]) -> [(&'a str, &'a str); 2] {
+    let who = [("x-test-user", user), ("x-test-role", "table")];
+    send(app, Method::GET, "/admin/api/me", None, &who).await;
+    let users = get(app, "/admin/api/users").await.body;
+    let id = users["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["subject"] == user)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let r = send(
+        app,
+        Method::PATCH,
+        &format!("/admin/api/users/{id}"),
+        Some(serde_json::json!({ "role": role, "collections": collections })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    who
+}
+
 pub async fn post(app: &Router, uri: &str, body: Value) -> Res {
     send(app, Method::POST, uri, Some(body), &[]).await
 }

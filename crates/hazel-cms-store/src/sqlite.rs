@@ -2276,6 +2276,10 @@ impl Store for SqliteStore {
         crate::sqlite_media::uses(&self.pool, id).await
     }
 
+    async fn media_is_used(&self, id: &str, collections: &[String]) -> Result<bool> {
+        crate::sqlite_media::is_used(&self.pool, id, collections).await
+    }
+
     async fn media_is_published(&self, id: &str, collections: &[&str]) -> Result<bool> {
         crate::sqlite_media::is_published(&self.pool, id, collections).await
     }
@@ -2473,5 +2477,51 @@ impl Store for SqliteStore {
 
     async fn list_audit(&self, before: Option<i64>, limit: u32) -> Result<Vec<AuditEntry>> {
         crate::sqlite_auth::list_audit(&self.pool, before, limit).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The role column is replaced to allow `viewer`; people keep their roles and stay signed in.
+    #[tokio::test]
+    async fn users_and_sessions_survive_the_viewer_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(&dir.path().join("cms.db")).await.unwrap();
+        let mut before = sqlx::migrate!("./migrations/sqlite");
+        before.dangerous_set_table_name(MIGRATIONS_TABLE);
+        before.migrations.to_mut().retain(|m| m.version < 18);
+        before.run(&store.pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO hazel_users (id, issuer, subject, role, collections, created_at, role_from_claim) VALUES \
+             ('u1', 'i', 'a', 'admin', NULL, 't', 0), ('u2', 'i', 'b', 'editor', '[\"pages\"]', 't', 1), \
+             ('u3', 'i', 'c', NULL, NULL, 't', 0); \
+             INSERT INTO hazel_sessions (token_hash, user_id, provider, created_at, last_seen_at, expires_at) \
+             VALUES ('h', 'u2', 'p', 't', 't', 't')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+
+        store.migrate().await.unwrap();
+        let role = |u: Option<User>| u.unwrap().role;
+        assert_eq!(
+            role(store.get_user("u1").await.unwrap()),
+            Some(hazel_cms_core::Role::Admin)
+        );
+        let u2 = store.get_user("u2").await.unwrap().unwrap();
+        assert_eq!(u2.role, Some(hazel_cms_core::Role::Editor));
+        assert!(u2.role_from_claim);
+        assert_eq!(u2.collections, Some(vec!["pages".to_owned()]));
+        assert_eq!(role(store.get_user("u3").await.unwrap()), None);
+        assert_eq!(store.get_session("h").await.unwrap().unwrap().user_id, "u2");
+
+        let viewer = Some(hazel_cms_core::Role::Viewer);
+        assert_eq!(store.set_user_role("u3", viewer, None).await.unwrap().role, viewer);
+        let bad = sqlx::query("UPDATE hazel_users SET role = 'owner' WHERE id = 'u3'")
+            .execute(&store.pool)
+            .await;
+        assert!(bad.is_err(), "other roles are still refused");
     }
 }

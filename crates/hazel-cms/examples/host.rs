@@ -24,6 +24,7 @@ const USERS: &[(&str, &str, Option<hazel_cms::Role>)] = &[
     ("ana", "Ana Admin", Some(hazel_cms::Role::Admin)),
     ("eli", "Eli Editor", Some(hazel_cms::Role::Editor)),
     ("bo", "Bo Author", Some(hazel_cms::Role::Author)),
+    ("vi", "Vi Viewer", Some(hazel_cms::Role::Viewer)),
     ("cy", "Cy Newcomer", None),
 ];
 

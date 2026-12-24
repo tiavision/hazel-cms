@@ -277,6 +277,8 @@ runs every 30 seconds (`Cms::publish_due()` for hosts without the background tas
   so the list can still name it.
 - Someone's own wiki on a site: `by-path` for personal trees in the admin API, read with that
   person's session, and `/my` in the example site. The public API still never serves them.
+- The same `by-path` for shared trees, published copies only, so that a site can show an internal wiki to
+  signed-in people, and the role `viewer` for those who only read.
 
 ## Left out on purpose
 

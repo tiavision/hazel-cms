@@ -7,6 +7,8 @@
 //!
 //! A media file is public once a published entry of a public model refers to it (a media field,
 //! or its URL in Markdown). Until then only callers who may read the media library can fetch it.
+//! Someone limited to some collections has only a part of the library: what they uploaded, and
+//! what entries of those collections use.
 //!
 //! A personal file (for pages of a personal collection) is seen by its uploader only: it is not
 //! in anyone else's library, cannot be used in shared entries, and is never public.
@@ -17,7 +19,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use hazel_cms_core::{FieldError, Model};
-use hazel_cms_store::{Media, MediaQuery, MediaUse};
+use hazel_cms_store::{Media, MediaQuery, MediaScope, MediaUse};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -260,23 +262,82 @@ fn blobs(state: &AppState) -> Result<&std::sync::Arc<dyn hazel_cms_store::BlobSt
         .ok_or_else(|| ApiError::not_found("this CMS has no media storage configured"))
 }
 
-/// Whether `m` is a file `access` may know of: any shared one, and their own personal ones.
-fn visible(access: &Access, m: &Media) -> bool {
-    !m.personal || access.owner() == Some(m.created_by.as_str())
+/// The part of the shared library `access` is limited to; `None` when it sees all of it.
+fn scope(state: &AppState, access: &Access) -> Option<MediaScope> {
+    (!access.sees_all_media()).then(|| MediaScope {
+        uploader: access.id.clone(),
+        collections: state
+            .readable_models(access)
+            .iter()
+            .map(|m| m.key().to_owned())
+            .collect(),
+    })
+}
+
+/// Whether `m` is a file `access` may know of: their own personal ones, and the shared ones, for
+/// someone limited to some collections only those they uploaded or these collections use.
+async fn visible(state: &AppState, access: &Access, m: &Media) -> Result<bool, ApiError> {
+    if m.personal {
+        return Ok(access.owner() == Some(m.created_by.as_str()));
+    }
+    match scope(state, access) {
+        None => Ok(true),
+        Some(s) if s.uploader == m.created_by => Ok(true),
+        Some(s) => Ok(state.store().media_is_used(&m.id, &s.collections).await?),
+    }
 }
 
 /// Whether the caller, if any, may fetch the file of a media item that is not public.
-pub(crate) fn may_fetch(access: Result<Access, ApiError>, m: &Media) -> bool {
-    access.is_ok_and(|a| a.check(Action::ReadMedia).is_ok() && visible(&a, m))
+pub(crate) async fn may_fetch(state: &AppState, access: Result<Access, ApiError>, m: &Media) -> Result<bool, ApiError> {
+    match access {
+        Ok(a) if a.check(Action::ReadMedia).is_ok() => visible(state, &a, m).await,
+        _ => Ok(false),
+    }
+}
+
+/// Refuses data that refers to shared files `access` may not see: a file is open to whoever reads
+/// an entry that uses it, so naming one in an entry of one's own would open it.
+///
+/// Files the entry already uses are visible through it. A restored revision needs no check: what
+/// is in the history was checked when it was saved.
+pub(crate) async fn check_media_reach(
+    state: &AppState,
+    access: &Access,
+    data: &Map<String, Value>,
+) -> Result<(), ApiError> {
+    if access.sees_all_media() {
+        return Ok(());
+    }
+    let mut errors = vec![];
+    for (field, value) in data {
+        // As it is stored, since that is what uses are looked up in.
+        let text = json!({ field: value }).to_string();
+        let mut ids = Default::default();
+        hazel_cms_core::entry::collect_ids(&text, &mut ids);
+        let ids: Vec<String> = ids.into_iter().collect();
+        for m in state.store().get_media_many(&ids).await? {
+            if !visible(state, access, &m).await? && !is_public(state, &m.id).await? {
+                errors.push(FieldError::new(
+                    format!("/data/{field}"),
+                    format!("you have no file {} in your library", m.id),
+                ));
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::validation(errors))
+    }
 }
 
 async fn load(state: &AppState, access: &Access, id: &str) -> Result<Media, ApiError> {
-    state
-        .store()
-        .get_media(id)
-        .await?
-        .filter(|m| visible(access, m))
-        .ok_or_else(|| ApiError::not_found("no such media"))
+    if let Some(m) = state.store().get_media(id).await?
+        && visible(state, access, &m).await?
+    {
+        return Ok(m);
+    }
+    Err(ApiError::not_found("no such media"))
 }
 
 /// Upload a file into the media library.
@@ -504,6 +565,7 @@ pub async fn list_media(
     let mut q = MediaQuery {
         limit: 50,
         viewer: access.owner().map(str::to_owned),
+        scope: scope(&state, &access),
         ..Default::default()
     };
     for (k, v) in pairs {
@@ -835,7 +897,7 @@ pub async fn serve_file(
     let not_found = || ApiError::not_found("no such file");
     let m = state.store().get_media(id).await?.ok_or_else(not_found)?;
     let public = is_public(&state, &m.id).await?;
-    if !public && !may_fetch(access, &m) {
+    if !public && !may_fetch(&state, access, &m).await? {
         return Err(not_found());
     }
     let etag = format!("\"{}\"", m.hash);

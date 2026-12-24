@@ -102,6 +102,10 @@ the claim no longer gives one; a role an admin gave stays.
 | `admin` | Everything, including users, API keys and the audit log. |
 | `editor` | Create, edit, publish and delete any entry, edit singletons. Optionally limited to some collections. |
 | `author` | Create entries, edit their own, delete their own unpublished ones. No publishing, no singletons. Cannot change an entry while it is scheduled to be published, nor what other people's language versions share with theirs (shared fields, type, place in the tree). |
+| `viewer` | Read what an author may read, drafts included, and change nothing: no uploads, no restoring, no preview links, no pages of their own in personal collections. |
+
+A role can be limited to some collections (`collections` on the user, or on a host's principal). Such a
+person sees nothing of the others, and only the [files](#media) theirs use.
 
 **API keys** (`Authorization: Bearer hazel_…`, only a hash is stored) carry scopes:
 `read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing),
@@ -326,7 +330,7 @@ fields:
   audit log, webhooks, `Cms::subscribe`, `hazel-cms export` or MCP. An API key belongs to nobody, so
   it gets 403 `personal`, and so does MCP called with a key. They are not encrypted: whoever can
   read the database file can read them.
-- Any role can write in their own, authors included; a user limited to some collections needs the
+- Any role but `viewer` can write in their own, authors included; a user limited to some collections needs the
   model's name in that list.
 - They are never public, published, scheduled or previewed.
 - A site can show a signed-in person their own wiki: it reads the admin API with that person's
@@ -350,7 +354,9 @@ fields:
 
 Both specs are generated at runtime from the models and served with an ETag:
 `/api/v1/openapi.json` and `/admin/api/openapi.json`. `info.version` is the models' revision
-hash.
+hash. The admin spec names every model, internal ones included, so it needs a sign-in with a role, or
+an API key with a draft or write scope (401 and 403 otherwise). `hazel-cms openapi --admin` prints it
+without a server.
 
 **Public API** (`/api/v1`, published content only)
 
@@ -381,8 +387,8 @@ honour `If-None-Match`.
 | `GET, PATCH, DELETE …/entries/{id}` | PATCH replaces the fields it names; `null` removes one. Trees also take `parent_id` to move. |
 | `POST …/entries/{id}/publish`, `…/unpublish` | Copy the draft to the published copy, or remove it. |
 | `GET, PUT /admin/api/singletons/{name}` and `…/publish`, `…/unpublish` | Singletons. |
-| `GET /admin/api/collections/{tree}/tree`, `POST …/entries/{id}/move` | The whole tree with drafts; move a page (`{ "parent_id", "after" }`). |
-| `GET /admin/api/collections/{personal tree}/by-path?path=` | One of the caller's own pages, ready to show on a site ([Personal collections](#content-models)). |
+| `GET /admin/api/collections/{tree}/tree`, `POST …/entries/{id}/move` | The whole tree with drafts, or with `published=true` the published pages only, for navigation; move a page (`{ "parent_id", "after" }`). |
+| `GET /admin/api/collections/{tree}/by-path?path=` | One page, ready to show on a site to someone signed in ([Pages for signed-in people](#pages-for-signed-in-people)). |
 | `GET /admin/api/changes?collections=a,b` (`limit`, `before`) | Recent changes, newest first: what was done to which entry, by whom, with the edit summary. Only collections the caller may read. |
 | `GET …/entries/{id}/backlinks`, `GET /admin/api/search?q=` | Drafts that link here; search drafts. The list also takes `links=broken\|orphans`. |
 | `GET /admin/api/models`, `/admin/api/models/{name}` | Models with their compiled schemas. |
@@ -400,6 +406,21 @@ that others link to answers 409 `entry_linked` with the list, unless `?force=tru
 Writes take `If-Match: <rev>` (entry responses send `ETag: "<rev>"`); a stale revision returns
 409 with the current entry. Invalid bodies return 422 with
 `errors: [{ "path": "/data/title", "message": "..." }]`, paths as JSON Pointers into the body.
+
+### Pages for signed-in people
+
+A tree that is not public (no `public: true`), such as an internal handbook, can still be shown on a site
+to people with a role, for example viewers. The site reads the admin API with the person's session cookie,
+so it must share the CMS's host:
+
+- `GET /admin/api/collections/{tree}/by-path?path=guides/setup` returns the published copy in the public
+  API's shape: `breadcrumbs`, `links`, `?md=tree` for parsed Markdown, and `entry:` links as site URLs
+  (`x-cms-url`). Links lead to published pages of every collection the person may read; any other link
+  counts as missing, and says nothing about its target. Pages that are not published are a 404.
+- `GET /admin/api/collections/{tree}/tree?published=true` lists the published pages for the navigation.
+- For a personal tree, both give the person's own pages ([Personal collections](#content-models)).
+
+The answers are `Cache-Control: private, no-store`.
 
 ## Drafts and revisions
 
@@ -565,14 +586,18 @@ region = "eu-central-1"
   `Content-Disposition` (inline only for raster images, PDF, audio and video), a sandboxing
   `Content-Security-Policy` and the hash as `ETag`.
 - **Who can fetch a file.** A file is public once a published entry of a public model refers to it. Until then
-  only people who can see the media library can fetch it. `public_api_key_required` does not
+  only people who can see it in the media library can fetch it. `public_api_key_required` does not
   cover public files or `/img`, so that pages can show them.
 - **References.** A media field (`x-cms-media: image/*`) holds a media id. On save, the id must
   exist and have an accepted type. Markdown refers to a file by its URL: the editor's
   "Insert file" puts `![alt](/media/<id>/<name>)` at the cursor. Deleting a file that an entry
   still uses, in its draft or its published copy, is refused with the list of those entries.
 - **Roles.** Admins and editors manage every file. Authors upload, and edit or delete only
-  their own uploads. API keys need `write:media` (or `write:*`) to upload.
+  their own uploads. Viewers only look. API keys need `write:media` (or `write:*`) to upload.
+- **Collection limits.** Someone limited to some collections sees, in the library and by URL, the files
+  that entries of those collections use (in a draft or a published copy), and their own uploads. Any other
+  file is a 404 for them, unless it is public, and a save that names one is refused. The same goes for an
+  API key with only `write:<collection>` scopes. A new upload by someone else shows once an entry uses it.
 - **Personal files.** An upload with the form field `personal=true` (what the admin sends from a
   [personal collection](#content-models)) is seen, fetched and deleted by its uploader only, and
   shared entries cannot use it. A shared file used in someone's personal page can still be

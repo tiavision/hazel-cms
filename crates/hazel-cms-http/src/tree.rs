@@ -119,6 +119,8 @@ pub fn move_body_schema() -> Value {
 struct TreeQuery {
     root: Option<String>,
     depth: u32,
+    /// Admin tree: only published pages, as they were published.
+    published: bool,
 }
 
 fn tree_query(raw: Option<&str>) -> Result<TreeQuery, ApiError> {
@@ -127,6 +129,7 @@ fn tree_query(raw: Option<&str>) -> Result<TreeQuery, ApiError> {
     let mut q = TreeQuery {
         root: None,
         depth: MAX_TREE_DEPTH,
+        published: false,
     };
     for (k, v) in pairs {
         match k.as_str() {
@@ -139,6 +142,13 @@ fn tree_query(raw: Option<&str>) -> Result<TreeQuery, ApiError> {
                     .ok_or_else(|| {
                         ApiError::bad_request(format!("`depth` must be a whole number from 1 to {MAX_TREE_DEPTH}"))
                     })?;
+            }
+            "published" => {
+                q.published = match v.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(ApiError::bad_request("`published` is `true` or `false`")),
+                }
             }
             _ => {}
         }
@@ -225,21 +235,12 @@ fn tree_model(state: &AppState, name: &str) -> Result<std::sync::Arc<Model>, Api
     Ok(m)
 }
 
-/// `GET /api/v1/{collection}/tree`
-pub async fn public_tree(
-    State(state): State<AppState>,
-    _access: PublicAccess,
-    Path(name): Path<String>,
-    RawQuery(query): RawQuery,
-    lp: LocaleParams,
-    headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    let m = tree_model(&state, &name)?;
-    let q = tree_query(query.as_deref())?;
+/// The nodes of a tree as they were published, for [`layout`] with `published_only`.
+async fn published_nodes(state: &AppState, m: &Model, lp: &LocaleParams) -> Result<Vec<TreeNode>, ApiError> {
     // The tree is shared by every language: read it with the default language's pages, which
     // keep its shape but show only with `fallback=true`.
-    let locale = lp.resolve(&state, &m)?;
-    let shown = lp.chain(&state, &m)?;
+    let locale = lp.resolve(state, m)?;
+    let shown = lp.chain(state, m)?;
     let mut nodes = state
         .store()
         .tree_nodes(
@@ -255,6 +256,21 @@ pub async fn public_tree(
     {
         n.published = false;
     }
+    Ok(nodes)
+}
+
+/// `GET /api/v1/{collection}/tree`
+pub async fn public_tree(
+    State(state): State<AppState>,
+    _access: PublicAccess,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+    lp: LocaleParams,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let m = tree_model(&state, &name)?;
+    let q = tree_query(query.as_deref())?;
+    let nodes = published_nodes(&state, &m, &lp).await?;
     let l = layout(&nodes, q.root.as_deref(), q.depth, true)?;
     let items: Vec<TreeNodeBody> = l
         .rows
@@ -343,7 +359,8 @@ pub(crate) async fn breadcrumbs(
         .collect())
 }
 
-/// `GET /admin/api/collections/{collection}/tree`: every page, drafts included.
+/// `GET /admin/api/collections/{collection}/tree`: every page, drafts included, or with
+/// `published=true` the published ones as the public API would list them.
 pub async fn admin_tree(
     State(state): State<AppState>,
     access: Access,
@@ -358,17 +375,21 @@ pub async fn admin_tree(
         return Err(ApiError::not_found(format!("`{name}` is not a tree")));
     }
     let q = tree_query(query.as_deref())?;
-    let locale = lp.resolve(&state, m)?;
-    let nodes = state
-        .store()
-        .tree_nodes(
-            m.key(),
-            &state.locale_chain(&locale),
-            Source::Draft,
-            m.title_field.as_deref(),
-        )
-        .await?;
-    let l = layout(&nodes, q.root.as_deref(), q.depth, false)?;
+    let nodes = if q.published {
+        published_nodes(&state, m, &lp).await?
+    } else {
+        let locale = lp.resolve(&state, m)?;
+        state
+            .store()
+            .tree_nodes(
+                m.key(),
+                &state.locale_chain(&locale),
+                Source::Draft,
+                m.title_field.as_deref(),
+            )
+            .await?
+    };
+    let l = layout(&nodes, q.root.as_deref(), q.depth, q.published)?;
     let items = l
         .rows
         .into_iter()

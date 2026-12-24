@@ -104,7 +104,7 @@
                       data-sn-then="shown = $result; error = ''"
                       data-sn-catch="error = $error.detail ?? $error.message">Show</button>
             </template>
-            <template data-sn-if="!r.current">
+            <template data-sn-if="!r.current && cms.canWrite(cmsMe)">
               <button type="button" data-tm-variant="secondary"
                       data-sn-attr="{ disabled: dirty, title: dirty ? 'Save or undo your changes first' : null, 'aria-label': 'Restore revision ' + r.rev }"
                       data-sn-confirm="'Make revision ' + r.rev + ' the draft? The current draft stays in the history.'"

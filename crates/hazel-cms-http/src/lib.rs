@@ -25,6 +25,7 @@ pub mod openapi;
 mod page_types;
 mod personal;
 mod public;
+mod reading;
 mod revisions;
 mod schedule;
 mod state;
@@ -158,7 +159,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/admin/api/search", get(wiki::admin_search))
         .route("/admin/api/collections/{collection}/tree", get(tree::admin_tree))
-        .route("/admin/api/collections/{collection}/by-path", get(personal::by_path))
+        .route("/admin/api/collections/{collection}/by-path", get(reading::by_path))
         .route(
             "/admin/api/collections/{collection}/entries/{id}/backlinks",
             get(wiki::admin_backlinks),

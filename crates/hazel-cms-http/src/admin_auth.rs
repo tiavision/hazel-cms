@@ -79,6 +79,7 @@ pub enum RoleName {
     Admin,
     Editor,
     Author,
+    Viewer,
 }
 
 impl From<RoleName> for Role {
@@ -87,6 +88,7 @@ impl From<RoleName> for Role {
             RoleName::Admin => Role::Admin,
             RoleName::Editor => Role::Editor,
             RoleName::Author => Role::Author,
+            RoleName::Viewer => Role::Viewer,
         }
     }
 }
@@ -99,7 +101,7 @@ pub struct UserUpdate {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable)]
     pub role: Option<Option<RoleName>>,
-    /// Limit an editor or author to these collections, or null for all.
+    /// Limit an editor, author or viewer to these collections, or null for all.
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable)]
     pub collections: Option<Option<Vec<String>>>,

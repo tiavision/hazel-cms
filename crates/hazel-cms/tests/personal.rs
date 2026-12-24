@@ -715,24 +715,14 @@ async fn a_site_shows_you_your_own_page_by_path() {
     let auth = format!("Bearer {key}");
     let r = send(&f.app, Method::GET, &uri, None, &[("authorization", auth.as_str())]).await;
     assert_eq!((r.status, &r.body["code"]), (StatusCode::FORBIDDEN, &json!("personal")));
-    // Shared pages have their lookup in the public API; without a path there is nothing to find.
-    let r = send(
-        &f.app,
-        Method::GET,
-        "/admin/api/collections/pages/by-path?path=live",
-        None,
-        &ANN,
-    )
-    .await;
-    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // Without a path there is nothing to find.
     assert_eq!(
         send(&f.app, Method::GET, MY_PAGE, None, &ANN).await.status,
         StatusCode::BAD_REQUEST
     );
 
-    // Only what the spec says, and only for personal trees.
+    // Only what the spec says.
     let spec = get(&f.app, "/admin/api/openapi.json").await.body;
-    assert!(spec["paths"].get("/admin/api/collections/pages/by-path").is_none());
     let schema = json!({ "$ref": "#/components/schemas/NotesPage", "components": spec["components"] });
     let check = jsonschema::validator_for(&schema).unwrap();
     let errors: Vec<String> = check.iter_errors(p).map(|e| e.to_string()).collect();

@@ -47,7 +47,7 @@ curl "${json[@]}" -X PUT "$base/admin/api/singletons/settings" -d '{"data":{"sit
 curl "${json[@]}" -X POST "$base/admin/api/singletons/settings/publish" >/dev/null
 
 curl -sf "$base/api/v1/openapi.json" >"$work/public.json"
-curl -sf "$base/admin/api/openapi.json" >"$work/admin.json"
+curl -sf -H "$auth" "$base/admin/api/openapi.json" >"$work/admin.json"
 openapi-spec-validator "$work/public.json" "$work/admin.json"
 
 cd "$root"

@@ -239,7 +239,7 @@ pub async fn image(
         .ok_or_else(|| ApiError::bad_request("`url` is not a media file of this CMS (`/media/<id>/<file>`)"))?;
     let mut m = state.store().get_media(id).await?.ok_or_else(not_found)?;
     let public = crate::media::is_public(&state, &m.id).await?;
-    if !public && !crate::media::may_fetch(access, &m) {
+    if !public && !crate::media::may_fetch(&state, access, &m).await? {
         return Err(not_found());
     }
     if !m.mime_type.starts_with("image/") {

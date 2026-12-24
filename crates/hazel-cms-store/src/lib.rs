@@ -331,6 +331,9 @@ pub trait Store: Send + Sync + 'static {
     async fn delete_media(&self, id: &str) -> Result<bool>;
     /// Entries whose draft or published copy mention the media id.
     async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>>;
+    /// Whether an entry in one of `collections` mentions the media id, in its draft or published
+    /// copy.
+    async fn media_is_used(&self, id: &str, collections: &[String]) -> Result<bool>;
     /// Whether a published copy of an entry in one of `collections` mentions the media id. With
     /// the collections of the public API, this is what makes a file public.
     async fn media_is_published(&self, id: &str, collections: &[&str]) -> Result<bool>;

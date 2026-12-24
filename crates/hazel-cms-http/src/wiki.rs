@@ -405,9 +405,9 @@ pub(crate) async fn published_variants(
     Ok(found)
 }
 
-/// Link targets as the public sees them from a page in `locale`.
-///
-/// From a personal page `reader` has open, links to their other personal pages work too.
+/// Link targets as the public sees them from a page in `locale`: published pages of public
+/// collections. For a signed-in `reader` also those of every other collection they may read, and
+/// from one of their personal pages, their other personal pages.
 async fn link_targets(
     state: &AppState,
     reader: Option<&Access>,
@@ -430,7 +430,8 @@ async fn link_targets(
             let info = found
                 .get(&id)
                 .and_then(|e| {
-                    let tm = state.models().get(&e.collection).filter(|m| m.public).cloned()?;
+                    let open = |m: &Model| m.public || reader.is_some_and(|a| a.may_read(&m.name));
+                    let tm = state.models().get(&e.collection).filter(|m| open(m)).cloned()?;
                     let published = e.published.as_ref()?;
                     Some(LinkInfo {
                         url: tm.entry_url(
@@ -493,7 +494,7 @@ pub(crate) async fn decorate(
     decorate_for(state, None, m, sources, values, opts).await
 }
 
-/// [`decorate`] for `reader`, whose personal pages (`m` bound to them) link to each other.
+/// [`decorate`] for a signed-in `reader`, whose links lead to all they may read.
 pub(crate) async fn decorate_for(
     state: &AppState,
     reader: Option<&Access>,

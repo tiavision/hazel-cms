@@ -157,7 +157,7 @@ fn data_of(m: &Model, ty: Option<&PageType>) -> Value {
         if let Some(Value::Object(props)) = o.get_mut("properties") {
             for (name, p) in props.iter_mut() {
                 if blocks::kinds(p).is_some() && blocks::is_blocks(p) {
-                    p["items"] = schema_ref(&block_union_name(m, name));
+                    p["items"] = schema_ref(&block_union_name(m, "", name));
                 }
             }
         }
@@ -165,20 +165,26 @@ fn data_of(m: &Model, ty: Option<&PageType>) -> Value {
     s
 }
 
-/// `{T}{Field}Block`: the union of a blocks field's kinds.
-fn block_union_name(m: &Model, field: &str) -> String {
-    format!("{}{}Block", m.type_name(), pascal_case(field))
+/// `{T}{Field}Block`: the union of a blocks field's kinds. `view` sets a second set of them apart
+/// in the same spec (`Page`: as published), and is empty for the first.
+fn block_union_name(m: &Model, view: &str, field: &str) -> String {
+    format!("{}{view}{}Block", m.type_name(), pascal_case(field))
 }
 
 /// `{T}{Field}{Kind}Block`: one kind of item of a blocks field.
-fn block_kind_name(m: &Model, field: &str, kind: &str) -> String {
-    format!("{}{}{}Block", m.type_name(), pascal_case(field), pascal_case(kind))
+fn block_kind_name(m: &Model, view: &str, field: &str, kind: &str) -> String {
+    format!(
+        "{}{view}{}{}Block",
+        m.type_name(),
+        pascal_case(field),
+        pascal_case(kind)
+    )
 }
 
 /// Registers, for each blocks field, a schema per kind and their union, a `oneOf` with a
 /// discriminator on `type` (sinter narrows an item by `item.type == 'hero'`). In the public API a
 /// relation in an item may be dropped (unpublished target), so none is required there.
-fn block_components(schemas: &mut Value, m: &Model, public: bool) {
+fn block_components(schemas: &mut Value, m: &Model, view: &str, public: bool) {
     for f in m.blocks_fields() {
         let Some(kinds) = blocks::kinds(&f.schema) else {
             continue;
@@ -186,7 +192,7 @@ fn block_components(schemas: &mut Value, m: &Model, public: bool) {
         let mut refs = Vec::new();
         let mut mapping = Map::new();
         for k in kinds {
-            let name = block_kind_name(m, &f.name, k.name);
+            let name = block_kind_name(m, view, &f.name, k.name);
             let mut s = k.schema.clone();
             if public {
                 let relations: Vec<String> = k
@@ -207,7 +213,7 @@ fn block_components(schemas: &mut Value, m: &Model, public: bool) {
             refs.push(schema_ref(&name));
             schemas[name] = s;
         }
-        schemas[block_union_name(m, &f.name)] = json!({
+        schemas[block_union_name(m, view, &f.name)] = json!({
             "oneOf": refs,
             "discriminator": { "propertyName": blocks::KIND_KEY, "mapping": mapping },
         });
@@ -221,6 +227,18 @@ fn public_data(m: &Model, ty: Option<&PageType>) -> Value {
     let relations: Vec<&str> = m.relation_targets().into_iter().map(|(f, _)| f).collect();
     if let Some(Value::Array(req)) = s.get_mut("required") {
         req.retain(|f| !f.as_str().is_some_and(|f| relations.contains(&f)));
+    }
+    s
+}
+
+/// [`public_data`] in the admin spec, beside the schemas of the draft: its blocks are the ones of
+/// the view `Page`.
+fn page_data(m: &Model, ty: Option<&PageType>) -> Value {
+    let mut s = public_data(m, ty);
+    for f in m.blocks_fields() {
+        if let Some(p) = s["properties"].get_mut(&f.name) {
+            p["items"] = schema_ref(&block_union_name(m, "Page", &f.name));
+        }
     }
     s
 }
@@ -576,7 +594,12 @@ fn localize_entry(s: &mut Value, locales: &[String], admin: bool) {
 fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locales: &[String], admin: bool) {
     for m in models.iter().filter(|m| m.localized && (admin || m.public)) {
         let t = m.type_name();
-        for name in [t.clone(), format!("{t}ListItem"), format!("{t}Page")] {
+        // A shared page (`by-path`) is shown as published, like in the public API.
+        for (name, admin) in [
+            (t.clone(), admin),
+            (format!("{t}ListItem"), admin),
+            (format!("{t}Page"), admin && m.personal),
+        ] {
             if let Some(s) = schemas.get_mut(&name) {
                 localize_entry(s, locales, admin);
             }
@@ -895,7 +918,7 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
     for m in models.iter().filter(|m| m.public) {
         let t = m.type_name();
         let schemas = &mut schemas;
-        block_components(schemas, m, true);
+        block_components(schemas, m, "", true);
         schemas[format!("{t}Data")] = public_data(m, None);
         type_data(schemas, m, "Data", public_data);
         schemas[&t] = by_type(m, |ty| {
@@ -1200,7 +1223,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
         let t = m.type_name();
         let data_ref = schema_ref(&format!("{t}Data"));
         let schemas = &mut schemas;
-        block_components(schemas, m, false);
+        block_components(schemas, m, "", false);
         schemas[format!("{t}Data")] = data_of(m, None);
         type_data(schemas, m, "Data", data_of);
         schemas[&t] = by_type(m, |ty| admin_entry_schema(m, schema_ref(&data_name(m, ty, "Data"))));
@@ -1351,9 +1374,27 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 &tags,
             );
         }
-        if m.is_tree() && m.personal {
-            schemas[format!("{t}Page")] =
-                by_type(m, |ty| personal_page_schema(m, schema_ref(&data_name(m, ty, "Data"))));
+        if m.is_tree() {
+            let (summary, description) = if m.personal {
+                schemas[format!("{t}Page")] =
+                    by_type(m, |ty| personal_page_schema(m, schema_ref(&data_name(m, ty, "Data"))));
+                (
+                    format!("Get one of your own {} by path, ready to show on a site", m.label),
+                    "For a site that shows a signed-in person their own pages, with that person's session.",
+                )
+            } else {
+                // Published data: an unpublished relation is left out, even a required one.
+                block_components(schemas, m, "Page", true);
+                schemas[format!("{t}PageData")] = page_data(m, None);
+                type_data(schemas, m, "PageData", page_data);
+                schemas[format!("{t}Page")] = by_type(m, |ty| {
+                    public_entry_schema(m, schema_ref(&data_name(m, ty, "PageData")), true)
+                });
+                (
+                    format!("Get one of the published {} by path, ready to show on a site", m.label),
+                    "For a site for signed-in people, with the person's session: the published copy, also of a collection that is not public. Links lead to the published pages of every collection the person may read.",
+                )
+            };
             let mut params = vec![json!({
                 "name": "path", "in": "query", "required": true,
                 "description": "Slugs from the root joined by `/`, e.g. `guides/setup/linux`.",
@@ -1362,8 +1403,8 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             params.extend(view_params(m));
             paths[format!("/admin/api/collections/{}/by-path", m.name)]["get"] = json!({
                 "operationId": format!("get{t}ByPath"),
-                "summary": format!("Get one of your own {} by path, ready to show on a site", m.label),
-                "description": "For a site that shows a signed-in person their own pages, with that person's session. `entry:` links come as site URLs unless `links=raw`, so do not save what this returns: edit the entry by its id.",
+                "summary": summary,
+                "description": format!("{description} `entry:` links come as site URLs unless `links=raw`, so do not save what this returns: edit the entry by its id."),
                 "tags": tags,
                 "parameters": params,
                 "responses": {
@@ -1401,7 +1442,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             });
         }
     }
-    if models.iter().any(|m| m.personal && m.is_tree()) {
+    if models.iter().any(|m| m.is_tree()) {
         schemas["Breadcrumb"] = component::<crate::tree::Breadcrumb>();
         schemas["LinkInfo"] = component::<crate::wiki::LinkInfo>();
         md_schemas(&mut schemas);
@@ -1448,6 +1489,7 @@ fn tree_ops(paths: &mut Value, base: &str, t: &str, label: &str, params: Vec<Val
         "parameters": [
             { "name": "root", "in": "query", "description": "Only the pages below this one (an id or a path).", "schema": { "type": "string" } },
             { "name": "depth", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": crate::tree::MAX_TREE_DEPTH } },
+            { "name": "published", "in": "query", "description": "`true` lists only the published pages, with the titles and paths they were published with: the navigation of a site for signed-in people.", "schema": { "type": "string", "enum": ["true", "false"] } },
         ],
         "responses": {
             "200": ok_json("The tree", schema_ref("AdminTreeBody"), false),

@@ -536,6 +536,14 @@ pub struct MediaImageInfo {
     pub alpha: bool,
 }
 
+/// The media a caller limited to some collections sees: their own uploads, and what entries of
+/// those collections refer to, in the draft or the published copy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediaScope {
+    pub uploader: String,
+    pub collections: Vec<String>,
+}
+
 /// Which media to list: newest first.
 #[derive(Debug, Clone, Default)]
 pub struct MediaQuery {
@@ -545,6 +553,8 @@ pub struct MediaQuery {
     pub mime_prefix: Option<String>,
     /// Only media uploaded by this caller id.
     pub created_by: Option<String>,
+    /// Only media this caller may see; `None` for all.
+    pub scope: Option<MediaScope>,
     /// Whose personal media to list beside the shared ones; `None` lists only shared media.
     pub viewer: Option<String>,
     pub limit: u32,

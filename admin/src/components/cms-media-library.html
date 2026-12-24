@@ -10,22 +10,26 @@
     <div data-tm-layout="row" data-tm-gap="sm">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
       <h1 data-tm-grow>Media</h1>
-      <label role="button" data-tm-icon="upload">
-        <span>Upload</span>
-        <input type="file" multiple data-tm-sr-only
-               data-sn-on-change="files = cms.filesOf($el.files); error = ''; run('cms-upload')">
-      </label>
+      <template data-sn-if="cms.canWrite(cmsMe)">
+        <label role="button" data-tm-icon="upload">
+          <span>Upload</span>
+          <input type="file" multiple data-tm-sr-only
+                 data-sn-on-change="files = cms.filesOf($el.files); error = ''; run('cms-upload')">
+        </label>
+      </template>
     </div>
     <span hidden id="cms-upload" data-sn-call="cmsApi.uploadAll(files, false)" data-sn-when="files.length > 0"
           data-sn-then="files = cms.noFiles(); error = ''; refresh(cmsMedia)"
           data-sn-catch="files = cms.noFiles(); error = $error.detail ?? $error.message; refresh(cmsMedia)"></span>
 
-    <div class="cms-drop" data-tm-pad="md" data-sn-attr="{ 'data-tm-drop': dragging ? 'inside' : null }"
-         data-sn-on-dragover="$event.preventDefault(); dragging = true"
-         data-sn-on-dragleave="dragging = false"
-         data-sn-on-drop="$event.preventDefault(); dragging = false; files = cms.filesOf($event.dataTransfer?.files); run('cms-upload')">
-      <p data-tm-muted>Drop files here to upload them.</p>
-    </div>
+    <template data-sn-if="cms.canWrite(cmsMe)">
+      <div class="cms-drop" data-tm-pad="md" data-sn-attr="{ 'data-tm-drop': dragging ? 'inside' : null }"
+           data-sn-on-dragover="$event.preventDefault(); dragging = true"
+           data-sn-on-dragleave="dragging = false"
+           data-sn-on-drop="$event.preventDefault(); dragging = false; files = cms.filesOf($event.dataTransfer?.files); run('cms-upload')">
+        <p data-tm-muted>Drop files here to upload them.</p>
+      </div>
+    </template>
     <div role="alert">
       <template data-sn-if="error"><div data-tm-callout data-tm-tone="danger" data-sn-text="error"></div></template>
     </div>
@@ -83,22 +87,25 @@
             <dt>Type</dt><dd data-sn-text="sel.mime_type"></dd>
             <dt>Size</dt><dd data-sn-text="cms.fileSize(sel.size) + (sel.width ? ' · ' + sel.width + '×' + sel.height + ' px' : '')"></dd>
             <template data-sn-if="sel.personal"><dt>Seen by</dt><dd>Only you</dd></template>
+            <template data-sn-if="!cms.canWrite(cmsMe) && sel.alt"><dt>Alt text</dt><dd data-sn-text="sel.alt"></dd></template>
             <dt>Uploaded</dt><dd data-sn-text="cms.shortDate(sel.created_at)"></dd>
             <dt>File</dt><dd><a data-sn-attr="{ href: cms.mediaSrc(sel) }" target="_blank" rel="noopener">Open</a></dd>
           </dl>
-          <form id="cms-media-save" data-tm-layout="stack" data-tm-gap="sm"
-                data-sn-call="cmsApi.updateMedia(sel?.id ?? '', edit.alt, edit.filename)" data-sn-when="sel"
-                data-sn-then="edit.saved = true; sel = $result; refresh(cmsMedia)" data-sn-catch="error = $error.message">
-            <label>Alt text
-              <textarea rows="2" maxlength="1000" data-sn-model="edit.alt" data-sn-on-input="edit.saved = false"></textarea>
-              <small data-tm-muted>What the image shows, for people who cannot see it. Inserted with the image.</small>
-            </label>
-            <label>Filename <input required maxlength="200" data-sn-model="edit.filename" data-sn-on-input="edit.saved = false"></label>
-            <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
-              <button>Save</button>
-              <span role="status" data-tm-muted data-sn-text="edit.saved ? 'Saved.' : ''"></span>
-            </div>
-          </form>
+          <template data-sn-if="cms.canWrite(cmsMe)">
+            <form id="cms-media-save" data-tm-layout="stack" data-tm-gap="sm"
+                  data-sn-call="cmsApi.updateMedia(sel?.id ?? '', edit.alt, edit.filename)" data-sn-when="sel"
+                  data-sn-then="edit.saved = true; sel = $result; refresh(cmsMedia)" data-sn-catch="error = $error.message">
+              <label>Alt text
+                <textarea rows="2" maxlength="1000" data-sn-model="edit.alt" data-sn-on-input="edit.saved = false"></textarea>
+                <small data-tm-muted>What the image shows, for people who cannot see it. Inserted with the image.</small>
+              </label>
+              <label>Filename <input required maxlength="200" data-sn-model="edit.filename" data-sn-on-input="edit.saved = false"></label>
+              <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+                <button>Save</button>
+                <span role="status" data-tm-muted data-sn-text="edit.saved ? 'Saved.' : ''"></span>
+              </div>
+            </form>
+          </template>
           <section data-tm-layout="stack" data-tm-gap="xs" aria-labelledby="cms-media-usage">
             <h3 id="cms-media-usage">Used in</h3>
             <p data-sn-show="$meta.cmsMediaUsage.loading" aria-busy="true">Loading…</p>
@@ -121,13 +128,15 @@
           </div>
         </div>
       </template>
-      <footer>
-        <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
-                data-sn-confirm="'Delete “' + (sel?.filename ?? '') + '”? This cannot be undone.'"
-                data-sn-call="cmsApi.deleteMedia(sel?.id ?? '')" data-sn-when="sel"
-                data-sn-then="closeDialog('cms-media-item'); refresh(cmsMedia)"
-                data-sn-catch="inUse = cms.usesOf($error.body)">Delete</button>
-      </footer>
+      <template data-sn-if="cms.canWrite(cmsMe)">
+        <footer>
+          <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
+                  data-sn-confirm="'Delete “' + (sel?.filename ?? '') + '”? This cannot be undone.'"
+                  data-sn-call="cmsApi.deleteMedia(sel?.id ?? '')" data-sn-when="sel"
+                  data-sn-then="closeDialog('cms-media-item'); refresh(cmsMedia)"
+                  data-sn-catch="inUse = cms.usesOf($error.body)">Delete</button>
+        </footer>
+      </template>
     </dialog>
   </div>
 </template>

@@ -92,6 +92,22 @@ pub fn new_id() -> String {
     ulid::Ulid::new().to_string()
 }
 
+/// Every id-shaped run of characters in `text`, in upper case, added to `out`: what may be a
+/// reference to an entry or a media item, wherever it stands (a field, a URL in Markdown).
+pub fn collect_ids(text: &str, out: &mut std::collections::HashSet<String>) {
+    let bytes = text.as_bytes();
+    let mut run = 0;
+    for (i, b) in bytes.iter().enumerate() {
+        let upper = b.to_ascii_uppercase();
+        let fits =
+            upper.is_ascii_digit() || (upper.is_ascii_uppercase() && !matches!(upper, b'I' | b'L' | b'O' | b'U'));
+        run = if fits { run + 1 } else { 0 };
+        if run >= 26 {
+            out.insert(text[i - 25..=i].to_ascii_uppercase());
+        }
+    }
+}
+
 /// A URL slug from free text: lowercase ASCII letters and digits joined by single hyphens.
 /// Common Latin accents and German umlauts are transliterated; other characters separate words.
 pub fn slugify(text: &str) -> String {

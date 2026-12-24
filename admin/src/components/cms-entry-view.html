@@ -1,0 +1,37 @@
+<!-- An entry's values to read, for someone who may not change them: each field's label and value, and a blocks
+     field as its items, each with the label of its kind and its own fields. -->
+<template data-sn-props="{ fields: CmsField[]; data: { [name: string]: unknown }; titles?: CmsTitles; media?: CmsMedia[] }">
+  <dl data-tm-layout="stack" data-tm-gap="md">
+    <template data-sn-for="f in fields" data-sn-key="f.name">
+      <div data-tm-layout="stack" data-tm-gap="xs">
+        <dt data-tm-muted data-sn-text="f.label"></dt>
+        <dd>
+          <template data-sn-if="f.widget == 'blocks' && cms.blockCount(data[f.name])">
+            <ol data-tm-layout="stack" data-tm-gap="md" role="list">
+              <template data-sn-for="r in cms.blockRows(f, data[f.name], cms.noKeys())" data-sn-key="r.key">
+                <li class="cms-block" data-tm-layout="stack" data-tm-gap="sm">
+                  <strong data-sn-text="r.kind?.label ?? String(r.item.type ?? 'Item')"></strong>
+                  <dl data-tm-layout="stack" data-tm-gap="sm">
+                    <template data-sn-for="sf in r.kind?.fields ?? []" data-sn-key="sf.name">
+                      <div data-tm-layout="stack" data-tm-gap="xs">
+                        <dt data-tm-muted data-sn-text="sf.label"></dt>
+                        <dd><sn-component use="{ markdown: 'cms-view-markdown', media: 'cms-view-media', text: 'cms-view-text' }[cms.viewOf(sf, r.item[sf.name])]" data-sn-with="{ field: sf, value: r.item[sf.name], titles: titles ?? {}, media: media ?? [] }"></sn-component></dd>
+                      </div>
+                    </template>
+                  </dl>
+                </li>
+              </template>
+            </ol>
+          </template>
+          <template data-sn-else>
+            <sn-component use="{ markdown: 'cms-view-markdown', media: 'cms-view-media', text: 'cms-view-text' }[cms.viewOf(f, data[f.name])]" data-sn-with="{ field: f, value: data[f.name], titles: titles ?? {}, media: media ?? [] }"></sn-component>
+          </template>
+        </dd>
+      </div>
+    </template>
+  </dl>
+</template>
+<style>
+  dl, dd, ol { margin: 0; padding: 0; }
+  ol { list-style: none; }
+</style>

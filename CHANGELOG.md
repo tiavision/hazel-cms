@@ -3,6 +3,21 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- A fourth role, `viewer`: reads drafts and published content, changes nothing. In the admin, viewers see
+  entries as text instead of forms.
+- Someone limited to some collections, and an API key with only `write:<collection>` scopes, now see only the
+  files those collections use and their own uploads. Before, they saw the whole media library.
+- `GET /admin/api/collections/{tree}/by-path` works for every tree the caller may read, not only personal
+  ones, and `…/tree` takes `published=true`: enough to show an internal wiki to signed-in people.
+- `/admin/api/openapi.json` needs a sign-in with a role, or an API key with a draft or write scope, since it
+  names every model. **To do:** tools that fetch it need a key now, or use `hazel-cms openapi --admin`.
+- The database is migrated at the first start. An older version does not open it afterwards, so back it up
+  before you update.
+- For Rust hosts: `Role` has the variant `Viewer`, `MediaQuery` a field `scope`, and the `Store` trait a method
+  `media_is_used`. The specs are made with utoipa 6.
+
 ## 0.1.0
 
 The first release: a self-hosted headless CMS in one binary, on SQLite, with its admin built in.

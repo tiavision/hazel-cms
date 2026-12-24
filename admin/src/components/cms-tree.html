@@ -2,15 +2,16 @@
      `locale`, a page without a version in it shows in the default language, marked): open and close a page's
      children, add a child page, and move a page: reorder a group by its handles (pointer or keyboard), drag a
      page's title onto another page or onto "Top level", or "Move…" (another parent and place, by keyboard).
-     Each move is one request to the move endpoint; after it the tree emits `moved`. -->
-<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; personal?: boolean }" data-sn-emits="{ moved: CmsSaved }">
+     Each move is one request to the move endpoint; after it the tree emits `moved`. `locked` is for someone who
+     only reads: nothing to add or move. -->
+<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; personal?: boolean; locked?: boolean }" data-sn-emits="{ moved: CmsSaved }">
   <div data-tm-layout="stack" data-tm-gap="sm"
        data-sn-state="{ closed: cms.noIds(), plan: cms.noMove(), error: '', dragged: cms.noDrag(), op: cms.noPlan() }">
 
     <!-- Drag a page's title onto another page to put it there (last below it), or onto "Top level" (in the
          toolbar while dragging, so nothing below moves). The handles reorder a group (cms-tree-group); "Move…"
          does both with the keyboard. -->
-    <alloy-drop data-sn-with="{ ghost: cms.dragLabel(items, dragged) }"
+    <alloy-drop data-sn-with="{ ghost: cms.dragLabel(items, dragged), disabled: locked ?? false }"
                 data-sn-on-lift="dragged = $event.detail; error = ''"
                 data-sn-on-move="op = cms.dropPlan(items, $event.detail.key, $event.detail.target); dragged = ''; run('cms-tree-move')"
                 data-sn-on-cancel="dragged = ''">
@@ -33,7 +34,7 @@
            data-sn-on-flip="closed = cms.flipped(closed, $event.detail)"
            data-sn-on-plan="plan = cms.movePlan(items, $event.detail); error = ''; openDialog('cms-move')"
            data-sn-on-reorder="op = $event.detail; error = ''; run('cms-tree-move')">
-        <cms-tree-group data-sn-with="{ collection, items, parent: '', closed, types, roots, locale, dragged, personal }"></cms-tree-group>
+        <cms-tree-group data-sn-with="{ collection, items, parent: '', closed, types, roots, locale, dragged, personal, locked }"></cms-tree-group>
       </div>
     </alloy-drop>
     <span hidden id="cms-tree-move" data-sn-when="op"

@@ -85,7 +85,7 @@ pub(crate) fn model_info(m: &Model, locales: &[String], definition: Option<&Valu
     }
 }
 
-/// The admin OpenAPI spec.
+/// The admin OpenAPI spec. It names every model, so it needs a sign-in, unlike the public one.
 #[utoipa::path(
     get,
     path = "/admin/api/openapi.json",
@@ -94,11 +94,14 @@ pub(crate) fn model_info(m: &Model, locales: &[String], definition: Option<&Valu
     responses(
         (status = 200, description = "This OpenAPI document", body = serde_json::Value),
         (status = 304, description = "Not modified"),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed for this role or key", body = crate::error::ErrorBody),
     )
 )]
-pub async fn openapi(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub async fn openapi(State(state): State<AppState>, access: Access, headers: HeaderMap) -> Result<Response, ApiError> {
+    access.require(Action::ReadModels)?;
     let spec = state.admin_spec();
-    cached(&headers, spec.json.clone(), &spec.etag)
+    Ok(cached(&headers, spec.json.clone(), &spec.etag))
 }
 
 /// All models the caller may read.
@@ -419,6 +422,7 @@ pub async fn create_entry(
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
+    crate::media::check_media_reach(&state, &access, &data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let id = hazel_cms_core::entry::new_id();
     let e = state
@@ -665,6 +669,7 @@ pub async fn update_entry(
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
+    crate::media::check_media_reach(&state, &access, &data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let shared = shared_fields(&state, m, &data);
     let moved = parent_id.as_ref().is_some_and(|p| *p != current.parent_id);
@@ -944,6 +949,7 @@ pub async fn put_singleton(
     check(m, &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
+    crate::media::check_media_reach(&state, &access, &data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let shared = shared_fields(&state, m, &data);
     let (e, created) = state

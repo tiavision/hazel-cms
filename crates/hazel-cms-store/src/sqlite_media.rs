@@ -1,5 +1,8 @@
 //! Media records in SQLite (the bytes are in a blob store).
 
+use std::collections::HashSet;
+
+use futures_util::TryStreamExt;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 use crate::types::*;
@@ -99,11 +102,49 @@ pub(crate) async fn list(pool: &SqlitePool, query: &MediaQuery) -> Result<Vec<Me
     if let Some(by) = &query.created_by {
         q.push(" AND created_by = ").push_bind(by.clone());
     }
+    if let Some(scope) = &query.scope {
+        let used = used_ids(pool, &scope.collections).await?;
+        q.push(" AND (created_by = ")
+            .push_bind(scope.uploader.clone())
+            .push(" OR id IN (SELECT value FROM json_each(")
+            .push_bind(serde_json::to_string(&used).expect("strings serialize"))
+            .push(")))");
+    }
     if let Some(before) = &query.before {
         q.push(" AND id < ").push_bind(before.clone());
     }
     q.push(" ORDER BY id DESC LIMIT ").push_bind(i64::from(query.limit));
     Ok(q.build_query_as().fetch_all(pool).await?)
+}
+
+/// Every id the entries of `collections` mention, in one pass over them: asking per media item
+/// would read them all again for each.
+async fn used_ids(pool: &SqlitePool, collections: &[String]) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    let mut rows = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT data, published FROM hazel_entries WHERE collection IN (SELECT value FROM json_each(?))",
+    )
+    .bind(serde_json::to_string(collections).expect("strings serialize"))
+    .fetch(pool);
+    while let Some((data, published)) = rows.try_next().await? {
+        hazel_cms_core::entry::collect_ids(&data, &mut out);
+        if let Some(p) = published.filter(|p| *p != data) {
+            hazel_cms_core::entry::collect_ids(&p, &mut out);
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) async fn is_used(pool: &SqlitePool, id: &str, collections: &[String]) -> Result<bool> {
+    let used: i64 = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE collection IN (SELECT value FROM json_each(?2)) \
+             AND (data LIKE ?1 ESCAPE '\\' OR published LIKE ?1 ESCAPE '\\'))",
+    )
+    .bind(format!("%{}%", like_escape(id)))
+    .bind(serde_json::to_string(collections).expect("strings serialize"))
+    .fetch_one(pool)
+    .await?;
+    Ok(used != 0)
 }
 
 pub(crate) async fn update(pool: &SqlitePool, id: &str, alt: &str, filename: &str, at: &str) -> Result<Media> {

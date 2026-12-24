@@ -73,27 +73,176 @@ async fn an_internal_model_does_not_publish_its_files() {
     assert_eq!(get_raw(&app, &img, ANON).await.0, StatusCode::NOT_FOUND);
     assert_eq!(get_raw(&app, url, &[]).await.0, StatusCode::OK);
 
-    // An editor of other collections sees that the file is in use, not by what.
-    let limited = &[("x-test-user", "lim"), ("x-test-role", "table")];
-    send(&app, Method::GET, "/admin/api/me", None, limited).await;
-    let users = get(&app, "/admin/api/users").await.body;
-    let user = users["items"][0]["id"].as_str().unwrap();
-    let r = send(
-        &app,
-        Method::PATCH,
-        &format!("/admin/api/users/{user}"),
-        Some(json!({ "role": "editor", "collections": [] })),
-        &[],
-    )
-    .await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let usage = format!("/admin/api/media/{id}/usage");
     let r = get(&app, &usage).await;
     assert_eq!(r.body["items"][0]["title"], "Secret case");
     assert_eq!(r.headers["cache-control"], "private, no-store");
-    let r = send(&app, Method::GET, &usage, None, limited).await;
-    assert_eq!(r.body["items"][0]["id"], case);
-    assert_eq!(r.body["items"][0]["title"], json!(null));
+
+    // An editor of other collections does not learn of the file.
+    let who = limited(&app, "lim", "editor", &[]).await;
+    assert_eq!(
+        send(&app, Method::GET, &usage, None, &who).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(get_raw(&app, url, &who).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get_raw(&app, &img, &who).await.0, StatusCode::NOT_FOUND);
+}
+
+const POSTS: &str = "/admin/api/collections/posts/entries";
+
+async fn file(app: &Router, name: &str, who: &[(&str, &str)]) -> (String, String) {
+    let m = upload(app, name, "image/png", &png(3, 2, name.len()), None, who).await;
+    assert_eq!(m.status, StatusCode::CREATED, "{}", m.body);
+    let of = |k: &str| m.body[k].as_str().unwrap().to_owned();
+    (of("id"), of("url"))
+}
+
+async fn library(app: &Router, who: &[(&str, &str)]) -> Vec<String> {
+    let r = send(app, Method::GET, "/admin/api/media", None, who).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let items = r.body["items"].as_array().unwrap();
+    items
+        .iter()
+        .map(|m| m["filename"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Someone limited to some collections has the files those use, and their own uploads.
+#[tokio::test]
+async fn a_collection_limit_narrows_the_library() {
+    let s = setup(|b| b).await;
+    let app = &s.app;
+    let posts = limited(app, "paula", "editor", &["posts"]).await;
+    let viewer = limited(app, "vic", "viewer", &["posts"]).await;
+    let (cover, cover_url) = file(app, "cover.png", &[]).await;
+    let (inline, inline_url) = file(app, "inline.png", &[]).await;
+    let (secret, secret_url) = file(app, "secret.png", &[]).await;
+    file(app, "unused.png", &[]).await;
+    file(app, "own.png", &posts).await;
+
+    let body = format!("![x]({inline_url})");
+    let r = post(app, POSTS, json!({ "data": { "title": "Hi", "cover": cover } })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let post_id = r.body["id"].as_str().unwrap().to_owned();
+    post(app, POSTS, json!({ "data": { "title": body } })).await;
+    let r = post(app, PAGES, json!({ "data": { "title": "Plan", "cover": secret } })).await;
+    let page = r.body["id"].as_str().unwrap().to_owned();
+
+    assert_eq!(library(app, &posts).await, ["own.png", "inline.png", "cover.png"]);
+    assert_eq!(library(app, &viewer).await, ["inline.png", "cover.png"]);
+    assert_eq!(library(app, &[]).await.len(), 5);
+    let author = [("x-test-user", "a"), ("x-test-role", "author")];
+    assert_eq!(library(app, &author).await.len(), 5, "no limit, no narrowing");
+    for who in [&posts, &viewer] {
+        for (id, url, status) in [
+            (&cover, &cover_url, StatusCode::OK),
+            (&inline, &inline_url, StatusCode::OK),
+            (&secret, &secret_url, StatusCode::NOT_FOUND),
+        ] {
+            let one = format!("/admin/api/media/{id}");
+            assert_eq!(send(app, Method::GET, &one, None, who).await.status, status);
+            assert_eq!(get_raw(app, url, who).await.0, status);
+            let img = get_raw(app, &format!("/img?url={url}&w=64"), who).await.0;
+            assert_eq!(img == StatusCode::NOT_FOUND, status == StatusCode::NOT_FOUND);
+        }
+    }
+    // Nor can they change or delete it.
+    let one = format!("/admin/api/media/{secret}");
+    for (method, body) in [(Method::PATCH, Some(json!({ "alt": "x" }))), (Method::DELETE, None)] {
+        assert_eq!(
+            send(app, method, &one, body, &posts).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    // A file is open to whoever reads an entry that uses it, so an entry of one's own cannot name
+    // one that is out of reach: in a field, a URL, in any case, or behind an escaped character.
+    let lower = secret.to_lowercase();
+    let (escaped, rest) = secret.split_at(2);
+    assert_eq!(escaped, "01");
+    for data in [
+        json!({ "title": "t", "cover": secret }),
+        json!({ "title": format!("![x]({secret_url})") }),
+        json!({ "title": format!("see {lower}") }),
+        json!({ "title": format!("\u{1}{rest}") }),
+    ] {
+        let r = send(app, Method::POST, POSTS, Some(json!({ "data": data })), &posts).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{data}: {}", r.body);
+        let uri = format!("{POSTS}/{post_id}");
+        let r = send(app, Method::PATCH, &uri, Some(json!({ "data": data })), &posts).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{data}: {}", r.body);
+    }
+    assert_eq!(library(app, &posts).await.len(), 3);
+    // What the entry has stays usable.
+    let uri = format!("{POSTS}/{post_id}");
+    let r = send(
+        app,
+        Method::PATCH,
+        &uri,
+        Some(json!({ "data": { "title": "Hello", "cover": cover } })),
+        &posts,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // Taken out and restored from the history.
+    let r = send(
+        app,
+        Method::PATCH,
+        &uri,
+        Some(json!({ "data": { "cover": null } })),
+        &posts,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(library(app, &posts).await, ["own.png", "inline.png"]);
+    let r = send(app, Method::POST, &format!("{uri}/revisions/2/restore"), None, &posts).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Published in a public model, the file is everyone's to fetch and to use.
+    let r = post(app, &format!("{PAGES}/{page}/publish"), json!(null)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = send(
+        app,
+        Method::POST,
+        POSTS,
+        Some(json!({ "data": { "title": "t", "cover": secret } })),
+        &posts,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    // Its uses elsewhere show without their titles.
+    let r = send(
+        app,
+        Method::GET,
+        &format!("/admin/api/media/{secret}/usage"),
+        None,
+        &posts,
+    )
+    .await;
+    let uses = r.body["items"].as_array().unwrap();
+    let plan = uses.iter().find(|u| u["collection"] == "pages").unwrap();
+    assert_eq!(plan["title"], json!(null));
+}
+
+#[tokio::test]
+async fn a_key_that_writes_one_collection_has_its_files_only() {
+    let s = setup(|b| b).await;
+    let (cover, _) = file(&s.app, "cover.png", &[]).await;
+    file(&s.app, "other.png", &[]).await;
+    post(&s.app, POSTS, json!({ "data": { "title": "Hi", "cover": cover } })).await;
+    for (scopes, seen) in [
+        (vec!["write:posts"], 1),
+        (vec!["write:pages"], 0),
+        (vec!["write:posts", "write:media"], 2),
+        (vec!["write:*"], 2),
+        (vec!["read:drafts"], 2),
+    ] {
+        let named = scopes.iter().map(|s| s.to_string()).collect();
+        let (_, key) = s.cms.create_api_key("k", named).await.unwrap();
+        let auth = format!("Bearer {key}");
+        let got = library(&s.app, &[("authorization", auth.as_str())]).await;
+        assert_eq!(got.len(), seen, "{scopes:?}: {got:?}");
+    }
 }
 
 #[tokio::test]

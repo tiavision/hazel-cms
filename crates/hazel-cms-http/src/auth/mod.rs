@@ -56,7 +56,7 @@ pub struct Access {
     pub email: Option<String>,
     pub via: Via,
     pub role: Option<Role>,
-    /// Limits an editor or author; `None` means all collections.
+    /// Limits an editor, author or viewer; `None` means all collections.
     pub collections: Option<Vec<String>>,
     /// Scopes of an API key.
     pub scopes: Vec<String>,
@@ -93,7 +93,12 @@ pub enum Action<'a> {
     ManageUsers,
     ManageKeys,
     ReadAudit,
-    /// See the media library and files of unpublished media.
+    /// Make a preview link: whoever has it sees the draft, signed in or not.
+    Preview {
+        collection: &'a str,
+    },
+    /// See the media library and files of unpublished media. Which files a caller limited to some
+    /// collections sees is up to [`Access::sees_all_media`].
     ReadMedia,
     UploadMedia,
     /// Change alt text or filename. `owner` is the uploader.
@@ -119,9 +124,10 @@ pub enum Denied {
 
 fn rank(r: Role) -> u8 {
     match r {
-        Role::Admin => 3,
-        Role::Editor => 2,
-        Role::Author => 1,
+        Role::Admin => 4,
+        Role::Editor => 3,
+        Role::Author => 2,
+        Role::Viewer => 1,
     }
 }
 
@@ -152,7 +158,9 @@ impl Access {
             let ok = match action {
                 // A key that may write a collection may also read it.
                 ReadModels => self.has_scope("read:drafts") || self.scopes.iter().any(|s| s.starts_with("write:")),
-                Read { collection } => self.has_scope("read:drafts") || self.can_write_with_key(collection),
+                Read { collection } | Preview { collection } => {
+                    self.has_scope("read:drafts") || self.can_write_with_key(collection)
+                }
                 Create { collection }
                 | Update { collection, .. }
                 | Delete { collection, .. }
@@ -176,11 +184,14 @@ impl Access {
         let ok = match action {
             ReadModels => true,
             ManageUsers | ManageKeys | ReadAudit | ManageWebhooks | ManageModels => false,
-            // Media are shared by every collection: a collection limit does not narrow them.
-            ReadMedia | UploadMedia => true,
+            ReadMedia => true,
+            Read { collection } => self.in_scope(collection),
+            // A viewer only reads.
+            _ if role == Role::Viewer => false,
+            Preview { collection } => self.in_scope(collection),
+            UploadMedia => true,
             EditMedia { .. } | DeleteMedia { .. } if role == Role::Editor => true,
             EditMedia { owner } | DeleteMedia { owner } => owner == self.id,
-            Read { collection } => self.in_scope(collection),
             Create { collection } | EditSingleton { collection } | Publish { collection } if role == Role::Editor => {
                 self.in_scope(collection)
             }
@@ -210,6 +221,18 @@ impl Access {
     /// role. `None` for an API key, which belongs to no person.
     pub fn owner(&self) -> Option<&str> {
         (self.via != Via::ApiKey).then_some(self.id.as_str())
+    }
+
+    /// Whether the caller sees every shared file. Someone limited to some collections sees their
+    /// own uploads and the files those collections use, and so does an API key that only writes
+    /// some.
+    pub fn sees_all_media(&self) -> bool {
+        match self.via {
+            Via::ApiKey => ["read:drafts", "write:*", "write:media"]
+                .iter()
+                .any(|s| self.has_scope(s)),
+            _ => self.role == Some(Role::Admin) || self.collections.is_none(),
+        }
     }
 
     /// Whether the caller may read a collection at all (lists of models are filtered by it).
@@ -486,6 +509,29 @@ mod tests {
                 false,
             ),
             (person(Some(Role::Author), None), Read { collection: "settings" }, true),
+            (person(Some(Role::Viewer), None), Read { collection: pages }, true),
+            (
+                person(Some(Role::Viewer), Some(&["posts"])),
+                Read { collection: pages },
+                false,
+            ),
+            (person(Some(Role::Viewer), None), ReadModels, true),
+            (person(Some(Role::Viewer), None), ReadMedia, true),
+            (person(Some(Role::Viewer), None), Create { collection: pages }, false),
+            (person(Some(Role::Viewer), None), own, false),
+            (person(Some(Role::Viewer), None), del_own, false),
+            (person(Some(Role::Viewer), None), Publish { collection: pages }, false),
+            (person(Some(Role::Viewer), None), Preview { collection: pages }, false),
+            (
+                person(Some(Role::Viewer), None),
+                EditSingleton { collection: pages },
+                false,
+            ),
+            (person(Some(Role::Viewer), None), UploadMedia, false),
+            (person(Some(Role::Viewer), None), EditMedia { owner: "me" }, false),
+            (person(Some(Role::Viewer), None), DeleteMedia { owner: "me" }, false),
+            (person(Some(Role::Viewer), None), ManageUsers, false),
+            (person(Some(Role::Author), None), Preview { collection: pages }, true),
             (key(&["read:drafts"]), Read { collection: pages }, true),
             (key(&["read:drafts"]), Create { collection: pages }, false),
             (key(&["write:pages"]), Read { collection: pages }, true),

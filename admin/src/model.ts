@@ -794,9 +794,9 @@ export function revisionTags(r: RevisionInfo): string[] {
 }
 
 /** A field's value as text, for showing an old revision. Long text is cut. */
-export function valueText(field: Field, value: unknown, titles: Titles = {}): string {
+export function valueText(field: Field, value: unknown, titles: Titles = {}, max = 300): string {
   if (value == null || value === '' || (Array.isArray(value) && value.length == 0)) return '—';
-  const cut = (s: string) => (s.length > 300 ? `${s.slice(0, 300)}…` : s);
+  const cut = (s: string) => (s.length > max ? `${s.slice(0, max)}…` : s);
   if (field.widget == 'relation') return listOf(value).map((id) => titles[id] ?? id).join(', ');
   if (field.widget == 'select') return listOf(value).map((v) => field.choices.find((c) => c.value == v)?.label ?? v).join(', ');
   if (field.widget == 'datetime' && typeof value == 'string') return shortDate(value);
@@ -804,6 +804,11 @@ export function valueText(field: Field, value: unknown, titles: Titles = {}): st
   if (typeof value == 'boolean') return value ? 'Yes' : 'No';
   if (typeof value == 'object') return cut(JSON.stringify(value));
   return cut(String(value));
+}
+
+/** Which `cms-view-…` component shows a field's value to someone who only reads; an empty one is text ("—"). */
+export function viewOf(field: Field, value: unknown): 'markdown' | 'media' | 'text' {
+  return listOf(value).length && (field.widget == 'markdown' || field.widget == 'media') ? field.widget : 'text';
 }
 
 /** A media item, as the admin API returns it (the spec's `MediaBody`). */
@@ -1560,11 +1565,12 @@ export interface UserLike {
 }
 
 /** The roles an admin can give, and "no role", in the order the Users page offers them. */
-export const ROLES: readonly { value: '' | 'admin' | 'editor' | 'author'; label: string }[] = [
+export const ROLES: readonly { value: '' | 'admin' | 'editor' | 'author' | 'viewer'; label: string }[] = [
   { value: '', label: 'No role yet' },
   { value: 'admin', label: 'Admin' },
   { value: 'editor', label: 'Editor' },
   { value: 'author', label: 'Author' },
+  { value: 'viewer', label: 'Viewer' },
 ];
 
 export function noUser(): UserLike | null {
@@ -1572,13 +1578,23 @@ export function noUser(): UserLike | null {
 }
 
 /** The role a select's value stands for: `''` is no role. */
-export function roleOrNull(value: string): 'admin' | 'editor' | 'author' | null {
-  return value == 'admin' || value == 'editor' || value == 'author' ? value : null;
+export function roleOrNull(value: string): 'admin' | 'editor' | 'author' | 'viewer' | null {
+  return value == 'admin' || value == 'editor' || value == 'author' || value == 'viewer' ? value : null;
 }
 
 /** A role in words, for a sentence: "an editor", or "without a role". */
 export function roleLabel(role: string | null | undefined): string {
-  return role ? 'an ' + role : 'without a role';
+  return role ? (/^[aeiou]/.test(role) ? 'an ' : 'a ') + role : 'without a role';
+}
+
+/** Whether someone may change anything: a viewer only reads. The server decides; this hides what it would refuse. */
+export function canWrite(me: { role?: string | null } | null | undefined): boolean {
+  return me?.role != 'viewer';
+}
+
+/** Whether someone may publish. */
+export function canPublish(me: { role?: string | null } | null | undefined): boolean {
+  return canWrite(me) && me?.role != 'author';
 }
 
 /** What to call someone: their name, else their email, else the id their sign-in knows them by. */
