@@ -105,6 +105,9 @@ pub enum Action<'a> {
     },
     /// Webhooks and their delivery log (admins only).
     ManageWebhooks,
+    /// Create, change and delete content types stored in the database (admins, and API keys
+    /// with `manage:models`).
+    ManageModels,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +159,7 @@ impl Access {
                 | Publish { collection }
                 | EditSingleton { collection } => self.can_write_with_key(collection),
                 ManageUsers | ManageKeys | ReadAudit | ManageWebhooks => false,
+                ManageModels => self.has_scope("manage:models"),
                 ReadMedia => self.has_scope("read:drafts") || self.scopes.iter().any(|s| s.starts_with("write:")),
                 UploadMedia | EditMedia { .. } | DeleteMedia { .. } => {
                     self.has_scope("write:*") || self.has_scope("write:media")
@@ -171,7 +175,7 @@ impl Access {
         }
         let ok = match action {
             ReadModels => true,
-            ManageUsers | ManageKeys | ReadAudit | ManageWebhooks => false,
+            ManageUsers | ManageKeys | ReadAudit | ManageWebhooks | ManageModels => false,
             // Media are shared by every collection: a collection limit does not narrow them.
             ReadMedia | UploadMedia => true,
             EditMedia { .. } | DeleteMedia { .. } if role == Role::Editor => true,

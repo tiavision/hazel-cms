@@ -148,7 +148,8 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
     std::fs::create_dir_all(out).map_err(io(out))?;
     // Published entries and where each goes.
     let mut entries: Vec<(&Model, Entry)> = Vec::new();
-    for m in state.models().iter().filter(|m| !m.personal) {
+    let models = state.models();
+    for m in models.iter().filter(|m| !m.personal) {
         for e in all_entries(state, m).await? {
             if e.published.is_some() {
                 entries.push((m, e));

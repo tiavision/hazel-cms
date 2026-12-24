@@ -9,6 +9,7 @@ pub mod admin_ui;
 pub mod auth;
 mod body;
 mod changes;
+mod content_types;
 mod entry_json;
 mod error;
 mod events;
@@ -41,7 +42,7 @@ pub use import::{ImportError, ImportOptions, ImportProblem, ImportReport, import
 pub use media::{DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings};
 pub use personal::delete_personal;
 pub use schedule::{CHECK_EVERY, PREVIEW_SECONDS, publish_due, run as run_schedules};
-pub use state::{AppState, StateConfig, server_url as state_server_url};
+pub use state::{AppState, CurrentModels, StateConfig, server_url as state_server_url};
 pub use webhooks::{
     DeliveryBody, MAX_ATTEMPTS, SecretKey, WebhookBody, WebhookEvent, WebhookPayload, backoff, deliver_due,
     http_client, queue_webhook_events, run_webhooks, signature,
@@ -137,7 +138,12 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/admin/api/media/{id}/usage", get(media::media_usage))
         .route("/admin/api/models", get(admin::list_models))
-        .route("/admin/api/models/{name}", get(admin::get_model))
+        .route(
+            "/admin/api/models/{name}",
+            get(admin::get_model)
+                .put(content_types::put_model)
+                .delete(content_types::delete_model),
+        )
         .route(
             "/admin/api/collections/{collection}/entries",
             get(admin::list_entries).post(admin::create_entry),

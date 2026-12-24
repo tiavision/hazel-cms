@@ -430,7 +430,7 @@ async fn link_targets(
             let info = found
                 .get(&id)
                 .and_then(|e| {
-                    let tm = state.models().get(&e.collection).filter(|m| m.public)?;
+                    let tm = state.models().get(&e.collection).filter(|m| m.public).cloned()?;
                     let published = e.published.as_ref()?;
                     Some(LinkInfo {
                         url: tm.entry_url(
@@ -439,7 +439,7 @@ async fn link_targets(
                             e.published_path.as_deref(),
                             &e.locale,
                         ),
-                        title: title_of(tm, published),
+                        title: title_of(&tm, published),
                         exists: true,
                     })
                 })
@@ -673,12 +673,12 @@ pub async fn public_backlinks(
         .into_iter()
         .filter_map(|l| {
             let e = entries.get(&(l.source_id.clone(), l.locale.clone()))?;
-            let sm = state.models().get(&e.collection).filter(|m| m.public)?;
+            let sm = state.models().get(&e.collection).filter(|m| m.public).cloned()?;
             let published = e.published.as_ref()?;
             Some(BacklinkBody {
                 id: e.id.clone(),
                 collection: e.collection.clone(),
-                title: title_of(sm, published),
+                title: title_of(&sm, published),
                 path: e.published_path.clone(),
                 url: sm.entry_url(
                     &e.id,
@@ -1033,7 +1033,7 @@ pub async fn public_search(
         .into_iter()
         .filter_map(|h| {
             let e = entries.get(&h.entry_id)?;
-            let m = state.models().get(&e.collection)?;
+            let m = state.models().get(&e.collection).cloned()?;
             Some(SearchResultBody {
                 url: m.entry_url(
                     &e.id,

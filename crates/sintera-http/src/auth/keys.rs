@@ -55,7 +55,7 @@ pub fn check_scopes(scopes: &[String], models: &Models) -> Result<(), String> {
     }
     for s in scopes {
         match s.as_str() {
-            "read:public" | "read:drafts" | "write:*" | "write:media" => {}
+            "read:public" | "read:drafts" | "write:*" | "write:media" | "manage:models" => {}
             other => match other.strip_prefix("write:") {
                 Some(c) if models.get(c).is_some_and(|m| m.personal) => {
                     return Err(format!("`{s}`: `{c}` is personal; API keys cannot reach it"));
@@ -64,7 +64,7 @@ pub fn check_scopes(scopes: &[String], models: &Models) -> Result<(), String> {
                 Some(c) => return Err(format!("`{s}`: there is no model `{c}`")),
                 None => {
                     return Err(format!(
-                        "unknown scope `{s}`; use read:public, read:drafts, write:*, write:media or write:<collection>"
+                        "unknown scope `{s}`; use read:public, read:drafts, write:*, write:media, write:<collection> or manage:models"
                     ));
                 }
             },

@@ -287,3 +287,25 @@ Trimmed by Tia as not core CMS features:
 - Revision diffs and a recent-changes feed in M8. Tia brought both back, as pages of
   the admin (see "Wiki extras").
 - Page building (block layouts, sections). See M12.
+
+## M15: Content types without code
+
+Added at Tia's request, so people without a technical background can create and
+change content types such as "Shows" or "Team members", in Sintera's admin or in a builder on
+top of it (Bindery).
+
+**Step 1, built**: content types created and changed while the CMS runs, through
+`PUT` and `DELETE /admin/api/models/{name}` (admins, keys with `manage:models`), stored in the
+database beside the model files, with a dry run. Only changes that leave every existing entry
+valid and need nothing rebuilt; everything else is refused with a sentence. The model set is
+swapped at once, with both specs and their ETag.
+
+**Step 2** (needs approval): changes with a data step in one transaction: renaming a field (its
+data in entries and revisions moves along), a new required field with a value to fill in, safe
+type changes, and removing a field or type that holds content after a confirmation (revisions
+keep the old data). Changes to relation, media, Markdown and search settings with the rebuild
+they need.
+
+**Step 3** (needs approval): a "Content types" page in the admin: a plain form with field kinds
+in everyday words, showing the dry run before saving. A live event when the models change, so
+an open admin reloads its forms.

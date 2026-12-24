@@ -448,7 +448,7 @@ pub async fn create_api_key(
     let body: ApiKeyCreate = parse_body(&headers, &bytes)?;
     let (key, secret) = issue_api_key(
         state.store().as_ref(),
-        state.models(),
+        &state.models(),
         &body.name,
         body.scopes,
         &access.id,

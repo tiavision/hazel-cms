@@ -372,9 +372,9 @@ impl CmsBuilder {
     /// Loads and checks the models, opens the database and runs the CMS's own migrations.
     pub async fn build(self) -> Result<Cms, Error> {
         let search_mode = self.search_mode.map_err(Error::Config)?;
-        let models = match self.models {
-            Some(ModelSource::Dir(dir)) => Models::load_dir(&dir)?,
-            Some(ModelSource::Models(list)) => Models::new(list)?,
+        let fixed = match self.models {
+            Some(ModelSource::Dir(dir)) => Models::read_dir(&dir)?,
+            Some(ModelSource::Models(list)) => list,
             None => return Err(Error::Config("no models: call models_dir() or models()".into())),
         };
         let secret_key = match self.secret_key {
@@ -391,6 +391,26 @@ impl CmsBuilder {
             None => return Err(Error::Config("no database: call database()".into())),
         };
         store.migrate().await?;
+        // Content types created through the admin API come from the database, beside the files.
+        let mut stored = std::collections::HashMap::new();
+        let mut list = fixed;
+        for m in store.list_models().await? {
+            if list.iter().any(|f| f.name == m.name) {
+                return Err(Error::Config(format!(
+                    "content type `{}` is defined in a model file and was also created in the admin; \
+                     remove the file, or delete the content type in the admin",
+                    m.name
+                )));
+            }
+            let model = sintera_core::Model::from_definition(&m.name, m.definition.clone())
+                .map_err(|e| Error::Config(format!("content type `{}` stored in the database: {e}", m.name)))?;
+            list.push(model);
+            stored.insert(m.name, m.definition);
+        }
+        if list.is_empty() {
+            tracing::warn!("no content types yet: add model files, or create content types in the admin");
+        }
+        let models = Models::new(list)?;
         report_invalid_entries(store.as_ref(), &models).await?;
         // `subscribe()` receivers get every event after this point, even when run() starts later.
         let events_from = store.event_bounds().await?.map_or(0, |(_, max)| max);
@@ -402,6 +422,7 @@ impl CmsBuilder {
             store,
             blobs,
             models,
+            stored,
             self.identity,
             StateConfig {
                 base_path: base_path.clone(),
@@ -705,7 +726,7 @@ impl Cms {
     /// Creates an API key, e.g. for a first machine client before anyone has signed in.
     /// Returns the key's id and the full key, which is shown only here.
     pub async fn create_api_key(&self, name: &str, scopes: Vec<String>) -> Result<(String, String), Error> {
-        let (key, secret) = sintera_http::issue_api_key(self.store().as_ref(), self.models(), name, scopes, "cli")
+        let (key, secret) = sintera_http::issue_api_key(self.store().as_ref(), &self.models(), name, scopes, "cli")
             .await
             .map_err(|e| Error::Config(e.body["errors"].to_string()))?;
         Ok((key.id, secret))
@@ -716,7 +737,9 @@ impl Cms {
         self.inner.state.base_path()
     }
 
-    pub fn models(&self) -> &Models {
+    /// The models as they are now: those from files or code, and the content types created
+    /// through the admin API.
+    pub fn models(&self) -> sintera_http::CurrentModels {
         self.inner.state.models()
     }
 

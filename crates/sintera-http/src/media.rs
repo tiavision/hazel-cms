@@ -668,7 +668,8 @@ async fn uses_with_titles(
             continue;
         }
         let model = mine
-            .or_else(|| state.models().get(&u.collection))
+            .cloned()
+            .or_else(|| state.models().get(&u.collection).cloned())
             .filter(|m| access.may_read(&m.name));
         let title = match model {
             Some(model) => {
@@ -681,7 +682,7 @@ async fn uses_with_titles(
                     .store()
                     .get_entry(model.key(), &u.locale, lookup)
                     .await?
-                    .and_then(|e| title_of(model, &e.data))
+                    .and_then(|e| title_of(&model, &e.data))
             }
             None => None,
         };

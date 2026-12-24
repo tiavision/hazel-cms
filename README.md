@@ -101,7 +101,8 @@ the claim no longer gives one; a role an admin gave stays.
 | `author` | Create entries, edit their own, delete their own unpublished ones. No publishing, no singletons. Cannot change an entry while it is scheduled to be published, nor what other people's language versions share with theirs (shared fields, type, place in the tree). |
 
 **API keys** (`Authorization: Bearer sintera_…`, only a hash is stored) carry scopes:
-`read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing).
+`read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing),
+`write:media`, and `manage:models` to create and change [content types](#content-types-in-the-admin-api).
 Keys never manage users, keys or the audit log. Create them with the CLI, `Cms::create_api_key`,
 or `POST /admin/api/api-keys`. Set `public_api_key_required = true` to make the public API need
 a key with `read:public`.
@@ -187,8 +188,39 @@ fields:
 
 Fields are JSON Schema plus one shorthand, `required: true`. Keywords starting with `x-cms-`
 (`x-cms-widget`, `x-cms-relation`, `x-cms-label`, `x-cms-help`, ...) pass through to the specs.
-`public: false` keeps a model out of the public API. Changing a model means editing its file
+`public: false` keeps a model out of the public API. Changing a model file means editing it
 and restarting; entries that no longer match are reported at startup.
+
+### Content types in the admin API
+
+Models can also be created and changed while the CMS runs, without files, by admins and by API
+keys with `manage:models`. They are stored in the database (`sintera_models`) and come back on
+every start, beside the model files. A name lives in one place: a model file cannot be changed
+through the API (409 `defined_in_file`), and a file with the name of a stored model stops the
+CMS at startup. A CMS may start with an empty models directory and get all its types this way.
+
+- `PUT /admin/api/models/{name}` takes the definition, the same shape as a model file in JSON
+  (`label`, `kind`, `title_field`, `slug_field`, `fields`, `types`, ...), and creates (201) or
+  changes (200) the type. The answer lists what changed, one sentence each, and how many entries
+  the type has. `?dry_run=true` checks the change and answers the same, without saving.
+- `GET /admin/api/models[/{name}]` marks these types `stored: true` and returns their
+  `definition`.
+- `DELETE /admin/api/models/{name}` deletes a stored type that has no entries and that no other
+  type relates to (409 `has_entries`, `in_use`).
+
+A change is checked against every entry first (drafts and published copies, every language). It
+is made only if all of them still fit, so a new optional field, labels and help, a looser limit,
+or removing a field nobody filled in are fine, and a required field is fine once every entry has
+a value. For now it may not change what stored content is built from: a field's relation, media
+types, Markdown or search settings, the kind, the title or slug field, `localized`, `personal`,
+or the page type rules of a tree. Those are refused with 422 and a sentence per field, as is a
+change that some entries would not fit (`"1 entry would no longer fit `price`: …"`). Personal
+types are defined in files only.
+
+Once saved, the new models are served at once: the APIs, the admin, MCP and both OpenAPI specs,
+whose `info.version` and ETag change with them, so a site built against the spec (a sinter site's
+types) sees the change on its next fetch. `sintera openapi` reads model files only; fetch
+`/api/v1/openapi.json` from a running CMS to include stored types.
 
 A **tree** keeps `parent_id`, a sibling `position` and a `path` (slugs joined by `/`) per entry.
 Slugs are unique among siblings; renaming or moving a page rewrites the paths of its whole
@@ -746,6 +778,7 @@ commands.
 | ✅ M12 | Content blocks: a list of typed items with a sortable admin widget (no page builder); drag and drop in the page tree. |
 | ✅ M13 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
 | ✅ M14 | Preview links for drafts, scheduled publish and unpublish. |
+| ✅ M15 | Content types created and changed through the admin API, stored in the database, with a dry run; changes that keep content valid only (step 1). |
 
 M9 to M14 are planned in [docs/roadmap.md](docs/roadmap.md).
 

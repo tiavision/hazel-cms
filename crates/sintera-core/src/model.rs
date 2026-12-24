@@ -1140,6 +1140,19 @@ impl Models {
 
     /// Loads every `*.yaml`, `*.yml` and `*.schema.json` file in `dir` (not recursive).
     pub fn load_dir(dir: &Path) -> Result<Models, ModelError> {
+        let models = Self::read_dir(dir)?;
+        if models.is_empty() {
+            return Err(ModelError::File {
+                path: dir.display().to_string(),
+                message: "no model files (*.yaml, *.yml, *.schema.json) found".into(),
+            });
+        }
+        Models::new(models)
+    }
+
+    /// Reads every model file in a directory, without checking them together. An empty
+    /// directory gives an empty list.
+    pub fn read_dir(dir: &Path) -> Result<Vec<Model>, ModelError> {
         let io = |source| ModelError::Io {
             path: dir.display().to_string(),
             source,
@@ -1178,13 +1191,7 @@ impl Models {
             model.source = Some(path.clone());
             models.push(model);
         }
-        if models.is_empty() {
-            return Err(ModelError::File {
-                path: dir.display().to_string(),
-                message: "no model files (*.yaml, *.yml, *.schema.json) found".into(),
-            });
-        }
-        Models::new(models)
+        Ok(models)
     }
 
     pub fn get(&self, name: &str) -> Option<&Arc<Model>> {

@@ -1176,6 +1176,181 @@
             }
           }
         }
+      },
+      "put": {
+        "tags": [
+          "Models"
+        ],
+        "summary": "Create or change a content type.",
+        "description": "The body is the model's definition, the same shape as a model file (`label`, `kind`,\n`title_field`, `slug_field`, `fields`, ...). Models from files cannot be changed here (409\n`defined_in_file`). For now a change must keep every existing entry valid and must not touch\nwhat is built from stored content: a field's relation, media types, Markdown or search\nsettings, the kind, the title and slug fields, languages, or the page type rules of a tree with\npages. Anything else is refused with 422.",
+        "operationId": "putModel",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Model name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "path",
+            "description": "Check the change and say what it would do, without saving it.",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The model definition, as in a model file",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed (or, with dry_run, what would change)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelChange"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelChange"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admins and keys with `manage:models` only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The model is defined in a file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid definition, or a change that is not possible yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Models"
+        ],
+        "summary": "Delete a content type that has no entries.",
+        "description": "Only content types created through this API, and only while no entry of them exists and no\nother content type relates to them.",
+        "operationId": "deleteModel",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Model name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admins and keys with `manage:models` only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Defined in a file, has entries, or another type relates to it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/admin/api/openapi.json": {
@@ -4962,6 +5137,44 @@
           }
         }
       },
+      "ModelChange": {
+        "type": "object",
+        "description": "What a change to a content type does, or would do with `dry_run`.",
+        "required": [
+          "dry_run",
+          "created",
+          "changes",
+          "entries",
+          "model"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether nothing was saved (`?dry_run=true`)."
+          },
+          "created": {
+            "type": "boolean",
+            "description": "Whether the content type is new."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What changes, one sentence each. Empty when the definition is the same."
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many entries the content type has (every language and state).",
+            "minimum": 0
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelInfo",
+            "description": "The content type as it is (or would be) after the change."
+          }
+        }
+      },
       "ModelInfo": {
         "type": "object",
         "description": "A model as the admin UI reads it.",
@@ -4974,7 +5187,9 @@
           "locales",
           "personal",
           "preview",
-          "schema"
+          "schema",
+          "stored",
+          "definition"
         ],
         "properties": {
           "name": {
@@ -5026,6 +5241,17 @@
           "schema": {
             "type": "object",
             "description": "The compiled JSON Schema (draft 2020-12) of the entry data, with `x-cms-*` keywords."
+          },
+          "stored": {
+            "type": "boolean",
+            "description": "Whether the model was created through this API (stored in the database), so admins can\nchange it while the CMS runs. Models from files are changed in their file."
+          },
+          "definition": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The definition of a stored model, the same shape as a model file; `null` for models from\nfiles."
           }
         }
       },

@@ -414,11 +414,11 @@ async fn models_and_specs() {
 async fn specs_without_a_server_match_the_served_ones() {
     let (cms, app, _dir) = cms().await;
     assert_eq!(
-        sintera::openapi::public(cms.models(), &sintera::Config::default()),
+        sintera::openapi::public(&cms.models(), &sintera::Config::default()),
         get(&app, "/api/v1/openapi.json").await.body
     );
     assert_eq!(
-        sintera::openapi::admin(cms.models(), &sintera::Config::default()),
+        sintera::openapi::admin(&cms.models(), &sintera::Config::default()),
         get(&app, "/admin/api/openapi.json").await.body
     );
 }

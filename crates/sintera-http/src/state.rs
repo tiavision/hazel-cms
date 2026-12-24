@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use sintera_core::{Model, Models, SchemaValidator};
 use sintera_store::Store;
@@ -71,34 +71,35 @@ pub(crate) struct AuthRuntime {
 struct Inner {
     store: Arc<dyn Store>,
     blobs: Option<Arc<dyn sintera_store::BlobStore>>,
-    models: Models,
-    apis: HashMap<String, ModelApi>,
+    /// The models and what is derived from them. Replaced as a whole when a content type is
+    /// created or changed through the admin API.
+    catalog: RwLock<Arc<Catalog>>,
+    /// Model changes are checked and applied one at a time.
+    model_change: tokio::sync::Mutex<()>,
     identity: Option<Arc<dyn Identity>>,
     config: StateConfig,
     auth: AuthRuntime,
-    public_spec: Spec,
-    admin_spec: Spec,
     closing: tokio_util::sync::CancellationToken,
     webhook_wake: crate::webhooks::Wake,
 }
 
-/// Shared state of the CMS router. Cheap to clone.
-#[derive(Clone)]
-pub struct AppState(Arc<Inner>);
+/// The models a CMS serves at one moment, with their request validators and both specs.
+pub(crate) struct Catalog {
+    models: Models,
+    apis: HashMap<String, ModelApi>,
+    public_spec: Arc<Spec>,
+    admin_spec: Arc<Spec>,
+    /// Models stored in the database (created through the admin API), with their definitions;
+    /// the others come from files or code and cannot be changed while the CMS runs.
+    stored: HashMap<String, serde_json::Value>,
+}
 
-impl AppState {
-    pub fn new(
-        store: Arc<dyn Store>,
-        blobs: Option<Arc<dyn sintera_store::BlobStore>>,
+impl Catalog {
+    fn new(
         models: Models,
-        identity: Option<Arc<dyn Identity>>,
-        config: StateConfig,
-    ) -> Result<Self, String> {
-        for l in &config.locales {
-            if !valid_locale(l) {
-                return Err(format!("locales: `{l}` is not a language tag such as `en` or `de-CH`"));
-            }
-        }
+        stored: HashMap<String, serde_json::Value>,
+        config: &StateConfig,
+    ) -> Result<Catalog, String> {
         if let Some(m) = models.iter().find(|m| m.localized)
             && config.locales.is_empty()
         {
@@ -124,11 +125,12 @@ impl AppState {
                 },
             );
         }
-        let auth = auth_runtime(&config)?;
-        let server = server_url(&config);
-        let spec = |v: serde_json::Value, which: &str| Spec {
-            json: serde_json::to_vec_pretty(&v).expect("spec serializes").into(),
-            etag: format!("\"{}-{which}\"", models.revision()),
+        let server = server_url(config);
+        let spec = |v: serde_json::Value, which: &str| {
+            Arc::new(Spec {
+                json: serde_json::to_vec_pretty(&v).expect("spec serializes").into(),
+                etag: format!("\"{}-{which}\"", models.revision()),
+            })
         };
         let public_spec = spec(
             openapi::public_spec(&models, &server, &config.auth, &config.locales),
@@ -138,19 +140,105 @@ impl AppState {
             openapi::admin_spec(&models, &server, &config.auth, &config.locales),
             "admin",
         );
+        Ok(Catalog {
+            models,
+            apis,
+            public_spec,
+            admin_spec,
+            stored,
+        })
+    }
+}
+
+/// A set of models compiled by [`AppState::prepare_models`], ready to serve.
+pub(crate) struct PreparedModels(Arc<Catalog>);
+
+/// The models as they were when [`AppState::models`] was called. A content type created or
+/// changed afterwards shows up on the next call.
+#[derive(Clone)]
+pub struct CurrentModels(Arc<Catalog>);
+
+impl std::ops::Deref for CurrentModels {
+    type Target = Models;
+    fn deref(&self) -> &Models {
+        &self.0.models
+    }
+}
+
+impl CurrentModels {
+    /// Whether a model is stored in the database, so it can be changed through the admin API.
+    pub fn is_stored(&self, name: &str) -> bool {
+        self.0.stored.contains_key(name)
+    }
+
+    /// The definition of a model stored in the database, as it was saved.
+    pub fn definition(&self, name: &str) -> Option<&serde_json::Value> {
+        self.0.stored.get(name)
+    }
+
+    /// Every stored model's definition, by name.
+    pub fn definitions(&self) -> &HashMap<String, serde_json::Value> {
+        &self.0.stored
+    }
+}
+
+/// Shared state of the CMS router. Cheap to clone.
+#[derive(Clone)]
+pub struct AppState(Arc<Inner>);
+
+impl AppState {
+    /// `stored` holds the definitions of the models that come from the database (created through
+    /// the admin API).
+    pub fn new(
+        store: Arc<dyn Store>,
+        blobs: Option<Arc<dyn sintera_store::BlobStore>>,
+        models: Models,
+        stored: HashMap<String, serde_json::Value>,
+        identity: Option<Arc<dyn Identity>>,
+        config: StateConfig,
+    ) -> Result<Self, String> {
+        for l in &config.locales {
+            if !valid_locale(l) {
+                return Err(format!("locales: `{l}` is not a language tag such as `en` or `de-CH`"));
+            }
+        }
+        let catalog = Catalog::new(models, stored, &config)?;
+        let auth = auth_runtime(&config)?;
         Ok(Self(Arc::new(Inner {
             store,
             blobs,
-            models,
-            apis,
+            catalog: RwLock::new(Arc::new(catalog)),
+            model_change: tokio::sync::Mutex::new(()),
             identity,
             config,
             auth,
-            public_spec,
-            admin_spec,
             closing: tokio_util::sync::CancellationToken::new(),
             webhook_wake: Default::default(),
         })))
+    }
+
+    fn catalog(&self) -> Arc<Catalog> {
+        self.0.catalog.read().expect("catalog lock").clone()
+    }
+
+    /// Compiles a new set of models (validators and specs) without serving it yet.
+    pub(crate) fn prepare_models(
+        &self,
+        models: Models,
+        stored: HashMap<String, serde_json::Value>,
+    ) -> Result<PreparedModels, String> {
+        Catalog::new(models, stored, &self.0.config).map(|c| PreparedModels(Arc::new(c)))
+    }
+
+    /// Serves prepared models from now on (after a content type was created, changed or
+    /// deleted). Requests that already started finish with the models they began with.
+    pub(crate) fn install_models(&self, prepared: PreparedModels) {
+        *self.0.catalog.write().expect("catalog lock") = prepared.0;
+    }
+
+    /// Held while a model change is checked and applied, so two changes never race.
+    pub(crate) async fn lock_model_changes(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.0.model_change.lock().await
     }
 
     pub fn store(&self) -> &Arc<dyn Store> {
@@ -166,8 +254,9 @@ impl AppState {
         &self.0.config.media
     }
 
-    pub fn models(&self) -> &Models {
-        &self.0.models
+    /// The models as they are now.
+    pub fn models(&self) -> CurrentModels {
+        CurrentModels(self.catalog())
     }
 
     pub fn base_path(&self) -> &str {
@@ -301,8 +390,8 @@ impl AppState {
         (!self.0.config.auth.providers.is_empty()).then(|| self.url("/auth/login"))
     }
 
-    pub(crate) fn api(&self, name: &str) -> Option<&ModelApi> {
-        self.0.apis.get(name)
+    pub(crate) fn api(&self, name: &str) -> Option<ModelApi> {
+        self.catalog().apis.get(name).cloned()
     }
 
     /// A model as `access` sees it: a personal one bound to the caller's own entries. `None` when
@@ -324,12 +413,12 @@ impl AppState {
             .collect()
     }
 
-    pub(crate) fn public_spec(&self) -> &Spec {
-        &self.0.public_spec
+    pub(crate) fn public_spec(&self) -> Arc<Spec> {
+        self.catalog().public_spec.clone()
     }
 
-    pub(crate) fn admin_spec(&self) -> &Spec {
-        &self.0.admin_spec
+    pub(crate) fn admin_spec(&self) -> Arc<Spec> {
+        self.catalog().admin_spec.clone()
     }
 
     /// The root-relative path of a CMS route.

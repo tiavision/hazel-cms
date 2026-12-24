@@ -806,3 +806,15 @@ pub struct PreviewGrant {
     pub created_by: String,
     pub expires_at: String,
 }
+
+/// A content type created or changed through the admin API (not one from a model file).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredModel {
+    pub name: String,
+    /// The definition as JSON, the same shape as a model file.
+    pub definition: Value,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_by: String,
+    pub updated_at: String,
+}

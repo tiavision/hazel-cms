@@ -2244,6 +2244,18 @@ impl Store for SqliteStore {
         crate::sqlite_media::take_variants(&self.pool, hash).await
     }
 
+    async fn list_models(&self) -> Result<Vec<StoredModel>> {
+        crate::sqlite_models::list(&self.pool).await
+    }
+
+    async fn put_model(&self, model: StoredModel) -> Result<StoredModel> {
+        crate::sqlite_models::put(&self.pool, model).await
+    }
+
+    async fn delete_model(&self, name: &str) -> Result<()> {
+        crate::sqlite_models::delete(&self.pool, name).await
+    }
+
     async fn create_webhook(&self, webhook: Webhook) -> Result<()> {
         crate::sqlite_webhooks::create(&self.pool, webhook).await
     }

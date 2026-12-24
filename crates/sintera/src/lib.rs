@@ -42,7 +42,9 @@ pub use sintera_http::{SecretKey, WebhookEvent, WebhookPayload, signature as web
 pub use sintera_store::ContentEvent;
 
 pub use sintera_core::{Model, ModelKind, Models, Role};
-pub use sintera_http::{AuthConfig, BASE_PATH_HEADER, Identity, OidcProviderConfig, Principal, RoleFromClaim};
+pub use sintera_http::{
+    AuthConfig, BASE_PATH_HEADER, CurrentModels, Identity, OidcProviderConfig, Principal, RoleFromClaim,
+};
 
 /// OpenAPI specs without a running server, as `sintera openapi` writes them.
 pub mod openapi {

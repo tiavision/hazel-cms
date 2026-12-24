@@ -10,6 +10,7 @@ mod sqlite;
 mod sqlite_auth;
 mod sqlite_changes;
 mod sqlite_media;
+mod sqlite_models;
 mod sqlite_personal;
 mod sqlite_search;
 mod sqlite_tree;
@@ -381,6 +382,15 @@ pub trait Store: Send + Sync + 'static {
     async fn retry_webhook_delivery(&self, id: &str, at: &str) -> Result<WebhookDelivery>;
     /// Deletes finished deliveries created before `before`.
     async fn prune_webhook_deliveries(&self, before: &str) -> Result<u64>;
+
+    // --- Content types created through the admin API ---
+
+    /// Every stored model, by name.
+    async fn list_models(&self) -> Result<Vec<StoredModel>>;
+    /// Creates a model or replaces its definition; `created_*` of an existing one are kept.
+    async fn put_model(&self, model: StoredModel) -> Result<StoredModel>;
+    /// [`StoreError::NotFound`] when there is no such stored model.
+    async fn delete_model(&self, name: &str) -> Result<()>;
 }
 
 pub(crate) fn json_object(text: &str) -> Result<Map<String, Value>> {

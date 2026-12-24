@@ -684,20 +684,20 @@ fn wants_drafts(ctx: &Ctx, args: &Map<String, Value>) -> Result<bool, ToolFail> 
 }
 
 /// The model a tool is about: `collection`, else the first tree (or the only model).
-fn model_of<'a>(ctx: &'a Ctx, args: &Map<String, Value>) -> Result<&'a Model, ToolFail> {
+fn model_of(ctx: &Ctx, args: &Map<String, Value>) -> Result<std::sync::Arc<Model>, ToolFail> {
     let models = ctx.state.models();
-    let visible = |m: &&Model| ctx.reader == Reader::Drafts || m.public;
+    let visible = |m: &&std::sync::Arc<Model>| ctx.reader == Reader::Drafts || m.public;
     match arg(args, "collection") {
         Some(name) => models
             .get(name)
-            .map(|m| m.as_ref())
             .filter(visible)
+            .cloned()
             .ok_or_else(|| ToolFail(format!("there is no collection `{name}` (see list_models)"))),
         None => models
             .iter()
-            .map(|m| m.as_ref())
             .filter(visible)
             .find(|m| m.is_tree())
+            .cloned()
             .ok_or_else(|| ToolFail("give a `collection` (see list_models)".into())),
     }
 }
@@ -784,7 +784,7 @@ async fn get_page(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
             ctx.get(&format!("/api/v1/{}{raw}", enc(&m.name))).await?
         }
     } else if drafts {
-        let id = page_id(ctx, m, args, true).await?;
+        let id = page_id(ctx, &m, args, true).await?;
         ctx.get(&format!("/admin/api/collections/{}/entries/{}", enc(&m.name), enc(&id)))
             .await?
     } else {
@@ -800,12 +800,12 @@ async fn get_page(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
                 .await?
             }
             _ => {
-                let id = page_id(ctx, m, args, false).await?;
+                let id = page_id(ctx, &m, args, false).await?;
                 ctx.get(&format!("/api/v1/{}/{}{raw}", enc(&m.name), enc(&id))).await?
             }
         }
     };
-    Ok((page_markdown(m, &e), e))
+    Ok((page_markdown(&m, &e), e))
 }
 
 /// A blocks field as a section with one subsection per item: its fields as a list, then its
@@ -927,7 +927,7 @@ async fn tree(ctx: &Ctx, args: &Map<String, Value>, children: bool) -> ToolOut {
     };
     let mut q = Vec::new();
     let root = if children {
-        Some(page_id(ctx, m, args, drafts).await?)
+        Some(page_id(ctx, &m, args, drafts).await?)
     } else {
         arg(args, "root").map(str::to_owned)
     };
@@ -980,7 +980,7 @@ async fn tree(ctx: &Ctx, args: &Map<String, Value>, children: bool) -> ToolOut {
 async fn backlinks(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
     let drafts = wants_drafts(ctx, args)?;
     let m = model_of(ctx, args)?;
-    let id = page_id(ctx, m, args, drafts).await?;
+    let id = page_id(ctx, &m, args, drafts).await?;
     let path = if drafts {
         format!("/admin/api/collections/{}/entries/{}/backlinks", enc(&m.name), enc(&id))
     } else {
@@ -1006,7 +1006,7 @@ async fn backlinks(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
 }
 
 /// The models the caller may read.
-async fn readable_models(ctx: &Ctx) -> Vec<&Model> {
+async fn readable_models(ctx: &Ctx) -> Vec<std::sync::Arc<Model>> {
     let models = ctx.state.models();
     if ctx.reader == Reader::Drafts {
         let allowed: Vec<String> = match ctx.get("/admin/api/models").await {
@@ -1016,13 +1016,9 @@ async fn readable_models(ctx: &Ctx) -> Vec<&Model> {
                 .unwrap_or_default(),
             Err(_) => Vec::new(),
         };
-        models
-            .iter()
-            .map(|m| m.as_ref())
-            .filter(|m| allowed.contains(&m.name))
-            .collect()
+        models.iter().filter(|m| allowed.contains(&m.name)).cloned().collect()
     } else {
-        models.iter().map(|m| m.as_ref()).filter(|m| m.public).collect()
+        models.iter().filter(|m| m.public).cloned().collect()
     }
 }
 

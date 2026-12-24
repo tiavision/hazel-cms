@@ -51,6 +51,13 @@ pub struct ModelInfo {
     /// The compiled JSON Schema (draft 2020-12) of the entry data, with `x-cms-*` keywords.
     #[schema(value_type = Object)]
     pub schema: Value,
+    /// Whether the model was created through this API (stored in the database), so admins can
+    /// change it while the CMS runs. Models from files are changed in their file.
+    pub stored: bool,
+    /// The definition of a stored model, the same shape as a model file; `null` for models from
+    /// files.
+    #[schema(value_type = Object, nullable)]
+    pub definition: Option<Value>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -60,7 +67,7 @@ pub struct ModelList {
     pub locales: Vec<String>,
 }
 
-fn model_info(m: &Model, locales: &[String]) -> ModelInfo {
+pub(crate) fn model_info(m: &Model, locales: &[String], definition: Option<&Value>) -> ModelInfo {
     ModelInfo {
         name: m.name.clone(),
         label: m.label.clone(),
@@ -73,6 +80,8 @@ fn model_info(m: &Model, locales: &[String]) -> ModelInfo {
         locales: if m.localized { locales.to_vec() } else { Vec::new() },
         preview: m.public && m.has_preview(),
         schema: m.schema.clone(),
+        stored: definition.is_some(),
+        definition: definition.cloned(),
     }
 }
 
@@ -106,10 +115,11 @@ pub async fn openapi(State(state): State<AppState>, headers: HeaderMap) -> Respo
 )]
 pub async fn list_models(State(state): State<AppState>, access: Access) -> Result<Json<ModelList>, ApiError> {
     access.require(Action::ReadModels)?;
+    let current = state.models();
     let items = state
         .readable_models(&access)
         .iter()
-        .map(|m| model_info(m, state.locales()))
+        .map(|m| model_info(m, state.locales(), current.definition(&m.name)))
         .collect();
     Ok(Json(ModelList {
         items,
@@ -140,10 +150,11 @@ pub async fn get_model(
     let m = state
         .models()
         .get(&name)
+        .cloned()
         .ok_or_else(|| ApiError::not_found(format!("no model `{name}`")))?;
     access.require(Action::Read { collection: &m.name })?;
-    let m = &state.bind(m, &access).ok_or_else(|| personal_needs_person(&name))?;
-    Ok(Json(model_info(m, state.locales())))
+    let m = &state.bind(&m, &access).ok_or_else(|| personal_needs_person(&name))?;
+    Ok(Json(model_info(m, state.locales(), state.models().definition(&m.name))))
 }
 
 fn personal_needs_person(name: &str) -> ApiError {
@@ -159,7 +170,6 @@ pub(crate) fn collection_api(state: &AppState, access: &Access, name: &str) -> R
     let mut api = state
         .api(name)
         .filter(|a| !a.model.is_singleton())
-        .cloned()
         .ok_or_else(|| ApiError::not_found(format!("no collection `{name}`")))?;
     api.model = state
         .bind(&api.model, access)
@@ -178,7 +188,7 @@ pub(crate) fn may_be_published(m: &Model) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub(crate) fn singleton_api<'a>(state: &'a AppState, name: &str) -> Result<&'a ModelApi, ApiError> {
+pub(crate) fn singleton_api(state: &AppState, name: &str) -> Result<ModelApi, ApiError> {
     state
         .api(name)
         .filter(|a| a.model.is_singleton())

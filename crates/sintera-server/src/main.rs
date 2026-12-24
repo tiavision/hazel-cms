@@ -76,7 +76,7 @@ enum ApiKeyCommand {
     Create {
         #[arg(long)]
         name: String,
-        /// read:public, read:drafts, write:* or write:<collection>. Repeat for several.
+        /// read:public, read:drafts, write:*, write:media, write:<collection> or manage:models. Repeat for several.
         #[arg(long = "scope", required = true)]
         scopes: Vec<String>,
     },

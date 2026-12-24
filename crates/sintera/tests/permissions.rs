@@ -248,6 +248,15 @@ fn cases() -> Vec<Case> {
             &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages],
         ),
         c(Method::GET, "/admin/api/models/{name}", None, readers),
+        // Content types: admins only (no key in the fixture has `manage:models`). `pages` comes
+        // from a file, so an admin gets 409.
+        c(
+            Method::PUT,
+            "/admin/api/models/{name}?dry_run=true",
+            Some(json!({ "title_field": "t", "fields": { "t": { "type": "string" } } })),
+            &[Admin],
+        ),
+        c(Method::DELETE, "/admin/api/models/{name}", None, &[Admin]),
         c(
             Method::GET,
             "/admin/api/events",
