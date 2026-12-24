@@ -73,9 +73,24 @@ pub struct EntryUpdate {
     /// Localized models: values of shared fields (`x-cms-localized: false`) to write into the
     /// entry's other language variants' drafts in the same transaction (`null` removes one).
     pub shared: Map<String, Value>,
+    /// Localized trees with page types: a page has one type in every language, so a type
+    /// change rewrites the other language versions' drafts in the same transaction.
+    pub retyped: Vec<Retyped>,
     pub by: String,
     pub at: String,
     pub revision: RevisionMeta,
+    pub derived: Derived,
+}
+
+/// Another language version's draft after its page changed type.
+#[derive(Debug, Clone)]
+pub struct Retyped {
+    /// The version's row id.
+    pub row_id: String,
+    /// The version's revision the new data was made from; the save fails with
+    /// [`crate::StoreError::Conflict`] if it changed since.
+    pub rev: i64,
+    pub data: Map<String, Value>,
     pub derived: Derived,
 }
 

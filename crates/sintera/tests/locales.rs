@@ -344,3 +344,101 @@ async fn a_model_that_becomes_localized_keeps_its_entries_in_the_default_languag
         .await;
     assert!(err.is_err());
 }
+
+const TYPED_MODEL: &str = r#"
+kind: tree
+title_field: title
+slug_field: slug
+localized: true
+fields:
+  title: { type: string, minLength: 1, required: true }
+  slug: { type: string }
+types:
+  page: { label: Page }
+  runbook:
+    label: Runbook
+    fields:
+      owner: { type: string, minLength: 1, required: true }
+      notes: { type: string }
+default_type: page
+"#;
+
+#[tokio::test]
+async fn a_page_has_one_type_in_every_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let cms = sintera::Cms::builder()
+        .models(vec![sintera::Model::from_yaml("docs", TYPED_MODEL).unwrap()])
+        .locales(["en", "de"])
+        .database(sintera::Database::path(dir.path().join("cms.db")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
+    let app = cms.router();
+    let id = create(&app, "Deploy", None).await;
+    let de = translate(&app, &id, "de").await;
+    assert_eq!(de["type"], "page");
+    patch(&app, &id, "de", json!({ "title": "Ausrollen" })).await;
+
+    // Turning the German version into a runbook turns the English one too; the fields the new
+    // type needs are copied from the German save.
+    let r = send(
+        &app,
+        Method::PATCH,
+        &format!("{DOCS}/{id}?locale=de"),
+        Some(json!({ "type": "runbook", "data": { "owner": "ops", "notes": "Erst testen" } })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let en = get(&app, &format!("{DOCS}/{id}?locale=en")).await.body;
+    assert_eq!(en["type"], "runbook");
+    assert_eq!(en["data"]["title"], "Deploy", "its own fields stay");
+    assert_eq!(en["data"]["owner"], "ops");
+    assert_eq!(en["data"]["notes"], "Erst testen");
+    let revs = get(&app, &format!("{DOCS}/{id}/revisions?locale=en")).await.body;
+    assert_eq!(
+        revs["items"][0]["message"], "Type changed in the `de` version",
+        "{revs}"
+    );
+
+    // English keeps its own values when it changes the type back and forth.
+    patch(&app, &id, "en", json!({ "notes": "Test first" })).await;
+    let r = send(
+        &app,
+        Method::PATCH,
+        &format!("{DOCS}/{id}?locale=en"),
+        Some(json!({ "type": "page" })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let de = get(&app, &format!("{DOCS}/{id}?locale=de")).await.body;
+    assert_eq!(de["type"], "page");
+    assert!(de["data"].get("owner").is_none(), "{de}");
+    let r = send(
+        &app,
+        Method::PATCH,
+        &format!("{DOCS}/{id}?locale=en"),
+        Some(json!({ "type": "runbook", "data": { "owner": "sre" } })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let de = get(&app, &format!("{DOCS}/{id}?locale=de")).await.body;
+    assert_eq!(de["data"]["owner"], "sre");
+
+    // A new language version takes the entry's type.
+    let other = create(&app, "Other", None).await;
+    let r = send(
+        &app,
+        Method::PATCH,
+        &format!("{DOCS}/{other}"),
+        Some(json!({ "type": "runbook", "data": { "owner": "ops" } })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let de = translate(&app, &other, "de").await;
+    assert_eq!(de["type"], "runbook");
+}

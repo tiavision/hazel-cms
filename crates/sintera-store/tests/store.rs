@@ -29,6 +29,7 @@ fn new_entry(collection: &str, slug: &str, data: Value, tree: bool, parent: Opti
 fn update(e: &sintera_core::Entry, data: Value, slug: &str, parent: Option<Option<&str>>) -> EntryUpdate {
     EntryUpdate {
         shared: Default::default(),
+        retyped: Vec::new(),
         locale: String::new(),
         collection: e.collection.clone(),
         id: e.id.clone(),

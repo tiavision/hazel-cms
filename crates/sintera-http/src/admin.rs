@@ -570,12 +570,14 @@ pub async fn update_entry(
     crate::wiki::prepare_save(&state, m, &locale, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let shared = shared_values(m, &data);
+    let retyped = crate::page_types::retype_others(&state, m, &current, page_type.as_deref(), &data).await?;
     let e = state
         .store()
         .update_entry(EntryUpdate {
             page_type,
             locale,
             shared,
+            retyped,
             collection: m.name.clone(),
             id,
             // Without If-Match, still refuse to overwrite a save that landed since we loaded.

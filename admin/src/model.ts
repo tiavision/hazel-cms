@@ -220,7 +220,10 @@ export function fieldsFor(model: ModelLike | null | undefined, type: string | nu
 export function typeField(model: ModelLike, saved: boolean): Field {
   return {
     name: 'type', label: 'Page type',
-    help: saved ? 'Changing it drops the fields the new type does not have (the history keeps them).' : null,
+    help: [
+      saved ? 'Changing it drops the fields the new type does not have (the history keeps them).' : null,
+      model.localized ? 'A page has the same type in every language.' : null,
+    ].filter(Boolean).join(' ') || null,
     widget: 'select', required: true, type: 'string', multiple: false, minLength: null, maxLength: null, pattern: null,
     min: null, max: null, step: null, choices: typesOf(model).map((t) => ({ value: t.name, label: t.label })), relation: null, media: null, blocks: [],
   };

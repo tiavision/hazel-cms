@@ -190,9 +190,11 @@ pub async fn restore_entry_revision(
     crate::media::check_media_fields(&state, m, &data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let shared = crate::admin::shared_values(m, &data);
+    let retyped = crate::page_types::retype_others(&state, m, &current, page_type.as_deref(), &data).await?;
     let e = state
         .store()
         .update_entry(EntryUpdate {
+            retyped,
             collection: m.name.clone(),
             locale: current.locale.clone(),
             shared,

@@ -177,8 +177,12 @@ written to every variant in the same transaction.
   applies to every version, each recording a revision. A version's path is built from the slugs
   of its ancestors in its language, falling back to the default language's slug (else the first
   version's) where an ancestor has none; paths are recomputed after every tree change and at
-  startup. Deleting one language of a page with subpages is allowed while another remains. Page
-  types stay per version; a copy keeps the type.
+  startup. Deleting one language of a page with subpages is allowed while another remains.
+- The page type is shared as well (Tia's call): a type change rewrites every other version's draft
+  in the same save (foreign fields dropped, missing fields of the new type copied from the saved
+  version, a revision each); a new version takes the entry's type; an import that gives a new
+  version another type is refused. Migration 0013 aligns existing versions with the
+  first one.
 - "Translate from …" is `POST …/entries/{id}/translations` (`{ locale, from? }`), a copy that
   stays a draft. A missing version is a 404 `not_translated` naming the languages it has.
 - A shared field written into another language records a revision there ("Shared fields changed

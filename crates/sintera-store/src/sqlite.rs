@@ -439,6 +439,57 @@ async fn write_shared(
     Ok(())
 }
 
+/// A page has one type in every language: writes the other versions' drafts after `e`'s type
+/// changed, each as a new revision with an update event.
+async fn write_retyped(conn: &mut SqliteConnection, e: &Entry, retyped: &[Retyped], meta: &RevisionMeta) -> Result<()> {
+    let meta = RevisionMeta {
+        message: Some(format!("Type changed in the `{}` version", e.locale)),
+        ..meta.clone()
+    };
+    for r in retyped {
+        let done = sqlx::query(
+            "UPDATE sintera_entries SET data = ?, page_type = ?, rev = rev + 1, updated_by = ?, updated_at = ? \
+             WHERE id = ? AND entry_id = ? AND rev = ?",
+        )
+        .bind(serde_json::to_string(&r.data).expect("JSON serializes"))
+        .bind(&e.page_type)
+        .bind(&e.updated_by)
+        .bind(&e.updated_at)
+        .bind(&r.row_id)
+        .bind(&e.id)
+        .bind(r.rev)
+        .execute(&mut *conn)
+        .await?;
+        if done.rows_affected() == 0 {
+            // Another save landed on that version since the caller read it: try again.
+            return Err(StoreError::Conflict(Box::new(e.clone())));
+        }
+        let other = fetch_one_entry(conn, &e.collection, &r.row_id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        record_revision(conn, &other, &meta).await?;
+        write_derived(conn, &other, "draft", &r.derived).await?;
+        record_event(
+            conn,
+            NewEvent {
+                op: "update",
+                collection: &other.collection,
+                entry_id: &other.id,
+                row_id: &other.row_id,
+                locale: &other.locale,
+                rev: Some(other.rev),
+                path: other.path.as_deref(),
+                old_path: None,
+                by: &e.updated_by,
+                at: &e.updated_at,
+                public: false,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// The other language versions of a tree page, with their draft paths (before a move).
 async fn other_versions(conn: &mut SqliteConnection, e: &Entry) -> Result<Vec<(String, Option<String>)>> {
     Ok(
@@ -847,6 +898,15 @@ impl Store for SqliteStore {
         } else {
             (None, None, None)
         };
+        // A page has one type in every language: a new language version takes the entry's.
+        let existing_type: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT page_type FROM sintera_entries WHERE collection = ? AND entry_id = ? ORDER BY id LIMIT 1",
+        )
+        .bind(&new.collection)
+        .bind(&new.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let page_type = existing_type.unwrap_or_else(|| new.page_type.clone());
         let data = serde_json::to_string(&new.data).expect("JSON serializes");
         sqlx::query(
             "INSERT INTO sintera_entries (id, entry_id, locale, collection, slug, status, data, rev, parent_id, position, \
@@ -866,7 +926,7 @@ impl Store for SqliteStore {
         .bind(&new.by)
         .bind(&new.at)
         .bind(&new.at)
-        .bind(&new.page_type)
+        .bind(&page_type)
         .execute(&mut *tx)
         .await
         .map_err(|e| map_unique(e, new.tree))?;
@@ -1140,6 +1200,7 @@ impl Store for SqliteStore {
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &u.revision).await?;
         write_derived(&mut tx, &entry, "draft", &u.derived).await?;
+        write_retyped(&mut tx, &entry, &u.retyped, &u.revision).await?;
         write_shared(&mut tx, &entry, &u.shared, &u.revision).await?;
         followed_move(&mut tx, &u.collection, &others, true, &u.revision, &u.by, &u.at).await?;
         let moved = entry.path != current.path;

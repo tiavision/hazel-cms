@@ -1089,6 +1089,24 @@ async fn write_entry(
     if !errors.is_empty() {
         return Err(describe(&ApiError::validation(errors)));
     }
+    if p.existing.is_none() && m.has_types() {
+        // A page has one type in every language: a new language version keeps the entry's.
+        let variants = state
+            .store()
+            .entry_variants(&m.name, &p.id)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(other) = variants
+            .iter()
+            .map(|v| m.type_or_default(v.page_type.as_deref()))
+            .find(|t| *t != p.page_type)
+        {
+            return Err(format!(
+                "its other languages are of type `{}`; every language has the same type",
+                other.unwrap_or_default()
+            ));
+        }
+    }
     if !dry_run {
         crate::media::check_media_fields(state, m, &data)
             .await
@@ -1141,9 +1159,13 @@ async fn write_entry(
             (e, Written::Updated)
         }
         Some(e) => {
+            let retyped = crate::page_types::retype_others(state, m, e, p.page_type.as_deref(), &data)
+                .await
+                .map_err(|err| describe(&err))?;
             let e = state
                 .store()
                 .update_entry(EntryUpdate {
+                    retyped,
                     page_type: p.page_type.clone(),
                     locale: p.locale.clone(),
                     shared: crate::admin::shared_values(m, &data),

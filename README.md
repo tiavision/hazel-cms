@@ -360,6 +360,9 @@ revision there, so a published version shows as changed).
   version in that language lends its default-language slug (`de/engineering/start` until
   Engineering has a German version, then `de/technik/start`). A page can be translated before
   its parent. The public path still changes only when that language is published.
+- A page's type is shared too. Changing it in one language changes it in all of them: each other
+  language drops the fields the new type lacks and gets the new type's fields it is missing
+  copied from the save (as a new revision, "Type changed in the `de` version").
 - `entry:` links resolve to the same language, then to the default one. Search looks in one
   language at a time (`?locale=`). Events and webhook payloads carry `locale`.
 - Export writes `<locale>/<model>/…` with `locale` in the front matter; `sintera import` reads

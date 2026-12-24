@@ -1,8 +1,8 @@
 //! Page types (M9): which type a page is, and where a type may go in the tree.
 
-use serde_json::Value;
-use sintera_core::{FieldError, Model};
-use sintera_store::{Lookup, Source};
+use serde_json::{Map, Value};
+use sintera_core::{Entry, FieldError, Model};
+use sintera_store::{Lookup, Retyped, Source};
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -102,11 +102,61 @@ pub(crate) async fn check_children(
 }
 
 /// Validates data as a page of type `ty`.
-pub(crate) fn check(m: &Model, ty: Option<&str>, data: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
+pub(crate) fn check(m: &Model, ty: Option<&str>, data: &Map<String, Value>) -> Result<(), ApiError> {
     let errors: Vec<FieldError> = m.validate_typed(ty, &Value::Object(data.clone()), "/data");
     if errors.is_empty() {
         Ok(())
     } else {
         Err(ApiError::validation(errors))
     }
+}
+
+/// A page has one type in every language. When `e` changes to type `ty` (saved with `data`),
+/// returns its other language versions' drafts as the new type: fields the type lacks go (their
+/// revisions keep them), and fields it has that a version lacks are copied from `data`.
+pub(crate) async fn retype_others(
+    state: &AppState,
+    m: &Model,
+    e: &Entry,
+    ty: Option<&str>,
+    data: &Map<String, Value>,
+) -> Result<Vec<Retyped>, ApiError> {
+    if !m.has_types() || m.type_or_default(e.page_type.as_deref()).as_deref() == ty {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for v in state.store().entry_variants(&m.name, &e.id).await? {
+        if v.row_id == e.row_id {
+            continue;
+        }
+        let mut d = v.data.clone();
+        m.drop_foreign_fields(ty, &mut d);
+        for f in m.fields_for(ty) {
+            if !d.contains_key(&f.name)
+                && let Some(x) = data.get(&f.name)
+            {
+                d.insert(f.name.clone(), x.clone());
+            }
+        }
+        if let Some(err) = m
+            .validate_typed(ty, &Value::Object(d.clone()), "/data")
+            .into_iter()
+            .next()
+        {
+            return Err(ApiError::field(
+                "/type",
+                format!(
+                    "the `{}` version does not fit this type ({} at {}); every language has the same type",
+                    v.locale, err.message, err.path
+                ),
+            ));
+        }
+        out.push(Retyped {
+            row_id: v.row_id.clone(),
+            rev: v.rev,
+            derived: crate::wiki::derive(state.search_mode(), m, &d),
+            data: d,
+        });
+    }
+    Ok(out)
 }
