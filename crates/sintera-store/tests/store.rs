@@ -17,6 +17,7 @@ fn new_entry(collection: &str, slug: &str, data: Value, tree: bool, parent: Opti
         data: obj(data),
         tree,
         parent_id: parent.map(str::to_owned),
+        page_type: None,
         by: "tester".into(),
         at: sintera_core::time::now(),
         revision: RevisionMeta::default(),
@@ -33,6 +34,7 @@ fn update(e: &sintera_core::Entry, data: Value, slug: &str, parent: Option<Optio
         slug: Some(slug.into()),
         tree: e.path.is_some(),
         parent_id: parent.map(|p| p.map(str::to_owned)),
+        page_type: e.page_type.clone(),
         by: "tester".into(),
         at: sintera_core::time::now(),
         revision: RevisionMeta::default(),
@@ -284,6 +286,7 @@ async fn lists(store: &dyn Store) {
     let base = ListQuery {
         parent: None,
         links: None,
+        page_types: None,
         collection: "items".into(),
         source: Source::Draft,
         status: None,
@@ -316,6 +319,7 @@ async fn lists(store: &dyn Store) {
     let q = ListQuery {
         parent: None,
         links: None,
+        page_types: None,
         sort: Sort {
             key: SortKey::Field {
                 name: "n".into(),
@@ -333,6 +337,7 @@ async fn lists(store: &dyn Store) {
         .list_entries(&ListQuery {
             parent: None,
             links: None,
+            page_types: None,
             after: page.next,
             ..q.clone()
         })
@@ -346,6 +351,7 @@ async fn lists(store: &dyn Store) {
     let q = ListQuery {
         parent: None,
         links: None,
+        page_types: None,
         source: Source::Published,
         sort: Sort {
             key: SortKey::Column("published_at".into()),
@@ -368,6 +374,7 @@ async fn lists(store: &dyn Store) {
     let q = ListQuery {
         parent: None,
         links: None,
+        page_types: None,
         filters: vec![Filter {
             field: "tags".into(),
             value: json!("b"),
@@ -388,6 +395,7 @@ async fn lists(store: &dyn Store) {
     let q = ListQuery {
         parent: None,
         links: None,
+        page_types: None,
         filters: vec![Filter {
             field: "n".into(),
             value: json!(3),
@@ -400,6 +408,7 @@ async fn lists(store: &dyn Store) {
     let q = ListQuery {
         parent: None,
         links: None,
+        page_types: None,
         status: Some(EntryStatus::Published),
         limit: 10,
         ..base.clone()
@@ -590,6 +599,7 @@ async fn published_places(store: &dyn Store) {
     let mut q = ListQuery {
         parent: None,
         links: None,
+        page_types: None,
         collection: "pages".into(),
         source: Source::Published,
         status: None,

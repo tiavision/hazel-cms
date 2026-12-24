@@ -3414,6 +3414,13 @@
           "published": {
             "type": "boolean",
             "description": "Whether a published copy exists."
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page type, for trees with page types."
           }
         }
       },
@@ -3680,6 +3687,13 @@
                 "type": "null"
               }
             ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees with page types: the page's type (for `publish`, `unpublish` and `delete`, its\npublished type). Left out otherwise."
           }
         }
       },
@@ -4548,6 +4562,13 @@
                 "type": "null"
               }
             ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees with page types: the page's type. Left out otherwise."
           }
         }
       },
@@ -4823,6 +4844,10 @@
             ],
             "description": "Trees only: slugs from the root, joined by `/`."
           },
+          "type": {
+            "type": "string",
+            "description": "Trees with page types only: the page type."
+          },
           "data": {
             "$ref": "#/components/schemas/EntryData"
           },
@@ -4918,6 +4943,10 @@
             ],
             "description": "Trees only: slugs from the root, joined by `/`."
           },
+          "type": {
+            "type": "string",
+            "description": "Trees with page types only: the page type."
+          },
           "data": {
             "$ref": "#/components/schemas/EntryData"
           },
@@ -4983,6 +5012,10 @@
             ],
             "description": "Trees only: the parent, or null for the top level."
           },
+          "type": {
+            "type": "string",
+            "description": "Trees with page types only: the page type (default: the model's default type)."
+          },
           "message": {
             "type": "string",
             "maxLength": 500,
@@ -5004,6 +5037,10 @@
               "null"
             ],
             "description": "Trees only: moves the entry."
+          },
+          "type": {
+            "type": "string",
+            "description": "Trees with page types only: changes the type; fields the new type lacks are dropped."
           },
           "message": {
             "type": "string",
@@ -5096,6 +5133,10 @@
           },
           "data": {
             "$ref": "#/components/schemas/EntryData"
+          },
+          "type": {
+            "type": "string",
+            "description": "Trees with page types only: the page type."
           }
         },
         "additionalProperties": false
@@ -5167,6 +5208,10 @@
           },
           "data": {
             "$ref": "#/components/schemas/EntryData"
+          },
+          "type": {
+            "type": "string",
+            "description": "Trees with page types only: the page type."
           }
         },
         "additionalProperties": false

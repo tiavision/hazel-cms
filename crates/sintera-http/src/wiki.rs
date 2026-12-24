@@ -857,6 +857,7 @@ pub async fn reindex(state: &AppState) -> Result<usize, sintera_store::StoreErro
                     filters: vec![],
                     search: None,
                     links: None,
+                    page_types: None,
                     parent: None,
                     sort: sintera_store::Sort {
                         key: sintera_store::SortKey::Column("created_at".into()),

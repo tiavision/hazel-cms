@@ -18,6 +18,28 @@ pub struct ParsedList {
 }
 
 /// Parses a list request. `admin` enables the `status` parameter and draft data.
+/// `type=a,b`: pages of those types. Pages stored without a known type count as the default type.
+fn type_filter(model: &Model, v: &str) -> Result<sintera_store::TypeFilter, ApiError> {
+    let types: Vec<String> = v.split(',').map(str::to_owned).collect();
+    if let Some(t) = types.iter().find(|t| model.page_type(t).is_none()) {
+        return Err(ApiError::bad_request(format!(
+            "`type`: `{t}` is not a type of {}; use one of: {}",
+            model.name,
+            model
+                .types
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+    Ok(sintera_store::TypeFilter {
+        with_untyped: model.default_type().is_some_and(|d| types.iter().any(|t| t == d)),
+        known: model.types.iter().map(|t| t.name.clone()).collect(),
+        types,
+    })
+}
+
 pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList, ApiError> {
     let pairs: Vec<(String, String)> =
         serde_urlencoded::from_str(raw.unwrap_or("")).map_err(|_| ApiError::bad_request("malformed query string"))?;
@@ -29,6 +51,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
     let mut filters = Vec::new();
     let mut search = None;
     let mut links = None;
+    let mut page_types = None;
     for (k, v) in pairs {
         match k.as_str() {
             "limit" => {
@@ -73,6 +96,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
                     _ => return Err(ApiError::bad_request("`links` must be `broken` or `orphans`")),
                 };
             }
+            "type" if model.has_types() => page_types = Some(type_filter(model, &v)?),
             "status" if admin => {
                 status = Some(match v.as_str() {
                     "draft" => EntryStatus::Draft,
@@ -127,6 +151,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
         query: ListQuery {
             parent: None,
             links,
+            page_types,
             collection: model.name.clone(),
             source: if admin { Source::Draft } else { Source::Published },
             status,

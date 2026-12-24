@@ -17,7 +17,7 @@ pub const MIGRATIONS_TABLE: &str = "sintera_migrations";
 
 const COLUMNS: &str = "id, collection, slug, status, data, published, rev, published_rev, parent_id, position, path, \
                        created_by, updated_by, created_at, updated_at, published_at, published_slug, \
-                       published_parent_id, published_path, published_md";
+                       published_parent_id, published_path, published_md, page_type, published_page_type";
 
 /// The SQLite implementation of [`Store`].
 #[derive(Debug, Clone)]
@@ -52,6 +52,8 @@ struct Row {
     published_parent_id: Option<String>,
     published_path: Option<String>,
     published_md: Option<String>,
+    page_type: Option<String>,
+    published_page_type: Option<String>,
 }
 
 impl TryFrom<Row> for Entry {
@@ -78,6 +80,8 @@ impl TryFrom<Row> for Entry {
             published_parent_id: r.published_parent_id,
             published_path: r.published_path,
             published_md: r.published_md,
+            page_type: r.page_type,
+            published_page_type: r.published_page_type,
         })
     }
 }
@@ -207,7 +211,7 @@ fn join_path(parent: Option<&str>, slug: &str) -> String {
 }
 
 const REVISION_COLUMNS: &str =
-    "entry_id, collection, rev, data, slug, parent_id, created_by, by_name, created_at, published, message";
+    "entry_id, collection, rev, data, slug, parent_id, created_by, by_name, created_at, published, message, page_type";
 
 #[derive(sqlx::FromRow)]
 struct RevisionRow {
@@ -222,6 +226,7 @@ struct RevisionRow {
     created_at: String,
     published: bool,
     message: Option<String>,
+    page_type: Option<String>,
 }
 
 impl TryFrom<RevisionRow> for Revision {
@@ -239,6 +244,7 @@ impl TryFrom<RevisionRow> for Revision {
             created_at: r.created_at,
             published: r.published,
             message: r.message,
+            page_type: r.page_type,
         })
     }
 }
@@ -249,7 +255,7 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
     let data = serde_json::to_string(&e.data).expect("JSON serializes");
     sqlx::query(
         "INSERT INTO sintera_revisions (entry_id, collection, rev, data, slug, parent_id, created_by, by_name, \
-         created_at, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         created_at, message, page_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&e.id)
     .bind(&e.collection)
@@ -261,6 +267,7 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
     .bind(&meta.by_name)
     .bind(&e.updated_at)
     .bind(&meta.message)
+    .bind(&e.page_type)
     .execute(&mut *conn)
     .await?;
     if let Some(keep) = meta.keep {
@@ -389,8 +396,10 @@ async fn affected(conn: &mut SqliteConnection, ev: &NewEvent<'_>) -> Result<Opti
 async fn record_event(conn: &mut SqliteConnection, ev: NewEvent<'_>) -> Result<i64> {
     let affected = affected(conn, &ev).await?;
     let seq: i64 = sqlx::query_scalar(
-        "INSERT INTO sintera_events (at, op, collection, entry_id, rev, path, old_path, by, public, affected) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO sintera_events (at, op, collection, entry_id, rev, path, old_path, by, public, affected, page_type) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
+           (SELECT CASE WHEN ?2 IN ('publish', 'unpublish', 'delete') THEN COALESCE(published_page_type, page_type) \
+                   ELSE page_type END FROM sintera_entries WHERE id = ?4)) RETURNING seq",
     )
     .bind(ev.at)
     .bind(ev.op)
@@ -420,6 +429,7 @@ struct EventRow {
     by: String,
     public: bool,
     affected: Option<String>,
+    page_type: Option<String>,
 }
 
 impl From<EventRow> for ContentEvent {
@@ -436,6 +446,7 @@ impl From<EventRow> for ContentEvent {
             by: r.by,
             public: r.public,
             affected: r.affected.as_deref().and_then(Affected::from_column),
+            page_type: r.page_type,
         }
     }
 }
@@ -528,7 +539,7 @@ impl Store for SqliteStore {
         let data = serde_json::to_string(&new.data).expect("JSON serializes");
         sqlx::query(
             "INSERT INTO sintera_entries (id, collection, slug, status, data, rev, parent_id, position, path, \
-             created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, 'draft', ?, 1, ?, ?, ?, ?, ?, ?, ?)",
+             created_by, updated_by, created_at, updated_at, page_type) VALUES (?, ?, ?, 'draft', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&new.id)
         .bind(&new.collection)
@@ -541,6 +552,7 @@ impl Store for SqliteStore {
         .bind(&new.by)
         .bind(&new.at)
         .bind(&new.at)
+        .bind(&new.page_type)
         .execute(&mut *tx)
         .await
         .map_err(|e| map_unique(e, new.tree))?;
@@ -620,6 +632,29 @@ impl Store for SqliteStore {
                 );
             }
             None => {}
+        }
+        if let Some(tf) = &query.page_types {
+            let col = match query.source {
+                Source::Draft => "page_type",
+                Source::Published => "COALESCE(published_page_type, page_type)",
+            };
+            qb.push(format!(" AND ({col} IN ("));
+            let mut sep = qb.separated(", ");
+            sep.push_bind("");
+            for t in &tf.types {
+                sep.push_bind(t.clone());
+            }
+            qb.push(")");
+            if tf.with_untyped {
+                qb.push(format!(" OR {col} IS NULL OR {col} NOT IN ("));
+                let mut sep = qb.separated(", ");
+                sep.push_bind("");
+                for t in &tf.known {
+                    sep.push_bind(t.clone());
+                }
+                qb.push(")");
+            }
+            qb.push(")");
         }
         if let Some(parent) = &query.parent {
             qb.push(match query.source {
@@ -735,7 +770,7 @@ impl Store for SqliteStore {
         let data = serde_json::to_string(&u.data).expect("JSON serializes");
         sqlx::query(
             "UPDATE sintera_entries SET data = ?, slug = ?, rev = rev + 1, parent_id = ?, position = ?, path = ?, \
-             updated_by = ?, updated_at = ? WHERE id = ? AND rev = ?",
+             updated_by = ?, updated_at = ?, page_type = ? WHERE id = ? AND rev = ?",
         )
         .bind(&data)
         .bind(&u.slug)
@@ -744,6 +779,7 @@ impl Store for SqliteStore {
         .bind(&path)
         .bind(&u.by)
         .bind(&u.at)
+        .bind(&u.page_type)
         .bind(&u.id)
         .bind(current.rev)
         .execute(&mut *tx)
@@ -971,7 +1007,7 @@ impl Store for SqliteStore {
         sqlx::query(
             "UPDATE sintera_entries SET published = data, published_rev = rev, status = 'published', \
              published_at = ?, updated_by = ?, published_slug = slug, published_parent_id = parent_id, \
-             published_path = ?, published_md = ? WHERE id = ?",
+             published_path = ?, published_md = ?, published_page_type = page_type WHERE id = ?",
         )
         .bind(at)
         .bind(by)
@@ -1288,7 +1324,7 @@ impl Store for SqliteStore {
         sqlx::query(
             "UPDATE sintera_entries SET published = NULL, published_rev = NULL, status = 'draft', \
              published_at = NULL, published_slug = NULL, published_parent_id = NULL, published_path = NULL, \
-             published_md = NULL, updated_by = ? WHERE collection = ? AND id = ?",
+             published_md = NULL, published_page_type = NULL, updated_by = ? WHERE collection = ? AND id = ?",
         )
         .bind(by)
         .bind(collection)
@@ -1330,7 +1366,7 @@ impl Store for SqliteStore {
 
     async fn events_after(&self, seq: i64, limit: u32) -> Result<Vec<ContentEvent>> {
         let rows: Vec<EventRow> = sqlx::query_as(
-            "SELECT seq, at, op, collection, entry_id, rev, path, old_path, by, public, affected FROM sintera_events \
+            "SELECT seq, at, op, collection, entry_id, rev, path, old_path, by, public, affected, page_type FROM sintera_events \
              WHERE seq > ? ORDER BY seq LIMIT ?",
         )
         .bind(seq)

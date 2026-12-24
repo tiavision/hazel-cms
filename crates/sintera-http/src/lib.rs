@@ -16,6 +16,7 @@ mod identity;
 mod listing;
 mod media;
 pub mod openapi;
+mod page_types;
 mod public;
 mod revisions;
 mod state;

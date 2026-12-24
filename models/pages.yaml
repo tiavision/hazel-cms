@@ -49,3 +49,24 @@ fields:
     uniqueItems: true
     x-cms-label: Tags
     x-cms-search: true
+# Page types: each page is one type. A type's own `fields` exist only on pages of that type;
+# the fields above are shared. `children` limits which types may go below a page of the type.
+types:
+  page:
+    label: Page
+  runbook:
+    label: Runbook
+    fields:
+      owner:
+        type: string
+        minLength: 1
+        maxLength: 100
+        required: true
+        x-cms-label: Owner
+        x-cms-help: The team or person who keeps this runbook current.
+      last_tested:
+        type: string
+        format: date
+        x-cms-label: Last tested
+    children: [runbook]
+default_type: page

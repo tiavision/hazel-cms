@@ -63,6 +63,7 @@ async fn all_entries(state: &AppState, m: &Model) -> Result<Vec<Entry>, StoreErr
                 filters: vec![],
                 search: None,
                 links: None,
+                page_types: None,
                 parent: None,
                 sort: Sort {
                     key: SortKey::Column("created_at".into()),

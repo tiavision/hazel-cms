@@ -15,6 +15,7 @@ struct NodeRow {
     title: Option<String>,
     published: bool,
     status: String,
+    page_type: Option<String>,
 }
 
 impl From<NodeRow> for TreeNode {
@@ -28,6 +29,7 @@ impl From<NodeRow> for TreeNode {
             title: r.title,
             published: r.published,
             status: r.status,
+            page_type: r.page_type,
         }
     }
 }
@@ -35,13 +37,14 @@ impl From<NodeRow> for TreeNode {
 /// The columns of a node, for the copy `source` reads. The title is read with `json_extract`
 /// only when it is a string.
 fn node_columns(source: Source, title_field: Option<&str>) -> Result<String> {
-    let (parent, path, slug, data) = match source {
-        Source::Draft => ("e.parent_id", "e.path", "e.slug", "e.data"),
+    let (parent, path, slug, data, ty) = match source {
+        Source::Draft => ("e.parent_id", "e.path", "e.slug", "e.data", "e.page_type"),
         Source::Published => (
             "CASE WHEN e.published IS NOT NULL THEN e.published_parent_id ELSE e.parent_id END",
             "COALESCE(e.published_path, e.path)",
             "COALESCE(e.published_slug, e.slug)",
             "COALESCE(e.published, e.data)",
+            "COALESCE(e.published_page_type, e.page_type)",
         ),
     };
     let title = match title_field {
@@ -59,7 +62,7 @@ fn node_columns(source: Source, title_field: Option<&str>) -> Result<String> {
     };
     Ok(format!(
         "e.id AS id, {parent} AS parent_id, e.position AS position, {path} AS path, {slug} AS slug, \
-         {title} AS title, e.published IS NOT NULL AS published, e.status AS status"
+         {title} AS title, e.published IS NOT NULL AS published, e.status AS status, {ty} AS page_type"
     ))
 }
 

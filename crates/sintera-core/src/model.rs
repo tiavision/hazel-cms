@@ -162,6 +162,25 @@ pub struct Model {
     /// Where the model came from, for error messages.
     pub source: Option<PathBuf>,
     validator: SchemaValidator,
+    /// Page types (trees only): each has the shared fields plus its own. Empty: one implicit type.
+    pub types: Vec<PageType>,
+    /// The types allowed at the top level; `None` allows every type.
+    pub root_types: Option<Vec<String>>,
+    default_type: Option<String>,
+}
+
+/// One page type of a tree model: its own fields beside the shared ones, and what may go below it.
+#[derive(Debug)]
+pub struct PageType {
+    pub name: String,
+    pub label: String,
+    /// The fields only this type (and maybe others) has, in file order.
+    pub fields: Vec<String>,
+    /// The types allowed directly below a page of this type; `None` allows every type.
+    pub children: Option<Vec<String>>,
+    /// The data schema of a page of this type: shared fields plus its own.
+    pub schema: Value,
+    validator: SchemaValidator,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -212,6 +231,9 @@ impl Model {
             Some(_) => return Err(err("`public` must be true or false".into())),
         };
         let list = def.remove("list");
+        let types_def = def.remove("types");
+        let root_types = def.remove("root_types");
+        let default_type = take_str(&mut def, "default_type")?;
         let fields = match def.remove("fields") {
             Some(Value::Object(f)) => f,
             Some(_) => return Err(err("`fields` must be a mapping of field name to schema".into())),
@@ -240,6 +262,79 @@ impl Model {
                 }
             }
             properties.insert(fname, Value::Object(fschema));
+        }
+        // Page types: their fields join the union of properties; which type owns which field, and
+        // the fields each requires, go into `x-cms-types`.
+        if let Some(types_def) = types_def {
+            let Value::Object(types_def) = types_def else {
+                return Err(err(
+                    "`types` must be a mapping of type name to its label and fields".into()
+                ));
+            };
+            let mut types = Map::new();
+            for (tname, tdef) in types_def {
+                let Value::Object(mut tdef) = tdef else {
+                    return Err(err(format!("type `{tname}` must be a mapping")));
+                };
+                let tlabel = match tdef.remove("label") {
+                    None => tname.clone(),
+                    Some(Value::String(l)) => l,
+                    Some(_) => return Err(err(format!("type `{tname}`: `label` must be a string"))),
+                };
+                let mut own = Vec::new();
+                let mut treq = Vec::new();
+                match tdef.remove("fields") {
+                    None => {}
+                    Some(Value::Object(tf)) => {
+                        for (fname, fschema) in tf {
+                            let Value::Object(mut fschema) = fschema else {
+                                return Err(err(format!("type `{tname}`, field `{fname}` must be a mapping")));
+                            };
+                            match fschema.remove("required") {
+                                None | Some(Value::Bool(false)) => {}
+                                Some(Value::Bool(true)) => treq.push(json!(fname)),
+                                Some(other) => {
+                                    fschema.insert("required".into(), other);
+                                }
+                            }
+                            let fschema = Value::Object(fschema);
+                            match properties.get(&fname) {
+                                None => {
+                                    properties.insert(fname.clone(), fschema);
+                                }
+                                Some(existing) if *existing == fschema && !shared_field(&required, &fname, &types) => {}
+                                Some(_) => {
+                                    return Err(err(format!(
+                                        "type `{tname}`: field `{fname}` is already a shared field or another type's field with a different schema"
+                                    )));
+                                }
+                            }
+                            own.push(json!(fname));
+                        }
+                    }
+                    Some(_) => return Err(err(format!("type `{tname}`: `fields` must be a mapping"))),
+                }
+                let mut t = Map::new();
+                t.insert("label".into(), json!(tlabel));
+                t.insert("fields".into(), Value::Array(own));
+                if !treq.is_empty() {
+                    t.insert("required".into(), Value::Array(treq));
+                }
+                if let Some(c) = tdef.remove("children") {
+                    t.insert("children".into(), c);
+                }
+                if let Some((k, _)) = tdef.iter().next() {
+                    return Err(err(format!("type `{tname}`: unknown key `{k}`")));
+                }
+                types.insert(tname, Value::Object(t));
+            }
+            schema.insert("x-cms-types".into(), Value::Object(types));
+        }
+        if let Some(r) = root_types {
+            schema.insert("x-cms-root-types".into(), r);
+        }
+        if let Some(d) = default_type {
+            schema.insert("x-cms-default-type".into(), json!(d));
         }
         schema.insert("properties".into(), Value::Object(properties));
         if !required.is_empty() {
@@ -403,6 +498,7 @@ impl Model {
             }
         }
 
+        let (types, root_types, default_type) = compile_types(&schema, kind, &fields).map_err(err)?;
         let schema = Value::Object(schema);
         let validator = SchemaValidator::new(&schema).map_err(|e| err(format!("invalid JSON Schema: {e}")))?;
         Ok(Model {
@@ -416,7 +512,93 @@ impl Model {
             schema,
             source: None,
             validator,
+            types,
+            root_types,
+            default_type,
         })
+    }
+
+    /// Whether the model has page types.
+    pub fn has_types(&self) -> bool {
+        !self.types.is_empty()
+    }
+
+    pub fn page_type(&self, name: &str) -> Option<&PageType> {
+        self.types.iter().find(|t| t.name == name)
+    }
+
+    /// The type a new page gets when none is given: `default_type`, else the first type.
+    pub fn default_type(&self) -> Option<&str> {
+        self.default_type
+            .as_deref()
+            .or_else(|| self.types.first().map(|t| t.name.as_str()))
+    }
+
+    /// A stored type as the model sees it now: the type itself if the model still has it, else
+    /// the default type (a page saved before the model had types). `None` for models without types.
+    pub fn type_or_default(&self, stored: Option<&str>) -> Option<String> {
+        if !self.has_types() {
+            return None;
+        }
+        stored
+            .filter(|t| self.page_type(t).is_some())
+            .or_else(|| self.default_type())
+            .map(str::to_owned)
+    }
+
+    /// Whether a page of type `child` may sit under a page of type `parent` (`None`: the top level).
+    pub fn may_place(&self, parent: Option<&str>, child: &str) -> bool {
+        let allowed = match parent {
+            None => self.root_types.as_ref(),
+            Some(p) => self.page_type(p).and_then(|t| t.children.as_ref()),
+        };
+        allowed.is_none_or(|a| a.iter().any(|t| t == child))
+    }
+
+    /// The fields a page of type `ty` has: the shared ones and the type's own. All fields when
+    /// the model has no types.
+    pub fn fields_for(&self, ty: Option<&str>) -> Vec<&Field> {
+        if !self.has_types() {
+            return self.fields.iter().collect();
+        }
+        let own: Vec<&str> = ty
+            .and_then(|t| self.page_type(t))
+            .map(|t| t.fields.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        self.fields
+            .iter()
+            .filter(|f| !self.types.iter().any(|t| t.fields.contains(&f.name)) || own.contains(&f.name.as_str()))
+            .collect()
+    }
+
+    /// Removes the fields a page of type `ty` does not have (after a type change).
+    pub fn drop_foreign_fields(&self, ty: Option<&str>, data: &mut Map<String, Value>) {
+        if !self.has_types() {
+            return;
+        }
+        let keep: Vec<String> = self.fields_for(ty).iter().map(|f| f.name.clone()).collect();
+        data.retain(|k, _| keep.contains(k));
+    }
+
+    /// Validates data as a page of type `ty` (the whole model's schema when it has no types).
+    pub fn validate_typed(&self, ty: Option<&str>, data: &Value, prefix: &str) -> Vec<FieldError> {
+        if !self.has_types() {
+            return self.validate(data, prefix);
+        }
+        match ty.and_then(|t| self.page_type(t)) {
+            Some(t) => t.validator.errors(data, prefix),
+            None => vec![FieldError {
+                path: "/type".into(),
+                message: format!(
+                    "choose a type: {}",
+                    self.types
+                        .iter()
+                        .map(|t| t.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            }],
+        }
     }
 
     pub fn field(&self, name: &str) -> Option<&Field> {
@@ -598,6 +780,13 @@ fn valid_field_name(name: &str) -> bool {
         && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
 }
 
+impl PageType {
+    /// The type's name in PascalCase, for generated type names.
+    pub fn type_name(&self) -> String {
+        pascal_case(&self.name)
+    }
+}
+
 fn pascal_case(name: &str) -> String {
     name.split(['_', '-'])
         .filter(|p| !p.is_empty())
@@ -744,6 +933,127 @@ impl Models {
     }
 }
 
+/// Whether `name` is a shared field: in `required` at the top, or owned by no type yet.
+fn shared_field(required: &[Value], name: &str, types: &Map<String, Value>) -> bool {
+    required.iter().any(|r| r == name)
+        || !types
+            .values()
+            .any(|t| t["fields"].as_array().is_some_and(|f| f.iter().any(|x| x == name)))
+}
+
+type CompiledTypes = (Vec<PageType>, Option<Vec<String>>, Option<String>);
+
+/// Reads `x-cms-types`, `x-cms-root-types` and `x-cms-default-type` and compiles a schema per type.
+fn compile_types(schema: &Map<String, Value>, kind: ModelKind, fields: &[Field]) -> Result<CompiledTypes, String> {
+    let names = |v: &Value, what: &str| -> Result<Vec<String>, String> {
+        v.as_array()
+            .and_then(|a| {
+                a.iter()
+                    .map(|x| x.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .ok_or_else(|| format!("{what} must be a list of type names"))
+    };
+    let Some(types_v) = schema.get("x-cms-types") else {
+        if schema.contains_key("x-cms-root-types") || schema.contains_key("x-cms-default-type") {
+            return Err("`root_types` and `default_type` need `types`".into());
+        }
+        return Ok((vec![], None, None));
+    };
+    if kind != ModelKind::Tree {
+        return Err("page types (`types`) are for tree models only".into());
+    }
+    let Value::Object(types_v) = types_v else {
+        return Err("`x-cms-types` must be a mapping".into());
+    };
+    if types_v.is_empty() {
+        return Err("`types` needs at least one type".into());
+    }
+    let known: Vec<&String> = types_v.keys().collect();
+    let check_known = |list: &[String], what: &str| -> Result<(), String> {
+        match list.iter().find(|t| !known.contains(t)) {
+            Some(t) => Err(format!("{what} names `{t}`, which is not a type")),
+            None => Ok(()),
+        }
+    };
+    let owned: BTreeSet<String> = types_v
+        .values()
+        .filter_map(|t| t["fields"].as_array())
+        .flatten()
+        .filter_map(|f| f.as_str().map(str::to_owned))
+        .collect();
+    let top_required: Vec<Value> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for (tname, t) in types_v {
+        if !valid_field_name(tname) {
+            return Err(format!("type `{tname}`: names use a-z, 0-9 and `_`"));
+        }
+        let own = names(&t["fields"], &format!("type `{tname}`: `fields`"))?;
+        for f in &own {
+            if !fields.iter().any(|x| &x.name == f) {
+                return Err(format!(
+                    "type `{tname}` names field `{f}`, which is not in `properties`"
+                ));
+            }
+        }
+        let children = match t.get("children") {
+            None | Some(Value::Null) => None,
+            Some(c) => {
+                let c = names(c, &format!("type `{tname}`: `children`"))?;
+                check_known(&c, &format!("type `{tname}`: `children`"))?;
+                Some(c)
+            }
+        };
+        let mut ts = schema.clone();
+        ts.remove("x-cms-types");
+        ts.remove("x-cms-root-types");
+        ts.remove("x-cms-default-type");
+        if let Some(Value::Object(props)) = ts.get_mut("properties") {
+            props.retain(|k, _| !owned.contains(k) || own.contains(k));
+        }
+        let mut req = top_required.clone();
+        req.extend(t.get("required").and_then(Value::as_array).cloned().unwrap_or_default());
+        if req.is_empty() {
+            ts.remove("required");
+        } else {
+            ts.insert("required".into(), Value::Array(req));
+        }
+        let label = t.get("label").and_then(Value::as_str).unwrap_or(tname).to_owned();
+        ts.insert("title".into(), json!(label));
+        let ts = Value::Object(ts);
+        let validator = SchemaValidator::new(&ts).map_err(|e| format!("type `{tname}`: invalid JSON Schema: {e}"))?;
+        out.push(PageType {
+            name: tname.clone(),
+            label,
+            fields: own,
+            children,
+            schema: ts,
+            validator,
+        });
+    }
+    let root_types = match schema.get("x-cms-root-types") {
+        None | Some(Value::Null) => None,
+        Some(r) => {
+            let r = names(r, "`root_types`")?;
+            check_known(&r, "`root_types`")?;
+            Some(r)
+        }
+    };
+    let default_type = match schema.get("x-cms-default-type") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(d)) => {
+            check_known(std::slice::from_ref(d), "`default_type`")?;
+            Some(d.clone())
+        }
+        Some(_) => return Err("`default_type` must be a type name".into()),
+    };
+    Ok((out, root_types, default_type))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -782,6 +1092,59 @@ fields:
         // Field order follows the file.
         let names: Vec<_> = m.fields.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["title", "slug", "body", "tags", "meta"]);
+    }
+
+    const TYPED: &str = r#"
+kind: tree
+title_field: title
+slug_field: slug
+fields:
+  title: { type: string, required: true }
+  slug: { type: string }
+types:
+  page: { label: Page, fields: { body: { type: string, x-cms-widget: markdown } } }
+  runbook:
+    label: Runbook
+    fields: { owner: { type: string, required: true }, body: { type: string, x-cms-widget: markdown } }
+    children: [runbook]
+root_types: [page, runbook]
+default_type: page
+"#;
+
+    #[test]
+    fn page_types() {
+        let m = Model::from_yaml("docs", TYPED).unwrap();
+        assert!(m.has_types());
+        assert_eq!(m.default_type(), Some("page"));
+        let names = |ty: Option<&str>| m.fields_for(ty).iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(Some("page")), ["title", "slug", "body"]);
+        assert_eq!(names(Some("runbook")), ["title", "slug", "body", "owner"]);
+        assert!(
+            m.validate_typed(Some("page"), &json!({"title": "A", "body": "x"}), "/data")
+                .is_empty()
+        );
+        let e = m.validate_typed(Some("page"), &json!({"title": "A", "owner": "x"}), "/data");
+        assert!(!e.is_empty(), "owner is a runbook field");
+        assert!(
+            !m.validate_typed(Some("runbook"), &json!({"title": "A"}), "/data")
+                .is_empty()
+        );
+        assert_eq!(m.validate_typed(Some("nope"), &json!({}), "/data")[0].path, "/type");
+        assert!(m.may_place(None, "runbook"));
+        assert!(m.may_place(Some("page"), "runbook"));
+        assert!(!m.may_place(Some("runbook"), "page"));
+        let mut d = json!({"title": "A", "owner": "x", "body": "b"})
+            .as_object()
+            .unwrap()
+            .clone();
+        m.drop_foreign_fields(Some("page"), &mut d);
+        assert_eq!(Value::Object(d), json!({"title": "A", "body": "b"}));
+        // The union schema still knows every field, for lists and search.
+        assert!(m.field("owner").is_some());
+        let bad = TYPED.replace("children: [runbook]", "children: [chapter]");
+        assert!(Model::from_yaml("docs", &bad).is_err());
+        let flat = TYPED.replace("kind: tree", "kind: collection");
+        assert!(Model::from_yaml("docs", &flat).is_err());
     }
 
     #[test]

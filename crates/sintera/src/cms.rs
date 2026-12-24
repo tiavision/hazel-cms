@@ -434,6 +434,7 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
         let mut query = ListQuery {
             parent: None,
             links: None,
+            page_types: None,
             collection: m.name.clone(),
             source: Source::Draft,
             status: None,

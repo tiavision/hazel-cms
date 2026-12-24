@@ -276,8 +276,12 @@ pub async fn create_entry(
     let mut data = take_object(&mut body, "data");
     let message = take_message(&mut body);
     let parent_id = body.get("parent_id").and_then(Value::as_str).map(str::to_owned);
+    let requested = crate::page_types::requested(m, &body)?;
+    let at = if requested.is_some() { "/type" } else { "/parent_id" };
+    let page_type = requested.or_else(|| m.default_type().map(str::to_owned));
+    crate::page_types::check_place(&state, m, parent_id.as_deref(), page_type.as_deref(), at).await?;
     let slug = ensure_slug(m, &mut data)?;
-    check(m, &data)?;
+    crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, m, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
@@ -291,6 +295,7 @@ pub async fn create_entry(
             data,
             tree: m.is_tree(),
             parent_id,
+            page_type,
             by: access.id.clone(),
             at: sintera_core::time::now(),
             revision: state.revision_meta(m, &access, message),
@@ -362,14 +367,30 @@ pub async fn update_entry(
     } else {
         None
     };
+    let old_type = m.type_or_default(current.page_type.as_deref());
+    let page_type = crate::page_types::requested(m, &body)?.or_else(|| old_type.clone());
+    if page_type != old_type {
+        // Fields the new type lacks go; the revision before keeps them.
+        m.drop_foreign_fields(page_type.as_deref(), &mut data);
+        crate::page_types::check_children(&state, m, &current.id, page_type.as_deref()).await?;
+    }
+    if page_type != old_type || parent_id.is_some() {
+        let parent = match &parent_id {
+            Some(p) => p.clone(),
+            None => current.parent_id.clone(),
+        };
+        let at = if page_type != old_type { "/type" } else { "/parent_id" };
+        crate::page_types::check_place(&state, m, parent.as_deref(), page_type.as_deref(), at).await?;
+    }
     let slug = ensure_slug(m, &mut data)?;
-    check(m, &data)?;
+    crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, m, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let e = state
         .store()
         .update_entry(EntryUpdate {
+            page_type,
             collection: m.name.clone(),
             id,
             // Without If-Match, still refuse to overwrite a save that landed since we loaded.

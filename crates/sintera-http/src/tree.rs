@@ -42,6 +42,9 @@ pub struct TreeNodeBody {
     pub depth: u32,
     /// How many child pages it has, also below the requested depth.
     pub children: u32,
+    /// The page type, for trees with page types.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub page_type: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -67,6 +70,9 @@ pub struct AdminTreeNodeBody {
     pub status: String,
     /// Whether a published copy exists.
     pub published: bool,
+    /// The page type, for trees with page types.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub page_type: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -241,6 +247,7 @@ pub async fn public_tree(
             position: n.position.clone(),
             depth,
             children,
+            page_type: m.type_or_default(n.page_type.as_deref()),
         })
         .collect();
     Ok(json_with_etag(&headers, &json!(TreeBody { items })))
@@ -335,6 +342,7 @@ pub async fn admin_tree(
             children,
             status: n.status.clone(),
             published: n.published,
+            page_type: m.type_or_default(n.page_type.as_deref()),
         })
         .collect();
     Ok(axum::Json(AdminTreeBody { items }))
@@ -373,6 +381,10 @@ pub async fn move_entry(
         collection: &m.name,
         owner: &current.created_by,
     })?;
+    if mv.parent_id != current.parent_id {
+        let ty = m.type_or_default(current.page_type.as_deref());
+        crate::page_types::check_place(&state, m, mv.parent_id.as_deref(), ty.as_deref(), "/parent_id").await?;
+    }
     let e = state
         .store()
         .move_entry(EntryMove {

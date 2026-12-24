@@ -5,7 +5,7 @@
 //! OpenAPI 3.1 accepts as is; `x-cms-*` keywords pass through.
 
 use serde_json::{Map, Value, json};
-use sintera_core::{Model, ModelKind, Models};
+use sintera_core::{Model, ModelKind, Models, PageType};
 use utoipa::OpenApi;
 
 use crate::admin::{ModelInfo, ModelList};
@@ -132,7 +132,12 @@ fn json_content(schema: Value) -> Value {
 
 /// The model's data schema as a component: the compiled schema without `$schema`.
 pub fn inline_data(m: &Model) -> Value {
-    let mut s = m.schema.clone();
+    data_of(m, None)
+}
+
+/// The data schema of page type `ty`, or of the whole model.
+fn data_of(m: &Model, ty: Option<&PageType>) -> Value {
+    let mut s = ty.map_or_else(|| m.schema.clone(), |t| t.schema.clone());
     if let Value::Object(o) = &mut s {
         o.remove("$schema");
     }
@@ -141,8 +146,8 @@ pub fn inline_data(m: &Model) -> Value {
 
 /// The data of a published entry: relations to unpublished entries are dropped, so relation
 /// fields are never required.
-fn public_data(m: &Model) -> Value {
-    let mut s = inline_data(m);
+fn public_data(m: &Model, ty: Option<&PageType>) -> Value {
+    let mut s = data_of(m, ty);
     let relations: Vec<&str> = m.relation_targets().into_iter().map(|(f, _)| f).collect();
     if let Some(Value::Array(req)) = s.get_mut("required") {
         req.retain(|f| !f.as_str().is_some_and(|f| relations.contains(&f)));
@@ -151,8 +156,8 @@ fn public_data(m: &Model) -> Value {
 }
 
 /// The data schema with nothing required, for list items that `fields` may trim.
-fn partial_data(m: &Model) -> Value {
-    let mut s = inline_data(m);
+fn partial_data(m: &Model, ty: Option<&PageType>) -> Value {
+    let mut s = data_of(m, ty);
     if let Value::Object(o) = &mut s {
         o.remove("required");
         o.insert(
@@ -177,14 +182,62 @@ pub fn patch_data(m: &Model) -> Value {
     s
 }
 
+/// The component name of a data schema: `{T}{kind}`, or `{T}{Type}{kind}` for a page type.
+fn data_name(m: &Model, ty: Option<&PageType>, kind: &str) -> String {
+    match ty {
+        None => format!("{}{kind}", m.type_name()),
+        Some(t) => format!("{}{}{kind}", m.type_name(), t.type_name()),
+    }
+}
+
+/// Registers a data schema per page type under [`data_name`] (nothing for a model without types).
+fn type_data(schemas: &mut Value, m: &Model, kind: &str, make: impl Fn(&Model, Option<&PageType>) -> Value) {
+    for t in &m.types {
+        schemas[data_name(m, Some(t), kind)] = make(m, Some(t));
+    }
+}
+
+/// An entry schema: `make` once, or for a model with page types, once per type as a `oneOf`
+/// told apart by `type` (so `doc.type` narrows `doc.data`).
+fn by_type(m: &Model, make: impl Fn(Option<&PageType>) -> Value) -> Value {
+    if !m.has_types() {
+        return make(None);
+    }
+    let variants: Vec<Value> = m
+        .types
+        .iter()
+        .map(|t| {
+            let mut v = make(Some(t));
+            v["properties"]["type"] = json!({ "type": "string", "const": t.name, "description": t.label });
+            if let Some(r) = v["required"].as_array_mut() {
+                r.push(json!("type"));
+            }
+            v
+        })
+        .collect();
+    json!({ "oneOf": variants })
+}
+
 fn message_schema() -> Value {
     json!({ "type": "string", "maxLength": 500, "description": "An edit summary, kept with the revision." })
+}
+
+/// `type` in a request body, for a tree with page types.
+fn type_schema(m: &Model, what: &str) -> Value {
+    let names: Vec<&str> = m.types.iter().map(|t| t.name.as_str()).collect();
+    json!({ "type": "string", "enum": names, "description": what })
 }
 
 pub fn create_body_schema(m: &Model, data: Value) -> Value {
     let mut props = Map::new();
     props.insert("data".into(), data);
     props.insert("message".into(), message_schema());
+    if m.has_types() {
+        props.insert(
+            "type".into(),
+            type_schema(m, "The page type. Without it, the model's default type."),
+        );
+    }
     if m.is_tree() {
         props.insert(
             "parent_id".into(),
@@ -203,6 +256,15 @@ pub fn patch_body_schema(m: &Model, data: Value) -> Value {
     let mut props = Map::new();
     props.insert("data".into(), data);
     props.insert("message".into(), message_schema());
+    if m.has_types() {
+        props.insert(
+            "type".into(),
+            type_schema(
+                m,
+                "Changes the page type. Fields the new type does not have are dropped.",
+            ),
+        );
+    }
     if m.is_tree() {
         props.insert(
             "parent_id".into(),
@@ -329,6 +391,12 @@ fn public_entry_schema_base(m: &Model, data: Value, single: bool) -> Value {
 
 /// An admin list item: the entry plus its own `cursor`.
 fn list_item(mut entry: Value) -> Value {
+    if let Some(Value::Array(variants)) = entry.get_mut("oneOf") {
+        for v in variants.iter_mut() {
+            *v = list_item(v.take());
+        }
+        return entry;
+    }
     entry["properties"]["cursor"] = json!({
         "type": "string",
         "description": "The `cursor` for the page after this item.",
@@ -398,6 +466,16 @@ fn list_params(m: &Model, admin: bool) -> Vec<Value> {
         "description": "Comma-separated fields to include in `data`.",
         "schema": { "type": "string", "pattern": format!("^({alt})(,({alt}))*$") },
     }));
+    if m.has_types() {
+        let names: Vec<String> = m.types.iter().map(|t| regex_escape(&t.name)).collect();
+        let alt = names.join("|");
+        params.push(json!({
+            "name": "type",
+            "in": "query",
+            "description": "Comma-separated page types to keep.",
+            "schema": { "type": "string", "pattern": format!("^({alt})(,({alt}))*$") },
+        }));
+    }
     if admin {
         params.push(json!({
             "name": "links",
@@ -541,8 +619,11 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
     for m in models.iter().filter(|m| m.public) {
         let t = m.type_name();
         let schemas = &mut schemas;
-        schemas[format!("{t}Data")] = public_data(m);
-        schemas[&t] = public_entry_schema(m, schema_ref(&format!("{t}Data")), true);
+        schemas[format!("{t}Data")] = public_data(m, None);
+        type_data(schemas, m, "Data", public_data);
+        schemas[&t] = by_type(m, |ty| {
+            public_entry_schema(m, schema_ref(&data_name(m, ty, "Data")), true)
+        });
         let base = format!("/api/v1/{}", m.name);
         let paths = &mut paths;
         if m.kind == ModelKind::Singleton {
@@ -555,8 +636,11 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
             });
             continue;
         }
-        schemas[format!("{t}Fields")] = partial_data(m);
-        schemas[format!("{t}ListItem")] = public_entry_schema(m, schema_ref(&format!("{t}Fields")), false);
+        schemas[format!("{t}Fields")] = partial_data(m, None);
+        type_data(schemas, m, "Fields", partial_data);
+        schemas[format!("{t}ListItem")] = by_type(m, |ty| {
+            public_entry_schema(m, schema_ref(&data_name(m, ty, "Fields")), false)
+        });
         schemas[format!("{t}List")] = list_schema(schema_ref(&format!("{t}ListItem")));
         let mut params = list_params(m, false);
         params.push(param_ref("IfNoneMatch"));
@@ -798,7 +882,8 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
         let data_ref = schema_ref(&format!("{t}Data"));
         let schemas = &mut schemas;
         schemas[format!("{t}Data")] = inline_data(m);
-        schemas[&t] = admin_entry_schema(m, data_ref.clone());
+        type_data(schemas, m, "Data", data_of);
+        schemas[&t] = by_type(m, |ty| admin_entry_schema(m, schema_ref(&data_name(m, ty, "Data"))));
         let entry = schema_ref(&t);
         let paths = &mut paths;
         let tags = json!([m.label]);
@@ -842,8 +927,11 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
 
         schemas[format!("{t}Create")] = create_body_schema(m, data_ref.clone());
         schemas[format!("{t}Patch")] = patch_body_schema(m, patch_data(m));
-        schemas[format!("{t}Fields")] = partial_data(m);
-        schemas[format!("{t}ListItem")] = list_item(admin_entry_schema(m, schema_ref(&format!("{t}Fields"))));
+        schemas[format!("{t}Fields")] = partial_data(m, None);
+        type_data(schemas, m, "Fields", partial_data);
+        schemas[format!("{t}ListItem")] = list_item(by_type(m, |ty| {
+            admin_entry_schema(m, schema_ref(&data_name(m, ty, "Fields")))
+        }));
         schemas[format!("{t}List")] = list_schema(schema_ref(&format!("{t}ListItem")));
         let base = format!("/admin/api/collections/{}/entries", m.name);
         let item = format!("{base}/{{id}}");
@@ -936,6 +1024,12 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
             );
         }
         schemas[format!("{t}Revision")] = revision_schema(false, m.is_tree(), data_ref.clone());
+        if m.has_types() {
+            schemas[format!("{t}Revision")]["properties"]["type"] = type_schema(m, "The page type at this revision.");
+            if let Some(r) = schemas[format!("{t}Revision")]["required"].as_array_mut() {
+                r.push(json!("type"));
+            }
+        }
         revision_ops(paths, &item, &t, &m.label, vec![id_param()], &entry, &tags);
     }
     spec["components"]["schemas"] = schemas;
@@ -1161,6 +1255,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
             "parent_id": { "type": ["string", "null"], "description": "Trees only." },
             "position": { "type": ["string", "null"], "description": "Trees only: sort key among siblings." },
             "path": { "type": ["string", "null"], "description": "Trees only: slugs from the root, joined by `/`." },
+            "type": { "type": "string", "description": "Trees with page types only: the page type." },
             "data": schema_ref("EntryData"),
             "created_by": { "type": "string" },
             "updated_by": { "type": "string" },
@@ -1178,6 +1273,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         "properties": {
             "data": schema_ref("EntryData"),
             "parent_id": { "type": ["string", "null"], "description": "Trees only: the parent, or null for the top level." },
+            "type": { "type": "string", "description": "Trees with page types only: the page type (default: the model's default type)." },
             "message": message_schema(),
         },
     });
@@ -1186,6 +1282,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         "properties": {
             "data": { "type": "object", "additionalProperties": true, "description": "Each field replaces the stored one; `null` removes it." },
             "parent_id": { "type": ["string", "null"], "description": "Trees only: moves the entry." },
+            "type": { "type": "string", "description": "Trees with page types only: changes the type; fields the new type lacks are dropped." },
             "message": message_schema(),
         },
     });
@@ -1195,6 +1292,8 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         req.retain(|k| k != "slug" && k != "parent_id");
     }
     revision["properties"]["slug"]["description"] = json!("Collections only.");
+    revision["properties"]["type"] =
+        json!({ "type": "string", "description": "Trees with page types only: the page type." });
     schemas["EntryRevision"] = revision.clone();
     schemas["SingletonRevision"] = revision;
 

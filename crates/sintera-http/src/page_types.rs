@@ -1,0 +1,86 @@
+//! Page types (M9): which type a page is, and where a type may go in the tree.
+
+use serde_json::Value;
+use sintera_core::{FieldError, Model};
+use sintera_store::{Lookup, Source};
+
+use crate::error::ApiError;
+use crate::state::AppState;
+
+/// The `type` a request body names, if any. 422 for a model without types or an unknown type.
+pub(crate) fn requested(m: &Model, body: &Value) -> Result<Option<String>, ApiError> {
+    match body.get("type") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(t)) if m.page_type(t).is_some() => Ok(Some(t.clone())),
+        Some(_) if !m.has_types() => Err(ApiError::field("/type", "this collection has no page types")),
+        Some(_) => Err(ApiError::field(
+            "/type",
+            format!(
+                "unknown type; choose one of: {}",
+                m.types.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ")
+            ),
+        )),
+    }
+}
+
+/// The type of the page `parent_id` (its draft), or `None` for the top level.
+async fn parent_type(state: &AppState, m: &Model, parent_id: Option<&str>) -> Result<Option<String>, ApiError> {
+    let Some(p) = parent_id else { return Ok(None) };
+    // A missing parent is reported by the store as a field error; let it.
+    Ok(state
+        .store()
+        .get_entry(&m.name, Lookup::Id(p))
+        .await?
+        .and_then(|e| m.type_or_default(e.page_type.as_deref())))
+}
+
+/// 422 (at `at`) unless a page of type `ty` may sit under `parent_id` (`None`: the top level).
+pub(crate) async fn check_place(
+    state: &AppState,
+    m: &Model,
+    parent_id: Option<&str>,
+    ty: Option<&str>,
+    at: &str,
+) -> Result<(), ApiError> {
+    let Some(ty) = ty.filter(|_| m.has_types()) else {
+        return Ok(());
+    };
+    let parent = parent_type(state, m, parent_id).await?;
+    if m.may_place(parent.as_deref(), ty) {
+        return Ok(());
+    }
+    let label = |t: &str| m.page_type(t).map_or(t.to_owned(), |x| x.label.clone());
+    let msg = match &parent {
+        None => format!("a {} cannot be a top-level page", label(ty)),
+        Some(p) => format!("a {} cannot go under a {}", label(ty), label(p)),
+    };
+    Err(ApiError::field(at, msg))
+}
+
+/// 422 unless every child of `id` may stay under a page of type `ty` (after a type change).
+pub(crate) async fn check_children(state: &AppState, m: &Model, id: &str, ty: Option<&str>) -> Result<(), ApiError> {
+    let Some(ty) = ty.filter(|_| m.has_types()) else {
+        return Ok(());
+    };
+    let nodes = state.store().tree_nodes(&m.name, Source::Draft, None).await?;
+    for n in nodes.iter().filter(|n| n.parent_id.as_deref() == Some(id)) {
+        let child = m.type_or_default(n.page_type.as_deref()).unwrap_or_default();
+        if !m.may_place(Some(ty), &child) {
+            return Err(ApiError::field(
+                "/type",
+                format!("its child page `{}` (a {child}) cannot go under this type", n.path),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validates data as a page of type `ty`.
+pub(crate) fn check(m: &Model, ty: Option<&str>, data: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
+    let errors: Vec<FieldError> = m.validate_typed(ty, &Value::Object(data.clone()), "/data");
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::validation(errors))
+    }
+}

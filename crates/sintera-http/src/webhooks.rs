@@ -274,6 +274,9 @@ pub struct WebhookEvent {
     /// or null.
     #[schema(schema_with = crate::events::affected_schema)]
     pub affected: Option<sintera_store::Affected>,
+    /// Trees with page types: the page's type. Left out otherwise.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub page_type: Option<String>,
 }
 
 fn webhook_body(w: Webhook) -> WebhookBody {
@@ -869,6 +872,7 @@ pub async fn queue_webhook_events(store: &dyn Store, debounce: Duration) -> Resu
                     locale: None,
                     by: e.by.clone(),
                     affected: e.affected.clone(),
+                    page_type: e.page_type.clone(),
                 })
                 .collect();
             let delivery = (!events.is_empty()).then(|| new_delivery(&w.id, events, false));

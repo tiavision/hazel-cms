@@ -46,6 +46,9 @@ fn full(m: &Model, r: &Revision, current: &Entry) -> Value {
     if m.is_tree() {
         v["parent_id"] = json!(r.parent_id);
     }
+    if m.has_types() {
+        v["type"] = json!(m.type_or_default(r.page_type.as_deref()));
+    }
     v["data"] = Value::Object(r.data.clone());
     v
 }
@@ -165,9 +168,14 @@ pub async fn restore_entry_revision(
     }
     let r = one(&state, m, &current, rev).await?;
     let mut data = r.data;
+    let page_type = m.type_or_default(r.page_type.as_deref().or(current.page_type.as_deref()));
+    if page_type != m.type_or_default(current.page_type.as_deref()) {
+        crate::page_types::check_place(&state, m, current.parent_id.as_deref(), page_type.as_deref(), "/type").await?;
+        crate::page_types::check_children(&state, m, &current.id, page_type.as_deref()).await?;
+    }
     let slug = ensure_slug(m, &mut data)?;
     // The model may have changed since: the old data must still be valid.
-    check(m, &data)?;
+    crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let e = state
@@ -180,6 +188,7 @@ pub async fn restore_entry_revision(
             slug,
             tree: m.is_tree(),
             parent_id: None,
+            page_type,
             by: access.id.clone(),
             at: sintera_core::time::now(),
             revision: state.revision_meta(m, &access, Some(format!("Restored revision {rev}"))),

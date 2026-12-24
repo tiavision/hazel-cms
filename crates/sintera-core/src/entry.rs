@@ -62,6 +62,9 @@ pub struct Entry {
     pub published_path: Option<String>,
     /// The published copy's Markdown fields as parsed trees, JSON (`{"parser": 1, "fields": …}`).
     pub published_md: Option<String>,
+    /// Trees with page types: the draft's type, and the type it was published as.
+    pub page_type: Option<String>,
+    pub published_page_type: Option<String>,
 }
 
 impl Entry {

@@ -28,6 +28,8 @@ pub struct Revision {
     /// Whether this revision was published at some point.
     pub published: bool,
     pub message: Option<String>,
+    /// The page type it was saved as (trees with types).
+    pub page_type: Option<String>,
 }
 
 /// A new entry. `id`, `at` and `by` are chosen by the caller.
@@ -40,6 +42,8 @@ pub struct NewEntry {
     /// Whether the collection is a tree; then `slug` is required and `parent_id` is honoured.
     pub tree: bool,
     pub parent_id: Option<String>,
+    /// Trees with page types: the page's type.
+    pub page_type: Option<String>,
     pub by: String,
     pub at: String,
     pub revision: RevisionMeta,
@@ -59,6 +63,8 @@ pub struct EntryUpdate {
     pub tree: bool,
     /// `Some(new_parent)` moves a tree entry (`Some(None)` makes it a root); `None` keeps it.
     pub parent_id: Option<Option<String>>,
+    /// Trees with page types: the type after the save (the current one when unchanged).
+    pub page_type: Option<String>,
     pub by: String,
     pub at: String,
     pub revision: RevisionMeta,
@@ -138,11 +144,25 @@ pub struct ListQuery {
     pub search: Option<Search>,
     /// Only entries with broken links, or orphans (admin list filters).
     pub links: Option<LinkFilter>,
+    /// Trees with page types: only pages of these types.
+    pub page_types: Option<TypeFilter>,
     /// Trees: only the children of this entry (its published children for `Published`).
     pub parent: Option<String>,
     pub sort: Sort,
     pub limit: u32,
     pub after: Option<Position>,
+}
+
+/// Which page types a list keeps.
+#[derive(Debug, Clone)]
+pub struct TypeFilter {
+    /// The types to keep.
+    pub types: Vec<String>,
+    /// Also keep pages whose stored type is none of `known` (or unset): they count as the
+    /// model's default type.
+    pub with_untyped: bool,
+    /// Every type the model has now.
+    pub known: Vec<String>,
 }
 
 /// A substring search in one string field (the model's title field in the admin).
@@ -289,6 +309,8 @@ pub struct ContentEvent {
     /// entries linking to the page (or to those below it) on a move, publish, unpublish or
     /// delete.
     pub affected: Option<Affected>,
+    /// The page's type, for tree models with types.
+    pub page_type: Option<String>,
 }
 
 /// The `affected` ids of an event, or all entries when there are too many to list.
@@ -477,6 +499,8 @@ pub struct TreeNode {
     /// Whether the entry has a published copy.
     pub published: bool,
     pub status: String,
+    /// The page type (of the copy read), for models with types.
+    pub page_type: Option<String>,
 }
 
 /// A move of a tree page: to another parent, to another place among its siblings, or both.

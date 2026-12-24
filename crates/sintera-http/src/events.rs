@@ -60,6 +60,10 @@ pub struct ContentEventBody {
     /// 500. Null when there are none.
     #[schema(schema_with = affected_schema)]
     pub affected: Option<sintera_store::Affected>,
+    /// Trees with page types: the page's type (for `publish`, `unpublish` and `delete`, its
+    /// published type). Left out otherwise.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub page_type: Option<String>,
 }
 
 /// `affected`: a list of ids, `"all"`, or null.
@@ -87,6 +91,7 @@ impl ContentEventBody {
             old_path: e.old_path.clone(),
             by: admin.then(|| e.by.clone()),
             affected: e.affected.clone(),
+            page_type: e.page_type.clone(),
         }
     }
 }

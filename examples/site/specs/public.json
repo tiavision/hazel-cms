@@ -3,7 +3,7 @@
   "info": {
     "title": "sintera CMS public API",
     "description": "Published content. Lists use cursor pagination; responses carry an ETag.",
-    "version": "b5c15f8ec10641c5",
+    "version": "0be46b5c3932ecd3",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -189,7 +189,11 @@
                 "cover",
                 "-cover",
                 "body",
-                "-body"
+                "-body",
+                "owner",
+                "-owner",
+                "last_tested",
+                "-last_tested"
               ]
             }
           },
@@ -199,7 +203,16 @@
             "description": "Comma-separated fields to include in `data`.",
             "schema": {
               "type": "string",
-              "pattern": "^(title|slug|summary|cover|body|tags)(,(title|slug|summary|cover|body|tags))*$"
+              "pattern": "^(title|slug|summary|cover|body|tags|owner|last_tested)(,(title|slug|summary|cover|body|tags|owner|last_tested))*$"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Comma-separated page types to keep.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(page|runbook)(,(page|runbook))*$"
             }
           },
           {
@@ -246,6 +259,22 @@
             "name": "filter[tags]",
             "in": "query",
             "description": "Only entries whose `tags` contains this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[owner]",
+            "in": "query",
+            "description": "Only entries whose `owner` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[last_tested]",
+            "in": "query",
+            "description": "Only entries whose `last_tested` equals this value.",
             "schema": {
               "type": "string"
             }
@@ -480,7 +509,11 @@
                 "cover",
                 "-cover",
                 "body",
-                "-body"
+                "-body",
+                "owner",
+                "-owner",
+                "last_tested",
+                "-last_tested"
               ]
             }
           },
@@ -490,7 +523,16 @@
             "description": "Comma-separated fields to include in `data`.",
             "schema": {
               "type": "string",
-              "pattern": "^(title|slug|summary|cover|body|tags)(,(title|slug|summary|cover|body|tags))*$"
+              "pattern": "^(title|slug|summary|cover|body|tags|owner|last_tested)(,(title|slug|summary|cover|body|tags|owner|last_tested))*$"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Comma-separated page types to keep.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(page|runbook)(,(page|runbook))*$"
             }
           },
           {
@@ -537,6 +579,22 @@
             "name": "filter[tags]",
             "in": "query",
             "description": "Only entries whose `tags` contains this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[owner]",
+            "in": "query",
+            "description": "Only entries whose `owner` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[last_tested]",
+            "in": "query",
+            "description": "Only entries whose `last_tested` equals this value.",
             "schema": {
               "type": "string"
             }
@@ -975,6 +1033,13 @@
                 "type": "null"
               }
             ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees with page types: the page's type (for `publish`, `unpublish` and `delete`, its\npublished type). Left out otherwise."
           }
         }
       },
@@ -1266,6 +1331,13 @@
             "format": "int32",
             "description": "How many child pages it has, also below the requested depth.",
             "minimum": 0
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page type, for trees with page types."
           }
         }
       },
@@ -1274,6 +1346,116 @@
         "title": "Pages",
         "description": "Wiki pages, arranged as a tree.",
         "type": "object",
+        "x-cms-types": {
+          "page": {
+            "label": "Page",
+            "fields": []
+          },
+          "runbook": {
+            "label": "Runbook",
+            "fields": [
+              "owner",
+              "last_tested"
+            ],
+            "required": [
+              "owner"
+            ],
+            "children": [
+              "runbook"
+            ]
+          }
+        },
+        "x-cms-default-type": "page",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-cms-label": "Title",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Slug",
+            "x-cms-help": "Part of the page's URL. Filled in from the title when left empty.",
+            "x-cms-widget": "text",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 120
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "x-cms-widget": "textarea",
+            "x-cms-label": "Summary",
+            "x-cms-help": "One or two sentences shown in lists and search results.",
+            "x-cms-search": 2
+          },
+          "cover": {
+            "type": "string",
+            "x-cms-media": "image/*",
+            "x-cms-label": "Cover image",
+            "x-cms-help": "Shown at the top of the page and in link previews.",
+            "x-cms-widget": "media"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-widget": "markdown",
+            "x-cms-label": "Body",
+            "x-cms-search": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50
+            },
+            "uniqueItems": true,
+            "x-cms-label": "Tags",
+            "x-cms-search": true,
+            "x-cms-widget": "tags"
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "x-cms-help": "The team or person who keeps this runbook current.",
+            "x-cms-label": "Owner",
+            "x-cms-widget": "text"
+          },
+          "last_tested": {
+            "type": "string",
+            "format": "date",
+            "x-cms-label": "Last tested",
+            "x-cms-widget": "date"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "title",
+        "x-cms-slug-field": "slug",
+        "x-cms-list": {
+          "columns": [
+            "title",
+            "path",
+            "updated_at"
+          ],
+          "sort": "path"
+        },
+        "x-cms-missing-url": "#missing",
+        "x-cms-url": "/wiki/{path}",
+        "x-cms-revisions": "all"
+      },
+      "PagesPageData": {
+        "x-cms-url": "/wiki/{path}",
+        "title": "Page",
+        "description": "Wiki pages, arranged as a tree.",
+        "type": "object",
+        "x-cms-name": "pages",
+        "x-cms-revisions": "all",
         "properties": {
           "title": {
             "type": "string",
@@ -1339,90 +1521,375 @@
           ],
           "sort": "path"
         },
+        "x-cms-missing-url": "#missing"
+      },
+      "PagesRunbookData": {
         "x-cms-url": "/wiki/{path}",
+        "title": "Runbook",
+        "description": "Wiki pages, arranged as a tree.",
+        "type": "object",
+        "x-cms-name": "pages",
         "x-cms-revisions": "all",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-cms-label": "Title",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Slug",
+            "x-cms-help": "Part of the page's URL. Filled in from the title when left empty.",
+            "x-cms-widget": "text",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 120
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "x-cms-widget": "textarea",
+            "x-cms-label": "Summary",
+            "x-cms-help": "One or two sentences shown in lists and search results.",
+            "x-cms-search": 2
+          },
+          "cover": {
+            "type": "string",
+            "x-cms-media": "image/*",
+            "x-cms-label": "Cover image",
+            "x-cms-help": "Shown at the top of the page and in link previews.",
+            "x-cms-widget": "media"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-widget": "markdown",
+            "x-cms-label": "Body",
+            "x-cms-search": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50
+            },
+            "uniqueItems": true,
+            "x-cms-label": "Tags",
+            "x-cms-search": true,
+            "x-cms-widget": "tags"
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "x-cms-help": "The team or person who keeps this runbook current.",
+            "x-cms-label": "Owner",
+            "x-cms-widget": "text"
+          },
+          "last_tested": {
+            "type": "string",
+            "format": "date",
+            "x-cms-label": "Last tested",
+            "x-cms-widget": "date"
+          }
+        },
+        "required": [
+          "title",
+          "owner"
+        ],
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "title",
+        "x-cms-slug-field": "slug",
+        "x-cms-list": {
+          "columns": [
+            "title",
+            "path",
+            "updated_at"
+          ],
+          "sort": "path"
+        },
         "x-cms-missing-url": "#missing"
       },
       "Pages": {
-        "type": "object",
-        "required": [
-          "id",
-          "collection",
-          "slug",
-          "rev",
-          "published_at",
-          "parent_id",
-          "path",
-          "breadcrumbs",
-          "data",
-          "links"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "collection": {
-            "type": "string",
-            "const": "pages"
-          },
-          "slug": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "rev": {
-            "type": "integer",
-            "description": "The revision that was published."
-          },
-          "published_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "path": {
-            "type": "string"
-          },
-          "breadcrumbs": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Breadcrumb"
-            },
-            "description": "The published ancestors, root first."
-          },
-          "data": {
-            "$ref": "#/components/schemas/PagesData"
-          },
-          "links": {
+        "oneOf": [
+          {
             "type": "object",
-            "description": "Every entry its Markdown fields link to, by id.",
-            "additionalProperties": {
-              "$ref": "#/components/schemas/LinkInfo"
-            }
-          },
-          "md": {
-            "type": "object",
-            "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+            "required": [
+              "id",
+              "collection",
+              "slug",
+              "rev",
+              "published_at",
+              "parent_id",
+              "path",
+              "breadcrumbs",
+              "data",
+              "links",
+              "type"
+            ],
             "properties": {
-              "body": {
-                "$ref": "#/components/schemas/MdRoot"
+              "id": {
+                "type": "string"
+              },
+              "collection": {
+                "type": "string",
+                "const": "pages"
+              },
+              "slug": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rev": {
+                "type": "integer",
+                "description": "The revision that was published."
+              },
+              "published_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "parent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "breadcrumbs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Breadcrumb"
+                },
+                "description": "The published ancestors, root first."
+              },
+              "data": {
+                "$ref": "#/components/schemas/PagesPageData"
+              },
+              "links": {
+                "type": "object",
+                "description": "Every entry its Markdown fields link to, by id.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LinkInfo"
+                }
+              },
+              "md": {
+                "type": "object",
+                "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+                "properties": {
+                  "body": {
+                    "$ref": "#/components/schemas/MdRoot"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "page",
+                "description": "Page"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "collection",
+              "slug",
+              "rev",
+              "published_at",
+              "parent_id",
+              "path",
+              "breadcrumbs",
+              "data",
+              "links",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "collection": {
+                "type": "string",
+                "const": "pages"
+              },
+              "slug": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rev": {
+                "type": "integer",
+                "description": "The revision that was published."
+              },
+              "published_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "parent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "breadcrumbs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Breadcrumb"
+                },
+                "description": "The published ancestors, root first."
+              },
+              "data": {
+                "$ref": "#/components/schemas/PagesRunbookData"
+              },
+              "links": {
+                "type": "object",
+                "description": "Every entry its Markdown fields link to, by id.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LinkInfo"
+                }
+              },
+              "md": {
+                "type": "object",
+                "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+                "properties": {
+                  "body": {
+                    "$ref": "#/components/schemas/MdRoot"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "runbook",
+                "description": "Runbook"
               }
             },
             "additionalProperties": false
           }
-        },
-        "additionalProperties": false
+        ]
       },
       "PagesFields": {
         "x-cms-name": "pages",
         "title": "Pages",
         "description": "The entry data. With `fields`, only the named fields.",
         "type": "object",
+        "x-cms-types": {
+          "page": {
+            "label": "Page",
+            "fields": []
+          },
+          "runbook": {
+            "label": "Runbook",
+            "fields": [
+              "owner",
+              "last_tested"
+            ],
+            "required": [
+              "owner"
+            ],
+            "children": [
+              "runbook"
+            ]
+          }
+        },
+        "x-cms-default-type": "page",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-cms-label": "Title",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Slug",
+            "x-cms-help": "Part of the page's URL. Filled in from the title when left empty.",
+            "x-cms-widget": "text",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 120
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "x-cms-widget": "textarea",
+            "x-cms-label": "Summary",
+            "x-cms-help": "One or two sentences shown in lists and search results.",
+            "x-cms-search": 2
+          },
+          "cover": {
+            "type": "string",
+            "x-cms-media": "image/*",
+            "x-cms-label": "Cover image",
+            "x-cms-help": "Shown at the top of the page and in link previews.",
+            "x-cms-widget": "media"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-widget": "markdown",
+            "x-cms-label": "Body",
+            "x-cms-search": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50
+            },
+            "uniqueItems": true,
+            "x-cms-label": "Tags",
+            "x-cms-search": true,
+            "x-cms-widget": "tags"
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "x-cms-help": "The team or person who keeps this runbook current.",
+            "x-cms-label": "Owner",
+            "x-cms-widget": "text"
+          },
+          "last_tested": {
+            "type": "string",
+            "format": "date",
+            "x-cms-label": "Last tested",
+            "x-cms-widget": "date"
+          }
+        },
+        "x-cms-revisions": "all",
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "title",
+        "x-cms-slug-field": "slug",
+        "x-cms-list": {
+          "columns": [
+            "title",
+            "path",
+            "updated_at"
+          ],
+          "sort": "path"
+        },
+        "x-cms-missing-url": "#missing",
+        "x-cms-url": "/wiki/{path}"
+      },
+      "PagesPageFields": {
+        "x-cms-url": "/wiki/{path}",
+        "title": "Page",
+        "description": "The entry data. With `fields`, only the named fields.",
+        "type": "object",
+        "x-cms-name": "pages",
+        "x-cms-revisions": "all",
         "properties": {
           "title": {
             "type": "string",
@@ -1485,76 +1952,242 @@
             "updated_at"
           ],
           "sort": "path"
-        },
-        "x-cms-url": "/wiki/{path}",
-        "x-cms-revisions": "all"
+        }
       },
-      "PagesListItem": {
+      "PagesRunbookFields": {
+        "x-cms-url": "/wiki/{path}",
+        "title": "Runbook",
+        "description": "The entry data. With `fields`, only the named fields.",
         "type": "object",
-        "required": [
-          "id",
-          "collection",
-          "slug",
-          "rev",
-          "published_at",
-          "parent_id",
-          "path",
-          "data",
-          "links"
-        ],
+        "x-cms-name": "pages",
+        "x-cms-revisions": "all",
         "properties": {
-          "id": {
-            "type": "string"
-          },
-          "collection": {
+          "title": {
             "type": "string",
-            "const": "pages"
+            "minLength": 1,
+            "maxLength": 200,
+            "x-cms-label": "Title",
+            "x-cms-widget": "text"
           },
           "slug": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "rev": {
-            "type": "integer",
-            "description": "The revision that was published."
-          },
-          "published_at": {
             "type": "string",
-            "format": "date-time"
+            "x-cms-label": "Slug",
+            "x-cms-help": "Part of the page's URL. Filled in from the title when left empty.",
+            "x-cms-widget": "text",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 120
           },
-          "parent_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "x-cms-widget": "textarea",
+            "x-cms-label": "Summary",
+            "x-cms-help": "One or two sentences shown in lists and search results.",
+            "x-cms-search": 2
           },
-          "path": {
-            "type": "string"
+          "cover": {
+            "type": "string",
+            "x-cms-media": "image/*",
+            "x-cms-label": "Cover image",
+            "x-cms-help": "Shown at the top of the page and in link previews.",
+            "x-cms-widget": "media"
           },
-          "data": {
-            "$ref": "#/components/schemas/PagesFields"
+          "body": {
+            "type": "string",
+            "x-cms-widget": "markdown",
+            "x-cms-label": "Body",
+            "x-cms-search": true
           },
-          "links": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50
+            },
+            "uniqueItems": true,
+            "x-cms-label": "Tags",
+            "x-cms-search": true,
+            "x-cms-widget": "tags"
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "x-cms-help": "The team or person who keeps this runbook current.",
+            "x-cms-label": "Owner",
+            "x-cms-widget": "text"
+          },
+          "last_tested": {
+            "type": "string",
+            "format": "date",
+            "x-cms-label": "Last tested",
+            "x-cms-widget": "date"
+          }
+        },
+        "x-cms-missing-url": "#missing",
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "title",
+        "x-cms-slug-field": "slug",
+        "x-cms-list": {
+          "columns": [
+            "title",
+            "path",
+            "updated_at"
+          ],
+          "sort": "path"
+        }
+      },
+      "PagesListItem": {
+        "oneOf": [
+          {
             "type": "object",
-            "description": "Every entry its Markdown fields link to, by id.",
-            "additionalProperties": {
-              "$ref": "#/components/schemas/LinkInfo"
-            }
-          },
-          "md": {
-            "type": "object",
-            "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+            "required": [
+              "id",
+              "collection",
+              "slug",
+              "rev",
+              "published_at",
+              "parent_id",
+              "path",
+              "data",
+              "links",
+              "type"
+            ],
             "properties": {
-              "body": {
-                "$ref": "#/components/schemas/MdRoot"
+              "id": {
+                "type": "string"
+              },
+              "collection": {
+                "type": "string",
+                "const": "pages"
+              },
+              "slug": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rev": {
+                "type": "integer",
+                "description": "The revision that was published."
+              },
+              "published_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "parent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "data": {
+                "$ref": "#/components/schemas/PagesPageFields"
+              },
+              "links": {
+                "type": "object",
+                "description": "Every entry its Markdown fields link to, by id.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LinkInfo"
+                }
+              },
+              "md": {
+                "type": "object",
+                "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+                "properties": {
+                  "body": {
+                    "$ref": "#/components/schemas/MdRoot"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "page",
+                "description": "Page"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "collection",
+              "slug",
+              "rev",
+              "published_at",
+              "parent_id",
+              "path",
+              "data",
+              "links",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "collection": {
+                "type": "string",
+                "const": "pages"
+              },
+              "slug": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rev": {
+                "type": "integer",
+                "description": "The revision that was published."
+              },
+              "published_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "parent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "data": {
+                "$ref": "#/components/schemas/PagesRunbookFields"
+              },
+              "links": {
+                "type": "object",
+                "description": "Every entry its Markdown fields link to, by id.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LinkInfo"
+                }
+              },
+              "md": {
+                "type": "object",
+                "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+                "properties": {
+                  "body": {
+                    "$ref": "#/components/schemas/MdRoot"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "runbook",
+                "description": "Runbook"
               }
             },
             "additionalProperties": false
           }
-        },
-        "additionalProperties": false
+        ]
       },
       "PagesList": {
         "type": "object",

@@ -19,6 +19,9 @@ pub fn admin_entry(model: &Model, e: &Entry) -> Value {
         o.insert("position".into(), json!(e.position));
         o.insert("path".into(), json!(e.path));
     }
+    if model.has_types() {
+        o.insert("type".into(), json!(model.type_or_default(e.page_type.as_deref())));
+    }
     o.insert("data".into(), Value::Object(e.data.clone()));
     o.insert("created_by".into(), json!(e.created_by));
     o.insert("updated_by".into(), json!(e.updated_by));
@@ -52,6 +55,12 @@ pub fn public_entry(model: &Model, e: &Entry, fields: Option<&[String]>) -> Opti
     if model.is_tree() {
         o.insert("parent_id".into(), json!(e.published_parent_id));
         o.insert("path".into(), json!(e.published_path));
+    }
+    if model.has_types() {
+        o.insert(
+            "type".into(),
+            json!(model.type_or_default(e.published_page_type.as_deref().or(e.page_type.as_deref()))),
+        );
     }
     o.insert("data".into(), Value::Object(data));
     Some(Value::Object(o))

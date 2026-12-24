@@ -13,6 +13,6 @@ pub mod time;
 pub mod validate;
 
 pub use entry::{Entry, EntryStatus, merge_data, slugify};
-pub use model::{FieldKind, Model, ModelError, ModelKind, Models};
+pub use model::{FieldKind, Model, ModelError, ModelKind, Models, PageType};
 pub use role::Role;
 pub use validate::{FieldError, SchemaValidator};
