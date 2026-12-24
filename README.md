@@ -353,9 +353,9 @@ commands.
 | ✅ M5 | Live updates over SSE with resume. |
 | ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
 | M7 | Webhooks, container image and static binaries. |
-| M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, diffs, move events. |
+| M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events. |
 | M9 | Localization: a variant per locale, each with its own draft and publish. |
-| M10 | Content blocks: repeaters and page sections. |
+| M10 | Admin list widget for arrays of typed objects (no page builder). |
 | M11 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
 | M12 | Preview links for drafts, scheduled publish and unpublish. |
 

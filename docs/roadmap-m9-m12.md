@@ -1,6 +1,6 @@
 # Milestones after the wiki (M9 to M12)
 
-Added after M6. Order: M9 localization, M10 content blocks, M11 image sizes, M12 preview
+Added after M6 and trimmed since (see M10 and the note at the end). Order: M9 localization, M10 content blocks, M11 image sizes, M12 preview
 and scheduling. Each ends, like the earlier ones, in something that runs and is tested.
 
 ## M9: Localization
@@ -9,11 +9,10 @@ Content in several languages per entry. Locales are configured (`[cms] locales =
 first is the default); a model opts in with `localized: true`, and a field can opt out with
 `x-cms-localized: false` (shared by every language, e.g. a date or a cover image).
 
-**Recommended shape: one variant per locale.** An entry keeps one id; each locale is its own variant
-with its own draft, published copy, revisions, slug and tree path, so German can be published while
-English is still a draft. Shared fields are written to every variant in the same transaction.
-(The alternative, every localized field holding `{ "en": …, "de": … }` inside one record, is simpler
-but publishes all languages together; it is the choice to make before M9 starts.)
+**Decided (Tia): one variant per locale; each language publishes alone.** An entry
+keeps one id; each locale is its own variant with its own draft, published copy, revisions, slug
+and tree path, so German can be published while English is still a draft. Shared fields are
+written to every variant in the same transaction.
 
 - Storage: `locale` column on entries, revisions, events, links and the search index; unique slug and
   path per (collection, locale). Existing rows get the default locale in a migration.
@@ -28,14 +27,14 @@ but publishes all languages together; it is the choice to make before M9 starts.
 `locale` field or column from the start (always the default until M9), so M9 changes no public
 shape and needs no table rebuild beyond the entries' unique indexes.
 
-## M10: Content blocks
+## M10: List widget for typed objects
 
-Repeaters and page sections. A model declares block types; a field `type: array` with
-`x-cms-blocks: [hero, text, gallery]` holds `[{ "type": "hero", … }, …]`, validated per type by
-JSON Schema (`oneOf` on `type`). Blocks may hold every v1 widget (Markdown, media, relations), so
-media usage, `entry:` links and search read inside blocks. Admin: add, reorder by drag and keyboard,
-collapse, remove. Public API serves blocks as data; a site maps each `type` to a component
-(sinter's `<sn-component use="…">`).
+Scope trimmed by Tia: no page builder. JSON Schema already allows arrays of typed
+objects (`type: array` whose items are `oneOf` objects told apart by a `type` const), and Markdown
+covers most prose layouts. M10 adds only an admin widget for such arrays: add an item of a chosen
+type, edit its fields with the usual widgets, reorder by drag and keyboard, collapse, remove.
+Media usage and `entry:` links already read the whole entry JSON, so they work inside items. The
+public API serves the array as data; a site maps each `type` to a component.
 
 ## M11: Image sizes and formats
 
@@ -66,3 +65,13 @@ Resized, responsive images on request, cached by hash.
   publishes when due, as the scheduling user, with the usual events, webhooks and revisions. The
   list shows scheduled entries; changing the draft after scheduling asks whether to keep the
   schedule.
+
+## Left out on purpose
+
+Trimmed by Tia as not core CMS features:
+
+- HTML rendered on request for sites that don't use sinter. sintera is built around sinter, whose
+  sites render the stored Markdown tree themselves. Add it only if someone asks.
+- Revision diffs and a recent-changes feed in M8. Keeping revisions is enough for the core; a wiki
+  site or a small add-on can build both on the revisions API.
+- Page building (block layouts, sections). See M10.
