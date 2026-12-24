@@ -1,4 +1,5 @@
-<!-- Markdown, edited with sinter-richtext's <rt-editor>; the preview is drawn the way the site draws it.
+<!-- Markdown, edited with sinter-richtext's <rt-editor>, with a live preview beside the text (below it when narrow)
+     drawn the way the site draws it.
      "Insert file" asks the editor for the media picker (`pick`); the chosen file goes in at the cursor.
      "Link page" asks for the link picker (`linkto`, with the field's name); the link goes in at the cursor.
      The textarea's own native `change` (on blur) bubbles through the tag too and carries no detail: only
@@ -16,7 +17,7 @@
               data-sn-attr="{ 'aria-label': 'Insert an image or file into ' + field.label }"
               data-sn-on-click="emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })">Insert file</button>
     </div>
-    <rt-editor data-sn-with="{ label: field.label, value: String(value ?? ''), layout: 'tabs', rows: 12, maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error }"
+    <rt-editor data-sn-with="{ label: field.label, value: String(value ?? ''), layout: 'split', rows: 12, maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error }"
                data-sn-on-change="typeof $event.detail === 'string' && emit('edit', $event.detail)">
       <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: md.parse(String(value ?? '')) }"></md-doc>
     </rt-editor>

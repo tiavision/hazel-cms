@@ -39,7 +39,7 @@ so any display can fill it.
 | --- | --- |
 | `value` / `change` | The source. `data-sn-model="draft"` binds it, and every edit sends a `change`: typing, a button, a key, an undo. When the page sets the state (to clear it after sending, say), the textarea follows. |
 | `label` | The accessible name of the textarea and the tabs. Required: the editor has no visible label of its own. |
-| `layout` | `'tabs'` (the default): Write and Preview in one place. `'split'`: side by side, stacked when narrow, the preview live. |
+| `layout` | `'tabs'` (the default): Write and Preview in one place. `'split'`: side by side, stacked when narrow, the preview live. The source grows with its text from `rows` lines up to most of the window's height; the preview scrolls in its own pane and follows the source. |
 | `placeholder`, `rows` (default 8), `required`, `disabled`, `maxlength` | The textarea's own attributes. |
 | `describedby`, `invalid` | The textarea's `aria-describedby` (the ids of the page's help and error text, space-separated) and `aria-invalid`, for a form field whose help and errors the page draws itself. |
 | slot `preview` | What Preview shows. It is rendered only while it is shown, so with tabs the markdown is parsed when Preview opens, not on every keystroke. |
@@ -120,19 +120,39 @@ test/
 
 ## Developing
 
-The sinter packages are linked from a sinter checkout beside this folder (`file:../sinter`). Build sinter
-first (`npm ci && npm run build` there), and install `packages/sinter-markdown`'s own dependencies, since
-its parser imports `@tiaforge-ui/sinter/memo` from where it really is.
-
 ```sh
-npm install          # .npmrc keeps the file: links (install-links=false, legacy-peer-deps for npm 9)
+npm ci
 npx sinter check     # the fixture pages; also writes sinter/sinter.components.d.ts
 npm run typecheck
+npx playwright install chromium   # once, for the browser tests
 npm test
 ```
 
 `rolldown` is pinned to the version sinter's Vite uses, so that the two copies of Vite's types match
-(`plugins: [sinter()]` in the browser test).
+(`plugins: [sinter()]` in the browser test). To try an unreleased sinter, `npm install ../sinter` (a checkout
+beside this folder, built) and put the version back before committing.
+
+## Releasing
+
+From GitHub: Actions → Release → Run workflow on `main`, with a version such as `0.2.0` (`0.2.0-rc.1` is a
+pre-release, published under npm's `next` tag). The workflow (`.github/workflows/release.yml`) runs CI, commits
+"Release v<version>" on `main` with the version in `package.json` and its lockfile, tags it, publishes to npm with
+provenance and makes the GitHub release. Pull `main` afterwards. When the publish fails after the tag was pushed
+(npm refused it), run it again with the same version: it publishes the tagged commit.
+
+It publishes through npm's trusted publishing (OIDC, no token stored in GitHub), which npm lets a package set up only
+once the package exists. So the first version (`0.1.0`, already in `package.json`) is published by hand, once, by an
+npm account that may publish to the `@tiaforge-ui` scope:
+
+```sh
+git checkout main && git pull && npm ci && npx sinter check && npm test
+npm login
+npm publish --access public
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+then on npmjs.com, the package's Settings → Trusted publishing → GitHub Actions: organization `tiavision`, repository
+`sinter-richtext`, workflow `release.yml`, environment `release`. Every later version goes through the workflow.
 
 ## License
 

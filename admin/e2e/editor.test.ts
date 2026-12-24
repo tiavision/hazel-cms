@@ -237,3 +237,17 @@ test('the list follows changes made by someone else, without a reload', async ()
   ana.done();
   eli.done();
 });
+
+test('the Markdown preview follows the text as it is typed', async () => {
+  const { page, done } = await signedIn('eli');
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  const body = page.getByRole('textbox', { name: 'Body' });
+  await body.click();
+  await page.keyboard.type('## Live\n\nSome **bold** words');
+  const preview = page.getByRole('region', { name: 'Body: preview' });
+  await expect.poll(() => preview.getByRole('heading', { level: 2 }).textContent()).toBe('Live');
+  await expect.poll(() => preview.locator('strong').textContent()).toBe('bold');
+  expect(await body.isVisible()).toBe(true);
+  done();
+  await page.close();
+});

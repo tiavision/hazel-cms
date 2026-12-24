@@ -35,6 +35,13 @@ export class RtEditor extends RtEditorComponent {
       if (url && this.#run(pasteLink(url))) e.preventDefault();
     }, { signal });
 
+    // split: `rows` as the least height, which `field-sizing: content` would ignore; set here, as a strict
+    // CSP refuses a style attribute
+    input.style.setProperty('--rt-rows', String(input.rows));
+    // the preview follows the source, scrolled or typed in (after the preview has drawn the edit)
+    input.addEventListener('scroll', () => this.#follow(), { signal, passive: true });
+    input.addEventListener('input', () => requestAnimationFrame(() => this.#follow()), { signal });
+
     // a button keeps the focus and the selection in the textarea
     toolbar.addEventListener('mousedown', (e) => {
       if (target(e)) e.preventDefault();
@@ -48,6 +55,17 @@ export class RtEditor extends RtEditorComponent {
 
   disconnected() {
     this.#stop.abort();
+  }
+
+  /** Scrolls the split preview as far through its content as the source is through its own; a source too
+      short to scroll goes by the caret. */
+  #follow() {
+    const { input, preview } = this.refs;
+    if (!preview || this.props.layout !== 'split') return;
+    const room = input.scrollHeight - input.clientHeight;
+    // the caret on the last line leaves the padding below it unscrolled: that is the end too
+    const at = room > 1 ? (room - input.scrollTop < 16 ? 1 : input.scrollTop / room) : input.selectionEnd / (input.value.length || 1);
+    preview.scrollTop = at * (preview.scrollHeight - preview.clientHeight);
   }
 
   /** Runs `cmd` on the textarea; false when it does not apply (or the textarea takes no edits). */

@@ -9,7 +9,9 @@
 
   - value / change: data-sn-model binds the source (a `change` per edit: typing, a button, a key).
   - label: the textarea's and the tabs' accessible name.
-  - layout: 'tabs' (default), Write and Preview in one place; 'split', side by side (stacked when narrow).
+  - layout: 'tabs' (default), Write and Preview in one place; 'split', side by side (stacked when narrow),
+    the preview live. The source grows with the text from `rows` lines up to most of the window's height; the
+    preview scrolls in its own pane, following the source as it is scrolled and typed.
   - placeholder, rows, required, disabled, maxlength: the textarea's (required and maxlength are checked
     when its form is submitted).
   - describedby, invalid: the textarea's aria-describedby (the ids of a page's help and error text)
@@ -51,7 +53,7 @@
     <div class="panes">
       <textarea data-sn-ref="input" spellcheck="true" data-sn-show="layout === 'split' || tab === 'write'" data-sn-attr="{ value, placeholder, rows: rows ?? 8, required, disabled, maxlength, 'aria-label': label, 'aria-describedby': describedby, 'aria-invalid': invalid ? 'true' : null }" data-sn-on-input="emit('change', $el.value)"></textarea>
       <template data-sn-if="layout === 'split' || tab === 'preview'">
-        <div class="preview" aria-live="off"><slot name="preview"><p class="empty">Nothing to preview.</p></slot></div>
+        <div class="preview" aria-live="off" data-sn-ref="preview" data-sn-attr="{ tabindex: layout === 'split' ? '0' : null, role: layout === 'split' ? 'region' : null, 'aria-label': layout === 'split' ? label + ': preview' : null }"><slot name="preview"><p class="empty">Nothing to preview.</p></slot></div>
       </template>
     </div>
   </div>
@@ -98,7 +100,6 @@
   .s { text-decoration: line-through; }
   .mono { font-family: ui-monospace, monospace; }
   .panes { display: grid; }
-  .split .panes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
   textarea {
     box-sizing: border-box;
     width: 100%;
@@ -117,6 +118,16 @@
   textarea:focus { outline: none; }
   .rt:focus-within { border-color: color-mix(in srgb, Highlight 70%, transparent); }
   .preview { padding: 10px 12px; min-width: 0; overflow-wrap: anywhere; }
-  .split .preview { border-left: 1px solid var(--rt-line); }
+  /* split: each pane scrolls on its own. Side by side the source sets the height (the preview adds none:
+     contain), growing with its text from `rows` lines; stacked, both are capped, so both stay in sight. */
+  .split { container-type: inline-size; }
+  .split textarea { field-sizing: content; min-height: calc(var(--rt-rows, 8) * 1.5em + 20px); max-height: 50vh; }
+  .split .preview { position: relative; max-height: 50vh; overflow: auto; border-top: 1px solid var(--rt-line); }
+  .split .preview:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  @container (min-width: 36rem) {
+    .split .panes { grid-template-columns: 1fr 1fr; }
+    .split textarea { max-height: 75vh; }
+    .split .preview { contain: size; max-height: none; border-top: 0; border-left: 1px solid var(--rt-line); }
+  }
   .empty { opacity: 0.6; margin: 0; }
 </style>
