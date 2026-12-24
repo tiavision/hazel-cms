@@ -2,9 +2,9 @@
  * Personal collections in a browser: a private wiki per person in the "Personal" part of the rail,
  * without publishing, whose pages and files nobody else sees.
  *
- * Runs against crates/sintera/examples/host.rs like editor.test.ts, with a models folder of its own
+ * Runs against crates/hazel-cms/examples/host.rs like editor.test.ts, with a models folder of its own
  * (a shared tree and a personal one). Build it first:
- *   cargo build -p sintera --example host && npm run e2e
+ *   cargo build -p hazel-cms --example host && npm run e2e
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,7 +31,7 @@ fields:
 `;
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'sintera-e2e-'));
+  dir = mkdtempSync(join(tmpdir(), 'hazel-cms-e2e-'));
   mkdirSync(join(dir, 'models'));
   writeFileSync(join(dir, 'models', 'pages.yaml'), `label: Pages\n${WIKI}`);
   writeFileSync(join(dir, 'models', 'notes.yaml'), `label: My wiki\npersonal: true\n${WIKI}`);

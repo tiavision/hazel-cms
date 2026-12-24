@@ -1,8 +1,8 @@
 {
-  "name": "sintera-mcp-client-check",
+  "name": "hazel-cms-mcp-client-check",
   "private": true,
   "type": "module",
-  "description": "Runs the official MCP TypeScript SDK client against a running sintera server.",
+  "description": "Runs the official MCP TypeScript SDK client against a running hazel-cms server.",
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3"
   }

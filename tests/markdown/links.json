@@ -103,12 +103,12 @@
         },
         {
           "type": "link",
-          "url": "https://sintera.dev/docs",
+          "url": "https://hazel-cms.dev/docs",
           "title": null,
           "children": [
             {
               "type": "text",
-              "value": "https://sintera.dev/docs"
+              "value": "https://hazel-cms.dev/docs"
             }
           ]
         },

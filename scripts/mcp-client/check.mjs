@@ -1,4 +1,4 @@
-// Runs the official MCP client (TypeScript SDK) against a sintera server with MCP enabled.
+// Runs the official MCP client (TypeScript SDK) against a hazel-cms server with MCP enabled.
 //   node scripts/mcp-client/check.mjs http://127.0.0.1:8765 <api key>
 // The server needs a published page at `guides` (contract-tests.sh seeds one).
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -12,7 +12,7 @@ const fail = (msg) => {
 const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
   requestInit: { headers: key ? { authorization: `Bearer ${key}` } : {} },
 });
-const client = new Client({ name: 'sintera-check', version: '1.0.0' });
+const client = new Client({ name: 'hazel-cms-check', version: '1.0.0' });
 await client.connect(transport);
 console.error(`connected: ${JSON.stringify(client.getServerVersion())}, protocol ${transport.protocolVersion}`);
 
@@ -34,8 +34,8 @@ const bad = await client.callTool({ name: 'get_page', arguments: { path: 'no/suc
 if (!bad.isError) fail('a missing page should be a tool error');
 
 const { resources } = await client.listResources();
-if (!resources.some((r) => r.uri === 'sintera://pages/guides')) fail(`resources: ${JSON.stringify(resources)}`);
-const read = await client.readResource({ uri: 'sintera://pages/guides' });
+if (!resources.some((r) => r.uri === 'hazel-cms://pages/guides')) fail(`resources: ${JSON.stringify(resources)}`);
+const read = await client.readResource({ uri: 'hazel-cms://pages/guides' });
 if (!read.contents[0].text.includes('# Guides')) fail(`resources/read: ${JSON.stringify(read)}`);
 
 await client.close();

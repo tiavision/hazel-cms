@@ -1,14 +1,14 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "sintera CMS public API",
+    "title": "hazel-cms public API",
     "description": "Published content. Lists use cursor pagination; responses carry an ETag.",
     "version": "8514cd5bc6d85138",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
     },
-    "x-sintera-version": "0.1.0"
+    "x-hazel-version": "0.1.0"
   },
   "paths": {
     "/api/v1/events": {

@@ -1,4 +1,0 @@
-# written by sinter: the pages' URLs (docs/static-pages.md#page-urls)
-/__sintera__/admin/c/:collection  /__sintera__/admin/collection  200
-/__sintera__/admin/c/:collection/:id  /__sintera__/admin/entry  200
-/__sintera__/admin/s/:name  /__sintera__/admin/singleton  200

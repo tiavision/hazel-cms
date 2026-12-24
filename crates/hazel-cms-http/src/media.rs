@@ -1,0 +1,980 @@
+//! Media: uploads into the media library, their records, and the files themselves.
+//!
+//! The type of an upload is read from its bytes, never from the client's header or filename,
+//! and must be on the allow-list. Files are served with `X-Content-Type-Options: nosniff` and a
+//! `Content-Disposition`; only raster images, PDF, audio and video are ever inline, so an
+//! uploaded SVG or HTML file is always a download.
+//!
+//! A media file is public once a published entry of a public model refers to it (a media field,
+//! or its URL in Markdown). Until then only callers who may read the media library can fetch it.
+//!
+//! A personal file (for pages of a personal collection) is seen by its uploader only: it is not
+//! in anyone else's library, cannot be used in shared entries, and is never public.
+
+use axum::Json;
+use axum::extract::{Multipart, Path, RawQuery, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use bytes::Bytes;
+use hazel_cms_core::{FieldError, Model};
+use hazel_cms_store::{Media, MediaQuery, MediaUse};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use utoipa::ToSchema;
+
+use crate::auth::{Access, Action, PublicAccess};
+use crate::body::json_body;
+use crate::error::ApiError;
+use crate::state::AppState;
+
+/// The media types accepted when the configuration names none.
+pub const DEFAULT_ALLOWED_TYPES: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+    "application/pdf",
+];
+
+/// Upload limits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaSettings {
+    /// The largest upload, in bytes (default 20 MB).
+    pub max_bytes: u64,
+    /// Accepted media types, as sniffed from the bytes: `image/png`, or `image/*` for a family.
+    pub allowed_types: Vec<String>,
+}
+
+impl Default for MediaSettings {
+    fn default() -> Self {
+        Self {
+            max_bytes: 20 * 1024 * 1024,
+            allowed_types: DEFAULT_ALLOWED_TYPES.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+}
+
+/// Whether `mime` matches a pattern such as `image/png`, `image/*` or `*/*`.
+pub fn type_matches(pattern: &str, mime: &str) -> bool {
+    let pattern = pattern.trim();
+    if pattern == "*" || pattern == "*/*" {
+        return true;
+    }
+    match pattern.strip_suffix("/*") {
+        Some(family) => mime.split('/').next() == Some(family),
+        None => pattern.eq_ignore_ascii_case(mime),
+    }
+}
+
+/// Whether `mime` matches any of a comma-separated list of patterns (`x-cms-media`).
+pub fn accepts(patterns: &str, mime: &str) -> bool {
+    patterns.split(',').any(|p| type_matches(p, mime))
+}
+
+/// The media type of a file, read from its first bytes.
+pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    let found = infer::get(bytes).map(|t| t.mime_type());
+    if let Some(t) = found.filter(|t| !t.ends_with("/xml") && *t != "text/html") {
+        return Some(t);
+    }
+    // Text formats infer does not know. Both are only ever served as downloads.
+    let head = &bytes[..bytes.len().min(1024)];
+    let text = std::str::from_utf8(head)
+        .or_else(|e| std::str::from_utf8(&head[..e.valid_up_to()]))
+        .ok()?
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .to_ascii_lowercase();
+    if text.starts_with("<!doctype html") || text.starts_with("<html") {
+        return Some("text/html");
+    }
+    if text.starts_with('<') && text.contains("<svg") {
+        return Some("image/svg+xml");
+    }
+    found
+}
+
+/// Shown in the page rather than downloaded. Never SVG or HTML: they can carry script.
+fn inline(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "application/pdf"
+    ) || mime.starts_with("video/")
+        || mime.starts_with("audio/")
+}
+
+/// A filename safe to store and to send back: the last path segment, without control
+/// characters or quotes, at most 200 characters.
+pub fn clean_filename(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = last
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| if matches!(c, '"' | ';') { '_' } else { c })
+        .take(200)
+        .collect();
+    let cleaned = cleaned.trim().trim_start_matches('.').trim();
+    if cleaned.is_empty() {
+        "file".into()
+    } else {
+        cleaned.to_owned()
+    }
+}
+
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// A media item, as both APIs show it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MediaBody {
+    pub id: String,
+    pub filename: String,
+    /// Read from the bytes when uploaded.
+    pub mime_type: String,
+    /// In bytes.
+    pub size: i64,
+    /// Images only.
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub alt: String,
+    /// Images: `photo` or `graphic`, how resized variants (`/img`) are encoded. Null for other
+    /// files, and for images uploaded before image sizes until their first resize.
+    #[schema(pattern = "^(photo|graphic)$")]
+    pub kind: Option<String>,
+    /// Images: the dominant colour (`#rrggbb`), a placeholder while the image loads. Null for
+    /// images with see-through pixels.
+    #[schema(pattern = "^#[0-9a-f]{6}$")]
+    pub color: Option<String>,
+    /// The file, root-relative: `<base_path>/media/<id>/<filename>`.
+    pub url: String,
+    /// SHA-256 of the bytes (admin API only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    /// Only the uploader sees it (admin API only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personal: Option<bool>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl MediaBody {
+    fn new(state: &AppState, m: &Media, admin: bool) -> Self {
+        Self {
+            id: m.id.clone(),
+            filename: m.filename.clone(),
+            mime_type: m.mime_type.clone(),
+            size: m.size,
+            width: m.width,
+            height: m.height,
+            alt: m.alt.clone(),
+            kind: m.kind.clone(),
+            color: m.color.clone(),
+            url: media_url(state, m),
+            sha256: admin.then(|| m.hash.clone()),
+            created_by: admin.then(|| m.created_by.clone()),
+            personal: admin.then_some(m.personal),
+            created_at: m.created_at.clone(),
+            updated_at: m.updated_at.clone(),
+        }
+    }
+}
+
+pub(crate) fn media_url(state: &AppState, m: &Media) -> String {
+    state.url(&format!("/media/{}/{}", m.id, percent_encode(&m.filename)))
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MediaList {
+    pub items: Vec<MediaBody>,
+    /// Pass as `cursor` for the next page; `null` on the last.
+    pub next: Option<String>,
+}
+
+/// An entry that refers to a media item.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MediaUseBody {
+    pub collection: String,
+    pub id: String,
+    /// The entry's title, when its model has a title field.
+    pub title: Option<String>,
+    /// Whether the published copy refers to it (else only the draft does).
+    pub published: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MediaUsage {
+    pub items: Vec<MediaUseBody>,
+}
+
+/// 409 on delete: entries still refer to the media item.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MediaInUseBody {
+    /// Always `media_in_use`.
+    pub code: String,
+    pub message: String,
+    pub uses: Vec<MediaUseBody>,
+}
+
+/// The multipart form of an upload.
+#[derive(ToSchema)]
+#[allow(dead_code)] // documents the request body only
+pub struct MediaUpload {
+    /// The file. Its type is read from its bytes.
+    #[schema(value_type = String, format = Binary)]
+    file: Vec<u8>,
+    /// Alt text for images.
+    #[schema(max_length = 1000)]
+    alt: Option<String>,
+    /// `true` keeps the file to the uploader, for use in personal collections. It cannot be
+    /// changed later.
+    #[schema(pattern = "^(true|false)$")]
+    personal: Option<String>,
+}
+
+/// Changes to a media item. Fields left out keep their value.
+#[derive(ToSchema)]
+#[allow(dead_code)] // documents the request body only
+pub struct MediaUpdate {
+    #[schema(max_length = 1000)]
+    alt: Option<String>,
+    #[schema(min_length = 1, max_length = 200)]
+    filename: Option<String>,
+}
+
+fn blobs(state: &AppState) -> Result<&std::sync::Arc<dyn hazel_cms_store::BlobStore>, ApiError> {
+    state
+        .blobs()
+        .ok_or_else(|| ApiError::not_found("this CMS has no media storage configured"))
+}
+
+/// Whether `m` is a file `access` may know of: any shared one, and their own personal ones.
+fn visible(access: &Access, m: &Media) -> bool {
+    !m.personal || access.owner() == Some(m.created_by.as_str())
+}
+
+/// Whether the caller, if any, may fetch the file of a media item that is not public.
+pub(crate) fn may_fetch(access: Result<Access, ApiError>, m: &Media) -> bool {
+    access.is_ok_and(|a| a.check(Action::ReadMedia).is_ok() && visible(&a, m))
+}
+
+async fn load(state: &AppState, access: &Access, id: &str) -> Result<Media, ApiError> {
+    state
+        .store()
+        .get_media(id)
+        .await?
+        .filter(|m| visible(access, m))
+        .ok_or_else(|| ApiError::not_found("no such media"))
+}
+
+/// Upload a file into the media library.
+#[utoipa::path(
+    post,
+    path = "/admin/api/media",
+    operation_id = "uploadMedia",
+    tags = ["Media"],
+    request_body(content = MediaUpload, content_type = "multipart/form-data"),
+    responses(
+        (status = 201, description = "Uploaded", body = MediaBody,
+         headers(("Location" = String, description = "The new item"))),
+        (status = 400, description = "Not a multipart form with a `file`", body = crate::error::ErrorBody),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
+        (status = 413, description = "Larger than the upload limit", body = crate::error::ErrorBody),
+        (status = 415, description = "A file type that is not allowed", body = crate::error::ErrorBody),
+        (status = 422, description = "Alt text too long", body = crate::error::ValidationErrorBody),
+    )
+)]
+pub async fn upload_media(
+    State(state): State<AppState>,
+    access: Access,
+    form: Result<Multipart, axum::extract::multipart::MultipartRejection>,
+) -> Result<Response, ApiError> {
+    // Permission first: a caller who may not upload hears so whatever the body.
+    access.require(Action::UploadMedia)?;
+    let blobs = blobs(&state)?.clone();
+    let mut form = form.map_err(|e| ApiError::bad_request(format!("send a multipart form with a `file`: {e}")))?;
+    let max = state.media_settings().max_bytes;
+    let too_large = || {
+        ApiError::payload_too_large(format!(
+            "the file is larger than the upload limit of {} MB",
+            max.div_ceil(1024 * 1024)
+        ))
+    };
+    let mut file: Option<(String, Bytes)> = None;
+    let mut alt = String::new();
+    let mut personal = false;
+    loop {
+        let field = match form.next_field().await {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
+            Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => return Err(too_large()),
+            Err(e) => return Err(ApiError::bad_request(format!("not a valid multipart form: {e}"))),
+        };
+        match field.name() {
+            Some("file") => {
+                let name = clean_filename(field.file_name().unwrap_or(""));
+                let mut bytes = Vec::new();
+                let mut field = field;
+                loop {
+                    match field.chunk().await {
+                        Ok(Some(c)) => {
+                            if (bytes.len() + c.len()) as u64 > max {
+                                return Err(too_large());
+                            }
+                            bytes.extend_from_slice(&c);
+                        }
+                        Ok(None) => break,
+                        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => return Err(too_large()),
+                        Err(e) => return Err(ApiError::bad_request(format!("could not read the file: {e}"))),
+                    }
+                }
+                file = Some((name, bytes.into()));
+            }
+            Some("alt") => {
+                alt = field
+                    .text()
+                    .await
+                    .map_err(|e| ApiError::bad_request(format!("could not read `alt`: {e}")))?;
+            }
+            Some("personal") => {
+                let v = field
+                    .text()
+                    .await
+                    .map_err(|e| ApiError::bad_request(format!("could not read `personal`: {e}")))?;
+                personal = match v.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(ApiError::bad_request("`personal` is `true` or `false`")),
+                };
+            }
+            other => {
+                return Err(ApiError::bad_request(format!(
+                    "unknown form field `{}`; send `file` and optionally `alt` and `personal`",
+                    other.unwrap_or("")
+                )));
+            }
+        }
+    }
+    let Some((filename, bytes)) = file else {
+        return Err(ApiError::bad_request("the form has no `file`"));
+    };
+    if bytes.is_empty() {
+        return Err(ApiError::bad_request("the file is empty"));
+    }
+    if personal && access.owner().is_none() {
+        return Err(ApiError::forbidden(
+            "personal",
+            "only a signed-in person can have personal files",
+        ));
+    }
+    let media = store_media(&state, &blobs, None, filename, bytes, &alt, &access.id, personal).await?;
+    if !personal {
+        state
+            .audit(&access.id, "media.upload", None, Some(&media.id), None)
+            .await;
+    }
+    let location = state.url(&format!("/admin/api/media/{}", media.id));
+    let mut res = (StatusCode::CREATED, Json(MediaBody::new(&state, &media, true))).into_response();
+    if let Ok(v) = HeaderValue::from_str(&location) {
+        res.headers_mut().insert(header::LOCATION, v);
+    }
+    Ok(res)
+}
+
+/// Checks and stores an uploaded file as a new media item (with `id`, or a new one).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn store_media(
+    state: &AppState,
+    blobs: &std::sync::Arc<dyn hazel_cms_store::BlobStore>,
+    id: Option<String>,
+    filename: String,
+    bytes: Bytes,
+    alt: &str,
+    by: &str,
+    personal: bool,
+) -> Result<Media, ApiError> {
+    let alt = alt.trim().to_owned();
+    if alt.chars().count() > 1000 {
+        return Err(ApiError::validation(vec![FieldError::new(
+            "/alt",
+            "keep alt text under 1000 characters",
+        )]));
+    }
+    let max = state.media_settings().max_bytes;
+    if bytes.len() as u64 > max {
+        return Err(ApiError::payload_too_large(format!(
+            "the file is larger than the upload limit of {} MB",
+            max.div_ceil(1024 * 1024)
+        )));
+    }
+    let allowed = &state.media_settings().allowed_types;
+    let mime = sniff(&bytes)
+        .filter(|m| allowed.iter().any(|p| type_matches(p, m)))
+        .ok_or_else(|| {
+            ApiError::unsupported_type(format!(
+                "this file type is not accepted; allowed: {}",
+                allowed.join(", ")
+            ))
+        })?;
+    let (mut width, mut height) = if mime.starts_with("image/") {
+        imagesize::blob_size(&bytes)
+            .map(|s| (Some(s.width as i64), Some(s.height as i64)))
+            .unwrap_or((None, None))
+    } else {
+        (None, None)
+    };
+    // Kind, dominant colour and alpha for resized variants (`/img`), and the size after EXIF
+    // orientation, which is how the image is shown.
+    let image = if hazel_cms_images::resizable(mime) {
+        crate::images::analyze(bytes.clone()).await
+    } else {
+        None
+    };
+    if let Some(i) = &image {
+        (width, height) = (Some(i.width), Some(i.height));
+    }
+    let hash = format!("{:x}", Sha256::digest(&bytes));
+    let size = bytes.len() as i64;
+    blobs.put(&hash, bytes).await?;
+    let now = hazel_cms_core::time::now();
+    let media = Media {
+        id: id.unwrap_or_else(hazel_cms_core::entry::new_id),
+        hash,
+        filename,
+        mime_type: mime.to_owned(),
+        size,
+        width,
+        height,
+        alt,
+        created_by: by.to_owned(),
+        created_at: now.clone(),
+        updated_at: now,
+        kind: image.as_ref().map(|i| i.kind.clone()),
+        color: image.as_ref().and_then(|i| i.color.clone()),
+        alpha: image.as_ref().map(|i| i.alpha),
+        personal,
+    };
+    state.store().create_media(media.clone()).await?;
+    Ok(media)
+}
+
+/// The media library, newest first.
+#[utoipa::path(
+    get,
+    path = "/admin/api/media",
+    operation_id = "listMedia",
+    tags = ["Media"],
+    params(
+        ("q" = Option<String>, Query, description = "Part of the filename or alt text"),
+        ("type" = Option<String>, Query, description = "A family such as `image`, or a whole type such as `application/pdf`", pattern = "^[a-z]+(/[a-z0-9.+-]+)?$"),
+        ("mine" = Option<bool>, Query, description = "Only the caller's own uploads"),
+        ("personal" = Option<bool>, Query, description = "`false` leaves out the caller's personal files, which shared entries cannot use"),
+        ("limit" = Option<u32>, Query, minimum = 1, maximum = 100),
+        ("cursor" = Option<String>, Query, description = "The `next` value of the previous page", pattern = "^[0-9A-Z]{26}$"),
+        ("direction" = Option<String>, Query, description = "Sent by the admin UI's pager; lists only go forward, by `cursor`.", pattern = "^(first|next)$"),
+    ),
+    responses(
+        (status = 200, description = "Media", body = MediaList),
+        (status = 400, description = "Bad query", body = crate::error::ErrorBody),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
+    )
+)]
+pub async fn list_media(
+    State(state): State<AppState>,
+    access: Access,
+    RawQuery(query): RawQuery,
+) -> Result<Json<MediaList>, ApiError> {
+    access.require(Action::ReadMedia)?;
+    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query.as_deref().unwrap_or(""))
+        .map_err(|_| ApiError::bad_request("malformed query string"))?;
+    let mut q = MediaQuery {
+        limit: 50,
+        viewer: access.owner().map(str::to_owned),
+        ..Default::default()
+    };
+    for (k, v) in pairs {
+        match k.as_str() {
+            "q" => q.search = Some(v),
+            "type" => {
+                // `^[a-z]+(/[a-z0-9.+-]+)?$`
+                let (family, sub) = v.split_once('/').map_or((v.as_str(), None), |(f, s)| (f, Some(s)));
+                let ok = !family.is_empty()
+                    && family.chars().all(|c| c.is_ascii_lowercase())
+                    && sub.is_none_or(|s| {
+                        !s.is_empty()
+                            && s.chars()
+                                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".+-".contains(c))
+                    });
+                if !ok {
+                    return Err(ApiError::bad_request(
+                        "`type` is a family such as `image`, or a whole type",
+                    ));
+                }
+                q.mime_prefix = Some(if v.contains('/') { v } else { format!("{v}/") });
+            }
+            "mine" => match v.as_str() {
+                "true" => q.created_by = Some(access.id.clone()),
+                "false" => {}
+                _ => return Err(ApiError::bad_request("`mine` is true or false")),
+            },
+            "personal" => match v.as_str() {
+                "false" => q.viewer = None,
+                "true" => {}
+                _ => return Err(ApiError::bad_request("`personal` is true or false")),
+            },
+            "limit" => {
+                q.limit = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=100).contains(n))
+                    .ok_or_else(|| ApiError::bad_request("`limit` is 1 to 100"))?;
+            }
+            "cursor" => {
+                if v.len() != 26 || !v.chars().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()) {
+                    return Err(ApiError::bad_request("`cursor` is not valid"));
+                }
+                q.before = Some(v);
+            }
+            "direction" if v == "first" || v == "next" => {}
+            "direction" => return Err(ApiError::bad_request("`direction` is first or next")),
+            _ => return Err(ApiError::bad_request(format!("unknown query parameter `{k}`"))),
+        }
+    }
+    let limit = q.limit as usize;
+    q.limit += 1;
+    let mut rows = state.store().list_media(&q).await?;
+    let next = (rows.len() > limit).then(|| {
+        rows.truncate(limit);
+        rows.last().map(|m| m.id.clone())
+    });
+    Ok(Json(MediaList {
+        items: rows.iter().map(|m| MediaBody::new(&state, m, true)).collect(),
+        next: next.flatten(),
+    }))
+}
+
+/// One media item.
+#[utoipa::path(
+    get,
+    path = "/admin/api/media/{id}",
+    operation_id = "getMedia",
+    tags = ["Media"],
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "The media item", body = MediaBody),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
+        (status = 404, description = "No such media", body = crate::error::ErrorBody),
+    )
+)]
+pub async fn get_media(
+    State(state): State<AppState>,
+    access: Access,
+    Path(id): Path<String>,
+) -> Result<Json<MediaBody>, ApiError> {
+    access.require(Action::ReadMedia)?;
+    let m = load(&state, &access, &id).await?;
+    Ok(Json(MediaBody::new(&state, &m, true)))
+}
+
+/// Change a media item's alt text or filename. The bytes never change: upload a new item.
+#[utoipa::path(
+    patch,
+    path = "/admin/api/media/{id}",
+    operation_id = "updateMedia",
+    tags = ["Media"],
+    params(("id" = String, Path)),
+    request_body(content = MediaUpdate),
+    responses(
+        (status = 200, description = "Updated", body = MediaBody),
+        (status = 400, description = "Not JSON", body = crate::error::ErrorBody),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
+        (status = 404, description = "No such media", body = crate::error::ErrorBody),
+        (status = 415, description = "The body is not JSON", body = crate::error::ErrorBody),
+        (status = 422, description = "Invalid values", body = crate::error::ValidationErrorBody),
+    )
+)]
+pub async fn update_media(
+    State(state): State<AppState>,
+    access: Access,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<MediaBody>, ApiError> {
+    access.require(Action::ReadMedia)?;
+    let m = load(&state, &access, &id).await?;
+    access.require(Action::EditMedia { owner: &m.created_by })?;
+    let body = json_body(&headers, &bytes)?;
+    let Value::Object(body) = body else {
+        return Err(ApiError::validation(vec![FieldError::new("", "send an object")]));
+    };
+    let mut errors = vec![];
+    let mut alt = m.alt.clone();
+    let mut filename = m.filename.clone();
+    for (k, v) in &body {
+        match (k.as_str(), v) {
+            ("alt", Value::String(s)) if s.chars().count() <= 1000 => alt = s.trim().to_owned(),
+            ("alt", _) => errors.push(FieldError::new("/alt", "a text of at most 1000 characters")),
+            ("filename", Value::String(s)) if !s.trim().is_empty() && s.chars().count() <= 200 => {
+                filename = clean_filename(s)
+            }
+            ("filename", _) => errors.push(FieldError::new("/filename", "a name of 1 to 200 characters")),
+            (other, _) => errors.push(FieldError::new(format!("/{other}"), "unknown property")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::validation(errors));
+    }
+    let m = state
+        .store()
+        .update_media(&id, &alt, &filename, &hazel_cms_core::time::now())
+        .await?;
+    Ok(Json(MediaBody::new(&state, &m, true)))
+}
+
+/// The uses with their entries' titles, which are left out for collections the caller may not
+/// read. Uses in other people's personal entries are not listed at all: they neither show nor keep
+/// a shared file from being deleted.
+async fn uses_with_titles(
+    state: &AppState,
+    access: &Access,
+    uses: Vec<MediaUse>,
+) -> Result<Vec<MediaUseBody>, ApiError> {
+    let own: Vec<std::sync::Arc<Model>> = state
+        .models()
+        .iter()
+        .filter(|m| m.personal)
+        .filter_map(|m| state.bind(m, access))
+        .collect();
+    let mut out = Vec::with_capacity(uses.len());
+    for u in uses {
+        let mine = own.iter().find(|m| m.key() == u.collection);
+        if mine.is_none() && hazel_cms_core::is_personal_key(&u.collection) {
+            continue;
+        }
+        let model = mine
+            .cloned()
+            .or_else(|| state.models().get(&u.collection).cloned())
+            .filter(|m| access.may_read(&m.name));
+        let title = match model {
+            Some(model) => {
+                let lookup = if model.is_singleton() {
+                    hazel_cms_store::Lookup::Singleton
+                } else {
+                    hazel_cms_store::Lookup::Id(&u.id)
+                };
+                state
+                    .store()
+                    .get_entry(model.key(), &u.locale, lookup)
+                    .await?
+                    .and_then(|e| title_of(&model, &e.data))
+            }
+            None => None,
+        };
+        out.push(MediaUseBody {
+            collection: mine.map_or(u.collection, |m| m.name.clone()),
+            id: u.id,
+            title,
+            published: u.published,
+        });
+    }
+    Ok(out)
+}
+
+fn title_of(model: &Model, data: &Map<String, Value>) -> Option<String> {
+    let field = model.title_field.as_deref()?;
+    data.get(field).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// The entries that refer to a media item, in their draft or published copy.
+#[utoipa::path(
+    get,
+    path = "/admin/api/media/{id}/usage",
+    operation_id = "getMediaUsage",
+    tags = ["Media"],
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "Entries that refer to it", body = MediaUsage),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
+        (status = 404, description = "No such media", body = crate::error::ErrorBody),
+    )
+)]
+pub async fn media_usage(
+    State(state): State<AppState>,
+    access: Access,
+    Path(id): Path<String>,
+) -> Result<Json<MediaUsage>, ApiError> {
+    access.require(Action::ReadMedia)?;
+    let m = load(&state, &access, &id).await?;
+    let uses = state.store().media_uses(&m.id).await?;
+    Ok(Json(MediaUsage {
+        items: uses_with_titles(&state, &access, uses).await?,
+    }))
+}
+
+/// Delete a media item. Refused while an entry refers to it.
+#[utoipa::path(
+    delete,
+    path = "/admin/api/media/{id}",
+    operation_id = "deleteMedia",
+    tags = ["Media"],
+    params(("id" = String, Path)),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
+        (status = 404, description = "No such media", body = crate::error::ErrorBody),
+        (status = 409, description = "Entries still refer to it", body = MediaInUseBody),
+    )
+)]
+pub async fn delete_media(
+    State(state): State<AppState>,
+    access: Access,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    access.require(Action::ReadMedia)?;
+    let m = load(&state, &access, &id).await?;
+    access.require(Action::DeleteMedia { owner: &m.created_by })?;
+    let uses = state.store().media_uses(&m.id).await?;
+    let uses = uses_with_titles(&state, &access, uses).await?;
+    if !uses.is_empty() {
+        let n = uses.len();
+        return Err(ApiError {
+            status: StatusCode::CONFLICT,
+            body: json!(MediaInUseBody {
+                code: "media_in_use".into(),
+                message: format!(
+                    "{n} {} still refer{} to this file; remove it there first",
+                    if n == 1 { "entry" } else { "entries" },
+                    if n == 1 { "s" } else { "" }
+                ),
+                uses,
+            }),
+        });
+    }
+    let shared = state.store().delete_media(&m.id).await?;
+    if !shared && let Some(blobs) = state.blobs() {
+        // The record is gone either way; a blob left behind is only wasted space.
+        if let Err(e) = blobs.delete(&m.hash).await {
+            tracing::warn!(error = %e, hash = %m.hash, "could not delete a media file");
+        }
+    }
+    if !shared {
+        crate::images::delete_variants(&state, &m.hash).await;
+    }
+    if !m.personal {
+        state.audit(&access.id, "media.delete", None, Some(&m.id), None).await;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A published media item's details. Media that no published entry refers to are not found.
+#[utoipa::path(
+    get,
+    path = "/api/v1/media/{id}",
+    operation_id = "getPublicMedia",
+    tags = ["Media"],
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "The media item", body = MediaBody),
+        (status = 404, description = "No such media, or none that is published", body = crate::error::ErrorBody),
+    )
+)]
+pub async fn public_media(
+    State(state): State<AppState>,
+    _access: PublicAccess,
+    Path(id): Path<String>,
+) -> Result<Json<MediaBody>, ApiError> {
+    let m = state
+        .store()
+        .get_media(&id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such media"))?;
+    if !is_public(&state, &m.id).await? {
+        return Err(ApiError::not_found("no such media"));
+    }
+    Ok(Json(MediaBody::new(&state, &m, false)))
+}
+
+/// Whether anyone may fetch a media file: a published entry the public API serves refers to it.
+pub(crate) async fn is_public(state: &AppState, id: &str) -> Result<bool, ApiError> {
+    let models = state.models();
+    let public: Vec<&str> = models.iter().filter(|m| m.public).map(|m| m.name.as_str()).collect();
+    Ok(state.store().media_is_published(id, &public).await?)
+}
+
+/// `GET /media/{id}/{filename}` (and `/media/{id}`): the file. The filename in the URL is for
+/// people and caches; the id alone picks the file.
+pub async fn serve_file(
+    State(state): State<AppState>,
+    access: Result<Access, ApiError>,
+    Path(params): Path<Vec<(String, String)>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let id = params
+        .iter()
+        .find(|(k, _)| k == "id")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    let not_found = || ApiError::not_found("no such file");
+    let m = state.store().get_media(id).await?.ok_or_else(not_found)?;
+    let public = is_public(&state, &m.id).await?;
+    if !public && !may_fetch(access, &m) {
+        return Err(not_found());
+    }
+    let etag = format!("\"{}\"", m.hash);
+    let cache = if public {
+        "public, max-age=3600"
+    } else {
+        "private, max-age=3600"
+    };
+    let mut h = HeaderMap::new();
+    h.insert(
+        header::ETAG,
+        HeaderValue::from_str(&etag).expect("hex is a valid header"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    let matches = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*"));
+    if matches {
+        return Ok((StatusCode::NOT_MODIFIED, h).into_response());
+    }
+    let bytes = blobs(&state)?.get(&m.hash).await?.ok_or_else(|| {
+        tracing::error!(id = %m.id, hash = %m.hash, "a media file is missing from storage");
+        not_found()
+    })?;
+    let disposition = if inline(&m.mime_type) { "inline" } else { "attachment" };
+    let ascii: String = m
+        .filename
+        .chars()
+        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '_' })
+        .collect();
+    let cd = format!(
+        "{disposition}; filename=\"{}\"; filename*=UTF-8''{}",
+        ascii.replace(['"', '\\'], "_"),
+        percent_encode(&m.filename)
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&cd).unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+    );
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&m.mime_type).unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    if m.mime_type != "application/pdf" {
+        // Even opened directly, an uploaded file runs no script and loads nothing.
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+        );
+    }
+    Ok((h, bytes).into_response())
+}
+
+/// Checks the media fields of an entry's data: each id names a media item of an accepted type.
+pub(crate) async fn check_media_fields(state: &AppState, m: &Model, data: &Map<String, Value>) -> Result<(), ApiError> {
+    let mut wanted: Vec<(String, String, &str)> = vec![]; // (pointer, id, accept)
+    // Media fields at the top and in block items.
+    for v in m.field_values(data) {
+        let one = v.schema.get("x-cms-media").and_then(Value::as_str);
+        let many = v
+            .schema
+            .get("items")
+            .and_then(|i| i.get("x-cms-media"))
+            .and_then(Value::as_str);
+        match (v.value, one, many) {
+            (Value::String(id), Some(accept), _) => wanted.push((format!("/data{}", v.pointer), id.clone(), accept)),
+            (Value::Array(ids), None, Some(accept)) => {
+                for (i, x) in ids.iter().enumerate() {
+                    if let Value::String(id) = x {
+                        wanted.push((format!("/data{}/{i}", v.pointer), id.clone(), accept));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let mut ids: Vec<String> = wanted.iter().map(|(_, id, _)| id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let found = state.store().get_media_many(&ids).await?;
+    let mut errors = vec![];
+    for (path, id, accept) in wanted {
+        match found.iter().find(|x| x.id == id) {
+            None => errors.push(FieldError::new(path, "no such media")),
+            Some(x) if x.personal && m.owner() != Some(x.created_by.as_str()) => errors.push(FieldError::new(
+                path,
+                "no such file in the shared library; upload it there to use it here",
+            )),
+            Some(x) if !accepts(accept, &x.mime_type) => errors.push(FieldError::new(
+                path,
+                format!("this field takes {accept}, not {}", x.mime_type),
+            )),
+            Some(_) => {}
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::validation(errors))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniffing() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
+        assert_eq!(sniff(png), Some("image/png"));
+        assert_eq!(sniff(b"%PDF-1.7\n"), Some("application/pdf"));
+        assert_eq!(
+            sniff(b"\xef\xbb\xbf  <?xml version=\"1.0\"?><svg xmlns=\"\">"),
+            Some("image/svg+xml")
+        );
+        assert_eq!(sniff(b"<!DOCTYPE html><p>"), Some("text/html"));
+        assert_eq!(sniff(b"just text"), None);
+    }
+
+    #[test]
+    fn patterns() {
+        assert!(type_matches("image/*", "image/png"));
+        assert!(!type_matches("image/*", "application/pdf"));
+        assert!(type_matches("application/pdf", "application/pdf"));
+        assert!(accepts("image/*, application/pdf", "application/pdf"));
+        assert!(!inline("image/svg+xml") && !inline("text/html") && inline("image/png"));
+    }
+
+    #[test]
+    fn filenames() {
+        assert_eq!(clean_filename("../../etc/passwd"), "passwd");
+        assert_eq!(clean_filename("C:\\x\\a \"b\".png"), "a _b_.png");
+        assert_eq!(clean_filename("..."), "file");
+        assert_eq!(clean_filename("\u{0}a\nb.png"), "ab.png");
+        assert_eq!(percent_encode("a b/ü.png"), "a%20b%2F%C3%BC.png");
+    }
+}

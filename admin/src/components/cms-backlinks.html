@@ -6,7 +6,7 @@
       <ul data-tm-list>
         <template data-sn-for="b in items">
           <li data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
-            <a data-tm-grow data-sn-href="/__sintera__/admin/c/{b.collection}/{b.id}" data-sn-text="b.title ?? b.path ?? b.id"></a>
+            <a data-tm-grow data-sn-href="/__hazel__/admin/c/{b.collection}/{b.id}" data-sn-text="b.title ?? b.path ?? b.id"></a>
             <template data-sn-if="b.path"><small data-tm-muted data-sn-text="'/' + b.path"></small></template>
             <template data-sn-if="b.status != 'published'"><span data-tm-badge>Draft</span></template>
           </li>

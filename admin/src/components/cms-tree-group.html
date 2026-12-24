@@ -22,7 +22,7 @@
         </template>
         <template data-sn-else><span class="cms-tree-leaf" aria-hidden="true"></span></template>
         <span class="cms-tree-title" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{ 'data-al-drag': n.id }">
-          <a data-sn-href="/__sintera__/admin/c/{collection}/{n.id}?locale={locale || null}" data-sn-text="label"></a>
+          <a data-sn-href="/__hazel__/admin/c/{collection}/{n.id}?locale={locale || null}" data-sn-text="label"></a>
           <small data-tm-muted data-tm-truncate data-sn-text="(n.type && types?.length ? cms.typeLabel(types, n.type) + ' · ' : '') + '/' + n.path"></small>
         </span>
         <template data-sn-if="locale && n.locale && n.locale != locale">
@@ -34,7 +34,7 @@
                 data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
         </template>
         <a role="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
-           data-sn-href="/__sintera__/admin/c/{collection}/new?parent={n.id}&type={cms.childType(types ?? [], n.type) || null}&locale={locale || null}"
+           data-sn-href="/__hazel__/admin/c/{collection}/new?parent={n.id}&type={cms.childType(types ?? [], n.type) || null}&locale={locale || null}"
            data-sn-attr="{ 'aria-label': 'Add a page under ' + label, title: 'Add a page under ' + label }"></a>
         <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="arrow-right"
                 data-sn-attr="{ 'aria-label': 'Move ' + label, title: 'Move ' + label + ' (another parent or place)' }"

@@ -2,9 +2,9 @@
  * M11 in a browser: a localized model's language switcher, starting a missing language as a copy,
  * each language's own draft and publish, a shared field, and the list's language filter and badges.
  *
- * Runs against crates/sintera/examples/host.rs like editor.test.ts, with its own models folder (one
+ * Runs against crates/hazel-cms/examples/host.rs like editor.test.ts, with its own models folder (one
  * localized tree) and the languages en and de. Build it first:
- *   cargo build -p sintera --example host && npm run e2e
+ *   cargo build -p hazel-cms --example host && npm run e2e
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,7 +32,7 @@ fields:
 `;
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'sintera-e2e-'));
+  dir = mkdtempSync(join(tmpdir(), 'hazel-cms-e2e-'));
   mkdirSync(join(dir, 'models'));
   writeFileSync(join(dir, 'models', 'docs.yaml'), DOCS);
   host = spawn(BIN, [`127.0.0.1:${PORT}`, join(dir, 'data'), join(dir, 'models'), 'en,de'], { stdio: ['ignore', 'pipe', 'inherit'] });

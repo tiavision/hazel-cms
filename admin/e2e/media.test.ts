@@ -18,7 +18,7 @@ let browser: Browser;
 let dir: string;
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'sintera-e2e-media-'));
+  dir = mkdtempSync(join(tmpdir(), 'hazel-cms-e2e-media-'));
   host = spawn(BIN, [`127.0.0.1:${PORT}`, dir], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise<void>((resolve, reject) => {
     host.once('error', reject);

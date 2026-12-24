@@ -36,10 +36,10 @@
               <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
                 <template data-sn-if="c.exists">
                   <template data-sn-if="cms.isSingleton(c, cmsModels)">
-                    <a data-sn-href="/__sintera__/admin/s/{c.collection}?locale={c.locale || null}" data-sn-text="cms.changeTitle(c, cmsModels)"></a>
+                    <a data-sn-href="/__hazel__/admin/s/{c.collection}?locale={c.locale || null}" data-sn-text="cms.changeTitle(c, cmsModels)"></a>
                   </template>
                   <template data-sn-else>
-                    <a data-sn-href="/__sintera__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}" data-sn-text="cms.changeTitle(c, cmsModels)"></a>
+                    <a data-sn-href="/__hazel__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}" data-sn-text="cms.changeTitle(c, cmsModels)"></a>
                   </template>
                 </template>
                 <template data-sn-else><strong data-sn-text="cms.changeTitle(c, cmsModels)"></strong></template>
@@ -48,10 +48,10 @@
                 <span data-tm-grow></span>
                 <template data-sn-if="cms.hasDiff(c)">
                   <template data-sn-if="cms.isSingleton(c, cmsModels)">
-                    <a data-sn-href="/__sintera__/admin/s/{c.collection}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
+                    <a data-sn-href="/__hazel__/admin/s/{c.collection}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
                   </template>
                   <template data-sn-else>
-                    <a data-sn-href="/__sintera__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
+                    <a data-sn-href="/__hazel__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
                   </template>
                 </template>
               </div>

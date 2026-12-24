@@ -1,0 +1,909 @@
+use hazel_cms_core::{Entry, EntryStatus};
+use serde_json::{Map, Value};
+
+/// What a save records in the entry's history besides the data.
+#[derive(Debug, Clone, Default)]
+pub struct RevisionMeta {
+    /// The author's display name, kept with the revision.
+    pub by_name: Option<String>,
+    /// An edit summary.
+    pub message: Option<String>,
+    /// How many revisions to keep per entry; revisions that were ever published are always
+    /// kept. `None` keeps all.
+    pub keep: Option<u32>,
+}
+
+/// One saved state of an entry's draft.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Revision {
+    pub entry_id: String,
+    pub collection: String,
+    pub rev: i64,
+    pub data: Map<String, Value>,
+    pub slug: Option<String>,
+    pub parent_id: Option<String>,
+    pub created_by: String,
+    pub by_name: Option<String>,
+    pub created_at: String,
+    /// Whether this revision was published at some point.
+    pub published: bool,
+    pub message: Option<String>,
+    /// The page type it was saved as (trees with types).
+    pub page_type: Option<String>,
+}
+
+/// A new entry. `id`, `at` and `by` are chosen by the caller.
+#[derive(Debug, Clone)]
+pub struct NewEntry {
+    /// The entry id. A new language of an existing entry passes that entry's id.
+    pub id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
+    pub collection: String,
+    pub slug: Option<String>,
+    pub data: Map<String, Value>,
+    /// Whether the collection is a tree; then `slug` is required and `parent_id` is honoured.
+    pub tree: bool,
+    pub parent_id: Option<String>,
+    /// Trees with page types: the page's type.
+    pub page_type: Option<String>,
+    pub by: String,
+    pub at: String,
+    pub revision: RevisionMeta,
+    pub derived: Derived,
+}
+
+/// A save of an existing entry.
+#[derive(Debug, Clone)]
+pub struct EntryUpdate {
+    pub collection: String,
+    pub id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
+    /// Optimistic lock: the save fails with [`crate::StoreError::Conflict`] unless the entry
+    /// is still at this revision.
+    pub expected_rev: Option<i64>,
+    pub data: Map<String, Value>,
+    pub slug: Option<String>,
+    pub tree: bool,
+    /// `Some(new_parent)` moves a tree entry (`Some(None)` makes it a root); `None` keeps it.
+    pub parent_id: Option<Option<String>>,
+    /// Trees with page types: the type after the save (the current one when unchanged).
+    pub page_type: Option<String>,
+    /// Localized models: shared fields to write into the entry's other language variants' drafts
+    /// in the same transaction.
+    pub shared: SharedFields,
+    /// Localized trees with page types: a page has one type in every language, so a type
+    /// change rewrites the other language versions' drafts in the same transaction.
+    pub retyped: Vec<Retyped>,
+    pub by: String,
+    pub at: String,
+    pub revision: RevisionMeta,
+    pub derived: Derived,
+}
+
+/// Another language version's draft after its page changed type.
+#[derive(Debug, Clone)]
+pub struct Retyped {
+    /// The version's row id.
+    pub row_id: String,
+    /// The version's revision the new data was made from; the save fails with
+    /// [`crate::StoreError::Conflict`] if it changed since.
+    pub rev: i64,
+    pub data: Map<String, Value>,
+    pub derived: Derived,
+}
+
+/// Values of a localized model's shared fields (`x-cms-localized: false`) after a save.
+#[derive(Clone, Default)]
+pub struct SharedFields {
+    /// `null` removes a field.
+    pub values: Map<String, Value>,
+    /// What a variant's draft derives once it holds the values; without it the variant's links
+    /// and search rows stay as they were.
+    pub derive: Option<DeriveFn>,
+}
+
+pub type DeriveFn = std::sync::Arc<dyn Fn(&Map<String, Value>) -> Derived + Send + Sync>;
+
+impl std::fmt::Debug for SharedFields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedFields")
+            .field("values", &self.values)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SharedFields {
+    /// `data` with the shared values in it.
+    pub fn apply(&self, data: &Map<String, Value>) -> Map<String, Value> {
+        let mut data = data.clone();
+        for (k, v) in &self.values {
+            // A merge patch: `null` removes the field.
+            if v.is_null() {
+                data.remove(k);
+            } else {
+                data.insert(k.clone(), v.clone());
+            }
+        }
+        data
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SingletonPut {
+    pub collection: String,
+    /// Localized models: shared fields to write into the entry's other language variants' drafts
+    /// in the same transaction.
+    pub shared: SharedFields,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
+    pub expected_rev: Option<i64>,
+    pub data: Map<String, Value>,
+    pub by: String,
+    pub at: String,
+    pub revision: RevisionMeta,
+    pub derived: Derived,
+}
+
+/// How to find one entry.
+#[derive(Debug, Clone, Copy)]
+pub enum Lookup<'a> {
+    Id(&'a str),
+    Slug(&'a str),
+    Path(&'a str),
+    /// A published entry by the slug it was published with (flat collections).
+    PublishedSlug(&'a str),
+    /// A published entry by the tree path it was published at.
+    PublishedPath(&'a str),
+    /// The only entry of a singleton.
+    Singleton,
+}
+
+/// Which copy of the data a list reads, filters and sorts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The working drafts of all entries.
+    Draft,
+    /// The published copies; entries never published are left out.
+    Published,
+}
+
+#[derive(Debug, Clone)]
+pub struct Filter {
+    pub field: String,
+    pub value: Value,
+    /// Membership in an array field rather than equality.
+    pub in_array: bool,
+}
+
+/// How a [`Compare`] filter compares a field with its bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareOp {
+    /// Later or greater than the bound.
+    After,
+    /// Later or greater than the bound, or equal to it.
+    AtOrAfter,
+    /// Earlier or smaller than the bound.
+    Before,
+}
+
+/// What a field's value is compared as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareAs {
+    /// Numbers, and dates written `YYYY-MM-DD` (which order correctly as text).
+    Value,
+    /// RFC 3339 timestamps, compared as points in time whatever offset they were written with.
+    Instant,
+}
+
+/// Only entries whose `field` is after or before `bound`. Entries without a value for the field
+/// never match.
+#[derive(Debug, Clone)]
+pub struct Compare {
+    pub field: String,
+    pub op: CompareOp,
+    pub bound: Value,
+    pub kind: CompareAs,
+}
+
+/// Only upcoming (or only past) entries: an entry with a value for `end` is upcoming while
+/// `end` holds; otherwise, while `start` holds. Past entries are the others that have a `start`.
+#[derive(Debug, Clone)]
+pub struct Timeline {
+    pub start: Compare,
+    pub end: Option<Compare>,
+    pub past: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SortKey {
+    /// A system column: `created_at`, `updated_at`, `published_at`, `slug`, `path`, `position`.
+    Column(String),
+    /// A top-level data field. Missing values sort as `missing`.
+    Field { name: String, missing: Value },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sort {
+    pub key: SortKey,
+    pub desc: bool,
+}
+
+/// Where a page ended: the sort value and row key ([`Entry::row_id`]) of its last entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Position {
+    pub value: Value,
+    pub id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ListQuery {
+    pub collection: String,
+    /// Only variants in this language (`""` for models that are not localized); `None` lists
+    /// every variant.
+    pub locale: Option<String>,
+    /// With `locale`: also entries that lack that language (or, for `Published`, have not
+    /// published it), in this language instead.
+    pub fallback: Option<String>,
+    pub source: Source,
+    pub status: Option<EntryStatus>,
+    /// Only entries with a scheduled publish or unpublish.
+    pub scheduled: bool,
+    pub filters: Vec<Filter>,
+    /// Only entries whose fields are after or before a bound (`filter[f][after]`, …).
+    pub compares: Vec<Compare>,
+    /// Only upcoming or only past entries.
+    pub timeline: Option<Timeline>,
+    /// Only entries whose `field` contains `text`, ignoring ASCII case.
+    pub search: Option<Search>,
+    /// Only entries with broken links, or orphans (admin list filters).
+    pub links: Option<LinkFilter>,
+    /// Trees with page types: only pages of these types.
+    pub page_types: Option<TypeFilter>,
+    /// Trees: only the children of this entry (its published children for `Published`).
+    pub parent: Option<String>,
+    pub sort: Sort,
+    pub limit: u32,
+    pub after: Option<Position>,
+}
+
+/// Which page types a list keeps.
+#[derive(Debug, Clone)]
+pub struct TypeFilter {
+    /// The types to keep.
+    pub types: Vec<String>,
+    /// Also keep pages whose stored type is none of `known` (or unset): they count as the
+    /// model's default type.
+    pub with_untyped: bool,
+    /// Every type the model has now.
+    pub known: Vec<String>,
+}
+
+/// A substring search in one string field (the model's title field in the admin).
+#[derive(Debug, Clone)]
+pub struct Search {
+    pub field: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Page {
+    pub items: Vec<Entry>,
+    /// Set when more entries follow.
+    pub next: Option<Position>,
+}
+
+pub const SYSTEM_COLUMNS: &[&str] = &["created_at", "updated_at", "published_at", "slug", "path", "position"];
+
+/// The value an entry sorts by, as the list query compares it.
+pub fn sort_value(entry: &Entry, key: &SortKey, source: Source) -> Value {
+    match key {
+        SortKey::Column(c) => {
+            let published = source == Source::Published;
+            let v = match c.as_str() {
+                "created_at" => Some(entry.created_at.clone()),
+                "updated_at" => Some(entry.updated_at.clone()),
+                "published_at" => entry.published_at.clone(),
+                "slug" if published => entry.published_slug.clone(),
+                "path" if published => entry.published_path.clone(),
+                "slug" => entry.slug.clone(),
+                "path" => entry.path.clone(),
+                "position" => entry.position.clone(),
+                _ => None,
+            };
+            Value::String(v.unwrap_or_default())
+        }
+        SortKey::Field { name, missing } => {
+            let data = match source {
+                Source::Draft => Some(&entry.data),
+                Source::Published => entry.published.as_ref(),
+            };
+            match data.and_then(|d| d.get(name)) {
+                Some(Value::Bool(b)) => Value::from(*b as i64),
+                Some(v @ (Value::String(_) | Value::Number(_))) => v.clone(),
+                _ => missing.clone(),
+            }
+        }
+    }
+}
+
+/// Someone who signed in (or a host principal the CMS has seen).
+#[derive(Debug, Clone, PartialEq)]
+pub struct User {
+    pub id: String,
+    pub issuer: String,
+    pub subject: String,
+    pub email: Option<String>,
+    pub name: Option<String>,
+    pub role: Option<hazel_cms_core::Role>,
+    /// Limits an editor or author to these collections; `None` means all.
+    pub collections: Option<Vec<String>>,
+    /// The role came from the login provider's claim, not from an admin.
+    pub role_from_claim: bool,
+    pub created_at: String,
+    pub last_seen_at: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewSession {
+    pub token_hash: String,
+    pub user_id: String,
+    pub provider: String,
+    pub id_token: Option<String>,
+    pub at: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub token_hash: String,
+    pub user_id: String,
+    pub provider: String,
+    pub id_token: Option<String>,
+    pub created_at: String,
+    pub last_seen_at: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoginState {
+    pub state: String,
+    pub provider: String,
+    pub nonce: String,
+    pub pkce_verifier: String,
+    pub return_to: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiKey {
+    pub id: String,
+    pub name: String,
+    pub prefix: String,
+    pub secret_hash: String,
+    pub scopes: Vec<String>,
+    pub created_by: String,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+    pub revoked_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditEntry {
+    /// Set by the store.
+    pub seq: i64,
+    pub at: String,
+    pub actor: String,
+    pub action: String,
+    pub collection: Option<String>,
+    pub target_id: Option<String>,
+    pub detail: Option<Value>,
+}
+
+/// One change to content, as the event log records it and the SSE streams send it. Carries no
+/// content: clients refetch what changed, so permission checks stay in one place.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ContentEvent {
+    /// Increases with every change and never repeats: the SSE event id.
+    pub seq: i64,
+    pub at: String,
+    /// `create`, `update`, `move` (a tree page's path changed), `publish`, `unpublish`, `delete`.
+    pub op: String,
+    pub collection: String,
+    #[serde(rename = "id")]
+    pub entry_id: String,
+    /// The draft's revision, or for `publish` the published one.
+    pub rev: Option<i64>,
+    /// Trees: the path after the change (the public path for publish, unpublish and delete).
+    pub path: Option<String>,
+    /// Trees: the path before, when the change moved the page.
+    pub old_path: Option<String>,
+    pub by: String,
+    /// Whether the public stream sends it: publish, unpublish, and delete of a published entry.
+    pub public: bool,
+    /// Other entries whose rendered output this change alters: pages below a moved page, and
+    /// entries linking to the page (or to those below it) on a move, publish, unpublish or
+    /// delete.
+    pub affected: Option<Affected>,
+    /// The page's type, for tree models with types.
+    pub page_type: Option<String>,
+    /// The variant's language, for localized models.
+    pub locale: Option<String>,
+}
+
+/// The `affected` ids of an event, or all entries when there are too many to list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Affected {
+    All,
+    Ids(Vec<String>),
+}
+
+impl Affected {
+    /// Reads the event log column: a JSON array of ids, or `all`.
+    pub(crate) fn from_column(s: &str) -> Option<Self> {
+        if s == "all" {
+            return Some(Affected::All);
+        }
+        serde_json::from_str(s).ok().map(Affected::Ids)
+    }
+}
+
+impl serde::Serialize for Affected {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Affected::All => s.serialize_str("all"),
+            Affected::Ids(ids) => ids.serialize(s),
+        }
+    }
+}
+
+/// What a write records in the event log (seq and time are added by the store).
+#[derive(Debug, Clone)]
+pub(crate) struct NewEvent<'a> {
+    pub op: &'a str,
+    pub collection: &'a str,
+    /// The shared entry id.
+    pub entry_id: &'a str,
+    /// The variant's row and language.
+    pub row_id: &'a str,
+    pub locale: &'a str,
+    pub rev: Option<i64>,
+    pub path: Option<&'a str>,
+    pub old_path: Option<&'a str>,
+    pub by: &'a str,
+    pub at: &'a str,
+    pub public: bool,
+}
+
+/// A collection whose recent changes to list.
+#[derive(Debug, Clone, Copy)]
+pub struct ChangesOf<'a> {
+    /// The key its entries are stored under (`Model::key`).
+    pub collection: &'a str,
+    /// The field its entries are titled by.
+    pub title_field: Option<&'a str>,
+}
+
+/// An event of the log as a list of recent changes shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecentChange {
+    pub event: ContentEvent,
+    /// The title of the draft as it is now; for a deleted entry, as it was then.
+    pub title: Option<String>,
+    /// Whether the entry (this language version) still exists.
+    pub exists: bool,
+    /// The display name of who made the change, when it is known.
+    pub by_name: Option<String>,
+    /// The edit summary of a save.
+    pub message: Option<String>,
+}
+
+/// An uploaded file's record. The bytes are in a [`crate::BlobStore`] under `hash`.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Media {
+    pub id: String,
+    /// SHA-256 of the bytes, lowercase hex.
+    pub hash: String,
+    pub filename: String,
+    /// Sniffed from the bytes, never taken from the client.
+    pub mime_type: String,
+    pub size: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub alt: String,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+    /// Images: `photo` or `graphic` (how variants are encoded). None until analysed.
+    pub kind: Option<String>,
+    /// Images: the dominant colour, `#rrggbb`, a placeholder while it loads. None with alpha.
+    pub color: Option<String>,
+    /// Images: whether any pixel is see-through. None until analysed.
+    pub alpha: Option<bool>,
+    /// Only its uploader (`created_by`) sees it, and it is never public.
+    pub personal: bool,
+}
+
+/// What an image analysis found about a media file's bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaImageInfo {
+    /// After EXIF orientation.
+    pub width: i64,
+    pub height: i64,
+    pub kind: String,
+    pub color: Option<String>,
+    pub alpha: bool,
+}
+
+/// Which media to list: newest first.
+#[derive(Debug, Clone, Default)]
+pub struct MediaQuery {
+    /// Part of the filename or alt text, case-insensitive.
+    pub search: Option<String>,
+    /// A MIME type prefix such as `image/`, or a whole type.
+    pub mime_prefix: Option<String>,
+    /// Only media uploaded by this caller id.
+    pub created_by: Option<String>,
+    /// Whose personal media to list beside the shared ones; `None` lists only shared media.
+    pub viewer: Option<String>,
+    pub limit: u32,
+    /// The id of the last item of the previous page.
+    pub before: Option<String>,
+}
+
+/// What [`crate::Store::delete_personal`] removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersonalData {
+    pub entries: u64,
+    pub media: u64,
+    /// Hashes of files no media item uses any more.
+    pub unused_hashes: Vec<String>,
+}
+
+/// An entry that refers to a media item, in its draft or its published copy.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct MediaUse {
+    pub collection: String,
+    pub id: String,
+    /// The variant's language, for localized models.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub locale: String,
+    /// Whether the published copy refers to it (else only the draft does).
+    pub published: bool,
+}
+
+/// A webhook: where to POST content changes, and which ones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Webhook {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    /// The signing secret, encrypted by the caller (the store never sees it in the clear).
+    pub secret: String,
+    /// Collections whose changes it hears; empty for all.
+    pub collections: Vec<String>,
+    /// Ops it hears (`create`, `update`, `move`, `publish`, `unpublish`, `delete`); empty for all.
+    pub ops: Vec<String>,
+    /// Also changes the public site does not see (drafts). When false, only events with
+    /// `public` set are delivered.
+    pub drafts: bool,
+    pub active: bool,
+    /// The newest event this webhook has looked at.
+    pub last_seq: i64,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Webhook {
+    /// Whether this webhook delivers `event`.
+    pub fn wants(&self, event: &ContentEvent) -> bool {
+        // Nobody but its owner hears about a personal entry.
+        !hazel_cms_core::is_personal_key(&event.collection)
+            && (self.drafts || event.public)
+            && (self.collections.is_empty() || self.collections.contains(&event.collection))
+            && (self.ops.is_empty() || self.ops.contains(&event.op))
+    }
+}
+
+/// `pending` (waiting for its next attempt), `delivered` (a 2xx answer) or `failed` (out of
+/// attempts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryStatus {
+    Pending,
+    Delivered,
+    Failed,
+}
+
+impl DeliveryStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeliveryStatus::Pending => "pending",
+            DeliveryStatus::Delivered => "delivered",
+            DeliveryStatus::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(DeliveryStatus::Pending),
+            "delivered" => Some(DeliveryStatus::Delivered),
+            "failed" => Some(DeliveryStatus::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// One POST to a webhook, with its retries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WebhookDelivery {
+    pub id: String,
+    pub webhook_id: String,
+    /// The JSON body, exactly as sent.
+    pub payload: String,
+    pub event_count: i64,
+    pub status: DeliveryStatus,
+    pub attempts: i64,
+    /// When a pending delivery is next tried.
+    pub next_attempt_at: Option<String>,
+    pub last_attempt_at: Option<String>,
+    /// The HTTP status of the last answer.
+    pub response_status: Option<i64>,
+    /// Why the last attempt failed.
+    pub error: Option<String>,
+    pub created_at: String,
+}
+
+/// The outcome of one attempt to deliver.
+#[derive(Debug, Clone)]
+pub struct DeliveryAttempt {
+    pub at: String,
+    pub status: DeliveryStatus,
+    /// For `pending`: when to try again.
+    pub next_attempt_at: Option<String>,
+    pub response_status: Option<i64>,
+    pub error: Option<String>,
+}
+
+/// A tree page as navigation sees it: no content beyond the title.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TreeNode {
+    pub id: String,
+    /// The language of the version read (the tree is shared; a page shows in the first
+    /// language asked for that it has).
+    pub locale: String,
+    /// The parent in the copy read (for the published copy, the parent it was published under).
+    pub parent_id: Option<String>,
+    pub position: String,
+    pub path: String,
+    pub slug: String,
+    /// The title field's value, when the model has one and it is a string.
+    pub title: Option<String>,
+    /// Whether the entry has a published copy.
+    pub published: bool,
+    pub status: String,
+    /// The page type (of the copy read), for models with types.
+    pub page_type: Option<String>,
+}
+
+/// A move of a tree page: to another parent, to another place among its siblings, or both.
+#[derive(Debug, Clone)]
+pub struct EntryMove {
+    pub collection: String,
+    pub id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
+    pub expected_rev: Option<i64>,
+    /// The new parent; `None` for the top level.
+    pub parent_id: Option<String>,
+    /// The sibling to place it after; `None` for the first place.
+    pub after: Option<String>,
+    pub by: String,
+    pub at: String,
+    pub revision: RevisionMeta,
+}
+
+/// What a save or publish derives from the data, written in the same transaction.
+#[derive(Debug, Clone, Default)]
+pub struct Derived {
+    /// The entry's outgoing links (Markdown `entry:` links and relation fields).
+    pub links: Vec<LinkRow>,
+    /// The search document; `None` keeps the entry out of the index.
+    pub search: Option<SearchDoc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LinkRow {
+    pub target_id: String,
+    /// The Markdown or relation field the link is in.
+    pub field: String,
+}
+
+/// An entry's text for the search index: the original text for snippets and the indexed text
+/// (the same, or stems in a language mode).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SearchDoc {
+    pub title: String,
+    pub lead: String,
+    pub body: String,
+    pub title_idx: String,
+    pub lead_idx: String,
+    pub body_idx: String,
+}
+
+/// A publish: the draft at `expected_rev` becomes the published copy.
+#[derive(Debug, Clone)]
+pub struct Publish {
+    pub collection: String,
+    pub id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
+    pub expected_rev: i64,
+    pub by: String,
+    pub at: String,
+    pub derived: Derived,
+    /// The published Markdown fields as parsed trees (JSON), or `None`.
+    pub md: Option<String>,
+}
+
+/// A search request.
+#[derive(Debug, Clone)]
+pub struct SearchQuery {
+    /// The FTS5 `MATCH` expression (quoted words only).
+    pub expr: String,
+    /// Only these collections; empty for all.
+    pub collections: Vec<String>,
+    /// `published` or `draft`.
+    pub state: &'static str,
+    /// Only variants in this language (and entries of models that are not localized).
+    pub locale: Option<String>,
+    pub limit: u32,
+    /// Skip this many results (the cursor).
+    pub offset: u32,
+}
+
+/// One search result, best first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHit {
+    pub entry_id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
+    pub collection: String,
+    pub title: String,
+    pub lead: String,
+    pub body: String,
+    pub rank: f64,
+}
+
+/// One language variant of an entry, as lists show it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct VariantStatus {
+    #[serde(skip)]
+    pub entry_id: String,
+    pub locale: String,
+    /// `draft` or `published`.
+    pub status: String,
+    /// Published, and the draft has changes since.
+    pub changed: bool,
+}
+
+/// An entry that links to another.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backlink {
+    /// The linking entry's id and the language of the variant that links.
+    pub source_id: String,
+    pub locale: String,
+    pub collection: String,
+    /// Fields the links are in.
+    pub fields: Vec<String>,
+}
+
+/// Admin list filters over the links table (drafts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkFilter {
+    /// Entries linking to an entry that no longer exists.
+    Broken,
+    /// Entries nothing links to that are not the top of a tree.
+    Orphans,
+}
+
+/// Sets or clears the scheduled publish and unpublish of an entry's version (M14).
+#[derive(Debug, Clone)]
+pub struct Schedule {
+    pub collection: String,
+    pub id: String,
+    pub locale: String,
+    pub publish_at: Option<String>,
+    pub unpublish_at: Option<String>,
+    /// Who sets it; the publish runs as them.
+    pub by: String,
+}
+
+/// What a due schedule does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleOp {
+    Publish,
+    Unpublish,
+}
+
+/// A schedule that came due, taken off its entry by [`crate::Store::take_due`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueSchedule {
+    pub collection: String,
+    pub entry_id: String,
+    pub locale: String,
+    pub op: ScheduleOp,
+    /// When it was due.
+    pub at: String,
+    /// Who scheduled it.
+    pub by: String,
+}
+
+/// What a preview token grants: reading one entry version's draft through the public API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewGrant {
+    pub collection: String,
+    pub entry_id: String,
+    pub locale: String,
+    pub created_by: String,
+    pub expires_at: String,
+}
+
+/// A content type created or changed through the admin API (not one from a model file).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredModel {
+    pub name: String,
+    /// The definition as JSON, the same shape as a model file.
+    pub definition: Value,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_by: String,
+    pub updated_at: String,
+}
+
+/// A change to a stored model that rewrites the content it has, in one transaction (see
+/// [`crate::Store::migrate_model`]).
+#[derive(Clone)]
+pub struct ModelMigration {
+    pub model: StoredModel,
+    /// The new form of an entry variant. Called for every variant, whatever its state.
+    pub entry: RewriteEntryFn,
+    /// The new form of one of its revisions.
+    pub revision: RewriteRevisionFn,
+    /// `false` rolls everything back at the end: only the report is wanted.
+    pub commit: bool,
+}
+
+pub type RewriteEntryFn = std::sync::Arc<dyn Fn(&Entry) -> RewrittenEntry + Send + Sync>;
+pub type RewriteRevisionFn = std::sync::Arc<dyn Fn(&RevisionToRewrite) -> RewrittenRevision + Send + Sync>;
+
+pub struct RewrittenEntry {
+    pub data: Map<String, Value>,
+    pub draft: Derived,
+    /// The published copy, what it derives and its parsed Markdown; `None` when the entry has
+    /// no published copy.
+    pub published: Option<(Map<String, Value>, Derived, Option<String>)>,
+}
+
+pub struct RevisionToRewrite {
+    pub data: Map<String, Value>,
+    pub page_type: Option<String>,
+    /// Whether this is the entry's draft or its published copy as it is now, not an older version.
+    pub current: bool,
+}
+
+pub struct RewrittenRevision {
+    pub data: Map<String, Value>,
+    /// Whether content of an earlier field had to give way to a renamed one.
+    pub dropped: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MigrationReport {
+    /// Entry variants whose draft or published copy changed.
+    pub entries: u64,
+    pub revisions: u64,
+    /// Revisions that lost content of an earlier field.
+    pub dropped: u64,
+}

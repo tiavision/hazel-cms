@@ -1,14 +1,14 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "sintera CMS admin API (generic)",
+    "title": "hazel-cms admin API (generic)",
     "description": "Entries with drafts, publishing and models. Writes take `If-Match: <rev>` for optimistic locking.",
     "version": "0.1.0",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
     },
-    "x-sintera-version": "0.1.0"
+    "x-hazel-version": "0.1.0"
   },
   "paths": {
     "/admin/api/api-keys": {
@@ -4330,7 +4330,7 @@
           },
           "prefix": {
             "type": "string",
-            "description": "The start of the key, `sintera_<prefix>_…`, to recognise it."
+            "description": "The start of the key, `hazel_<prefix>_…`, to recognise it."
           },
           "scopes": {
             "type": "array",
@@ -6670,19 +6670,19 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "sintera_session",
+        "name": "hazel_session",
         "description": "The session of the built-in OIDC login (`/auth/login`). State-changing requests also need the header `X-CMS-Request: 1`."
       },
       "apiKey": {
         "type": "http",
         "scheme": "bearer",
-        "description": "An API key, `sintera_<prefix>_<secret>`, with scopes such as `read:drafts` or `write:<collection>`."
+        "description": "An API key, `hazel_<prefix>_<secret>`, with scopes such as `read:drafts` or `write:<collection>`."
       }
     }
   },
   "servers": [
     {
-      "url": "/__sintera__"
+      "url": "/__hazel__"
     }
   ],
   "security": [

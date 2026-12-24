@@ -1,7 +1,7 @@
 /**
  * Content blocks (M12) in a browser: a runbook's `steps`, items of several kinds added, edited inline,
  * checked, closed, removed and reordered with the keyboard and a pointer (sinter-alloy's sortable).
- *   cargo build -p sintera --example host && npm run e2e
+ *   cargo build -p hazel-cms --example host && npm run e2e
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -18,7 +18,7 @@ let browser: Browser;
 let dir: string;
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'sintera-e2e-'));
+  dir = mkdtempSync(join(tmpdir(), 'hazel-cms-e2e-'));
   host = spawn(BIN, [`127.0.0.1:${PORT}`, dir], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise<void>((resolve, reject) => {
     host.once('error', reject);

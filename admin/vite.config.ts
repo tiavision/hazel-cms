@@ -5,12 +5,12 @@ import temper from '@tiaforge-ui/temper/vite';
 // Every URL of the admin starts with this placeholder. The server replaces it with its base path
 // (`""` or `/cms`) once at startup, in the HTML, the scripts and `_redirects`, so one build serves
 // any mount point.
-export const BASE = '/__sintera__';
+export const BASE = '/__hazel__';
 
 export default defineConfig({
   base: `${BASE}/admin/`,
   // Committed and embedded into the binary by `include_dir!` (feature `admin-ui`).
-  build: { outDir: '../crates/sintera-http/admin-dist', emptyOutDir: true },
+  build: { outDir: '../crates/hazel-cms-http/admin-dist', emptyOutDir: true },
   plugins: [
     sinter({
       strict: true,
@@ -58,7 +58,7 @@ export default defineConfig({
   // One sinter for the app and its libraries.
   resolve: { dedupe: ['@tiaforge-ui/sinter', '@tiaforge-ui/temper'] },
   server: {
-    // `sintera serve` on :8080 with an empty base path.
+    // `hazel-cms serve` on :8080 with an empty base path.
     proxy: Object.fromEntries(
       ['/admin/api', '/auth', '/media'].map((p) => [
         `${BASE}${p}`,

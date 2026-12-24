@@ -2,9 +2,9 @@
  * The M3 promise, in a browser: an editor signs in, creates, edits and saves entries of the sample
  * models without touching JSON, sees validation errors, and resolves a conflict.
  *
- * Runs the admin as embedded in a host app at `/cms` (crates/sintera/examples/host.rs), so the
+ * Runs the admin as embedded in a host app at `/cms` (crates/hazel-cms/examples/host.rs), so the
  * base path is replaced and the host's sign-in is used. Build it first:
- *   cargo build -p sintera --example host && npm run e2e
+ *   cargo build -p hazel-cms --example host && npm run e2e
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -21,7 +21,7 @@ let browser: Browser;
 let dir: string;
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'sintera-e2e-'));
+  dir = mkdtempSync(join(tmpdir(), 'hazel-cms-e2e-'));
   host = spawn(BIN, [`127.0.0.1:${PORT}`, dir], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise<void>((resolve, reject) => {
     host.once('error', reject);

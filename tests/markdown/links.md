@@ -6,7 +6,7 @@ A [reference link][ref] and a [collapsed one][] and a [shortcut].
 [collapsed one]: /docs/collapsed
 [shortcut]: ./relative.md
 
-Autolinks: <https://sintera.dev/docs>, <mail@example.org>, https://bare.example.org/path?x=1, www.example.com and someone@example.de.
+Autolinks: <https://hazel-cms.dev/docs>, <mail@example.org>, https://bare.example.org/path?x=1, www.example.com and someone@example.de.
 
 Not a link: example.com, foo.txt.
 

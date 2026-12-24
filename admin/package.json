@@ -1,8 +1,8 @@
 {
-  "name": "sintera-admin",
+  "name": "hazel-cms-admin",
   "private": true,
   "type": "module",
-  "description": "The sintera CMS admin: one generic sinter app styled with temper, built into crates/sintera-http/admin-dist",
+  "description": "The hazel-cms admin: one generic sinter app styled with temper, built into crates/hazel-cms-http/admin-dist",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

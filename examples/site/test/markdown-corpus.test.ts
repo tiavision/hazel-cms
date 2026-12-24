@@ -1,6 +1,6 @@
-// The shared Markdown corpus: sintera stores the tree it builds in Rust beside each published
+// The shared Markdown corpus: hazel-cms stores the tree it builds in Rust beside each published
 // Markdown field. It must be the tree sinter-markdown's md.parse builds, so a page renders the
-// same from either. The JSON is written by `cargo test -p sintera-core --test markdown_corpus`.
+// same from either. The JSON is written by `cargo test -p hazel-cms-core --test markdown_corpus`.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';

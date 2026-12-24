@@ -1427,6 +1427,138 @@ dependencies = [
 ]
 
 [[package]]
+name = "hazel-cms"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "figment",
+ "hazel-cms-core",
+ "hazel-cms-http",
+ "hazel-cms-store",
+ "http",
+ "http-body-util",
+ "image",
+ "jiff 0.2.46",
+ "jsonschema",
+ "openidconnect",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+]
+
+[[package]]
+name = "hazel-cms-core"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "pulldown-cmark",
+ "rust-stemmers",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "ulid",
+]
+
+[[package]]
+name = "hazel-cms-http"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "chacha20poly1305",
+ "futures-util",
+ "getrandom 0.3.4",
+ "hazel-cms-core",
+ "hazel-cms-images",
+ "hazel-cms-store",
+ "hmac 0.12.1",
+ "http",
+ "http-body-util",
+ "imagesize",
+ "include_dir",
+ "infer",
+ "jiff 0.2.46",
+ "openidconnect",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "serde_urlencoded",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "utoipa",
+]
+
+[[package]]
+name = "hazel-cms-images"
+version = "0.1.0"
+dependencies = [
+ "fast_image_resize",
+ "image",
+ "jpeg-encoder",
+ "ravif",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hazel-cms-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "hazel-cms",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "hazel-cms-store"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "hazel-cms-core",
+ "object_store",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3821,138 +3953,6 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
-
-[[package]]
-name = "sintera"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "base64 0.22.1",
- "chrono",
- "figment",
- "http",
- "http-body-util",
- "image",
- "jiff 0.2.46",
- "jsonschema",
- "openidconnect",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sha2 0.10.9",
- "sintera-core",
- "sintera-http",
- "sintera-store",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
-]
-
-[[package]]
-name = "sintera-core"
-version = "0.1.0"
-dependencies = [
- "jsonschema",
- "pulldown-cmark",
- "rust-stemmers",
- "serde",
- "serde_json",
- "serde_norway",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "ulid",
-]
-
-[[package]]
-name = "sintera-http"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "base64 0.22.1",
- "bytes",
- "chacha20poly1305",
- "futures-util",
- "getrandom 0.3.4",
- "hmac 0.12.1",
- "http",
- "http-body-util",
- "imagesize",
- "include_dir",
- "infer",
- "jiff 0.2.46",
- "openidconnect",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "serde_norway",
- "serde_urlencoded",
- "sha2 0.10.9",
- "sintera-core",
- "sintera-images",
- "sintera-store",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
- "utoipa",
-]
-
-[[package]]
-name = "sintera-images"
-version = "0.1.0"
-dependencies = [
- "fast_image_resize",
- "image",
- "jpeg-encoder",
- "ravif",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "sintera-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "clap",
- "serde",
- "serde_json",
- "sintera",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "sintera-store"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "object_store",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sintera-core",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
 
 [[package]]
 name = "slab"

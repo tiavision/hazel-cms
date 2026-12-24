@@ -3,9 +3,9 @@
  * schedule dialog sets and clears a scheduled publish, the list filters scheduled entries, and
  * saving a scheduled draft asks whether to keep the schedule.
  *
- * Runs against crates/sintera/examples/host.rs like editor.test.ts, with its own models folder.
+ * Runs against crates/hazel-cms/examples/host.rs like editor.test.ts, with its own models folder.
  * Build it first:
- *   cargo build -p sintera --example host && npm run e2e
+ *   cargo build -p hazel-cms --example host && npm run e2e
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,7 +33,7 @@ fields:
 `;
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'sintera-e2e-'));
+  dir = mkdtempSync(join(tmpdir(), 'hazel-cms-e2e-'));
   mkdirSync(join(dir, 'models'));
   writeFileSync(join(dir, 'models', 'news.yaml'), NEWS);
   host = spawn(BIN, [`127.0.0.1:${PORT}`, join(dir, 'data'), join(dir, 'models')], { stdio: ['ignore', 'pipe', 'inherit'] });

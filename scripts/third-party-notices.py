@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Writes the licences of everything compiled into the sintera binary, for the release archives and the image.
+"""Writes the licences of everything compiled into the hazel-cms binary, for the release archives and the image.
 
     (cd admin && npm ci) && scripts/third-party-notices.py --target x86_64-unknown-linux-musl > THIRD-PARTY-NOTICES.txt
 
-Covers the Rust crates of `sintera-server` for that target, the npm packages in the embedded admin build, and
+Covers the Rust crates of `hazel-cms-server` for that target, the npm packages in the embedded admin build, and
 what those packages bundle themselves (scripts/licenses/). Needs only Python, cargo and admin/node_modules.
 """
 
@@ -30,7 +30,7 @@ def crates(target):
     meta = json.loads(subprocess.check_output(command, cwd=ROOT))
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-    todo = [i for i, p in packages.items() if p["name"] == "sintera-server"]
+    todo = [i for i, p in packages.items() if p["name"] == "hazel-cms-server"]
     seen = set()
     while todo:
         node = todo.pop()
@@ -39,7 +39,7 @@ def crates(target):
         seen.add(node)
         todo += [d["pkg"] for d in nodes[node]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
     for package in (packages[i] for i in seen):
-        if package["source"]:  # not sintera's own
+        if package["source"]:  # not hazel-cms's own
             yield package["name"], package["version"], package["license"], texts(Path(package["manifest_path"]).parent)
 
 
@@ -76,7 +76,7 @@ def main():
         ("In the admin (npm packages)", sorted([*npm_packages(), *bundled()])),
     ]
     holders = {}
-    print("sintera includes the software listed here, under the licences listed here.")
+    print("hazel-cms includes the software listed here, under the licences listed here.")
     for title, items in sections:
         print(f"\n\n{title}\n{'=' * len(title)}\n")
         for name, version, licence, found in items:

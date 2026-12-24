@@ -1,0 +1,55 @@
+[package]
+name = "hazel-cms"
+description = "hazel-cms: a small, embeddable headless CMS on axum and SQLite."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["cms", "headless-cms", "axum", "sqlite", "wiki"]
+categories = ["web-programming", "web-programming::http-server"]
+readme = "../../README.md"
+# The tests need the example models and a throwaway OIDC key.
+exclude = ["tests/"]
+
+[features]
+default = ["oidc", "s3", "admin-ui"]
+# OIDC login (`/auth/login`, `/auth/callback`, `/auth/logout`).
+oidc = ["hazel-cms-http/oidc"]
+# Media in an S3 bucket (S3-compatible stores included).
+s3 = ["hazel-cms-store/s3"]
+# The embedded admin UI, served under {base_path}/admin/.
+admin-ui = ["hazel-cms-http/admin-ui"]
+
+[dependencies]
+axum.workspace = true
+figment.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hazel-cms-core.workspace = true
+hazel-cms-http.workspace = true
+hazel-cms-store.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+async-trait.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+tempfile.workspace = true
+figment = { version = "0.10", features = ["toml", "env", "test"] }
+hazel-cms-store.workspace = true
+sqlx.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+openidconnect.workspace = true
+reqwest.workspace = true
+base64.workspace = true
+serde_urlencoded = "0.7"
+sha2.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

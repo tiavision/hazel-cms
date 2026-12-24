@@ -1,0 +1,85 @@
+# hazel-cms server config. Every key can be overridden by an environment variable:
+# HAZEL_LISTEN, HAZEL_CMS__BASE_PATH, HAZEL_CMS__DATA_DIR, ...
+# Run with: hazel-cms serve --config hazel-cms.toml
+
+# Address to listen on.
+listen = "127.0.0.1:8080"
+
+[cms]
+# Mount point of the CMS. Empty for the root.
+base_path = ""
+# Public origin, used for absolute URLs and the OIDC redirect URI. Required for OIDC login.
+# public_url = "https://cms.example.com"
+# Holds the database (hazel-cms.db) and media unless they are set separately.
+data_dir = "data"
+# database = "data/hazel-cms.db"
+# media_dir = "data/media"
+# Model files: *.yaml, *.yml or *.schema.json.
+models_dir = "models"
+# Serve the admin UI at {base_path}/admin/.
+# admin_ui = true
+# Content languages, the default first. Models with `localized: true` keep a version per language.
+# locales = ["en", "de"]
+# The time zone "today" is worked out in, for lists of upcoming or past entries (an entry without an
+# end time stays upcoming until the end of the day it starts). Default: the system's time zone.
+# time_zone = "Europe/Berlin"
+# Revisions kept per entry besides every published one (0 keeps all).
+# keep_revisions = 50
+# Days the event log keeps changes, for "Recent changes" and event streams that reconnect (0 = keep all).
+# event_retention_days = 30
+# The key that encrypts webhook signing secrets: 32 bytes in base64 (openssl rand -base64 32).
+# Best set from the environment: HAZEL_CMS__SECRET_KEY. Without it, the key is kept in
+# secret_key_file (default: data_dir/hazel-cms.key), created on first start.
+# secret_key = "…"
+# secret_key_file = "data/hazel-cms.key"
+
+[cms.media]
+# The largest upload, in MB.
+# max_size_mb = 20
+# Accepted types, read from the file's bytes ("image/*" allows a family).
+# allowed_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf"]
+
+# Keep media in S3 (or an S3-compatible store) instead of media_dir.
+# [cms.media.s3]
+# bucket = "my-cms"
+# region = "eu-central-1"
+# endpoint = "http://localhost:9000"
+# path_style = true
+# prefix = "cms/media"
+
+[cms.auth]
+# Who becomes admin on first login: "<issuer>|<subject>", or an email the provider has verified.
+# bootstrap_admins = ["https://id.example.com|<pocket-id-user-id>"]
+# session_idle_minutes = 720
+# session_max_hours = 168
+# Require an API key with `read:public` for the public API.
+# public_api_key_required = false
+
+# Optional: set the role from an ID token claim on every login.
+# [cms.auth.role_from_claim]
+# claim = "groups"
+# map = { cms-admins = "admin", cms-editors = "editor", writers = "author" }
+
+# One block per OIDC provider. Pocket ID: add an OIDC client with the callback URL
+# {public_url}{base_path}/auth/callback and logout callback URL {public_url}{base_path}/admin/.
+# [[cms.auth.providers]]
+# id = "pocketid"
+# name = "Pocket ID"
+# issuer = "https://id.example.com"
+# client_id = "<client id>"
+# client_secret_env = "POCKET_ID_CLIENT_SECRET"
+# scopes = ["openid", "email", "profile", "groups"]
+
+[cms.search]
+# How full-text search matches words: "default" (prefix match, accents folded), "trigram"
+# (any substring of 3+ characters), or a Snowball stemmer for your language ("german",
+# "english", "french", ...). Changing it rebuilds the index at the next start.
+# mode = "default"
+
+[cms.webhooks]
+# Changes closer together than this go out as one delivery.
+# debounce_ms = 2000
+
+[cms.mcp]
+# A read-only MCP server at <base_path>/mcp, so AI agents can search and read the content.
+# enabled = false

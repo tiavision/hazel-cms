@@ -31,7 +31,7 @@
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
       <template data-sn-if="!singleton">
-        <a data-sn-href="/__sintera__/admin/c/{model}" data-tm-icon="arrow-left" data-sn-text="cmsModel?.label ?? 'Back'"></a>
+        <a data-sn-href="/__hazel__/admin/c/{model}" data-tm-icon="arrow-left" data-sn-text="cmsModel?.label ?? 'Back'"></a>
       </template>
     </div>
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
@@ -50,11 +50,11 @@
       <nav aria-label="Languages" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
         <template data-sn-for="c in cms.localeChips(cmsModel, form.entry?.locales ?? [], cms.localeOf(cmsModel, $url.locale))" data-sn-key="c.locale">
           <template data-sn-if="singleton">
-            <a data-tm-badge data-sn-href="/__sintera__/admin/s/{model}?locale={c.locale}"
+            <a data-tm-badge data-sn-href="/__hazel__/admin/s/{model}?locale={c.locale}"
                data-sn-attr="{ 'data-tm-tone': c.tone, 'aria-current': c.current ? 'page' : null, title: cms.localeName(c.locale) }" data-sn-text="c.label"></a>
           </template>
           <template data-sn-else>
-            <a data-tm-badge data-sn-href="/__sintera__/admin/c/{model}/{id ?? ''}?locale={c.locale}"
+            <a data-tm-badge data-sn-href="/__hazel__/admin/c/{model}/{id ?? ''}?locale={c.locale}"
                data-sn-attr="{ 'data-tm-tone': c.tone, 'aria-current': c.current ? 'page' : null, title: cms.localeName(c.locale) }" data-sn-text="c.label"></a>
           </template>
         </template>
@@ -98,14 +98,14 @@
           <span>Deleting this entry breaks their links (they show as missing pages).</span>
           <ul>
             <template data-sn-for="b in linked">
-              <li><a data-sn-href="/__sintera__/admin/c/{b.collection}/{b.id}" data-sn-text="b.title ?? b.path ?? b.id"></a></li>
+              <li><a data-sn-href="/__hazel__/admin/c/{b.collection}/{b.id}" data-sn-text="b.title ?? b.path ?? b.id"></a></li>
             </template>
           </ul>
           <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
             <button type="button" data-tm-variant="secondary" data-sn-on-click="linked = null">Keep it</button>
             <button type="button" data-tm-variant="outline" data-tm-tone="danger"
                     data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, true, form.entry?.locale ?? '')"
-                    data-sn-then="linked = null; form = cms.newForm(); navigate('/__sintera__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
+                    data-sn-then="linked = null; form = cms.newForm(); navigate('/__hazel__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
                     data-sn-catch="linked = null; errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Delete anyway</button>
           </div>
         </div>
@@ -142,7 +142,7 @@
     <form id="cms-save" novalidate data-tm-layout="stack" data-tm-gap="md"
           data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
           data-sn-when="cmsModel && !conflict"
-          data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' ? navigate('/__sintera__/admin/c/' + model + '/' + $result.id + cms.localeQuery(cmsModel, $url.locale), { replace: true }) : (asked = !!$result.publish_at)"
+          data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' ? navigate('/__hazel__/admin/c/' + model + '/' + $result.id + cms.localeQuery(cmsModel, $url.locale), { replace: true }) : (asked = !!$result.publish_at)"
           data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)"
           data-sn-attr="{ hidden: !!cms.notTranslated($meta.cmsEntry.error) }">
       <template data-sn-if="cmsModel?.kind == 'tree'">
@@ -185,7 +185,7 @@
         <template data-sn-if="cmsModel && !form.entry && cmsMe?.role != 'author' && !cmsModel.personal">
           <button type="button"
                   data-sn-call="cmsApi.createAndPublish(model, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
-                  data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; navigate('/__sintera__/admin' + cms.createdUrl(model, singleton ?? false, $result, cms.localeQuery(cmsModel, $url.locale)), { replace: true })"
+                  data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; navigate('/__hazel__/admin' + cms.createdUrl(model, singleton ?? false, $result, cms.localeQuery(cmsModel, $url.locale)), { replace: true })"
                   data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Create and publish</button>
         </template>
         <template data-sn-if="form.entry && cmsMe?.role != 'author' && !cmsModel?.personal">
@@ -215,7 +215,7 @@
           <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
                   data-sn-confirm="'Delete ' + (form.entry?.locale ? 'the ' + cms.localeName(form.entry.locale) + ' version of ' : '') + '“' + cms.titleOf(form.entry, cmsModel) + '”? This cannot be undone.'"
                   data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, false, form.entry?.locale ?? '')"
-                  data-sn-then="form = cms.newForm(); navigate('/__sintera__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
+                  data-sn-then="form = cms.newForm(); navigate('/__hazel__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
                   data-sn-catch="linked = cms.linkedOf($error); errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Delete</button>
         </template>
       </div>

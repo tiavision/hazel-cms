@@ -24,7 +24,7 @@
     <div data-tm-layout="row" data-tm-gap="sm">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
       <h1 data-tm-grow data-sn-text="cmsModel?.label ?? 'Loading…'"></h1>
-      <a data-sn-href="/__sintera__/admin/c/{collection}/new?locale={$url.locale || null}" data-tm-icon="plus" role="button">New</a>
+      <a data-sn-href="/__hazel__/admin/c/{collection}/new?locale={$url.locale || null}" data-tm-icon="plus" role="button">New</a>
     </div>
 
     <template data-sn-if="cmsModel?.personal">
@@ -99,7 +99,7 @@
             <template data-sn-for="(c, i) in cms.columnsOf(cmsModel)">
               <td>
                 <template data-sn-if="i == 0">
-                  <a data-sn-href="/__sintera__/admin/c/{collection}/{e.id}?locale={$url.locale || null}" data-sn-text="cms.cellText(e, c) == '—' ? cms.titleOf(e, cmsModel) : cms.cellText(e, c)"></a>
+                  <a data-sn-href="/__hazel__/admin/c/{collection}/{e.id}?locale={$url.locale || null}" data-sn-text="cms.cellText(e, c) == '—' ? cms.titleOf(e, cmsModel) : cms.cellText(e, c)"></a>
                 </template>
                 <template data-sn-else><template data-sn-text="cms.cellText(e, c)"></template></template>
               </td>

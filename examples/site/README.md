@@ -1,6 +1,6 @@
-# Example site: a wiki on sintera
+# Example site: a wiki on hazel-cms
 
-A small wiki built with [sinter](https://github.com/tiaforge/sinter) against sintera's public
+A small wiki built with [sinter](https://github.com/tiaforge/sinter) against hazel-cms's public
 API. Its pages are checked at build time against the exported spec in `specs/public.json`, so a
 model change that breaks a page fails `sinter check` instead of the live site.
 
@@ -21,11 +21,11 @@ model change that breaks a page fails `sinter check` instead of the live site.
 
 ```sh
 # in the repository root: the CMS on :8080 with the repository's models
-cargo run -p sintera-server -- serve
+cargo run -p hazel-cms-server -- serve
 # here
 npm install
 npm run dev                 # http://localhost:5173, with the CMS's paths forwarded to it
-SINTERA_URL=http://127.0.0.1:9000 npm run dev   # another CMS
+HAZEL_URL=http://127.0.0.1:9000 npm run dev   # another CMS
 ```
 
 `npm run build` writes the site to `dist/`, with `_redirects` for the `/wiki/...` patterns. Serve
@@ -62,7 +62,7 @@ in `src/sinter.types.ts`.
 ## When the models change
 
 ```sh
-cargo run -p sintera-server -- openapi --public > examples/site/specs/public.json
+cargo run -p hazel-cms-server -- openapi --public > examples/site/specs/public.json
 npm run check
 ```
 

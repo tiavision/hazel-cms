@@ -1,27 +1,27 @@
-# Deploying sintera
+# Deploying hazel-cms
 
-sintera is one static binary with the admin built in. It keeps everything in a data directory:
+hazel-cms is one static binary with the admin built in. It keeps everything in a data directory:
 the SQLite database, uploaded media (unless they go to S3) and the key that encrypts webhook
 secrets. A small VPS or a container is enough.
 
 ## Get it
 
-- **Binary.** Each [release](https://github.com/tiavision/sintera/releases) has
-  `sintera-<version>-x86_64-unknown-linux-musl.tar.gz` and the `aarch64` one, each with a
+- **Binary.** Each [release](https://github.com/tiavision/hazel-cms/releases) has
+  `hazel-cms-<version>-x86_64-unknown-linux-musl.tar.gz` and the `aarch64` one, each with a
   `.sha256`. They are statically linked and run on any Linux.
-- **Container.** `ghcr.io/tiavision/sintera:<version>` (also `:latest`), for amd64 and arm64.
+- **Container.** `ghcr.io/tiavision/hazel-cms:<version>` (also `:latest`), for amd64 and arm64.
   It runs as a non-root user (65532) with the data directory at `/data` and the example wiki
   models at `/models`.
-- **From source.** `cargo build --release -p sintera-server` (Rust 1.94 or newer). For the static
+- **From source.** `cargo build --release -p hazel-cms-server` (Rust 1.94 or newer). For the static
   builds: `pip install ziglang cargo-zigbuild`, then
-  `cargo zigbuild --release -p sintera-server --target x86_64-unknown-linux-musl`.
+  `cargo zigbuild --release -p hazel-cms-server --target x86_64-unknown-linux-musl`.
 
 ## Configure
 
-Settings come from an optional TOML file (`sintera serve --config sintera.toml`; every key is in
-[`sintera.example.toml`](../sintera.example.toml)) and from environment variables, which win:
-`SINTERA_LISTEN`, and `SINTERA_CMS__` plus the key, with `__` between levels
-(`SINTERA_CMS__PUBLIC_URL`, `SINTERA_CMS__AUTH__SESSION_IDLE_MINUTES`).
+Settings come from an optional TOML file (`hazel-cms serve --config hazel-cms.toml`; every key is in
+[`hazel-cms.example.toml`](../hazel-cms.example.toml)) and from environment variables, which win:
+`HAZEL_LISTEN`, and `HAZEL_CMS__` plus the key, with `__` between levels
+(`HAZEL_CMS__PUBLIC_URL`, `HAZEL_CMS__AUTH__SESSION_IDLE_MINUTES`).
 
 The settings a production server needs:
 
@@ -29,10 +29,10 @@ The settings a production server needs:
 |---|---|
 | `listen` | `0.0.0.0:8080` in a container (the image sets it), `127.0.0.1:8080` behind a proxy on the same host. |
 | `cms.public_url` | The origin people use, e.g. `https://cms.example.com`. Needed for the OIDC login and absolute URLs in the specs. |
-| `cms.data_dir` | Where the database, media and `sintera.key` live (`/data` in the image). |
+| `cms.data_dir` | Where the database, media and `hazel-cms.key` live (`/data` in the image). |
 | `cms.models_dir` | Your model files (`/models` in the image: mount yours over it). |
 | `[[cms.auth.providers]]` and `cms.auth.bootstrap_admins` | Sign-in for people (see the README). Without a provider, only API keys reach the admin API. |
-| `cms.secret_key` | Optional. The webhook secret key as base64, e.g. from a secret store (`SINTERA_CMS__SECRET_KEY`). Otherwise it is the file `sintera.key` in the data directory. |
+| `cms.secret_key` | Optional. The webhook secret key as base64, e.g. from a secret store (`HAZEL_CMS__SECRET_KEY`). Otherwise it is the file `hazel-cms.key` in the data directory. |
 | `cms.media.s3` | Optional. Media in S3 or an S3-compatible store instead of `data_dir/media`. |
 
 Secrets such as the OIDC client secret are best passed by environment
@@ -41,40 +41,40 @@ Secrets such as the OIDC client secret are best passed by environment
 ### Container
 
 ```sh
-docker run -d --name sintera -p 8080:8080 \
-  -v sintera-data:/data -v "$PWD/models:/models:ro" \
-  -e SINTERA_CMS__PUBLIC_URL=https://cms.example.com \
+docker run -d --name hazel-cms -p 8080:8080 \
+  -v hazel-cms-data:/data -v "$PWD/models:/models:ro" \
+  -e HAZEL_CMS__PUBLIC_URL=https://cms.example.com \
   -e POCKET_ID_CLIENT_SECRET=… \
-  -v "$PWD/sintera.toml:/etc/sintera.toml:ro" \
-  ghcr.io/tiavision/sintera serve --config /etc/sintera.toml
+  -v "$PWD/hazel-cms.toml:/etc/hazel-cms.toml:ro" \
+  ghcr.io/tiavision/hazel-cms serve --config /etc/hazel-cms.toml
 ```
 
 A bind-mounted data directory must be writable by user 65532
 (`chown 65532:65532 ./data`). The image has no shell; run commands with the binary itself:
 
 ```sh
-docker exec sintera sintera api-key create --name ci --scope 'write:*'
+docker exec hazel-cms hazel-cms api-key create --name ci --scope 'write:*'
 ```
 
 ### systemd
 
 ```ini
-# /etc/systemd/system/sintera.service
+# /etc/systemd/system/hazel-cms.service
 [Unit]
-Description=sintera CMS
+Description=hazel-cms
 After=network-online.target
 
 [Service]
-User=sintera
-WorkingDirectory=/srv/sintera
-ExecStart=/usr/local/bin/sintera serve --config /srv/sintera/sintera.toml
-EnvironmentFile=-/srv/sintera/env
+User=hazel-cms
+WorkingDirectory=/srv/hazel-cms
+ExecStart=/usr/local/bin/hazel-cms serve --config /srv/hazel-cms/hazel-cms.toml
+EnvironmentFile=-/srv/hazel-cms/env
 Restart=on-failure
 # SIGTERM ends open event streams and lets requests finish.
 TimeoutStopSec=30
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/srv/sintera/data
+ReadWritePaths=/srv/hazel-cms/data
 
 [Install]
 WantedBy=multi-user.target
@@ -107,27 +107,27 @@ location / {
 
 With a mount point (`cms.base_path = "/cms"`), forward that prefix unchanged.
 
-sintera has no rate limits of its own. On a public address, limit requests per client at the
+hazel-cms has no rate limits of its own. On a public address, limit requests per client at the
 proxy, above all to `/auth/login` (each request stores a short-lived sign-in) and `/img` (each new
 size is encoded once).
 
 ## File permissions
 
-The database holds sessions and drafts. sintera creates it, and `sintera.key`, readable by its own
+The database holds sessions and drafts. hazel-cms creates it, and `hazel-cms.key`, readable by its own
 user only.
 
 ## Back up
 
-Back up the data directory: the database, `media/` and `sintera.key`.
+Back up the data directory: the database, `media/` and `hazel-cms.key`.
 
 - **Database.** Copying a live SQLite file can catch it mid-write. Take a consistent copy with
-  `sqlite3 data/sintera.db ".backup 'backup/sintera.db'"` (safe while the server runs), or stop
+  `sqlite3 data/hazel-cms.db ".backup 'backup/hazel-cms.db'"` (safe while the server runs), or stop
   the server first. For continuous backups to S3-compatible storage, run
-  [Litestream](https://litestream.io) next to sintera against `data/sintera.db`.
+  [Litestream](https://litestream.io) next to hazel-cms against `data/hazel-cms.db`.
 - **Media.** Files are stored once each, by their SHA-256 (`media/ab/cd/<hash>`), and never
   changed, so an incremental copy (`rsync`, restic) is cheap. With S3 media, use the bucket's
   versioning or replication.
-- **Secret key.** `sintera.key` decrypts the webhook signing secrets. Keep it with your backups,
+- **Secret key.** `hazel-cms.key` decrypts the webhook signing secrets. Keep it with your backups,
   but not inside a copy of the database you hand to anyone: that separation is its purpose. If
   it is lost, replace each webhook's secret in the admin.
 
@@ -136,11 +136,11 @@ To restore, put the files back and start the server.
 ## Upgrade
 
 Replace the binary (or pull the new image) and restart. Database migrations run on start, in
-order, and are recorded in `sintera_migrations`; take a backup first. Downgrading after a
+order, and are recorded in `hazel_migrations`; take a backup first. Downgrading after a
 migration is not supported: restore the backup instead.
 
 ## Checks
 
 - `GET /api/v1/openapi.json` answers 200 when the server is up (use it for a health check).
-- `sintera check-models --config …` checks model files before you deploy them.
+- `hazel-cms check-models --config …` checks model files before you deploy them.
 - Logs go to stderr; `RUST_LOG=info,sqlx=warn` is the default level.

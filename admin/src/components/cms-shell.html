@@ -7,50 +7,50 @@
   
     <nav data-tm-rail popover id="rail" aria-label="Content">
       <header>
-        <a href="/__sintera__/admin/" data-tm-rail-label><strong>sintera</strong></a>
+        <a href="/__hazel__/admin/" data-tm-rail-label><strong>hazel-cms</strong></a>
       </header>
       <!-- Back to the app that embeds the CMS (Identity::back_link). -->
       <template data-sn-if="cmsMe?.back_link">
         <a data-tm-icon="arrow-left" data-sn-attr="{ href: cmsMe?.back_link?.url }"><span data-sn-text="cmsMe?.back_link?.label"></span></a>
       </template>
-      <a href="/__sintera__/admin/search" data-tm-icon="search"
+      <a href="/__hazel__/admin/search" data-tm-icon="search"
          data-sn-attr="{ 'aria-current': current == '$search' ? 'page' : null }"><span>Search</span></a>
-      <a href="/__sintera__/admin/changes" data-tm-icon="clock"
+      <a href="/__hazel__/admin/changes" data-tm-icon="clock"
          data-sn-attr="{ 'aria-current': current == '$changes' ? 'page' : null }"><span>Recent changes</span></a>
       <span data-tm-caption data-tm-rail-label>Collections</span>
       <template data-sn-for="m in cmsModels.filter((x) => x.kind != 'singleton' && !x.personal)">
-        <a data-sn-href="/__sintera__/admin/c/{m.name}" data-tm-icon="folder"
+        <a data-sn-href="/__hazel__/admin/c/{m.name}" data-tm-icon="folder"
            data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
       </template>
       <template data-sn-if="cmsModels.some((x) => x.personal)">
         <span data-tm-caption data-tm-rail-label>Personal</span>
       </template>
       <template data-sn-for="m in cmsModels.filter((x) => x.personal)">
-        <a data-sn-href="/__sintera__/admin/c/{m.name}" data-tm-icon="lock"
+        <a data-sn-href="/__hazel__/admin/c/{m.name}" data-tm-icon="lock"
            data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
       </template>
       <span data-tm-caption data-tm-rail-label>Library</span>
-      <a href="/__sintera__/admin/media" data-tm-icon="image"
+      <a href="/__hazel__/admin/media" data-tm-icon="image"
          data-sn-attr="{ 'aria-current': current == '$media' ? 'page' : null }"><span>Media</span></a>
       <template data-sn-if="cmsModels.some((x) => x.kind == 'singleton')">
         <span data-tm-caption data-tm-rail-label>Settings</span>
       </template>
       <template data-sn-for="m in cmsModels.filter((x) => x.kind == 'singleton')">
-        <a data-sn-href="/__sintera__/admin/s/{m.name}" data-tm-icon="file"
+        <a data-sn-href="/__hazel__/admin/s/{m.name}" data-tm-icon="file"
            data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
       </template>
       <template data-sn-if="cmsMe?.role == 'admin'">
         <span data-tm-caption data-tm-rail-label>Admin</span>
-        <a href="/__sintera__/admin/users" data-tm-icon="users"
+        <a href="/__hazel__/admin/users" data-tm-icon="users"
            data-sn-attr="{ 'aria-current': current == '$users' ? 'page' : null }"><span>Users</span></a>
-        <a href="/__sintera__/admin/webhooks" data-tm-icon="send"
+        <a href="/__hazel__/admin/webhooks" data-tm-icon="send"
            data-sn-attr="{ 'aria-current': current == '$webhooks' ? 'page' : null }"><span>Webhooks</span></a>
       </template>
       <footer>
         <span data-tm-caption data-tm-rail-label data-sn-text="cmsMe ? (cmsMe.name ?? cmsMe.email ?? cmsMe.id) + (cmsMe.role ? ' · ' + cmsMe.role : '') : ''"></span>
         <template data-sn-if="cmsMe?.via == 'session'">
           <button type="button" data-tm-variant="ghost" data-tm-icon="log-out"
-                  data-sn-post="/auth/logout" data-sn-then="navigate($result.redirect ?? '/__sintera__/admin/login')"><span>Sign out</span></button>
+                  data-sn-post="/auth/logout" data-sn-then="navigate($result.redirect ?? '/__hazel__/admin/login')"><span>Sign out</span></button>
         </template>
         <!-- A host's own sign-in (Identity::logout_url): a plain form, so the host ends its session and redirects. -->
         <template data-sn-if="cmsMe?.via == 'host' && cmsMe?.sign_out_url">

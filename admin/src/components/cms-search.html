@@ -18,7 +18,7 @@
         <template data-sn-for="h in cmsHits">
           <li data-tm-layout="stack" data-tm-gap="xs">
             <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="wrap">
-              <a data-sn-href="/__sintera__/admin/c/{h.collection}/{h.id}" data-sn-text="h.title"></a>
+              <a data-sn-href="/__hazel__/admin/c/{h.collection}/{h.id}" data-sn-text="h.title"></a>
               <small data-tm-muted data-sn-text="(cms.modelLabels(cmsModels)[h.collection] ?? h.collection) + (h.path ? ' · /' + h.path : '')"></small>
               <template data-sn-if="h.status != 'published' && !cmsModels.find((m) => m.name == h.collection)?.personal"><span data-tm-badge>Draft</span></template>
             </div>

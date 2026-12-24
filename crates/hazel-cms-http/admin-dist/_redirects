@@ -1,0 +1,4 @@
+# written by sinter: the pages' URLs (docs/static-pages.md#page-urls)
+/__hazel__/admin/c/:collection  /__hazel__/admin/collection  200
+/__hazel__/admin/c/:collection/:id  /__hazel__/admin/entry  200
+/__hazel__/admin/s/:name  /__hazel__/admin/singleton  200

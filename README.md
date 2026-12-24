@@ -1,4 +1,4 @@
-# sintera CMS
+# hazel-cms
 
 A small, self-hosted headless CMS: one Rust binary on SQLite, a JSON API described by OpenAPI
 3.1 from day one, and content models in plain files. It is a library first, so a host axum
@@ -11,18 +11,14 @@ config and the Rust library; [CHANGELOG.md](CHANGELOG.md) says what changed.
 ## Install
 
 Static Linux binaries (x86_64 and ARM64) are attached to each
-[release](https://github.com/tiavision/sintera/releases), and a container image is published
-at `ghcr.io/tiavision/sintera`:
+[release](https://github.com/tiavision/hazel-cms/releases), and a container image is published
+at `ghcr.io/tiavision/hazel-cms`:
 
 ```sh
-docker run -p 8080:8080 -v sintera-data:/data ghcr.io/tiavision/sintera
+docker run -p 8080:8080 -v hazel-cms-data:/data ghcr.io/tiavision/hazel-cms
 ```
 
-To embed it in a Rust app, depend on the tag (the crates are not on crates.io):
-
-```toml
-sintera = { git = "https://github.com/tiavision/sintera", tag = "v0.1.0" }
-```
+To embed it in a Rust app, `cargo add hazel-cms` (see [Embedding](#embedding-in-a-host-app)).
 
 [docs/deploy.md](docs/deploy.md) covers configuration, a reverse proxy, backups and upgrades.
 
@@ -31,29 +27,29 @@ spec: pages by path, breadcrumbs, Markdown, and live reload on publish.
 
 ## Quick start
 
-From a checkout; with a release binary, write `sintera` for `cargo run -q -p sintera-server --`.
+From a checkout; with a release binary, write `hazel-cms` for `cargo run -q -p hazel-cms-server --`.
 
 ```sh
-KEY=$(cargo run -q -p sintera-server -- api-key create --name dev --scope 'write:*')
-cargo run -p sintera-server -- serve            # http://127.0.0.1:8080, models from ./models
+KEY=$(cargo run -q -p hazel-cms-server -- api-key create --name dev --scope 'write:*')
+cargo run -p hazel-cms-server -- serve            # http://127.0.0.1:8080, models from ./models
 curl -s localhost:8080/admin/api/collections/pages/entries -H "Authorization: Bearer $KEY" \
   -H 'content-type: application/json' -d '{"data":{"title":"Guides"}}'
 ```
 
-The server reads an optional TOML config (`--config sintera.toml`, see
-[`sintera.example.toml`](sintera.example.toml)) and environment overrides such as
-`SINTERA_LISTEN` and `SINTERA_CMS__DATA_DIR`.
+The server reads an optional TOML config (`--config hazel-cms.toml`, see
+[`hazel-cms.example.toml`](hazel-cms.example.toml)) and environment overrides such as
+`HAZEL_LISTEN` and `HAZEL_CMS__DATA_DIR`.
 
 | Command | What it does |
 |---|---|
-| `sintera serve` | Runs the server. |
-| `sintera openapi --public` / `--admin` | Prints a spec without starting the server, for sinter's template type checks. |
-| `sintera openapi --admin-ui` | Prints the generic admin spec the admin UI is checked against (`{collection}` instead of one set of paths per model). |
-| `sintera check-models` | Checks the model files and prints a summary. |
-| `sintera api-key create --name ci --scope write:pages` | Creates an API key and prints it once. |
-| `sintera export --out dir` | Writes published content as Markdown files with YAML front matter (see [Wiki](#wiki)). |
-| `sintera import --from dir` | Reads such files back in, or a folder of notes with `--collection pages`; `--publish`, `--dry-run` (see [Wiki](#wiki)). |
-| `sintera reindex` | Rebuilds the search index, the links table and the parsed Markdown from the entries. |
+| `hazel-cms serve` | Runs the server. |
+| `hazel-cms openapi --public` / `--admin` | Prints a spec without starting the server, for sinter's template type checks. |
+| `hazel-cms openapi --admin-ui` | Prints the generic admin spec the admin UI is checked against (`{collection}` instead of one set of paths per model). |
+| `hazel-cms check-models` | Checks the model files and prints a summary. |
+| `hazel-cms api-key create --name ci --scope write:pages` | Creates an API key and prints it once. |
+| `hazel-cms export --out dir` | Writes published content as Markdown files with YAML front matter (see [Wiki](#wiki)). |
+| `hazel-cms import --from dir` | Reads such files back in, or a folder of notes with `--collection pages`; `--publish`, `--dry-run` (see [Wiki](#wiki)). |
+| `hazel-cms reindex` | Rebuilds the search index, the links table and the parsed Markdown from the entries. |
 
 ## Sign-in, roles and API keys
 
@@ -107,7 +103,7 @@ the claim no longer gives one; a role an admin gave stays.
 | `editor` | Create, edit, publish and delete any entry, edit singletons. Optionally limited to some collections. |
 | `author` | Create entries, edit their own, delete their own unpublished ones. No publishing, no singletons. Cannot change an entry while it is scheduled to be published, nor what other people's language versions share with theirs (shared fields, type, place in the tree). |
 
-**API keys** (`Authorization: Bearer sintera_…`, only a hash is stored) carry scopes:
+**API keys** (`Authorization: Bearer hazel_…`, only a hash is stored) carry scopes:
 `read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing),
 `write:media`, and `manage:models` to create and change [content types](#content-types-in-the-admin-api).
 Keys never manage users, keys or the audit log. Create them with the CLI, `Cms::create_api_key`,
@@ -124,7 +120,7 @@ a key with `read:public`.
 ## Admin UI
 
 The admin is served at `{base_path}/admin/` (open `http://127.0.0.1:8080/admin/` after
-`sintera serve`). It is one generic [sinter](https://github.com/tiaforge/sinter) app styled with
+`hazel-cms serve`). It is one generic [sinter](https://github.com/tiaforge/sinter) app styled with
 temper that reads the models at runtime: a list per collection (search by title, status filter,
 sortable columns, "show more"), and a form per entry with a widget per field (text, textarea,
 number, toggle, date, date-time, select, tags, Markdown with preview, relation picker, media
@@ -157,8 +153,8 @@ the form shows which pages link here ("Linked from") and asks before deleting a 
 list filters pages with broken links and pages nothing links to, and Search (in the rail) searches
 all content.
 
-- It is built once and embedded in the binary (`crates/sintera-http/admin-dist`, feature
-  `admin-ui`). The build writes every URL under the placeholder `/__sintera__`, which the server
+- It is built once and embedded in the binary (`crates/hazel-cms-http/admin-dist`, feature
+  `admin-ui`). The build writes every URL under the placeholder `/__hazel__`, which the server
   replaces with its base path at startup, so one build serves any mount point.
 - Signed out, it sends you to its own sign-in page (the OIDC providers), or, when embedded, to
   the `login_url` of the host's `Identity` with `?next=<path>` to come back to.
@@ -169,10 +165,10 @@ all content.
   its helpers are named `cms.*` and its types `Cms*`, so a later release can ship them as a
   sinter component library for a host app that runs its own sinter app.
 
-Working on it: `cd admin && npm ci && npm run dev` (proxies the API to `sintera serve` on
+Working on it: `cd admin && npm ci && npm run dev` (proxies the API to `hazel-cms serve` on
 :8080), then `npm run check`, `npm run typecheck`, `npm test` and `npm run build`, and commit
 the build. `npm run e2e` drives it in Chromium against the host example
-(`cargo build -p sintera --example host` first). The Markdown editor is
+(`cargo build -p hazel-cms --example host` first). The Markdown editor is
 [sinter-richtext](https://github.com/tiavision/sinter-richtext).
 
 ## Content models
@@ -203,7 +199,7 @@ and restarting; entries that no longer match are reported at startup.
 ### Content types in the admin API
 
 Models can also be created and changed while the CMS runs, without files, by admins and by API
-keys with `manage:models`. They are stored in the database (`sintera_models`) and come back on
+keys with `manage:models`. They are stored in the database (`hazel_models`) and come back on
 every start, beside the model files. A name lives in one place: a model file cannot be changed
 through the API (409 `defined_in_file`), and a file with the name of a stored model stops the
 CMS at startup. A CMS may start with an empty models directory and get all its types this way.
@@ -253,7 +249,7 @@ Restoring an older version leaves out fields the model no longer has.
 
 Once saved, the new models are served at once: the APIs, the admin, MCP and both OpenAPI specs,
 whose `info.version` and ETag change with them, so a site built against the spec (a sinter site's
-types) sees the change on its next fetch. `sintera openapi` reads model files only; fetch
+types) sees the change on its next fetch. `hazel-cms openapi` reads model files only; fetch
 `/api/v1/openapi.json` from a running CMS to include stored types.
 
 A **tree** keeps `parent_id`, a sibling `position` and a `path` (slugs joined by `/`) per entry.
@@ -327,7 +323,7 @@ fields:
 - `/admin/api/collections/notes/...` (entries, tree, revisions, backlinks) always means the
   caller's own entries. Slugs and paths are unique per person, so everyone can have a `home`.
 - Nobody else gets them, admins included: not by id, in lists, search, backlinks, live events, the
-  audit log, webhooks, `Cms::subscribe`, `sintera export` or MCP. An API key belongs to nobody, so
+  audit log, webhooks, `Cms::subscribe`, `hazel-cms export` or MCP. An API key belongs to nobody, so
   it gets 403 `personal`, and so does MCP called with a key. They are not encrypted: whoever can
   read the database file can read them.
 - Any role can write in their own, authors included; a user limited to some collections needs the
@@ -487,7 +483,7 @@ revision there, so a published version shows as changed).
   copied from the save (as a new revision, "Type changed in the `de` version").
 - `entry:` links resolve to the same language, then to the default one. Search looks in one
   language at a time (`?locale=`). Events and webhook payloads carry `locale`.
-- Export writes `<locale>/<model>/…` with `locale` in the front matter; `sintera import` reads
+- Export writes `<locale>/<model>/…` with `locale` in the front matter; `hazel-cms import` reads
   that layout back, and `--locale de` sets the language of a folder without one. MCP tools take
   an optional `locale`.
 - The admin shows a badge per language on the entry (click to switch), offers "Copy from …" for
@@ -529,10 +525,10 @@ The `pages` model is a wiki: a tree with Markdown bodies that link to each other
 - **Events.** A page that moves sends `move` with `path` and `old_path`. Events also carry
   `affected`: other entries whose rendered output changed (the pages below a moved page, and the
   entries linking to it), or `"all"` above 500.
-- **Export.** `sintera export --out dir` writes each published entry as Markdown with YAML front
+- **Export.** `hazel-cms export --out dir` writes each published entry as Markdown with YAML front
   matter: `pages/guides/index.md` for a page with children, `pages/guides/setup.md` for one
   without, `entry:` links as relative file links, and the media they use under `media/`.
-- **Import.** `sintera import --from dir` reads an export back (into another instance, or after
+- **Import.** `hazel-cms import --from dir` reads an export back (into another instance, or after
   editing the files with scripts); `--collection pages` reads any folder of Markdown notes, such as
   an Obsidian vault, into one collection. Folders become the page tree (a folder without
   `index.md` gets a page of its own), `id`s are kept, and a file without one updates the page at
@@ -630,7 +626,7 @@ CMSs get it too: `Cms::builder().mcp(true)`). Point an agent at it to let it rea
 - **Tools**, none of which write: `search` (the wiki's full-text search), `get_page` (by `id` or
   `path`; fields, then the Markdown body with `entry:<id>` links and a list of what they point
   to), `tree` and `list_children`, `backlinks`, `list_models` and `describe_model`.
-- **Resources**: every published page as `sintera://pages/<path>` (Markdown).
+- **Resources**: every published page as `hazel-cms://pages/<path>` (Markdown).
 - **Who reads what**: each tool is answered by the public or admin API with the caller's own
   credentials, so MCP shows nothing the caller could not read there. Without credentials (or
   with a `read:public` key) it reads published content; a signed-in role or a `read:drafts`
@@ -686,7 +682,7 @@ The CMS POSTs JSON to the URL:
 ```
 POST /rebuild HTTP/1.1
 Content-Type: application/json
-User-Agent: sintera/0.1.0
+User-Agent: hazel-cms/0.1.0
 X-CMS-Webhook: 01JF…
 X-CMS-Delivery: 01JG…
 X-CMS-Signature: sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
@@ -700,7 +696,7 @@ X-CMS-Signature: sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b9
   with the webhook's secret (`whsec_…`, shown once when the webhook is created or its secret
   replaced). Compare it in constant time before trusting the body. In Node:
   `'sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex')`; in Rust,
-  `sintera::webhook_signature(secret, body)`.
+  `hazel_cms::webhook_signature(secret, body)`.
 - **Batching.** A delivery waits until no change has come for `debounce_ms` (default 2000;
   `[cms.webhooks] debounce_ms`), then sends every change since in one delivery (up to 100
   events), oldest first; a steady stream of changes still sends every ten windows. A subtree move
@@ -718,16 +714,16 @@ X-CMS-Signature: sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b9
 - **Paused** webhooks queue nothing; turned on again, they hear changes from then on.
 - **Secrets at rest** are encrypted (ChaCha20-Poly1305) with a key kept outside the database:
   `secret_key` in the config (32 bytes, base64; e.g. `openssl rand -base64 32`), or else the
-  file `sintera.key` beside the database, created on first start. Back the key up with the
+  file `hazel-cms.key` beside the database, created on first start. Back the key up with the
   database: without it, webhook secrets must be replaced.
 
 ## Embedding in a host app
 
 ```rust
-let cms = sintera::Cms::builder()
+let cms = hazel_cms::Cms::builder()
     .base_path("/cms")
     .models_dir("models")
-    .database(sintera::Database::path("data/cms.db")) // or Database::pool(host_pool)
+    .database(hazel_cms::Database::path("data/cms.db")) // or Database::pool(host_pool)
     .identity(HostIdentity::new(sessions))           // your sessions decide who is signed in
     .build()
     .await?;
@@ -740,7 +736,7 @@ axum::serve(listener, app).with_graceful_shutdown(shutdown.cancelled_owned()).aw
 tasks.await??;
 ```
 
-- **Identity.** Implement `sintera::Identity` (given the request parts, return a `Principal`
+- **Identity.** Implement `hazel_cms::Identity` (given the request parts, return a `Principal`
   or `None`). Without a principal the admin API answers 401 with the host's `login_url`. A
   principal with `roles: None` takes its role from the CMS's users table, which admins edit
   (Admin, Users). With a `logout_url`, the admin shows a Sign out button that posts a plain
@@ -748,14 +744,14 @@ tasks.await??;
   starts with a link back to the host's own pages.
   API keys work alongside the host identity; the built-in OIDC login is optional.
 - **Database.** A separate SQLite file is recommended (SQLite has one writer at a time). A
-  shared file works too: every CMS table is prefixed `sintera_`, and the CMS records its
-  migrations in `sintera_migrations`, never in sqlx's `_sqlx_migrations`.
+  shared file works too: every CMS table is prefixed `hazel_`, and the CMS records its
+  migrations in `hazel_migrations`, never in sqlx's `_sqlx_migrations`.
 - **Background work** runs only in `cms.run(shutdown)`; `build()` spawns nothing. Use the
   same token for graceful shutdown: when it is cancelled, `run` ends the open event streams,
   which graceful shutdown would otherwise wait for. The library
   emits `tracing` events and never installs a subscriber.
-- **Config.** `sintera::Config` is a plain serde struct: read it from a `[cms]` section of your
-  own config (`sintera::config::load`) or set it in code.
+- **Config.** `hazel_cms::Config` is a plain serde struct: read it from a `[cms]` section of your
+  own config (`hazel_cms::config::load`) or set it in code.
 - **Webhooks** are sent by `cms.run`. Their secret key defaults to `<database>.key` beside a
   `Database::path`; with a host pool, set `.secret_key(SecretKey::from_base64(..)?)` or
   `.secret_key_file(path)`, or webhooks answer 503.
@@ -764,19 +760,19 @@ tasks.await??;
 - Cargo features (on by default): `oidc` for the built-in login, `admin-ui` for the embedded
   admin, `s3` for media in S3. A
   host with its own login can use `default-features = false, features = ["admin-ui"]`.
-- [`crates/sintera/examples/host.rs`](crates/sintera/examples/host.rs) is a complete small host
-  (`cargo run -p sintera --example host`), the one the admin's browser tests run against.
+- [`crates/hazel-cms/examples/host.rs`](crates/hazel-cms/examples/host.rs) is a complete small host
+  (`cargo run -p hazel-cms --example host`), the one the admin's browser tests run against.
 
 ## Crates
 
 | Crate | Holds |
 |---|---|
-| `sintera` | The public library: `Cms::builder()`, `Config`, `Identity`, `router()`, `run()`. The only crate a host depends on. |
-| `sintera-core` | Models, schema compilation, validation, entry logic. No HTTP, no database. |
-| `sintera-store` | The `Store` trait and its SQLite implementation (sqlx), with the CMS's own migrations. |
-| `sintera-http` | axum routers, public and admin APIs, OpenAPI assembly. |
-| `sintera-images` | Image analysis and resizing with sinter's settings, in pure Rust. |
-| `sintera-server` | The standalone `sintera` binary, a thin wrapper. |
+| `hazel-cms` | The public library: `Cms::builder()`, `Config`, `Identity`, `router()`, `run()`. The only crate a host depends on. |
+| `hazel-cms-core` | Models, schema compilation, validation, entry logic. No HTTP, no database. |
+| `hazel-cms-store` | The `Store` trait and its SQLite implementation (sqlx), with the CMS's own migrations. |
+| `hazel-cms-http` | axum routers, public and admin APIs, OpenAPI assembly. |
+| `hazel-cms-images` | Image analysis and resizing with sinter's settings, in pure Rust. |
+| `hazel-cms-server` | The standalone `hazel-cms` binary, a thin wrapper. |
 
 All storage goes through the `Store` trait, with SQL kept portable to Postgres except for the
 marked SQLite-only parts (JSON field filters, FTS5). The store test suite runs against the
@@ -797,18 +793,21 @@ commands.
 
 ## Releasing
 
-1. Set the version in `Cargo.toml` (`[workspace.package]` and the `sintera*` dependencies), run
+1. Set the version in `Cargo.toml` (`[workspace.package]` and the `hazel-cms*` dependencies), run
    `cargo build` so `Cargo.lock` follows, and give the version a section in `CHANGELOG.md`.
 2. Run the Release workflow by hand on `main`: it runs CI and builds everything, and publishes nothing.
 3. Push the tag, `v` and the version. The workflow stops if the tag, `Cargo.toml` and
    `CHANGELOG.md` disagree or CI fails. Then it pushes the image, and publishes the GitHub release
    with that section as its notes.
+4. Once the release is up, publish the library from the tag: `cargo publish --workspace` (add
+   `--dry-run` to try it first). It uploads the crates in the order they depend on each other. A
+   version on crates.io cannot be replaced or deleted. `hazel-cms-server` stays off crates.io.
 
 ## Roadmap
 
 Next is a "Content types" page in the admin, so people can create and change types without the
 API. The design notes, and what was left out on purpose, are in
-[docs/roadmap.md](https://github.com/tiavision/sintera/blob/main/docs/roadmap.md).
+[docs/roadmap.md](https://github.com/tiavision/hazel-cms/blob/main/docs/roadmap.md).
 
 ## License
 

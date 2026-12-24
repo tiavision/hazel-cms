@@ -1,0 +1,226 @@
+//! Configuration: a plain serde struct, so a host can read it from a `[cms]` section of its own
+//! config file, or set it in code.
+
+use std::path::{Path, PathBuf};
+
+use figment::Figment;
+use figment::providers::{Env, Format, Serialized, Toml};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Where the router is nested, e.g. `/cms`. Empty (or `/`) for the root.
+    pub base_path: String,
+    /// The public origin, e.g. `https://cms.example.com`. Used for absolute URLs in the specs.
+    pub public_url: Option<String>,
+    /// Holds the database file and media unless they are set separately.
+    pub data_dir: PathBuf,
+    /// The SQLite database file. Default: `<data_dir>/hazel-cms.db`.
+    pub database: Option<PathBuf>,
+    /// The directory of model files.
+    pub models_dir: PathBuf,
+    /// Where uploaded media go. Default: `<data_dir>/media`. Not used with `[cms.media.s3]`.
+    pub media_dir: Option<PathBuf>,
+    /// Upload limits, and S3 instead of the media directory (`[cms.media]`).
+    pub media: MediaConfig,
+    /// Login, sessions and API keys (`[cms.auth]`).
+    pub auth: hazel_cms_http::AuthConfig,
+    /// Serve the built-in admin UI under `<base_path>/admin/` (`admin_ui = false` turns it off,
+    /// e.g. when a host app renders the admin components itself).
+    pub admin_ui: bool,
+    /// Revisions kept per entry, besides every revision that was published. 0 keeps all.
+    pub keep_revisions: u32,
+    /// Days the event log keeps changes, for the admin's "Recent changes" and for clients that
+    /// reconnect (the SSE streams resume from it). 0 keeps all.
+    pub event_retention_days: u32,
+    /// The key that encrypts webhook signing secrets, 32 bytes in base64 (e.g. from
+    /// `openssl rand -base64 32`). Best set from the environment (`HAZEL_CMS__SECRET_KEY`).
+    /// Without it, the key is kept in `secret_key_file`.
+    pub secret_key: Option<String>,
+    /// Where the key is kept when `secret_key` is not set; created on first start. Default:
+    /// `<data_dir>/hazel-cms.key`. Back it up with the database, but keep it out of copies of the
+    /// database you hand to others.
+    pub secret_key_file: Option<PathBuf>,
+    /// Full-text search (`[cms.search]`).
+    pub search: SearchConfig,
+    /// Webhooks (`[cms.webhooks]`).
+    pub webhooks: WebhooksConfig,
+    /// The read-only MCP endpoint for AI agents (`[cms.mcp]`).
+    pub mcp: McpConfig,
+    /// The content languages, the default first, e.g. `["en", "de"]`. Models with
+    /// `localized: true` keep a version per language.
+    pub locales: Vec<String>,
+    /// The time zone list filters work out `today` in, e.g. `Europe/Berlin` (an event without an
+    /// end time stays upcoming until the end of its day there). Default: the system's time zone.
+    pub time_zone: Option<String>,
+}
+
+/// `[cms.mcp]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpConfig {
+    /// Serve `{base_path}/mcp`. Callers read what they could read through the APIs.
+    pub enabled: bool,
+}
+
+/// `[cms.search]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchConfig {
+    /// `default` (words match as prefixes, diacritics ignored), `trigram` (substrings, any
+    /// language) or a language for stemming: `german`, `english`, `french`, … Changing it
+    /// rebuilds the index at the next start.
+    pub mode: String,
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        Self { mode: "default".into() }
+    }
+}
+
+/// `[cms.webhooks]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebhooksConfig {
+    /// Changes within this many milliseconds of each other go out as one delivery.
+    pub debounce_ms: u64,
+}
+
+impl Default for WebhooksConfig {
+    fn default() -> Self {
+        Self { debounce_ms: 2000 }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            base_path: String::new(),
+            public_url: None,
+            data_dir: PathBuf::from("data"),
+            database: None,
+            models_dir: PathBuf::from("models"),
+            media_dir: None,
+            media: MediaConfig::default(),
+            auth: hazel_cms_http::AuthConfig::default(),
+            admin_ui: true,
+            keep_revisions: 50,
+            event_retention_days: 30,
+            secret_key: None,
+            secret_key_file: None,
+            search: SearchConfig::default(),
+            webhooks: WebhooksConfig::default(),
+            mcp: McpConfig::default(),
+            locales: Vec::new(),
+            time_zone: None,
+        }
+    }
+}
+
+/// `[cms.media]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MediaConfig {
+    /// The largest upload, in MB.
+    pub max_size_mb: u64,
+    /// Accepted types, sniffed from the bytes: `image/png`, or `image/*` for a family.
+    pub allowed_types: Vec<String>,
+    /// Keep media in S3 (or an S3-compatible store) instead of `media_dir`.
+    pub s3: Option<crate::S3Media>,
+}
+
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self {
+            max_size_mb: 20,
+            allowed_types: hazel_cms_http::DEFAULT_ALLOWED_TYPES
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            s3: None,
+        }
+    }
+}
+
+impl Config {
+    pub fn database_path(&self) -> PathBuf {
+        self.database
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("hazel-cms.db"))
+    }
+
+    pub fn secret_key_path(&self) -> PathBuf {
+        self.secret_key_file
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("hazel-cms.key"))
+    }
+
+    pub fn media_path(&self) -> PathBuf {
+        self.media_dir.clone().unwrap_or_else(|| self.data_dir.join("media"))
+    }
+}
+
+/// Loads any config struct from a TOML file (optional) plus environment overrides.
+///
+/// Environment variables start with `prefix` and use `__` between levels: with prefix
+/// `HAZEL_`, `HAZEL_LISTEN` sets `listen` and `HAZEL_CMS__BASE_PATH` sets `cms.base_path`.
+pub fn load<T>(file: Option<&Path>, prefix: &str) -> Result<T, Box<figment::Error>>
+where
+    T: Serialize + for<'de> Deserialize<'de> + Default,
+{
+    let mut figment = Figment::from(Serialized::defaults(T::default()));
+    if let Some(file) = file {
+        if !file.exists() {
+            let msg = format!("config file {} does not exist", file.display());
+            return Err(Box::new(figment::Error::from(msg)));
+        }
+        figment = figment.merge(Toml::file(file));
+    }
+    figment
+        .merge(Env::prefixed(prefix).split("__"))
+        .extract()
+        .map_err(Box::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct HostConfig {
+        listen: String,
+        cms: Config,
+    }
+
+    #[test]
+    #[allow(clippy::result_large_err)]
+    fn reads_a_cms_section_and_env_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("host.toml");
+        std::fs::write(
+            &file,
+            "listen = \"0.0.0.0:1\"\n[cms]\nbase_path = \"/cms\"\nmodels_dir = \"m\"\n",
+        )
+        .unwrap();
+        figment::Jail::expect_with(|jail| {
+            jail.set_env("TESTHOST_CMS__DATA_DIR", "/srv/data");
+            let c: HostConfig = load(Some(&file), "TESTHOST_").unwrap();
+            assert_eq!(c.listen, "0.0.0.0:1");
+            assert_eq!(c.cms.base_path, "/cms");
+            assert_eq!(c.cms.models_dir, PathBuf::from("m"));
+            assert_eq!(c.cms.database_path(), PathBuf::from("/srv/data/hazel-cms.db"));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn rejects_unknown_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("c.toml");
+        std::fs::write(&file, "[cms]\nbase_pth = \"/x\"\n").unwrap();
+        assert!(load::<HostConfig>(Some(&file), "NOPE_").is_err());
+    }
+}

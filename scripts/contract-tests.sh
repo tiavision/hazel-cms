@@ -11,19 +11,19 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 port="${PORT:-8765}"
 max_examples="${MAX_EXAMPLES:-100}"
-bin="${SINTERA_BIN:-$root/target/debug/sintera}"
+bin="${HAZEL_BIN:-$root/target/debug/hazel-cms}"
 
 if [[ ! -x "$bin" ]]; then
-  cargo build --manifest-path "$root/Cargo.toml" -p sintera-server
+  cargo build --manifest-path "$root/Cargo.toml" -p hazel-cms-server
 fi
 
-export SINTERA_CMS__DATA_DIR="$work/data" SINTERA_CMS__MODELS_DIR="$root/models" SINTERA_CMS__MCP__ENABLED=true
+export HAZEL_CMS__DATA_DIR="$work/data" HAZEL_CMS__MODELS_DIR="$root/models" HAZEL_CMS__MCP__ENABLED=true
 # The admin API needs a key (or a session); this one may do everything a key can.
 key=$("$bin" api-key create --name contract-tests \
   --scope read:public --scope read:drafts --scope 'write:*' 2>/dev/null)
 auth="Authorization: Bearer $key"
 
-SINTERA_LISTEN="127.0.0.1:$port" "$bin" serve >"$work/server.log" 2>&1 &
+HAZEL_LISTEN="127.0.0.1:$port" "$bin" serve >"$work/server.log" 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true; rm -rf "$work"' EXIT
 
@@ -61,7 +61,7 @@ else
 fi
 for spec in api/v1 admin/api; do
   echo "== Schemathesis: /$spec/openapi.json"
-  # The event streams never end, so they have tests of their own (crates/sintera/tests/events.rs).
+  # The event streams never end, so they have tests of their own (crates/hazel-cms/tests/events.rs).
   st run "$base/$spec/openapi.json" --url "$base" --checks all -H "$auth" \
     --exclude-path-regex '/events$' \
     --max-examples "$max_examples" --suppress-health-check all || status=1

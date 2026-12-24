@@ -1,0 +1,510 @@
+//! Who is calling, and what they may do.
+//!
+//! An admin request is authenticated in this order: an API key (`Authorization: Bearer`), the
+//! host's [`Identity`](crate::Identity) when the CMS is embedded, else the session cookie of
+//! the built-in OIDC login. Every admin handler then asks [`Access::require`] for its
+//! [`Action`]; the rules are in [`Access::check`] and are tested as a matrix.
+
+pub mod config;
+pub mod keys;
+#[cfg(feature = "oidc")]
+pub mod oidc;
+
+use axum::extract::FromRequestParts;
+use hazel_cms_core::Role;
+use http::request::Parts;
+use http::{HeaderMap, Method};
+use serde_json::json;
+
+use crate::error::ApiError;
+use crate::state::AppState;
+
+pub use config::{AuthConfig, OidcProviderConfig, RoleFromClaim};
+
+/// The issuer recorded for principals that a host app's `Identity` supplies.
+pub const HOST_ISSUER: &str = "host";
+
+/// The header the admin API requires on state-changing requests made with a session (CSRF).
+pub const CSRF_HEADER: &str = "x-cms-request";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Session,
+    ApiKey,
+    Host,
+}
+
+impl Via {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Via::Session => "session",
+            Via::ApiKey => "api_key",
+            Via::Host => "host",
+        }
+    }
+}
+
+/// The authenticated caller of an admin endpoint.
+#[derive(Debug, Clone)]
+pub struct Access {
+    /// Recorded as `created_by` / `updated_by`: the user id, the host principal id, or
+    /// `key:<id>`.
+    pub id: String,
+    /// The CMS user row, when there is one.
+    pub user_id: Option<String>,
+    pub name: Option<String>,
+    pub email: Option<String>,
+    pub via: Via,
+    pub role: Option<Role>,
+    /// Limits an editor or author; `None` means all collections.
+    pub collections: Option<Vec<String>>,
+    /// Scopes of an API key.
+    pub scopes: Vec<String>,
+}
+
+/// Something a caller wants to do.
+#[derive(Debug, Clone, Copy)]
+pub enum Action<'a> {
+    ReadModels,
+    /// List or read entries (drafts included) of a collection or singleton.
+    Read {
+        collection: &'a str,
+    },
+    Create {
+        collection: &'a str,
+    },
+    /// Save a draft. `owner` is the entry's `created_by`.
+    Update {
+        collection: &'a str,
+        owner: &'a str,
+    },
+    Delete {
+        collection: &'a str,
+        owner: &'a str,
+        published: bool,
+    },
+    Publish {
+        collection: &'a str,
+    },
+    /// Save a singleton's draft.
+    EditSingleton {
+        collection: &'a str,
+    },
+    ManageUsers,
+    ManageKeys,
+    ReadAudit,
+    /// See the media library and files of unpublished media.
+    ReadMedia,
+    UploadMedia,
+    /// Change alt text or filename. `owner` is the uploader.
+    EditMedia {
+        owner: &'a str,
+    },
+    DeleteMedia {
+        owner: &'a str,
+    },
+    /// Webhooks and their delivery log (admins only).
+    ManageWebhooks,
+    /// Create, change and delete content types stored in the database (admins, and API keys
+    /// with `manage:models`).
+    ManageModels,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Denied {
+    /// Signed in, but no role assigned yet.
+    NoRole,
+    Forbidden,
+}
+
+fn rank(r: Role) -> u8 {
+    match r {
+        Role::Admin => 3,
+        Role::Editor => 2,
+        Role::Author => 1,
+    }
+}
+
+/// The highest of several roles.
+pub fn highest(roles: impl IntoIterator<Item = Role>) -> Option<Role> {
+    roles.into_iter().max_by_key(|r| rank(*r))
+}
+
+impl Access {
+    fn in_scope(&self, collection: &str) -> bool {
+        self.collections
+            .as_ref()
+            .is_none_or(|c| c.iter().any(|x| x == collection))
+    }
+
+    fn has_scope(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|s| s == scope)
+    }
+
+    fn can_write_with_key(&self, collection: &str) -> bool {
+        self.has_scope("write:*") || self.has_scope(&format!("write:{collection}"))
+    }
+
+    /// The permission rules.
+    pub fn check(&self, action: Action<'_>) -> Result<(), Denied> {
+        use Action::*;
+        if self.via == Via::ApiKey {
+            let ok = match action {
+                // A key that may write a collection may also read it.
+                ReadModels => self.has_scope("read:drafts") || self.scopes.iter().any(|s| s.starts_with("write:")),
+                Read { collection } => self.has_scope("read:drafts") || self.can_write_with_key(collection),
+                Create { collection }
+                | Update { collection, .. }
+                | Delete { collection, .. }
+                | Publish { collection }
+                | EditSingleton { collection } => self.can_write_with_key(collection),
+                ManageUsers | ManageKeys | ReadAudit | ManageWebhooks => false,
+                ManageModels => self.has_scope("manage:models"),
+                ReadMedia => self.has_scope("read:drafts") || self.scopes.iter().any(|s| s.starts_with("write:")),
+                UploadMedia | EditMedia { .. } | DeleteMedia { .. } => {
+                    self.has_scope("write:*") || self.has_scope("write:media")
+                }
+            };
+            return if ok { Ok(()) } else { Err(Denied::Forbidden) };
+        }
+        let Some(role) = self.role else {
+            return Err(Denied::NoRole);
+        };
+        if role == Role::Admin {
+            return Ok(());
+        }
+        let ok = match action {
+            ReadModels => true,
+            ManageUsers | ManageKeys | ReadAudit | ManageWebhooks | ManageModels => false,
+            // Media are shared by every collection: a collection limit does not narrow them.
+            ReadMedia | UploadMedia => true,
+            EditMedia { .. } | DeleteMedia { .. } if role == Role::Editor => true,
+            EditMedia { owner } | DeleteMedia { owner } => owner == self.id,
+            Read { collection } => self.in_scope(collection),
+            Create { collection } | EditSingleton { collection } | Publish { collection } if role == Role::Editor => {
+                self.in_scope(collection)
+            }
+            Update { collection, .. } | Delete { collection, .. } if role == Role::Editor => self.in_scope(collection),
+            // Authors: create, and edit or delete their own unpublished work.
+            Create { collection } => self.in_scope(collection),
+            Update { collection, owner } => self.in_scope(collection) && owner == self.id,
+            Delete {
+                collection,
+                owner,
+                published,
+            } => self.in_scope(collection) && owner == self.id && !published,
+            Publish { .. } | EditSingleton { .. } => false,
+        };
+        if ok { Ok(()) } else { Err(Denied::Forbidden) }
+    }
+
+    /// [`Access::check`] as an API error.
+    pub fn require(&self, action: Action<'_>) -> Result<(), ApiError> {
+        self.check(action).map_err(|d| match d {
+            Denied::NoRole => ApiError::forbidden("no_access", "you are signed in but have no role yet; ask an admin"),
+            Denied::Forbidden => ApiError::forbidden("forbidden", "your role does not allow this"),
+        })
+    }
+
+    /// Whose personal entries and media the caller has: a signed-in person's own, whatever their
+    /// role. `None` for an API key, which belongs to no person.
+    pub fn owner(&self) -> Option<&str> {
+        (self.via != Via::ApiKey).then_some(self.id.as_str())
+    }
+
+    /// Whether the caller may read a collection at all (lists of models are filtered by it).
+    pub fn may_read(&self, collection: &str) -> bool {
+        self.check(Action::Read { collection }).is_ok()
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let v = headers.get(http::header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = v.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+/// The value of a cookie.
+pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(http::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v)
+}
+
+/// Resolves an API key, or fails with 401.
+pub(crate) async fn key_access(state: &AppState, token: &str) -> Result<Access, ApiError> {
+    let invalid = || ApiError::unauthenticated_with("invalid_api_key", "the API key is not valid", None);
+    let (prefix, secret) = keys::parse(token).ok_or_else(invalid)?;
+    let key = state.store().find_api_key(prefix).await?.ok_or_else(invalid)?;
+    if key.revoked_at.is_some() || !keys::constant_time_eq(&keys::sha256_hex(secret), &key.secret_hash) {
+        return Err(invalid());
+    }
+    let now = hazel_cms_core::time::now();
+    if key
+        .last_used_at
+        .as_deref()
+        .is_none_or(|t| t < hazel_cms_core::time::from_now(-60).as_str())
+    {
+        state.store().touch_api_key(&key.id, &now).await?;
+    }
+    Ok(Access {
+        id: format!("key:{}", key.id),
+        user_id: None,
+        name: Some(key.name),
+        email: None,
+        via: Via::ApiKey,
+        role: None,
+        collections: None,
+        scopes: key.scopes,
+    })
+}
+
+async fn host_access(state: &AppState, principal: crate::Principal) -> Result<Access, ApiError> {
+    let (role, collections, user_id) = match &principal.roles {
+        Some(roles) => (highest(roles.iter().copied()), None, None),
+        None => {
+            // The CMS's role table decides. Record the principal so an admin can assign a role.
+            let user = match state.store().find_user(HOST_ISSUER, &principal.id).await? {
+                Some(u) => {
+                    if u.last_seen_at
+                        .as_deref()
+                        .is_none_or(|t| t < hazel_cms_core::time::from_now(-60).as_str())
+                    {
+                        state.store().touch_user(&u.id, &hazel_cms_core::time::now()).await?;
+                    }
+                    u
+                }
+                None => {
+                    state
+                        .store()
+                        .upsert_user(
+                            HOST_ISSUER,
+                            &principal.id,
+                            principal.email.as_deref(),
+                            principal.name.as_deref(),
+                            &hazel_cms_core::time::now(),
+                        )
+                        .await?
+                }
+            };
+            (user.role, user.collections, Some(user.id))
+        }
+    };
+    Ok(Access {
+        id: principal.id,
+        user_id,
+        name: principal.name,
+        email: principal.email,
+        via: Via::Host,
+        role,
+        collections,
+        scopes: Vec::new(),
+    })
+}
+
+async fn session_access(state: &AppState, headers: &HeaderMap) -> Result<Option<Access>, ApiError> {
+    let auth = state.auth();
+    let Some(token) = cookie(headers, &auth.config.cookie_name) else {
+        return Ok(None);
+    };
+    let hash = keys::sha256_hex(token);
+    let Some(session) = state.store().get_session(&hash).await? else {
+        return Ok(None);
+    };
+    let now = hazel_cms_core::time::now();
+    let idle_limit = hazel_cms_core::time::from_now(-(auth.config.session_idle_minutes as i64) * 60);
+    if session.expires_at < now || session.last_seen_at < idle_limit {
+        state.store().delete_session(&hash).await?;
+        return Ok(None);
+    }
+    let Some(user) = state.store().get_user(&session.user_id).await? else {
+        return Ok(None);
+    };
+    if session.last_seen_at < hazel_cms_core::time::from_now(-60) {
+        state.store().touch_session(&hash, &now).await?;
+        state.store().touch_user(&user.id, &now).await?;
+    }
+    Ok(Some(Access {
+        id: user.id.clone(),
+        user_id: Some(user.id),
+        name: user.name,
+        email: user.email,
+        via: Via::Session,
+        role: user.role,
+        collections: user.collections,
+        scopes: Vec::new(),
+    }))
+}
+
+fn is_safe(method: &Method) -> bool {
+    matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+impl FromRequestParts<AppState> for Access {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        if let Some(token) = bearer(&parts.headers) {
+            return key_access(state, token).await;
+        }
+        let access = if let Some(identity) = state.identity() {
+            match identity.principal(parts).await {
+                Some(p) => host_access(state, p).await?,
+                None => return Err(ApiError::unauthenticated(state.login_url())),
+            }
+        } else {
+            match session_access(state, &parts.headers).await? {
+                Some(a) => a,
+                None => return Err(ApiError::unauthenticated(state.login_url())),
+            }
+        };
+        // Cookies ride along with cross-site requests; a custom header cannot.
+        if !is_safe(&parts.method) && parts.headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()) != Some("1") {
+            return Err(ApiError::forbidden(
+                "csrf_header_missing",
+                "state-changing requests need the header `X-CMS-Request: 1`",
+            ));
+        }
+        Ok(access)
+    }
+}
+
+/// Access to the public API: open, unless `public_api_key_required` is set.
+pub(crate) struct PublicAccess;
+
+impl FromRequestParts<AppState> for PublicAccess {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        if !state.auth().config.public_api_key_required {
+            return Ok(PublicAccess);
+        }
+        let token = bearer(&parts.headers)
+            .ok_or_else(|| ApiError::unauthenticated_with("api_key_required", "this API needs an API key", None))?;
+        let access = key_access(state, token).await?;
+        if access.scopes.iter().any(|s| s == "read:public") {
+            Ok(PublicAccess)
+        } else {
+            Err(ApiError::forbidden(
+                "forbidden",
+                "the API key lacks the scope read:public",
+            ))
+        }
+    }
+}
+
+/// The JSON shape of a caller, for `/admin/api/me`.
+pub fn me_json(a: &Access) -> serde_json::Value {
+    json!({
+        "id": a.id,
+        "name": a.name,
+        "email": a.email,
+        "via": a.via.as_str(),
+        "role": a.role.map(Role::as_str),
+        "collections": a.collections,
+        "scopes": a.scopes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn person(role: Option<Role>, collections: Option<&[&str]>) -> Access {
+        Access {
+            id: "me".into(),
+            user_id: Some("me".into()),
+            name: None,
+            email: None,
+            via: Via::Session,
+            role,
+            collections: collections.map(|c| c.iter().map(|s| s.to_string()).collect()),
+            scopes: vec![],
+        }
+    }
+
+    fn key(scopes: &[&str]) -> Access {
+        Access {
+            via: Via::ApiKey,
+            role: None,
+            scopes: scopes.iter().map(|s| s.to_string()).collect(),
+            ..person(None, None)
+        }
+    }
+
+    #[test]
+    fn rules() {
+        use Action::*;
+        let pages = "pages";
+        let own = Update {
+            collection: pages,
+            owner: "me",
+        };
+        let other = Update {
+            collection: pages,
+            owner: "you",
+        };
+        let del_own = Delete {
+            collection: pages,
+            owner: "me",
+            published: false,
+        };
+        let del_own_pub = Delete {
+            collection: pages,
+            owner: "me",
+            published: true,
+        };
+        let cases: Vec<(Access, Action, bool)> = vec![
+            (person(Some(Role::Admin), None), ManageUsers, true),
+            (person(Some(Role::Editor), None), ManageUsers, false),
+            (person(Some(Role::Editor), None), Publish { collection: pages }, true),
+            (
+                person(Some(Role::Editor), Some(&["posts"])),
+                Publish { collection: pages },
+                false,
+            ),
+            (
+                person(Some(Role::Editor), Some(&["posts"])),
+                Read { collection: pages },
+                false,
+            ),
+            (person(Some(Role::Editor), None), other, true),
+            (person(Some(Role::Author), None), Create { collection: pages }, true),
+            (person(Some(Role::Author), None), own, true),
+            (person(Some(Role::Author), None), other, false),
+            (person(Some(Role::Author), None), del_own, true),
+            (person(Some(Role::Author), None), del_own_pub, false),
+            (person(Some(Role::Author), None), Publish { collection: pages }, false),
+            (
+                person(Some(Role::Author), None),
+                EditSingleton { collection: "settings" },
+                false,
+            ),
+            (person(Some(Role::Author), None), Read { collection: "settings" }, true),
+            (key(&["read:drafts"]), Read { collection: pages }, true),
+            (key(&["read:drafts"]), Create { collection: pages }, false),
+            (key(&["write:pages"]), Read { collection: pages }, true),
+            (key(&["write:pages"]), Read { collection: "settings" }, false),
+            (key(&["write:pages"]), Publish { collection: pages }, true),
+            (key(&["write:pages"]), Publish { collection: "posts" }, false),
+            (key(&["write:*"]), EditSingleton { collection: "settings" }, true),
+            (key(&["write:*", "read:drafts"]), ManageKeys, false),
+        ];
+        for (who, action, allowed) in cases {
+            assert_eq!(
+                who.check(action).is_ok(),
+                allowed,
+                "{:?} {:?} {:?}",
+                who.role,
+                who.scopes,
+                action
+            );
+        }
+        assert_eq!(person(None, None).check(ReadModels), Err(Denied::NoRole));
+    }
+}

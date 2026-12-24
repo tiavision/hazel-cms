@@ -7,14 +7,14 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
-repository = "https://github.com/tiavision/sintera"
+repository = "https://github.com/tiavision/hazel-cms"
 
 [workspace.dependencies]
-sintera = { path = "crates/sintera", version = "0.1.0" }
-sintera-core = { path = "crates/sintera-core", version = "0.1.0" }
-sintera-images = { path = "crates/sintera-images", version = "0.1.0" }
-sintera-store = { path = "crates/sintera-store", version = "0.1.0" }
-sintera-http = { path = "crates/sintera-http", version = "0.1.0", default-features = false }
+hazel-cms = { path = "crates/hazel-cms", version = "0.1.0" }
+hazel-cms-core = { path = "crates/hazel-cms-core", version = "0.1.0" }
+hazel-cms-images = { path = "crates/hazel-cms-images", version = "0.1.0" }
+hazel-cms-store = { path = "crates/hazel-cms-store", version = "0.1.0" }
+hazel-cms-http = { path = "crates/hazel-cms-http", version = "0.1.0", default-features = false }
 
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path", "original-uri", "multipart"] }
@@ -51,7 +51,7 @@ tempfile = "3"
 strip = true
 lto = "thin"
 
-# Image encoding (sintera-images) is unusably slow unoptimised; tests and debug builds encode real
+# Image encoding (hazel-cms-images) is unusably slow unoptimised; tests and debug builds encode real
 # images, so the codecs are optimised even there.
 [profile.dev.package.rav1e]
 opt-level = 3
@@ -69,5 +69,5 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.png]
 opt-level = 3
-[profile.dev.package.sintera-images]
+[profile.dev.package.hazel-cms-images]
 opt-level = 3

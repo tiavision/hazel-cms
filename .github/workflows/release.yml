@@ -1,7 +1,7 @@
 name: Release
 
 # A tag `v*` runs CI, builds static Linux binaries (x86_64 and ARM64, musl), pushes a multi-arch
-# image to ghcr.io/<owner>/sintera, and then publishes the binaries as a GitHub release with the
+# image to ghcr.io/<owner>/hazel-cms, and then publishes the binaries as a GitHub release with the
 # version's section of CHANGELOG.md. Run by hand (workflow_dispatch), it builds everything and
 # publishes nothing.
 on:
@@ -59,7 +59,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: pip install ziglang cargo-zigbuild
-      - run: cargo zigbuild --release --locked -p sintera-server --target ${{ matrix.target }}
+      - run: cargo zigbuild --release --locked -p hazel-cms-server --target ${{ matrix.target }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -73,10 +73,10 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           [ "$GITHUB_REF_TYPE" = tag ] || version="dev"
-          name="sintera-${version}-${{ matrix.target }}"
+          name="hazel-cms-${version}-${{ matrix.target }}"
           mkdir -p "pkg/$name/docs"
-          cp target/${{ matrix.target }}/release/sintera "dist/${{ matrix.arch }}/"
-          cp target/${{ matrix.target }}/release/sintera LICENSE README.md CHANGELOG.md sintera.example.toml "pkg/$name/"
+          cp target/${{ matrix.target }}/release/hazel-cms "dist/${{ matrix.arch }}/"
+          cp target/${{ matrix.target }}/release/hazel-cms LICENSE README.md CHANGELOG.md hazel-cms.example.toml "pkg/$name/"
           cp dist/${{ matrix.arch }}/licenses/THIRD-PARTY-NOTICES.txt "pkg/$name/"
           cp -r models "pkg/$name/"
           cp docs/deploy.md "pkg/$name/docs/"
@@ -85,8 +85,8 @@ jobs:
       - name: The binary is static and runs
         if: matrix.arch == 'amd64'
         run: |
-          file dist/amd64/sintera | grep -q "statically linked"
-          dist/amd64/sintera --version
+          file dist/amd64/hazel-cms | grep -q "statically linked"
+          dist/amd64/hazel-cms --version
       - uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.arch }}
@@ -152,5 +152,5 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: ${{ github.ref_type == 'tag' }}
-          tags: ${{ steps.meta.outputs.tags || 'sintera:dev' }}
+          tags: ${{ steps.meta.outputs.tags || 'hazel-cms:dev' }}
           labels: ${{ steps.meta.outputs.labels }}

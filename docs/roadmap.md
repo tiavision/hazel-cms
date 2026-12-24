@@ -1,7 +1,7 @@
 # Milestones after the wiki (M9 to M14)
 
 Added after M6 and trimmed since (see M12 and the note at the end). Order: M9 page
-types (with `sintera import`), M10 read-only MCP endpoint, M11 localization, M12 list widget, M13 image sizes, M14 preview
+types (with `hazel-cms import`), M10 read-only MCP endpoint, M11 localization, M12 list widget, M13 image sizes, M14 preview
 and scheduling. Each ends, like the earlier ones, in something that runs and is tested.
 
 ## M9: Page types for tree collections
@@ -64,7 +64,7 @@ save whose help text says that fields are dropped, rather than a separate dialog
 site shows a runbook's owner with `data-sn-if="doc.type == 'runbook'"`, which narrows `doc.data`
 the same way an `sn-component` per type would.
 
-### M9, second part: `sintera import`
+### M9, second part: `hazel-cms import`
 
 Added at Tia's request, next to M8's export. One-way like export, no two-way sync,
 but export and import together round-trip: a wiki can start from an existing folder of Markdown
@@ -72,7 +72,7 @@ but export and import together round-trip: a wiki can start from an existing fol
 standalone to embedded), or be edited in bulk with scripts and imported again. It comes with page
 types because an imported page may name its `type`.
 
-**Command.** `sintera import --from <dir> [--collection pages] [--publish] [--dry-run]`, the same
+**Command.** `hazel-cms import --from <dir> [--collection pages] [--publish] [--dry-run]`, the same
 as `Cms::import(dir, options) -> ImportReport` in the library. `--dry-run` prints what would be
 created, updated and skipped, and every problem, without writing.
 
@@ -116,7 +116,7 @@ images resolved.
 
 ## M10: Read-only MCP endpoint
 
-Added at Tia's request. Internal wikis on sintera need no crawler SEO, but AI agents
+Added at Tia's request. Internal wikis on hazel-cms need no crawler SEO, but AI agents
 should be able to read the content. It comes right after M8 and page types because it is built on M8's search,
 tree and links.
 
@@ -134,7 +134,7 @@ tree and links.
   - `list_children(path | id)` and `tree(collection, depth?)`: the page hierarchy.
   - `backlinks(path | id)`: the pages that link to a page.
   - `list_models()` and `describe_model(name)`: what collections exist and their fields.
-- **Resources.** Each published page also as an MCP resource (`sintera://pages/guides/setup`),
+- **Resources.** Each published page also as an MCP resource (`hazel-cms://pages/guides/setup`),
   so clients that browse resources see the tree.
 - **Output.** Markdown for content (the stored Markdown, not HTML), JSON for structured results;
   large results are paged with a cursor.
@@ -227,7 +227,7 @@ Resized, responsive images on request, cached by hash.
   musl build; libvips is faster but adds a C dependency. Variants are encoded once and kept in the
   blob store under the original's hash plus the settings.
 
-**Built**, in pure Rust (new crate `sintera-images`: `image`, `fast_image_resize`,
+**Built**, in pure Rust (new crate `hazel-cms-images`: `image`, `fast_image_resize`,
 `ravif`, `jpeg-encoder`), so the static musl build stays. Differences from the plan above:
 
 - Widths round up to a finer ladder than sinter's five fluid widths (64 … 2560, each step at most
@@ -241,7 +241,7 @@ Resized, responsive images on request, cached by hash.
 - The photo/graphic test samples the PNG with nearest-neighbour instead of Lanczos: the pure-Rust
   lossless WebP encoder pays far more than libwebp for the colours smoothing adds to a graphic.
 - Upload stores `kind`, `color` and `alpha` (and the size after EXIF orientation); media uploaded
-  before are analysed on their first resize. Variants are recorded in `sintera_media_variants`
+  before are analysed on their first resize. Variants are recorded in `hazel_media_variants`
   (at most 100 stored per original) and deleted with the original's bytes. GIF, AVIF and SVG
   are redirected to the file unchanged (no pure-Rust AVIF decoder).
 
@@ -282,7 +282,7 @@ runs every 30 seconds (`Cms::publish_due()` for hosts without the background tas
 
 Trimmed by Tia as not core CMS features:
 
-- HTML rendered on request for sites that don't use sinter. sintera is built around sinter, whose
+- HTML rendered on request for sites that don't use sinter. hazel-cms is built around sinter, whose
   sites render the stored Markdown tree themselves. Add it only if someone asks.
 - Revision diffs and a recent-changes feed in M8. Tia brought both back, as pages of
   the admin (see "Wiki extras").
@@ -291,7 +291,7 @@ Trimmed by Tia as not core CMS features:
 ## M15: Content types without code
 
 Added at Tia's request, so people without a technical background can create and
-change content types such as "Shows" or "Team members", in Sintera's admin or in a builder on
+change content types such as "Shows" or "Team members", in hazel-cms's admin or in a builder on
 top of it (Bindery).
 
 **Step 1, built**: content types created and changed while the CMS runs, through
