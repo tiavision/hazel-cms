@@ -13,10 +13,11 @@ export type Widget =
   | 'relation'
   | 'tags'
   | 'media'
+  | 'blocks'
   | 'json';
 
 export const WIDGETS: readonly Widget[] = [
-  'text', 'textarea', 'number', 'toggle', 'date', 'datetime', 'select', 'markdown', 'relation', 'tags', 'media', 'json',
+  'text', 'textarea', 'number', 'toggle', 'date', 'datetime', 'select', 'markdown', 'relation', 'tags', 'media', 'blocks', 'json',
 ];
 
 export interface Choice {
@@ -46,6 +47,15 @@ export interface Field {
   relation: string | null;
   /** The media types a media field accepts (`x-cms-media`, e.g. `image/*`). */
   media: string | null;
+  /** A blocks field's kinds of item (empty for other fields). */
+  blocks: BlockKind[];
+}
+
+/** One kind of item of a blocks field: its name (the item's `type`), label and fields. */
+export interface BlockKind {
+  name: string;
+  label: string;
+  fields: Field[];
 }
 
 /** The parts of a model (`GET /admin/api/models`) the helpers read. */
@@ -129,7 +139,23 @@ function fieldOf(name: string, p: Schema, isRequired: boolean): Field {
     choices: values.map((v) => ({ value: String(v), label: labels[String(v)] ?? String(v) })),
     relation: str(p['x-cms-relation']) ?? str(items?.['x-cms-relation']),
     media: str(p['x-cms-media']) ?? str(items?.['x-cms-media']),
+    blocks: widget == 'blocks' ? blockKindsOf(items) : [],
   };
+}
+
+/** The kinds of a blocks field, from its items' `oneOf` (each with a `type` constant). */
+function blockKindsOf(items: Schema | null): BlockKind[] {
+  const variants = Array.isArray(items?.['oneOf']) ? (items['oneOf'] as Schema[]) : [];
+  return variants.flatMap((v) => {
+    const props = (v['properties'] ?? {}) as { [name: string]: Schema };
+    const name = str(props['type']?.['const']);
+    if (!name) return [];
+    const required = Array.isArray(v['required']) ? (v['required'] as string[]) : [];
+    const fields = Object.entries(props)
+      .filter(([n]) => n != 'type')
+      .map(([n, p]) => fieldOf(n, p, required.includes(n)));
+    return [{ name, label: str(v['title']) ?? humanize(name), fields }];
+  });
 }
 
 /** A page type of a tree model (`x-cms-types`). */
@@ -194,7 +220,7 @@ export function typeField(model: ModelLike, saved: boolean): Field {
     name: 'type', label: 'Page type',
     help: saved ? 'Changing it drops the fields the new type does not have (the history keeps them).' : null,
     widget: 'select', required: true, type: 'string', multiple: false, minLength: null, maxLength: null, pattern: null,
-    min: null, max: null, step: null, choices: typesOf(model).map((t) => ({ value: t.name, label: t.label })), relation: null, media: null,
+    min: null, max: null, step: null, choices: typesOf(model).map((t) => ({ value: t.name, label: t.label })), relation: null, media: null, blocks: [],
   };
 }
 
@@ -446,15 +472,26 @@ export interface FormErrors {
 export const NO_ERRORS: FormErrors = { fields: {}, general: [] };
 
 /** The messages of a failed save, by field, from `$error`. */
-export function formErrors(error: { status: number | null; body: unknown; detail?: string | null; message: string } | null): FormErrors {
+export function formErrors(
+  error: { status: number | null; body: unknown; detail?: string | null; message: string } | null,
+  blockFields: readonly string[] = [],
+): FormErrors {
   if (!error) return { fields: {}, general: [] };
   const body = (error.body ?? {}) as { errors?: FieldErrorBody[] };
   const out: FormErrors = { fields: {}, general: [] };
+  const add = (name: string, msg: string) => (out.fields[name] = out.fields[name] ? `${out.fields[name]}; ${msg}` : msg);
   if (error.status == 422 && Array.isArray(body.errors)) {
     for (const e of body.errors) {
       const m = /^\/data\/([^/]+)/.exec(e.path ?? '');
       const msg = e.message ?? 'Not valid';
-      if (m) {
+      // An item of a blocks field: `steps.2.title`, or `steps.2` for the item itself.
+      const b = /^\/data\/([^/]+)\/(\d+)(?:\/([^/]+))?/.exec(e.path ?? '');
+      if (b && blockFields.includes(b[1]!)) {
+        const req = /"([^"]+)" is a required property/.exec(msg);
+        if (b[3]) add(`${b[1]}.${b[2]}.${b[3]}`, msg);
+        else if (req) add(`${b[1]}.${b[2]}.${req[1]}`, 'Required');
+        else add(`${b[1]}.${b[2]}`, msg);
+      } else if (m) {
         const name = m[1]!.replace(/~1/g, '/').replace(/~0/g, '~');
         out.fields[name] = out.fields[name] ? `${out.fields[name]}; ${msg}` : msg;
       } else if (e.path == '/data' || e.path == '' || !e.path) {
@@ -491,9 +528,27 @@ export function errorFor(errors: FormErrors, name: string): string | null {
   return errors.fields[name] ?? null;
 }
 
-/** The fields whose messages were shown, in form order, for the summary's links. */
+/** The fields whose messages were shown, in form order, for the summary's links (block items' fields as
+ *  `Steps 2 › Title`). */
 export function errorList(errors: FormErrors, fields: Field[]): { name: string; label: string; message: string }[] {
-  return fields.filter((f) => errors.fields[f.name]).map((f) => ({ name: f.name, label: f.label, message: errors.fields[f.name]! }));
+  return fields.flatMap((f) => {
+    const own = errors.fields[f.name] ? [{ name: f.name, label: f.label, message: errors.fields[f.name]! }] : [];
+    if (f.widget != 'blocks') return own;
+    const nested = Object.keys(errors.fields)
+      .filter((k) => k.startsWith(`${f.name}.`))
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+      .map((k) => {
+        const [, i, sub] = k.split('.');
+        const label = f.blocks.flatMap((b) => b.fields).find((x) => x.name == sub)?.label ?? sub;
+        return { name: k, label: `${f.label} ${Number(i) + 1}${sub ? ` › ${label}` : ''}`, message: errors.fields[k]! };
+      });
+    return [...own, ...nested];
+  });
+}
+
+/** The blocks fields of a model, for [`formErrors`]. */
+export function blockNames(model: ModelLike | null | undefined): string[] {
+  return fieldsOf(model).filter((f) => f.widget == 'blocks').map((f) => f.name);
 }
 
 /** A field's input id, for labels and error links (markup writes it as `'cms-' + name`). */
@@ -517,7 +572,7 @@ export function parentField(model: ModelLike): Field {
   return {
     name: 'parent_id', label: 'Parent', help: 'The page this one sits under. Empty for the top level.', widget: 'relation',
     required: false, type: 'string', multiple: false, minLength: null, maxLength: null, pattern: null, min: null, max: null,
-    step: null, choices: [], relation: model.name, media: null,
+    step: null, choices: [], relation: model.name, media: null, blocks: [],
   };
 }
 
@@ -545,7 +600,13 @@ export function refTargets(model: ModelLike | null | undefined, models: readonly
     if (!byTarget.has(c)) byTarget.set(c, new Set());
     byTarget.get(c)!.add(id);
   };
-  for (const f of fieldsOf(model)) if (f.relation) for (const id of listOf(data?.[f.name])) add(f.relation, id);
+  for (const f of fieldsOf(model)) {
+    if (f.relation) for (const id of listOf(data?.[f.name])) add(f.relation, id);
+    for (const item of f.widget == 'blocks' ? blockList(data?.[f.name]) : []) {
+      const kind = f.blocks.find((b) => b.name == item['type']);
+      for (const sub of kind?.fields ?? []) if (sub.relation) for (const id of listOf(item[sub.name])) add(sub.relation, id);
+    }
+  }
   if (parentId) add(model.name, parentId);
   return [...byTarget].map(([collection, ids]) => ({
     collection,
@@ -624,6 +685,10 @@ export const rebased = oursOver;
 
 /** The errors without one field's, once it is edited. */
 export function withoutError(errors: FormErrors, name: string): FormErrors {
+  if (Object.keys(errors.fields).some((k) => k.startsWith(`${name}.`))) {
+    const fields = Object.fromEntries(Object.entries(errors.fields).filter(([k]) => k != name && !k.startsWith(`${name}.`)));
+    return { ...errors, fields };
+  }
   if (!errors.fields[name]) return errors;
   const fields = { ...errors.fields };
   delete fields[name];
@@ -795,12 +860,23 @@ export function fileKind(m: { mime_type: string; filename: string }): string {
 /** The media ids a form's media fields hold, for loading their previews. */
 export function mediaIdsOf(fields: Field[], draft: Draft | null | undefined): string[] {
   const ids = fields.filter((f) => f.widget == 'media').flatMap((f) => listOf(draft?.[f.name]));
+  for (const f of fields.filter((f) => f.widget == 'blocks')) {
+    for (const item of blockList(draft?.[f.name])) {
+      const kind = f.blocks.find((b) => b.name == item['type']);
+      for (const sub of kind?.fields ?? []) if (sub.widget == 'media') ids.push(...listOf(item[sub.name]));
+    }
+  }
   return [...new Set(ids)];
 }
 
 /** The draft after the media picker chose `id` for a media field (unchanged for a Markdown insert). */
 export function draftWithMedia(draft: Draft, pick: Pick | null, id: string): Draft {
   if (!pick || pick.into != 'field') return draft;
+  const [field, index, sub] = pick.field.split('.');
+  if (sub != null) {
+    const item = blockList(draft[field!])[Number(index)];
+    return { ...draft, [field!]: blockSet(draft[field!], pick.field, withMedia(item?.[sub], id, pick.multiple)) };
+  }
   return { ...draft, [pick.field]: withMedia(draft[pick.field], id, pick.multiple) };
 }
 
@@ -1081,7 +1157,7 @@ export interface SnippetPart {
 
 /** Whether a model has a Markdown field (and so links between entries). */
 export function hasMarkdown(model: ModelLike | null | undefined): boolean {
-  return fieldsOf(model).some((f) => f.widget == 'markdown');
+  return fieldsOf(model).some((f) => f.widget == 'markdown' || f.blocks.some((b) => b.fields.some((x) => x.widget == 'markdown')));
 }
 
 /** Whether a collection's list shows the page tree: a tree, with no search or filter set. */
@@ -1159,3 +1235,117 @@ export function localeQuery(model: ModelLike | null | undefined, locale: string 
 }
 
 export const noLocales = (): string[] => [];
+
+// Blocks: a field holding a list of items, each of a kind with its own fields --------------------
+
+type Item = { [k: string]: unknown };
+
+/** A blocks value as a list of items (anything else as none). */
+function blockList(value: unknown): Item[] {
+  return Array.isArray(value) ? value.filter((x): x is Item => !!x && typeof x == 'object' && !Array.isArray(x)) : [];
+}
+
+// Items carry no id of their own, and the form's state holds copies of what it is given, so the
+// widget keeps its own list of row keys beside the items (state `keys`) and changes it with every add,
+// remove and move. A row (its open state, its editor and its focus, the sortable's focus) then stays
+// with its item. Missing keys are the index (`i3`): a list loaded or restored starts that way.
+let nextKey = 0;
+
+/** The row keys for a list of `count` items: `keys`, filled up with index keys or cut. */
+export function blockKeys(keys: readonly string[], count: number): string[] {
+  return Array.from({ length: count }, (_, i) => keys[i] ?? `i${i}`);
+}
+
+/** The keys after adding an item at the end. */
+export function keysAdded(keys: readonly string[], count: number): string[] {
+  return [...blockKeys(keys, count), `n${++nextKey}`];
+}
+
+/** The keys after removing item `index`. */
+export function keysRemoved(keys: readonly string[], count: number, index: number): string[] {
+  return blockKeys(keys, count).filter((_, i) => i != index);
+}
+
+/** The keys after a move (`from` to `to`). */
+export function keysMoved(keys: readonly string[], count: number, move: { from: number; to: number }): string[] {
+  const list = blockKeys(keys, count);
+  const [k] = list.splice(move.from, 1);
+  if (k) list.splice(move.to, 0, k);
+  return list;
+}
+
+/** The number of items of a blocks value. */
+export function blockCount(value: unknown): number {
+  return blockList(value).length;
+}
+
+/** An item as the blocks widget shows it. */
+export interface BlockRow {
+  key: string;
+  index: number;
+  item: Item;
+  /** Null for an item of a kind the model no longer has. */
+  kind: BlockKind | null;
+  /** `Command 2`, for the handle and the announcements. */
+  name: string;
+  /** The item's first text, for a closed item. */
+  summary: string;
+}
+
+/** The rows of a blocks field. */
+export function blockRows(field: Field, value: unknown, keys: readonly string[]): BlockRow[] {
+  const ks = blockKeys(keys, blockList(value).length);
+  return blockList(value).map((item, index) => {
+    const kind = field.blocks.find((b) => b.name == item['type']) ?? null;
+    const first = kind?.fields.find((f) => typeof item[f.name] == 'string' && item[f.name] && f.widget != 'media' && f.widget != 'relation');
+    const text = first ? String(item[first.name]).replace(/\s+/g, ' ').trim() : '';
+    return {
+      key: ks[index]!,
+      index,
+      item,
+      kind,
+      name: `${kind?.label ?? String(item['type'] ?? 'Item')} ${index + 1}`,
+      summary: text.length > 80 ? `${text.slice(0, 79)}…` : text,
+    };
+  });
+}
+
+/** The fields of an item, named by their place (`steps.2.title`) for ids, errors and pickers. */
+export function blockFields(field: Field, row: BlockRow): Field[] {
+  return (row.kind?.fields ?? []).map((f) => ({ ...f, name: `${field.name}.${row.index}.${f.name}` }));
+}
+
+/** The value with a new item of `kind` at the end. */
+export function blockAdded(value: unknown, kind: string): Item[] {
+  return [...blockList(value), { type: kind }];
+}
+
+/** The value without item `index`. */
+export function blockRemoved(value: unknown, index: number): Item[] {
+  return blockList(value).filter((_, i) => i != index);
+}
+
+/** The value after a drop or a keyboard move of the sortable (`from` to `to`). */
+export function blockMoved(value: unknown, move: { from: number; to: number }): Item[] {
+  const list = [...blockList(value)];
+  const [it] = list.splice(move.from, 1);
+  if (it) list.splice(move.to, 0, it);
+  return list;
+}
+
+/** The value with one field of an item set (`name` as [`blockFields`] names it); empty values are left out. */
+export function blockSet(value: unknown, name: string, v: unknown): Item[] {
+  const [, index, sub] = name.split('.');
+  return blockList(value).map((item, i) => {
+    if (i != Number(index) || !sub) return item;
+    const next: Item = { ...item };
+    if (clean(v) === null) delete next[sub];
+    else next[sub] = v;
+    return next;
+  });
+}
+
+/** The keys of the items closed by hand: none at first. */
+export function noKeys(): string[] {
+  return [];
+}

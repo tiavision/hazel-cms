@@ -366,3 +366,63 @@ describe('languages', () => {
     expect(cms.fieldsOf({ ...notes, schema })[1].help).toBeNull();
   });
 });
+
+describe('blocks', () => {
+  const model: cms.ModelLike = {
+    name: 'pages', label: 'Pages', kind: 'collection',
+    schema: {
+      properties: {
+        steps: {
+          type: 'array', 'x-cms-widget': 'blocks', 'x-cms-label': 'Steps',
+          items: { oneOf: [
+            { title: 'Command', type: 'object', required: ['type', 'command'], properties: { type: { const: 'command' }, command: { type: 'string', 'x-cms-widget': 'textarea' }, shot: { type: 'string', 'x-cms-media': 'image/*' } } },
+            { title: 'Note', type: 'object', required: ['type'], properties: { type: { const: 'note' }, body: { type: 'string', 'x-cms-widget': 'markdown' }, page: { type: 'string', 'x-cms-relation': 'pages' } } },
+          ] },
+        },
+      },
+    },
+  };
+  const field = cms.fieldsOf(model)[0]!;
+
+  test('reads the kinds and their fields', () => {
+    expect(field.widget).toBe('blocks');
+    expect(field.blocks.map((b) => [b.name, b.label, b.fields.map((f) => [f.name, f.widget, f.required])])).toEqual([
+      ['command', 'Command', [['command', 'textarea', true], ['shot', 'media', false]]],
+      ['note', 'Note', [['body', 'markdown', false], ['page', 'relation', false]]],
+    ]);
+    expect(cms.hasMarkdown(model)).toBe(true);
+  });
+
+  test('edits, adds, removes and moves items, and keeps row keys with them', () => {
+    const v = [{ type: 'command', command: 'ls' }, { type: 'note', body: 'Hi' }];
+    expect(cms.blockSet(v, 'steps.0.command', 'pwd')[0]).toEqual({ type: 'command', command: 'pwd' });
+    expect(cms.blockSet(v, 'steps.1.body', '')[1]).toEqual({ type: 'note' });
+    expect(cms.blockAdded(v, 'note')[2]).toEqual({ type: 'note' });
+    expect(cms.blockRemoved(v, 0)).toEqual([v[1]]);
+    expect(cms.blockMoved(v, { from: 1, to: 0 })).toEqual([v[1], v[0]]);
+    expect(cms.keysMoved([], 2, { from: 1, to: 0 })).toEqual(['i1', 'i0']);
+    expect(cms.keysRemoved(['a', 'b', 'c'], 3, 1)).toEqual(['a', 'c']);
+    const rows = cms.blockRows(field, v, ['x']);
+    expect(rows.map((r) => [r.key, r.name, r.summary])).toEqual([['x', 'Command 1', 'ls'], ['i1', 'Note 2', 'Hi']]);
+    expect(cms.blockFields(field, rows[1]!).map((f) => f.name)).toEqual(['steps.1.body', 'steps.1.page']);
+  });
+
+  test('places errors on item fields and lists them in the summary', () => {
+    const errors = cms.formErrors({ status: 422, message: '', body: { errors: [
+      { path: '/data/steps/0/command', message: 'too long' },
+      { path: '/data/steps/1', message: '"command" is a required property' },
+      { path: '/data/steps/2/type', message: 'not one of' },
+    ] } }, ['steps']);
+    expect(errors.fields).toEqual({ 'steps.0.command': 'too long', 'steps.1.command': 'Required', 'steps.2.type': 'not one of' });
+    expect(cms.errorList(errors, [field]).map((e) => e.label)).toEqual(['Steps 1 › Command', 'Steps 2 › Command', 'Steps 3 › type']);
+    expect(cms.withoutError(errors, 'steps').fields).toEqual({});
+  });
+
+  test('finds media and relations in items', () => {
+    const draft = { steps: [{ type: 'command', command: 'x', shot: 'm1' }, { type: 'note', page: 'p1' }] };
+    expect(cms.mediaIdsOf([field], draft)).toEqual(['m1']);
+    expect(cms.refTargets(model, [model], draft, null)).toEqual([{ collection: 'pages', titleField: null, ids: ['p1'] }]);
+    const pick = { field: 'steps.0.shot', into: 'field' as const, accept: 'image/*', multiple: false };
+    expect((cms.draftWithMedia(draft, pick, 'm2')['steps'] as { shot: string }[])[0]!.shot).toBe('m2');
+  });
+});

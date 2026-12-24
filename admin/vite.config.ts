@@ -14,7 +14,7 @@ export default defineConfig({
   plugins: [
     sinter({
       strict: true,
-      libraries: ['@tiaforge-ui/sinter-markdown', '@tiaforge-ui/sinter-richtext'],
+      libraries: ['@tiaforge-ui/sinter-markdown', '@tiaforge-ui/sinter-richtext', '@tiavision/sinter-alloy'],
       apis: {
         cms: {
           base: BASE,
@@ -28,8 +28,11 @@ export default defineConfig({
         },
       },
     }),
-    temper(),
+    // temper's icon set plus src/icons: `grip-vertical` (Lucide, ISC), the handle of sinter-alloy's sortable.
+    temper({ icons: { dir: 'src/icons', lucide: false } }),
   ],
+  // One sinter for the app and its libraries.
+  resolve: { dedupe: ['@tiaforge-ui/sinter', '@tiaforge-ui/temper'] },
   server: {
     // `sintera serve` on :8080 with an empty base path.
     proxy: Object.fromEntries(

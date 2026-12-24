@@ -64,7 +64,7 @@
             <button type="button" data-tm-variant="secondary"
                     data-sn-call="cmsApi.translate(model, id ?? '', cms.localeOf(cmsModel, $url.locale), l)"
                     data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; refresh(cmsEntry)"
-                    data-sn-catch="errors = cms.formErrors($error)"
+                    data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel))"
                     data-sn-text="'Copy from ' + cms.localeName(l)"></button>
           </template>
         </div>
@@ -100,7 +100,7 @@
             <button type="button" data-tm-variant="outline" data-tm-tone="danger"
                     data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, true, form.entry?.locale ?? '')"
                     data-sn-then="linked = null; form = cms.newForm(); navigate('/__sintera__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
-                    data-sn-catch="linked = null; errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Delete anyway</button>
+                    data-sn-catch="linked = null; errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Delete anyway</button>
           </div>
         </div>
       </template>
@@ -121,7 +121,7 @@
           data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
           data-sn-when="cmsModel && !conflict"
           data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' && navigate('/__sintera__/admin/c/' + model + '/' + $result.id + cms.localeQuery(cmsModel, $url.locale), { replace: true })"
-          data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)"
+          data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)"
           data-sn-attr="{ hidden: !!cms.notTranslated($meta.cmsEntry.error) }">
       <template data-sn-if="cmsModel?.kind == 'tree'">
         <div data-sn-on-edit="form.parent = String($event.detail ?? '')">
@@ -133,7 +133,7 @@
           <cms-field-select data-sn-with="{ field: cms.typeField(cmsModel, !!form.entry), value: form.type, error: cms.errorFor(errors, 'type') }"></cms-field-select>
         </div>
       </template>
-      <template data-sn-for="f in cms.fieldsFor(cmsModel, form.type)">
+      <template data-sn-for="f in cms.fieldsFor(cmsModel, form.type)" data-sn-key="f.name">
         <div data-sn-on-edit="form.draft[f.name] = $event.detail; errors = cms.withoutError(errors, f.name)"
              data-sn-on-pick="pick = $event.detail; openDialog('cms-media-picker')"
              data-sn-on-linkto="linkField = $event.detail; linkTo = null; openDialog('cms-link-picker')">
@@ -143,6 +143,9 @@
           <template data-sn-else>
             <template data-sn-if="f.widget == 'media'">
               <cms-field-media data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), media: cmsFormMedia ?? [] }"></cms-field-media>
+            </template>
+            <template data-sn-else data-sn-if="f.widget == 'blocks'">
+              <cms-field-blocks data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), errors, media: cmsFormMedia ?? [], titles: cmsRefs ?? {}, models: cmsModels ?? [] }"></cms-field-blocks>
             </template>
             <template data-sn-else>
               <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', markdown: 'cms-field-markdown', tags: 'cms-field-tags', json: 'cms-field-json' }[f.widget]" data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name) }"></sn-component>
@@ -162,7 +165,7 @@
                   data-sn-attr="{ disabled: cms.formDirty(form), title: cms.formDirty(form) ? 'Save your changes first' : null }"
                   data-sn-call="cmsApi.publish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.rev ?? 0, form.entry?.locale ?? '')"
                   data-sn-then="form = cms.rebased(form, $result)"
-                  data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Publish</button>
+                  data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Publish</button>
         </template>
         <template data-sn-if="form.entry?.status == 'published' && cmsMe?.role != 'author'">
           <button type="button" data-tm-variant="ghost"
@@ -175,7 +178,7 @@
                   data-sn-confirm="'Delete ' + (form.entry?.locale ? 'the ' + cms.localeName(form.entry.locale) + ' version of ' : '') + '“' + cms.titleOf(form.entry, cmsModel) + '”? This cannot be undone.'"
                   data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, false, form.entry?.locale ?? '')"
                   data-sn-then="form = cms.newForm(); navigate('/__sintera__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
-                  data-sn-catch="linked = cms.linkedOf($error); errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Delete</button>
+                  data-sn-catch="linked = cms.linkedOf($error); errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Delete</button>
         </template>
       </div>
       <template data-sn-if="form.entry">

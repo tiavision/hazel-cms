@@ -23,8 +23,12 @@ export type {
   PageType as CmsPageType,
   Variant as CmsVariant,
   LocaleChip as CmsLocaleChip,
+  BlockKind as CmsBlockKind,
+  BlockRow as CmsBlockRow,
+  ModelLike as CmsModelLike,
 } from './model';
 export type { Saved as CmsSaved } from './api';
+export type { Move, DropMove } from '@tiavision/sinter-alloy';
 
 /** `GET /auth/providers` */
 export interface Providers {

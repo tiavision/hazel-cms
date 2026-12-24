@@ -1,4 +1,5 @@
 @import '@tiaforge-ui/temper/all.css';
+@import 'virtual:temper-icons.css';
 
 /* A media preview: a fixed box, the image fitted inside it. */
 .cms-thumb {
@@ -53,4 +54,27 @@
 .cms-snippet mark {
   background: color-mix(in oklab, var(--tm-accent, #fc0) 30%, transparent);
   color: inherit;
+}
+/* Blocks: each item a card in the sortable list, its handle at the top of the card. */
+.cms-blocks {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+.cms-blocks li[data-al-key] {
+  padding-block: var(--tm-space-xs);
+}
+.cms-blocks li[data-al-key] > .al-handle {
+  align-self: flex-start;
+  margin-block-start: var(--tm-space-sm);
+}
+.cms-block {
+  min-inline-size: 0;
+  padding: var(--tm-space-sm);
+  border: 1px solid color-mix(in oklab, currentColor 15%, transparent);
+  border-radius: var(--tm-radius);
+}
+.cms-block-fields {
+  padding-inline-start: var(--tm-space-sm);
 }
