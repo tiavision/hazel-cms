@@ -1,0 +1,154 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// Lifecycle state of an entry. `archived` is reserved by the schema and unused in v1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EntryStatus {
+    Draft,
+    Published,
+    Archived,
+}
+
+impl EntryStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EntryStatus::Draft => "draft",
+            EntryStatus::Published => "published",
+            EntryStatus::Archived => "archived",
+        }
+    }
+}
+
+impl std::str::FromStr for EntryStatus {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "draft" => Ok(Self::Draft),
+            "published" => Ok(Self::Published),
+            "archived" => Ok(Self::Archived),
+            other => Err(format!("unknown status `{other}`")),
+        }
+    }
+}
+
+/// One stored entry: its working draft (`data`), its published copy, and the system columns.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub id: String,
+    pub collection: String,
+    pub slug: Option<String>,
+    pub status: EntryStatus,
+    /// The working draft.
+    pub data: Map<String, Value>,
+    /// The last published copy, if any.
+    pub published: Option<Map<String, Value>>,
+    /// Increments on every save of `data`.
+    pub rev: i64,
+    /// The `rev` that was published.
+    pub published_rev: Option<i64>,
+    pub parent_id: Option<String>,
+    pub position: Option<String>,
+    pub path: Option<String>,
+    pub created_by: String,
+    pub updated_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub published_at: Option<String>,
+}
+
+impl Entry {
+    /// Whether the draft differs from the published copy.
+    pub fn has_unpublished_changes(&self) -> bool {
+        match (&self.published, self.published_rev) {
+            (Some(_), Some(rev)) => rev != self.rev,
+            _ => false,
+        }
+    }
+}
+
+/// A new ULID, the id format of every entry.
+pub fn new_id() -> String {
+    ulid::Ulid::new().to_string()
+}
+
+/// A URL slug from free text: lowercase ASCII letters and digits joined by single hyphens.
+/// Common Latin accents and German umlauts are transliterated; other characters separate words.
+pub fn slugify(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pending_dash = false;
+    for c in text.chars() {
+        let mapped: Option<&str> = match c {
+            'a'..='z' | '0'..='9' => None,
+            'A'..='Z' => None,
+            'ä' | 'Ä' => Some("ae"),
+            'ö' | 'Ö' => Some("oe"),
+            'ü' | 'Ü' => Some("ue"),
+            'ß' => Some("ss"),
+            'à' | 'á' | 'â' | 'ã' | 'å' | 'À' | 'Á' | 'Â' | 'Ã' | 'Å' => Some("a"),
+            'ç' | 'Ç' => Some("c"),
+            'è' | 'é' | 'ê' | 'ë' | 'È' | 'É' | 'Ê' | 'Ë' => Some("e"),
+            'ì' | 'í' | 'î' | 'ï' | 'Ì' | 'Í' | 'Î' | 'Ï' => Some("i"),
+            'ñ' | 'Ñ' => Some("n"),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ø' | 'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ø' => Some("o"),
+            'ù' | 'ú' | 'û' | 'Ù' | 'Ú' | 'Û' => Some("u"),
+            'ý' | 'ÿ' | 'Ý' => Some("y"),
+            _ => Some(""),
+        };
+        match mapped {
+            None => {
+                if pending_dash && !out.is_empty() {
+                    out.push('-');
+                }
+                pending_dash = false;
+                out.push(c.to_ascii_lowercase());
+            }
+            Some("") => pending_dash = true,
+            Some(s) => {
+                if pending_dash && !out.is_empty() {
+                    out.push('-');
+                }
+                pending_dash = false;
+                out.push_str(s);
+            }
+        }
+    }
+    out.truncate(120);
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+/// Applies a PATCH to entry data: each key of `patch` replaces the field, and `null` removes it.
+pub fn merge_data(data: &mut Map<String, Value>, patch: Map<String, Value>) {
+    for (k, v) in patch {
+        if v.is_null() {
+            data.remove(&k);
+        } else {
+            data.insert(k, v);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn slugs() {
+        assert_eq!(slugify("Hello, World!"), "hello-world");
+        assert_eq!(slugify("  Setup on Linux  "), "setup-on-linux");
+        assert_eq!(slugify("Über Größe"), "ueber-groesse");
+        assert_eq!(slugify("C++ & Rust 2026"), "c-rust-2026");
+        assert_eq!(slugify("!!!"), "");
+    }
+
+    #[test]
+    fn merge() {
+        let mut d = json!({"a": 1, "b": 2}).as_object().unwrap().clone();
+        merge_data(&mut d, json!({"b": null, "c": 3}).as_object().unwrap().clone());
+        assert_eq!(Value::Object(d), json!({"a": 1, "c": 3}));
+    }
+}

@@ -1,0 +1,113 @@
+//! Configuration: a plain serde struct, so a host can read it from a `[cms]` section of its own
+//! config file, or set it in code.
+
+use std::path::{Path, PathBuf};
+
+use figment::Figment;
+use figment::providers::{Env, Format, Serialized, Toml};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Where the router is nested, e.g. `/cms`. Empty (or `/`) for the root.
+    pub base_path: String,
+    /// The public origin, e.g. `https://cms.example.com`. Used for absolute URLs in the specs.
+    pub public_url: Option<String>,
+    /// Holds the database file and media unless they are set separately.
+    pub data_dir: PathBuf,
+    /// The SQLite database file. Default: `<data_dir>/sintera.db`.
+    pub database: Option<PathBuf>,
+    /// The directory of model files.
+    pub models_dir: PathBuf,
+    /// Where uploaded media go. Default: `<data_dir>/media`. Used from M6.
+    pub media_dir: Option<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            base_path: String::new(),
+            public_url: None,
+            data_dir: PathBuf::from("data"),
+            database: None,
+            models_dir: PathBuf::from("models"),
+            media_dir: None,
+        }
+    }
+}
+
+impl Config {
+    pub fn database_path(&self) -> PathBuf {
+        self.database
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("sintera.db"))
+    }
+
+    pub fn media_path(&self) -> PathBuf {
+        self.media_dir.clone().unwrap_or_else(|| self.data_dir.join("media"))
+    }
+}
+
+/// Loads any config struct from a TOML file (optional) plus environment overrides.
+///
+/// Environment variables start with `prefix` and use `__` between levels: with prefix
+/// `SINTERA_`, `SINTERA_LISTEN` sets `listen` and `SINTERA_CMS__BASE_PATH` sets `cms.base_path`.
+pub fn load<T>(file: Option<&Path>, prefix: &str) -> Result<T, Box<figment::Error>>
+where
+    T: Serialize + for<'de> Deserialize<'de> + Default,
+{
+    let mut figment = Figment::from(Serialized::defaults(T::default()));
+    if let Some(file) = file {
+        if !file.exists() {
+            let msg = format!("config file {} does not exist", file.display());
+            return Err(Box::new(figment::Error::from(msg)));
+        }
+        figment = figment.merge(Toml::file(file));
+    }
+    figment
+        .merge(Env::prefixed(prefix).split("__"))
+        .extract()
+        .map_err(Box::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct HostConfig {
+        listen: String,
+        cms: Config,
+    }
+
+    #[test]
+    #[allow(clippy::result_large_err)]
+    fn reads_a_cms_section_and_env_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("host.toml");
+        std::fs::write(
+            &file,
+            "listen = \"0.0.0.0:1\"\n[cms]\nbase_path = \"/cms\"\nmodels_dir = \"m\"\n",
+        )
+        .unwrap();
+        figment::Jail::expect_with(|jail| {
+            jail.set_env("TESTHOST_CMS__DATA_DIR", "/srv/data");
+            let c: HostConfig = load(Some(&file), "TESTHOST_").unwrap();
+            assert_eq!(c.listen, "0.0.0.0:1");
+            assert_eq!(c.cms.base_path, "/cms");
+            assert_eq!(c.cms.models_dir, PathBuf::from("m"));
+            assert_eq!(c.cms.database_path(), PathBuf::from("/srv/data/sintera.db"));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn rejects_unknown_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("c.toml");
+        std::fs::write(&file, "[cms]\nbase_pth = \"/x\"\n").unwrap();
+        assert!(load::<HostConfig>(Some(&file), "NOPE_").is_err());
+    }
+}

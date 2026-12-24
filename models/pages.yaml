@@ -1,0 +1,38 @@
+# A wiki-style page tree. Pages nest under a parent page; `path` is the slugs joined by `/`.
+label: Pages
+description: Wiki pages, arranged as a tree.
+kind: tree
+title_field: title
+slug_field: slug
+list:
+  columns: [title, path, updated_at]
+  sort: path
+fields:
+  title:
+    type: string
+    minLength: 1
+    maxLength: 200
+    required: true
+    x-cms-label: Title
+  slug:
+    type: string
+    x-cms-label: Slug
+    x-cms-help: Part of the page's URL. Filled in from the title when left empty.
+  summary:
+    type: string
+    maxLength: 500
+    x-cms-widget: textarea
+    x-cms-label: Summary
+    x-cms-help: One or two sentences shown in lists and search results.
+  body:
+    type: string
+    x-cms-widget: markdown
+    x-cms-label: Body
+  tags:
+    type: array
+    items:
+      type: string
+      minLength: 1
+      maxLength: 50
+    uniqueItems: true
+    x-cms-label: Tags

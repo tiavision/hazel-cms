@@ -1,0 +1,16 @@
+//! Models, schema compilation, validation and entry logic for sintera CMS.
+//!
+//! This crate has no HTTP and no database code. `sintera-store` persists what it defines and
+//! `sintera-http` serves it.
+
+pub mod entry;
+pub mod fractional;
+pub mod model;
+pub mod role;
+pub mod time;
+pub mod validate;
+
+pub use entry::{Entry, EntryStatus, merge_data, slugify};
+pub use model::{FieldKind, Model, ModelError, ModelKind, Models};
+pub use role::Role;
+pub use validate::{FieldError, SchemaValidator};

@@ -1,0 +1,29 @@
+[package]
+name = "sintera-server"
+description = "The standalone sintera CMS binary: a thin wrapper around the sintera library."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "sintera"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+anyhow = "1"
+axum.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sintera.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true

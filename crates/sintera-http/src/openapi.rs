@@ -1,0 +1,599 @@
+//! OpenAPI 3.1 specs for both APIs, built at runtime because the collections come from models.
+//!
+//! The fixed parts (error shapes, the models endpoints) are Rust types and handlers annotated
+//! with utoipa. The collection parts are generated from each model's JSON Schema, which
+//! OpenAPI 3.1 accepts as is; `x-cms-*` keywords pass through.
+
+use serde_json::{Map, Value, json};
+use sintera_core::{Model, ModelKind, Models};
+use utoipa::OpenApi;
+
+use crate::admin::{ModelInfo, ModelList};
+use crate::error::{ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};
+use crate::listing::MAX_LIMIT;
+
+#[derive(OpenApi)]
+#[openapi(paths(crate::public::openapi), components(schemas(ErrorBody)))]
+struct PublicFixed;
+
+#[derive(OpenApi)]
+#[openapi(
+    paths(crate::admin::openapi, crate::admin::list_models, crate::admin::get_model),
+    components(schemas(
+        ErrorBody,
+        FieldErrorBody,
+        ValidationErrorBody,
+        ConflictBody,
+        UnauthenticatedBody,
+        ModelInfo,
+        ModelList
+    ))
+)]
+struct AdminFixed;
+
+fn schema_ref(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/schemas/{name}") })
+}
+
+fn json_content(schema: Value) -> Value {
+    json!({ "application/json": { "schema": schema } })
+}
+
+/// The model's data schema as a component: the compiled schema without `$schema`.
+pub fn inline_data(m: &Model) -> Value {
+    let mut s = m.schema.clone();
+    if let Value::Object(o) = &mut s {
+        o.remove("$schema");
+    }
+    s
+}
+
+/// The data schema with nothing required, for list items that `fields` may trim.
+fn partial_data(m: &Model) -> Value {
+    let mut s = inline_data(m);
+    if let Value::Object(o) = &mut s {
+        o.remove("required");
+        o.insert(
+            "description".into(),
+            json!("The entry data. With `fields`, only the named fields."),
+        );
+    }
+    s
+}
+
+/// The data of a PATCH: any subset of fields, where `null` removes a field.
+pub fn patch_data(m: &Model) -> Value {
+    let mut s = inline_data(m);
+    if let Value::Object(o) = &mut s {
+        o.remove("required");
+        if let Some(Value::Object(props)) = o.get_mut("properties") {
+            for (_, p) in props.iter_mut() {
+                *p = json!({ "anyOf": [p.clone(), { "type": "null" }] });
+            }
+        }
+    }
+    s
+}
+
+pub fn create_body_schema(m: &Model, data: Value) -> Value {
+    let mut props = Map::new();
+    props.insert("data".into(), data);
+    if m.is_tree() {
+        props.insert(
+            "parent_id".into(),
+            json!({ "type": ["string", "null"], "description": "The parent page, or null for a top-level page." }),
+        );
+    }
+    json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": props,
+        "additionalProperties": false,
+    })
+}
+
+pub fn patch_body_schema(m: &Model, data: Value) -> Value {
+    let mut props = Map::new();
+    props.insert("data".into(), data);
+    if m.is_tree() {
+        props.insert(
+            "parent_id".into(),
+            json!({ "type": ["string", "null"], "description": "Moves the page below another one, or to the top level with null." }),
+        );
+    }
+    json!({ "type": "object", "properties": props, "additionalProperties": false })
+}
+
+pub fn put_body_schema(data: Value) -> Value {
+    json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": { "data": data },
+        "additionalProperties": false,
+    })
+}
+
+fn timestamp(nullable: bool) -> Value {
+    if nullable {
+        json!({ "type": ["string", "null"], "format": "date-time" })
+    } else {
+        json!({ "type": "string", "format": "date-time" })
+    }
+}
+
+fn admin_entry_schema(m: &Model, data: Value) -> Value {
+    let mut p = Map::new();
+    p.insert("id".into(), json!({ "type": "string" }));
+    p.insert("collection".into(), json!({ "type": "string", "const": m.name }));
+    if !m.is_singleton() {
+        p.insert("slug".into(), json!({ "type": ["string", "null"] }));
+    }
+    p.insert(
+        "status".into(),
+        json!({ "type": "string", "enum": ["draft", "published", "archived"] }),
+    );
+    p.insert(
+        "changed".into(),
+        json!({ "type": "boolean", "description": "Whether the draft differs from the published copy." }),
+    );
+    p.insert(
+        "rev".into(),
+        json!({ "type": "integer", "description": "Revision of the draft. Send it as `If-Match` when saving." }),
+    );
+    if m.is_tree() {
+        p.insert("parent_id".into(), json!({ "type": ["string", "null"] }));
+        p.insert(
+            "position".into(),
+            json!({ "type": ["string", "null"], "description": "Sort key among siblings." }),
+        );
+        p.insert(
+            "path".into(),
+            json!({ "type": ["string", "null"], "description": "Slugs from the root, joined by `/`." }),
+        );
+    }
+    p.insert("data".into(), data);
+    p.insert("created_by".into(), json!({ "type": "string" }));
+    p.insert("updated_by".into(), json!({ "type": "string" }));
+    p.insert("created_at".into(), timestamp(false));
+    p.insert("updated_at".into(), timestamp(false));
+    p.insert("published_at".into(), timestamp(true));
+    let required: Vec<&String> = p.keys().collect();
+    json!({ "type": "object", "required": required, "properties": p, "additionalProperties": false })
+}
+
+fn public_entry_schema(m: &Model, data: Value) -> Value {
+    let mut p = Map::new();
+    p.insert("id".into(), json!({ "type": "string" }));
+    p.insert("collection".into(), json!({ "type": "string", "const": m.name }));
+    if !m.is_singleton() {
+        p.insert("slug".into(), json!({ "type": ["string", "null"] }));
+    }
+    p.insert(
+        "rev".into(),
+        json!({ "type": "integer", "description": "The revision that was published." }),
+    );
+    p.insert("published_at".into(), timestamp(false));
+    if m.is_tree() {
+        p.insert("parent_id".into(), json!({ "type": ["string", "null"] }));
+        p.insert("path".into(), json!({ "type": "string" }));
+    }
+    p.insert("data".into(), data);
+    let required: Vec<&String> = p.keys().collect();
+    json!({ "type": "object", "required": required, "properties": p, "additionalProperties": false })
+}
+
+fn list_schema(item: Value) -> Value {
+    json!({
+        "type": "object",
+        "required": ["items", "next"],
+        "properties": {
+            "items": { "type": "array", "items": item },
+            "next": { "type": ["string", "null"], "description": "Pass as `cursor` for the next page; null on the last page." },
+        },
+        "additionalProperties": false,
+    })
+}
+
+fn param_ref(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/parameters/{name}") })
+}
+
+fn resp_ref(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/responses/{name}") })
+}
+
+fn list_params(m: &Model, admin: bool) -> Vec<Value> {
+    let mut params = vec![param_ref("Limit"), param_ref("Cursor")];
+    params.push(json!({
+        "name": "sort",
+        "in": "query",
+        "description": "Sort key; prefix `-` for descending. Lists are paginated by this key.",
+        "schema": { "type": "string", "enum": m.sort_keys() },
+    }));
+    let names: Vec<String> = m.fields.iter().map(|f| regex_escape(&f.name)).collect();
+    let alt = names.join("|");
+    params.push(json!({
+        "name": "fields",
+        "in": "query",
+        "description": "Comma-separated fields to include in `data`.",
+        "schema": { "type": "string", "pattern": format!("^({alt})(,({alt}))*$") },
+    }));
+    if admin {
+        params.push(json!({
+            "name": "status",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["draft", "published"] },
+        }));
+    }
+    for f in m.fields.iter().filter(|f| f.filterable()) {
+        let kind = match &f.kind {
+            sintera_core::FieldKind::Array(k) => k.as_ref(),
+            k => k,
+        };
+        let ty = match kind {
+            sintera_core::FieldKind::Integer => "integer",
+            sintera_core::FieldKind::Number => "number",
+            sintera_core::FieldKind::Boolean => "boolean",
+            _ => "string",
+        };
+        let what = if matches!(f.kind, sintera_core::FieldKind::Array(_)) {
+            "contains"
+        } else {
+            "equals"
+        };
+        params.push(json!({
+            "name": format!("filter[{}]", f.name),
+            "in": "query",
+            "description": format!("Only entries whose `{}` {what} this value.", f.name),
+            "schema": { "type": ty },
+        }));
+    }
+    params
+}
+
+fn regex_escape(s: &str) -> String {
+    s.chars().fold(String::new(), |mut out, c| {
+        if !c.is_ascii_alphanumeric() && c != '_' {
+            out.push('\\');
+        }
+        out.push(c);
+        out
+    })
+}
+
+fn ok_json(desc: &str, schema: Value, etag: bool) -> Value {
+    let mut r = json!({ "description": desc, "content": json_content(schema) });
+    if etag {
+        r["headers"] = json!({ "ETag": { "$ref": "#/components/headers/ETag" } });
+    }
+    r
+}
+
+fn id_param() -> Value {
+    json!({ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } })
+}
+
+fn common_components(spec: &mut Value) {
+    let c = &mut spec["components"];
+    c["headers"]["ETag"] = json!({
+        "description": "Entity tag of the response. Send it back as `If-None-Match` to get 304 when nothing changed.",
+        "schema": { "type": "string" },
+    });
+    c["parameters"]["Limit"] = json!({
+        "name": "limit", "in": "query", "description": "Page size.",
+        "schema": { "type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": 20 },
+    });
+    c["parameters"]["Cursor"] = json!({
+        "name": "cursor", "in": "query", "description": "The `next` value of the previous page.",
+        "schema": { "type": "string" },
+    });
+    c["parameters"]["IfNoneMatch"] = json!({
+        "name": "If-None-Match", "in": "header", "schema": { "type": "string" },
+    });
+    let err = |desc: &str| json!({ "description": desc, "content": json_content(schema_ref("ErrorBody")) });
+    c["responses"]["BadRequest"] = err("A query parameter or header is not valid.");
+    c["responses"]["NotFound"] = err("No such entry, or the collection does not exist.");
+    c["responses"]["NotModified"] = json!({ "description": "Not modified since the ETag in `If-None-Match`." });
+}
+
+fn base_spec(fixed: utoipa::openapi::OpenApi, title: &str, description: &str, models: &Models, server: &str) -> Value {
+    let mut spec = serde_json::to_value(fixed).expect("spec serializes");
+    spec["openapi"] = json!("3.1.0");
+    spec["info"] = json!({
+        "title": title,
+        "description": description,
+        "version": models.revision(),
+        "license": { "name": "MIT", "identifier": "MIT" },
+        "x-sintera-version": env!("CARGO_PKG_VERSION"),
+    });
+    spec["servers"] = json!([{ "url": server }]);
+    if spec.get("components").is_none() {
+        spec["components"] = json!({});
+    }
+    common_components(&mut spec);
+    spec
+}
+
+/// The public read API: published content only.
+pub fn public_spec(models: &Models, server: &str) -> Value {
+    let mut spec = base_spec(
+        PublicFixed::openapi(),
+        "sintera CMS public API",
+        "Published content. Lists use cursor pagination; responses carry an ETag.",
+        models,
+        server,
+    );
+    let get_responses = |ok: Value| json!({ "200": ok, "304": resp_ref("NotModified"), "404": resp_ref("NotFound") });
+    let mut schemas = spec["components"]["schemas"].take();
+    let mut paths = spec["paths"].take();
+    for m in models.iter().filter(|m| m.public) {
+        let t = m.type_name();
+        let schemas = &mut schemas;
+        schemas[format!("{t}Data")] = inline_data(m);
+        schemas[&t] = public_entry_schema(m, schema_ref(&format!("{t}Data")));
+        let base = format!("/api/v1/{}", m.name);
+        let paths = &mut paths;
+        if m.kind == ModelKind::Singleton {
+            paths[&base]["get"] = json!({
+                "operationId": format!("get{t}"),
+                "summary": format!("Get {}", m.label),
+                "tags": [m.label],
+                "parameters": [param_ref("IfNoneMatch")],
+                "responses": get_responses(ok_json(&m.label, schema_ref(&t), true)),
+            });
+            continue;
+        }
+        schemas[format!("{t}Fields")] = partial_data(m);
+        schemas[format!("{t}ListItem")] = public_entry_schema(m, schema_ref(&format!("{t}Fields")));
+        schemas[format!("{t}List")] = list_schema(schema_ref(&format!("{t}ListItem")));
+        let mut params = list_params(m, false);
+        params.push(param_ref("IfNoneMatch"));
+        let mut list_responses = get_responses(ok_json(
+            &format!("Published {}", m.label),
+            schema_ref(&format!("{t}List")),
+            true,
+        ));
+        list_responses["400"] = resp_ref("BadRequest");
+        paths[&base]["get"] = json!({
+            "operationId": format!("list{t}"),
+            "summary": format!("List published {}", m.label),
+            "tags": [m.label],
+            "parameters": params,
+            "responses": list_responses,
+        });
+        paths[format!("{base}/{{id}}")]["get"] = json!({
+            "operationId": format!("get{t}"),
+            "summary": format!("Get one of {} by id", m.label),
+            "tags": [m.label],
+            "parameters": [id_param(), param_ref("IfNoneMatch")],
+            "responses": get_responses(ok_json("The entry", schema_ref(&t), true)),
+        });
+        if m.is_tree() {
+            let mut r = get_responses(ok_json("The entry", schema_ref(&t), true));
+            r["400"] = resp_ref("BadRequest");
+            paths[format!("{base}/by-path")]["get"] = json!({
+                "operationId": format!("get{t}ByPath"),
+                "summary": format!("Get one of {} by path", m.label),
+                "tags": [m.label],
+                "parameters": [
+                    { "name": "path", "in": "query", "required": true,
+                      "description": "Slugs from the root joined by `/`, e.g. `guides/setup/linux`.",
+                      "schema": { "type": "string" } },
+                    param_ref("IfNoneMatch"),
+                ],
+                "responses": r,
+            });
+        } else if m.slug_field.is_some() {
+            paths[format!("{base}/by-slug/{{slug}}")]["get"] = json!({
+                "operationId": format!("get{t}BySlug"),
+                "summary": format!("Get one of {} by slug", m.label),
+                "tags": [m.label],
+                "parameters": [
+                    { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
+                    param_ref("IfNoneMatch"),
+                ],
+                "responses": get_responses(ok_json("The entry", schema_ref(&t), true)),
+            });
+        }
+    }
+    spec["components"]["schemas"] = schemas;
+    spec["paths"] = paths;
+    spec
+}
+
+/// The admin API: drafts, publishing and models, for the backoffice and machine clients.
+pub fn admin_spec(models: &Models, server: &str) -> Value {
+    let mut spec = base_spec(
+        AdminFixed::openapi(),
+        "sintera CMS admin API",
+        "Entries with drafts, publishing and models. Writes take `If-Match: <rev>` for optimistic locking.",
+        models,
+        server,
+    );
+    {
+        let c = &mut spec["components"]["responses"];
+        c["Unauthenticated"] =
+            json!({ "description": "Not signed in.", "content": json_content(schema_ref("UnauthenticatedBody")) });
+        c["Conflict"] = json!({ "description": "Stale `If-Match` revision, or not possible in the entry's state.", "content": json_content(schema_ref("ConflictBody")) });
+        c["ValidationFailed"] = json!({ "description": "The body does not match the model.", "content": json_content(schema_ref("ValidationErrorBody")) });
+        c["UnsupportedMediaType"] =
+            json!({ "description": "The body is not JSON.", "content": json_content(schema_ref("ErrorBody")) });
+        spec["components"]["parameters"]["IfMatch"] = json!({
+            "name": "If-Match", "in": "header",
+            "description": "The `rev` you last read. The write fails with 409 if the entry changed since.",
+            "schema": { "type": "string", "pattern": "^(W/)?(\"[0-9]{1,15}\"|[0-9]{1,15})$" },
+        });
+    }
+    let mut schemas = spec["components"]["schemas"].take();
+    let mut paths = spec["paths"].take();
+    for m in models.iter() {
+        let t = m.type_name();
+        let data_ref = schema_ref(&format!("{t}Data"));
+        let schemas = &mut schemas;
+        schemas[format!("{t}Data")] = inline_data(m);
+        schemas[&t] = admin_entry_schema(m, data_ref.clone());
+        let entry = schema_ref(&t);
+        let paths = &mut paths;
+        let tags = json!([m.label]);
+        let body = |schema: Value| json!({ "required": true, "content": json_content(schema) });
+
+        if m.kind == ModelKind::Singleton {
+            schemas[format!("{t}Put")] = put_body_schema(data_ref.clone());
+            let base = format!("/admin/api/singletons/{}", m.name);
+            paths[&base]["get"] = json!({
+                "operationId": format!("get{t}"),
+                "summary": format!("Get the {} draft", m.label),
+                "tags": tags,
+                "responses": {
+                    "200": ok_json(&m.label, entry.clone(), true),
+                    "401": resp_ref("Unauthenticated"),
+                    "404": resp_ref("NotFound"),
+                },
+            });
+            paths[&base]["put"] = json!({
+                "operationId": format!("put{t}"),
+                "summary": format!("Save the {} draft", m.label),
+                "tags": tags,
+                "parameters": [param_ref("IfMatch")],
+                "requestBody": body(schema_ref(&format!("{t}Put"))),
+                "responses": {
+                    "200": ok_json("Saved", entry.clone(), true),
+                    "201": ok_json("Created", entry.clone(), true),
+                    "400": resp_ref("BadRequest"),
+                    "401": resp_ref("Unauthenticated"),
+                    "404": resp_ref("NotFound"),
+                    "409": resp_ref("Conflict"),
+                    "415": resp_ref("UnsupportedMediaType"),
+                    "422": resp_ref("ValidationFailed"),
+                },
+            });
+            publish_ops(paths, &base, &t, &m.label, &entry, &tags, false);
+            continue;
+        }
+
+        schemas[format!("{t}Create")] = create_body_schema(m, data_ref.clone());
+        schemas[format!("{t}Patch")] = patch_body_schema(m, patch_data(m));
+        schemas[format!("{t}Fields")] = partial_data(m);
+        schemas[format!("{t}ListItem")] = admin_entry_schema(m, schema_ref(&format!("{t}Fields")));
+        schemas[format!("{t}List")] = list_schema(schema_ref(&format!("{t}ListItem")));
+        let base = format!("/admin/api/collections/{}/entries", m.name);
+        let item = format!("{base}/{{id}}");
+        let links = json!({
+            "Get": { "operationId": format!("get{t}"), "parameters": { "id": "$response.body#/id" } },
+            "Update": { "operationId": format!("update{t}"), "parameters": { "id": "$response.body#/id" } },
+            "Delete": { "operationId": format!("delete{t}"), "parameters": { "id": "$response.body#/id" } },
+            "Publish": { "operationId": format!("publish{t}"), "parameters": { "id": "$response.body#/id" } },
+        });
+        let mut created = ok_json("Created", entry.clone(), true);
+        created["headers"]["Location"] =
+            json!({ "description": "URL of the new entry.", "schema": { "type": "string" } });
+        created["links"] = links;
+        paths[&base]["get"] = json!({
+            "operationId": format!("list{t}"),
+            "summary": format!("List {}", m.label),
+            "tags": tags,
+            "parameters": list_params(m, true),
+            "responses": {
+                "200": ok_json(&m.label, schema_ref(&format!("{t}List")), false),
+                "400": resp_ref("BadRequest"),
+                "401": resp_ref("Unauthenticated"),
+            },
+        });
+        paths[&base]["post"] = json!({
+            "operationId": format!("create{t}"),
+            "summary": format!("Create a draft in {}", m.label),
+            "tags": tags,
+            "requestBody": body(schema_ref(&format!("{t}Create"))),
+            "responses": {
+                "201": created,
+                "400": resp_ref("BadRequest"),
+                "401": resp_ref("Unauthenticated"),
+                "415": resp_ref("UnsupportedMediaType"),
+                "422": resp_ref("ValidationFailed"),
+            },
+        });
+        paths[&item]["parameters"] = json!([id_param()]);
+        paths[&item]["get"] = json!({
+            "operationId": format!("get{t}"),
+            "summary": format!("Get one of {}", m.label),
+            "tags": tags,
+            "responses": {
+                "200": ok_json("The entry", entry.clone(), true),
+                "401": resp_ref("Unauthenticated"),
+                "404": resp_ref("NotFound"),
+            },
+        });
+        paths[&item]["patch"] = json!({
+            "operationId": format!("update{t}"),
+            "summary": format!("Save changes to a draft in {}", m.label),
+            "description": "Each field in `data` replaces the stored one; `null` removes it.",
+            "tags": tags,
+            "parameters": [param_ref("IfMatch")],
+            "requestBody": body(schema_ref(&format!("{t}Patch"))),
+            "responses": {
+                "200": ok_json("Saved", entry.clone(), true),
+                "400": resp_ref("BadRequest"),
+                "401": resp_ref("Unauthenticated"),
+                "404": resp_ref("NotFound"),
+                "409": resp_ref("Conflict"),
+                "415": resp_ref("UnsupportedMediaType"),
+                "422": resp_ref("ValidationFailed"),
+            },
+        });
+        paths[&item]["delete"] = json!({
+            "operationId": format!("delete{t}"),
+            "summary": format!("Delete one of {}", m.label),
+            "tags": tags,
+            "parameters": [param_ref("IfMatch")],
+            "responses": {
+                "204": { "description": "Deleted" },
+                "400": resp_ref("BadRequest"),
+                "401": resp_ref("Unauthenticated"),
+                "404": resp_ref("NotFound"),
+                "409": resp_ref("Conflict"),
+            },
+        });
+        publish_ops(paths, &item, &t, &m.label, &entry, &tags, true);
+    }
+    spec["components"]["schemas"] = schemas;
+    spec["paths"] = paths;
+    spec
+}
+
+fn publish_ops(paths: &mut Value, base: &str, t: &str, label: &str, entry: &Value, tags: &Value, has_id: bool) {
+    let params = |extra: Option<Value>| {
+        let mut p = Vec::new();
+        if has_id {
+            p.push(id_param());
+        }
+        p.extend(extra);
+        Value::Array(p)
+    };
+    paths[format!("{base}/publish")]["post"] = json!({
+        "operationId": format!("publish{t}"),
+        "summary": format!("Publish the draft of {label}"),
+        "description": "Validates the draft and copies it to the published copy that the public API serves.",
+        "tags": tags,
+        "parameters": params(Some(param_ref("IfMatch"))),
+        "responses": {
+            "200": ok_json("Published", entry.clone(), false),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+            "409": resp_ref("Conflict"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
+    paths[format!("{base}/unpublish")]["post"] = json!({
+        "operationId": format!("unpublish{t}"),
+        "summary": format!("Unpublish {label}"),
+        "description": "Removes the published copy; the draft stays.",
+        "tags": tags,
+        "parameters": params(None),
+        "responses": {
+            "200": ok_json("Unpublished", entry.clone(), false),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+        },
+    });
+}

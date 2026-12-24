@@ -1,0 +1,156 @@
+//! The public read API (`/api/v1`): published content only.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::{Path, RawQuery, State};
+use axum::response::{IntoResponse, Response};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sintera_core::Model;
+use sintera_store::Lookup;
+
+use crate::entry_json::public_entry;
+use crate::error::ApiError;
+use crate::listing;
+use crate::state::AppState;
+
+/// A JSON response with a strong ETag; 304 when `If-None-Match` matches.
+pub(crate) fn json_with_etag(headers: &HeaderMap, value: &Value) -> Response {
+    let body = serde_json::to_vec(value).expect("JSON serializes");
+    let digest = Sha256::digest(&body);
+    let etag = format!(
+        "\"{}\"",
+        digest.iter().take(10).map(|b| format!("{b:02x}")).collect::<String>()
+    );
+    cached(headers, body.into(), &etag)
+}
+
+pub(crate) fn cached(headers: &HeaderMap, body: axum::body::Bytes, etag: &str) -> Response {
+    let matches = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(',')
+                .any(|t| t.trim() == etag || t.trim() == "*" || t.trim().strip_prefix("W/") == Some(etag))
+        })
+        .unwrap_or(false);
+    let etag_value = HeaderValue::from_str(etag).expect("ETag is ASCII");
+    if matches {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag_value)]).into_response();
+    }
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (header::ETAG, etag_value),
+        ],
+        Body::from(body),
+    )
+        .into_response()
+}
+
+fn public_model(state: &AppState, name: &str) -> Result<Arc<Model>, ApiError> {
+    state
+        .models()
+        .get(name)
+        .filter(|m| m.public)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found(format!("no public collection `{name}`")))
+}
+
+/// The public OpenAPI spec.
+#[utoipa::path(
+    get,
+    path = "/api/v1/openapi.json",
+    operation_id = "getPublicOpenApi",
+    tags = ["Spec"],
+    responses(
+        (status = 200, description = "This OpenAPI document", body = serde_json::Value),
+        (status = 304, description = "Not modified"),
+    )
+)]
+pub async fn openapi(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let spec = state.public_spec();
+    cached(&headers, spec.json.clone(), &spec.etag)
+}
+
+/// `GET /api/v1/{collection}`: a page of a collection, or a singleton.
+pub async fn collection(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let m = public_model(&state, &name)?;
+    if m.is_singleton() {
+        let e = state.store().get_entry(&m.name, Lookup::Singleton).await?;
+        let v = e
+            .and_then(|e| public_entry(&m, &e, None))
+            .ok_or_else(|| ApiError::not_found("not published"))?;
+        return Ok(json_with_etag(&headers, &v));
+    }
+    let parsed = listing::parse(&m, query.as_deref(), false)?;
+    let page = state.store().list_entries(&parsed.query).await?;
+    let items: Vec<Value> = page
+        .items
+        .iter()
+        .filter_map(|e| public_entry(&m, e, parsed.fields.as_deref()))
+        .collect();
+    let next = page.next.map(|p| listing::encode_cursor(&parsed.sort, &p));
+    Ok(json_with_etag(&headers, &json!({ "items": items, "next": next })))
+}
+
+async fn one(state: &AppState, headers: &HeaderMap, m: &Model, lookup: Lookup<'_>) -> Result<Response, ApiError> {
+    let e = state.store().get_entry(&m.name, lookup).await?;
+    let v = e
+        .and_then(|e| public_entry(m, &e, None))
+        .ok_or_else(|| ApiError::not_found("no such published entry"))?;
+    Ok(json_with_etag(headers, &v))
+}
+
+pub async fn by_id(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let m = public_model(&state, &name)?;
+    if m.is_singleton() {
+        return Err(ApiError::not_found("a singleton has no entries by id"));
+    }
+    one(&state, &headers, &m, Lookup::Id(&id)).await
+}
+
+pub async fn by_slug(
+    State(state): State<AppState>,
+    Path((name, slug)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let m = public_model(&state, &name)?;
+    if m.is_singleton() || m.is_tree() || m.slug_field.is_none() {
+        return Err(ApiError::not_found(format!("`{name}` has no lookup by slug")));
+    }
+    one(&state, &headers, &m, Lookup::Slug(&slug)).await
+}
+
+pub async fn by_path(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let m = public_model(&state, &name)?;
+    if !m.is_tree() {
+        return Err(ApiError::not_found(format!("`{name}` is not a tree")));
+    }
+    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query.as_deref().unwrap_or(""))
+        .map_err(|_| ApiError::bad_request("malformed query string"))?;
+    let path = pairs
+        .into_iter()
+        .find(|(k, _)| k == "path")
+        .map(|(_, v)| v)
+        .ok_or_else(|| ApiError::bad_request("`path` is required, e.g. `?path=guides/setup`"))?;
+    let path = path.trim_matches('/');
+    one(&state, &headers, &m, Lookup::Path(path)).await
+}

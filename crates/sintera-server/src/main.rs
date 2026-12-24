@@ -1,0 +1,135 @@
+//! The standalone sintera CMS binary: the `sintera` library with a TOML config, the router at
+//! `/`, and signal handling. Anything more belongs in the library.
+
+use std::path::PathBuf;
+
+use anyhow::Context;
+use clap::{Parser, Subcommand};
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Parser)]
+#[command(name = "sintera", version, about = "sintera CMS: a small headless CMS")]
+struct Cli {
+    /// Config file (TOML). Environment variables override it: SINTERA_LISTEN,
+    /// SINTERA_CMS__BASE_PATH, SINTERA_CMS__DATA_DIR, ...
+    #[arg(short, long, global = true, env = "SINTERA_CONFIG")]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the server.
+    Serve,
+    /// Print an OpenAPI spec without starting the server.
+    Openapi {
+        /// The public read API (default).
+        #[arg(long, conflicts_with = "admin")]
+        public: bool,
+        /// The admin API.
+        #[arg(long)]
+        admin: bool,
+    },
+    /// Check the model files and print a summary.
+    CheckModels,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ServerConfig {
+    /// Address to listen on. Port 0 picks a free port.
+    listen: String,
+    cms: sintera::Config,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            listen: "127.0.0.1:8080".into(),
+            cms: sintera::Config::default(),
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    let config: ServerConfig = sintera::config::load(cli.config.as_deref(), "SINTERA_").context("reading config")?;
+    match cli.command {
+        Command::Serve => serve(config).await,
+        Command::Openapi { admin, .. } => {
+            let models = sintera::Models::load_dir(&config.cms.models_dir)?;
+            let (base, url) = (&config.cms.base_path, config.cms.public_url.as_deref());
+            let spec = if admin {
+                sintera::openapi::admin(&models, base, url)
+            } else {
+                sintera::openapi::public(&models, base, url)
+            };
+            println!("{}", serde_json::to_string_pretty(&spec)?);
+            Ok(())
+        }
+        Command::CheckModels => {
+            let models = sintera::Models::load_dir(&config.cms.models_dir)?;
+            for m in models.iter() {
+                println!("{:<24} {:<10} {} field(s)", m.name, m.kind.as_str(), m.fields.len());
+            }
+            println!("{} model(s) OK, revision {}", models.len(), models.revision());
+            Ok(())
+        }
+    }
+}
+
+async fn serve(config: ServerConfig) -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+    let cms = sintera::Cms::builder().config(&config.cms).build().await?;
+    let app = match cms.base_path() {
+        "" => cms.router(),
+        base => axum::Router::new().nest(base, cms.router()),
+    };
+    cms.verify_mount(&app).await?;
+    tracing::warn!("the admin API has no authentication until OIDC lands (M2); keep it on a private address");
+
+    let shutdown = CancellationToken::new();
+    let tasks = tokio::spawn(cms.clone().run(shutdown.clone()));
+    let listener = tokio::net::TcpListener::bind(&config.listen)
+        .await
+        .with_context(|| format!("binding {}", config.listen))?;
+    let addr = listener.local_addr()?;
+    // Tests and scripts read this line to find the port.
+    println!("sintera listening on http://{addr}{}", cms.base_path());
+    tracing::info!(%addr, base_path = cms.base_path(), "listening");
+
+    let signal = shutdown.clone();
+    tokio::spawn(async move {
+        wait_for_signal().await;
+        signal.cancel();
+    });
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown.clone().cancelled_owned())
+        .await?;
+    shutdown.cancel();
+    tasks.await??;
+    Ok(())
+}
+
+async fn wait_for_signal() {
+    let ctrl_c = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+        let mut term =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = ctrl_c.await;
+}

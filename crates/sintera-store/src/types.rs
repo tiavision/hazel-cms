@@ -1,0 +1,139 @@
+use serde_json::{Map, Value};
+use sintera_core::{Entry, EntryStatus};
+
+/// A new entry. `id`, `at` and `by` are chosen by the caller.
+#[derive(Debug, Clone)]
+pub struct NewEntry {
+    pub id: String,
+    pub collection: String,
+    pub slug: Option<String>,
+    pub data: Map<String, Value>,
+    /// Whether the collection is a tree; then `slug` is required and `parent_id` is honoured.
+    pub tree: bool,
+    pub parent_id: Option<String>,
+    pub by: String,
+    pub at: String,
+}
+
+/// A save of an existing entry.
+#[derive(Debug, Clone)]
+pub struct EntryUpdate {
+    pub collection: String,
+    pub id: String,
+    /// Optimistic lock: the save fails with [`crate::StoreError::Conflict`] unless the entry
+    /// is still at this revision.
+    pub expected_rev: Option<i64>,
+    pub data: Map<String, Value>,
+    pub slug: Option<String>,
+    pub tree: bool,
+    /// `Some(new_parent)` moves a tree entry (`Some(None)` makes it a root); `None` keeps it.
+    pub parent_id: Option<Option<String>>,
+    pub by: String,
+    pub at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SingletonPut {
+    pub collection: String,
+    pub expected_rev: Option<i64>,
+    pub data: Map<String, Value>,
+    pub by: String,
+    pub at: String,
+}
+
+/// How to find one entry.
+#[derive(Debug, Clone, Copy)]
+pub enum Lookup<'a> {
+    Id(&'a str),
+    Slug(&'a str),
+    Path(&'a str),
+    /// The only entry of a singleton.
+    Singleton,
+}
+
+/// Which copy of the data a list reads, filters and sorts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The working drafts of all entries.
+    Draft,
+    /// The published copies; entries never published are left out.
+    Published,
+}
+
+#[derive(Debug, Clone)]
+pub struct Filter {
+    pub field: String,
+    pub value: Value,
+    /// Membership in an array field rather than equality.
+    pub in_array: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SortKey {
+    /// A system column: `created_at`, `updated_at`, `published_at`, `slug`, `path`, `position`.
+    Column(String),
+    /// A top-level data field. Missing values sort as `missing`.
+    Field { name: String, missing: Value },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sort {
+    pub key: SortKey,
+    pub desc: bool,
+}
+
+/// Where a page ended: the sort value and id of its last entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Position {
+    pub value: Value,
+    pub id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ListQuery {
+    pub collection: String,
+    pub source: Source,
+    pub status: Option<EntryStatus>,
+    pub filters: Vec<Filter>,
+    pub sort: Sort,
+    pub limit: u32,
+    pub after: Option<Position>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Page {
+    pub items: Vec<Entry>,
+    /// Set when more entries follow.
+    pub next: Option<Position>,
+}
+
+pub const SYSTEM_COLUMNS: &[&str] = &["created_at", "updated_at", "published_at", "slug", "path", "position"];
+
+/// The value an entry sorts by, as the list query compares it.
+pub fn sort_value(entry: &Entry, key: &SortKey, source: Source) -> Value {
+    match key {
+        SortKey::Column(c) => {
+            let v = match c.as_str() {
+                "created_at" => Some(entry.created_at.clone()),
+                "updated_at" => Some(entry.updated_at.clone()),
+                "published_at" => entry.published_at.clone(),
+                "slug" => entry.slug.clone(),
+                "path" => entry.path.clone(),
+                "position" => entry.position.clone(),
+                _ => None,
+            };
+            Value::String(v.unwrap_or_default())
+        }
+        SortKey::Field { name, missing } => {
+            let data = match source {
+                Source::Draft => Some(&entry.data),
+                Source::Published => entry.published.as_ref(),
+            };
+            match data.and_then(|d| d.get(name)) {
+                Some(Value::Bool(b)) => Value::from(*b as i64),
+                Some(v @ (Value::String(_) | Value::Number(_))) => v.clone(),
+                _ => missing.clone(),
+            }
+        }
+    }
+}

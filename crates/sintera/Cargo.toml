@@ -1,0 +1,43 @@
+[package]
+name = "sintera"
+description = "sintera CMS: a small, embeddable headless CMS on axum and SQLite."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+
+[features]
+default = ["oidc", "s3", "admin-ui"]
+# Reserved so host Cargo.toml files stay stable; each gains its code in a later milestone.
+# OIDC login for the standalone shape (M2).
+oidc = []
+# S3 media backend (M6).
+s3 = []
+# Embedded admin UI assets (M3).
+admin-ui = []
+
+[dependencies]
+axum.workspace = true
+figment.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sintera-core.workspace = true
+sintera-http.workspace = true
+sintera-store.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+tempfile.workspace = true
+figment = { version = "0.10", features = ["toml", "env", "test"] }
+sintera-store.workspace = true
+sqlx.workspace = true

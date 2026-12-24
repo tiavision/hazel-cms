@@ -1,0 +1,7 @@
+# Contract tests: Schemathesis runs every check against both specs (scripts/contract-tests.sh).
+#
+# Schema-valid requests may still get 400 or 422 for rules a JSON Schema cannot express:
+# an opaque pagination cursor that does not decode (400), a parent page that does not exist or
+# a slug another entry already uses (422). Everything else stays strict.
+[checks.positive_data_acceptance]
+expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "422"]

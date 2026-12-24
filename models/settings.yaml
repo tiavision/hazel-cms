@@ -1,0 +1,16 @@
+# Site-wide settings, one record.
+label: Settings
+kind: singleton
+title_field: site_title
+fields:
+  site_title:
+    type: string
+    minLength: 1
+    maxLength: 200
+    required: true
+    x-cms-label: Site title
+  home_page:
+    type: string
+    x-cms-relation: pages
+    x-cms-label: Home page
+    x-cms-help: The page shown at the site's root.

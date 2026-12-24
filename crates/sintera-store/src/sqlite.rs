@@ -1,0 +1,579 @@
+use std::path::Path;
+use std::str::FromStr;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::Value;
+use sintera_core::{Entry, EntryStatus, fractional};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
+
+use crate::types::*;
+use crate::{Result, Store, StoreError, json_object};
+
+/// The table that records the CMS's applied migrations. Separate from sqlx's default
+/// `_sqlx_migrations`, so a host app's own sqlx migrations in the same file never collide.
+pub const MIGRATIONS_TABLE: &str = "sintera_migrations";
+
+const COLUMNS: &str = "id, collection, slug, status, data, published, rev, published_rev, parent_id, position, path, \
+                       created_by, updated_by, created_at, updated_at, published_at";
+
+/// The SQLite implementation of [`Store`].
+#[derive(Debug, Clone)]
+pub struct SqliteStore {
+    pool: SqlitePool,
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: String,
+    collection: String,
+    slug: Option<String>,
+    status: String,
+    data: String,
+    published: Option<String>,
+    rev: i64,
+    published_rev: Option<i64>,
+    parent_id: Option<String>,
+    position: Option<String>,
+    path: Option<String>,
+    created_by: String,
+    updated_by: String,
+    created_at: String,
+    updated_at: String,
+    published_at: Option<String>,
+}
+
+impl TryFrom<Row> for Entry {
+    type Error = StoreError;
+    fn try_from(r: Row) -> Result<Entry> {
+        Ok(Entry {
+            status: EntryStatus::from_str(&r.status).map_err(StoreError::Corrupt)?,
+            data: json_object(&r.data)?,
+            published: r.published.as_deref().map(json_object).transpose()?,
+            id: r.id,
+            collection: r.collection,
+            slug: r.slug,
+            rev: r.rev,
+            published_rev: r.published_rev,
+            parent_id: r.parent_id,
+            position: r.position,
+            path: r.path,
+            created_by: r.created_by,
+            updated_by: r.updated_by,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            published_at: r.published_at,
+        })
+    }
+}
+
+impl SqliteStore {
+    /// Opens (creating if missing) a database file of its own, in WAL mode.
+    pub async fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent()
+            && !dir.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(dir).map_err(|e| StoreError::Database(sqlx::Error::Io(e)))?;
+        }
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(8)
+            .connect_with(options)
+            .await?;
+        Ok(Self { pool })
+    }
+
+    /// An in-memory database, for tests.
+    pub async fn memory() -> Result<Self> {
+        let options = SqliteConnectOptions::from_str("sqlite::memory:")?.foreign_keys(true);
+        // One connection: each in-memory connection would otherwise be its own database.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(options)
+            .await?;
+        Ok(Self { pool })
+    }
+
+    /// Uses a pool the host app owns. The host decides the pool's settings; enable foreign keys
+    /// (sqlx does by default) and a busy timeout.
+    pub fn from_pool(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    async fn begin_write(&self) -> Result<sqlx::Transaction<'static, Sqlite>> {
+        // IMMEDIATE takes the write lock up front, so a read-then-write transaction never fails
+        // with SQLITE_BUSY when another writer gets in between.
+        Ok(self.pool.begin_with("BEGIN IMMEDIATE").await?)
+    }
+}
+
+async fn fetch_one_entry(conn: &mut SqliteConnection, collection: &str, id: &str) -> Result<Option<Entry>> {
+    let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM sintera_entries WHERE collection = ? AND id = ?"
+    )))
+    .bind(collection)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(Entry::try_from).transpose()
+}
+
+async fn parent_path(conn: &mut SqliteConnection, collection: &str, parent_id: &str) -> Result<String> {
+    let path: Option<Option<String>> =
+        sqlx::query_scalar("SELECT path FROM sintera_entries WHERE collection = ? AND id = ?")
+            .bind(collection)
+            .bind(parent_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    match path {
+        Some(Some(p)) => Ok(p),
+        Some(None) => Err(StoreError::Corrupt(format!("tree entry {parent_id} has no path"))),
+        None => Err(StoreError::ParentNotFound),
+    }
+}
+
+async fn last_position(
+    conn: &mut SqliteConnection,
+    collection: &str,
+    parent_id: Option<&str>,
+) -> Result<Option<String>> {
+    let q = match parent_id {
+        Some(_) => "SELECT MAX(position) FROM sintera_entries WHERE collection = ? AND parent_id = ?",
+        None => {
+            "SELECT MAX(position) FROM sintera_entries WHERE collection = ? AND parent_id IS NULL AND path IS NOT NULL"
+        }
+    };
+    let mut query = sqlx::query_scalar(q).bind(collection);
+    if let Some(p) = parent_id {
+        query = query.bind(p);
+    }
+    Ok(query.fetch_one(&mut *conn).await?)
+}
+
+fn join_path(parent: Option<&str>, slug: &str) -> String {
+    match parent {
+        Some(p) => format!("{p}/{slug}"),
+        None => slug.to_owned(),
+    }
+}
+
+/// Maps a unique-index violation to the field it concerns.
+fn map_unique(e: sqlx::Error, tree: bool) -> StoreError {
+    if let sqlx::Error::Database(db) = &e
+        && db.is_unique_violation()
+    {
+        let msg = db.message();
+        return StoreError::Duplicate(if tree || msg.contains(".path") { "path" } else { "slug" });
+    }
+    StoreError::Database(e)
+}
+
+fn bind_value(qb: &mut QueryBuilder<Sqlite>, v: &Value) {
+    match v {
+        Value::Bool(b) => qb.push_bind(*b as i64),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => qb.push_bind(i),
+            None => qb.push_bind(n.as_f64().unwrap_or(0.0)),
+        },
+        Value::String(s) => qb.push_bind(s.clone()),
+        other => qb.push_bind(other.to_string()),
+    };
+}
+
+/// The SQL expression a list sorts by. SQLite-specific for data fields (`json_extract`).
+fn sort_expr(key: &SortKey, data_col: &str) -> String {
+    match key {
+        SortKey::Column(c) => {
+            debug_assert!(SYSTEM_COLUMNS.contains(&c.as_str()));
+            format!("COALESCE({c}, '')")
+        }
+        SortKey::Field { name, missing } => {
+            let fallback = match missing {
+                Value::Number(n) => n.to_string(),
+                _ => "''".into(),
+            };
+            format!("COALESCE(json_extract({data_col}, '$.{name}'), {fallback})")
+        }
+    }
+}
+
+fn check_identifier(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        Err(StoreError::Corrupt(format!("invalid field name `{name}`")))
+    }
+}
+
+#[async_trait]
+impl Store for SqliteStore {
+    async fn migrate(&self) -> Result<()> {
+        let mut migrator = sqlx::migrate!("./migrations/sqlite");
+        migrator.dangerous_set_table_name(MIGRATIONS_TABLE);
+        migrator.run(&self.pool).await?;
+        Ok(())
+    }
+
+    async fn create_entry(&self, new: NewEntry) -> Result<Entry> {
+        let mut tx = self.begin_write().await?;
+        let (path, position) = if new.tree {
+            let slug = new
+                .slug
+                .as_deref()
+                .ok_or(StoreError::Corrupt("a tree entry needs a slug".into()))?;
+            let parent = match &new.parent_id {
+                Some(p) => Some(parent_path(&mut tx, &new.collection, p).await?),
+                None => None,
+            };
+            let last = last_position(&mut tx, &new.collection, new.parent_id.as_deref()).await?;
+            (
+                Some(join_path(parent.as_deref(), slug)),
+                Some(fractional::key_after(last.as_deref())),
+            )
+        } else {
+            (None, None)
+        };
+        let data = serde_json::to_string(&new.data).expect("JSON serializes");
+        sqlx::query(
+            "INSERT INTO sintera_entries (id, collection, slug, status, data, rev, parent_id, position, path, \
+             created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, 'draft', ?, 1, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&new.id)
+        .bind(&new.collection)
+        .bind(&new.slug)
+        .bind(&data)
+        .bind(if new.tree { new.parent_id.as_deref() } else { None })
+        .bind(&position)
+        .bind(&path)
+        .bind(&new.by)
+        .bind(&new.by)
+        .bind(&new.at)
+        .bind(&new.at)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| map_unique(e, new.tree))?;
+        let entry = fetch_one_entry(&mut tx, &new.collection, &new.id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(entry)
+    }
+
+    async fn get_entry(&self, collection: &str, lookup: Lookup<'_>) -> Result<Option<Entry>> {
+        let (cond, arg) = match lookup {
+            Lookup::Id(id) => ("id = ?", Some(id)),
+            Lookup::Slug(s) => ("slug = ? AND path IS NULL", Some(s)),
+            Lookup::Path(p) => ("path = ?", Some(p)),
+            Lookup::Singleton => ("1 = 1", None),
+        };
+        let sql = format!(
+            "SELECT {COLUMNS} FROM sintera_entries WHERE collection = ? AND {cond} ORDER BY created_at, id LIMIT 1"
+        );
+        let mut q = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql)).bind(collection);
+        if let Some(a) = arg {
+            q = q.bind(a);
+        }
+        q.fetch_optional(&self.pool).await?.map(Entry::try_from).transpose()
+    }
+
+    async fn list_entries(&self, query: &ListQuery) -> Result<Page> {
+        let data_col = match query.source {
+            Source::Draft => "data",
+            Source::Published => "published",
+        };
+        let mut qb: QueryBuilder<Sqlite> =
+            QueryBuilder::new(format!("SELECT {COLUMNS} FROM sintera_entries WHERE collection = "));
+        qb.push_bind(query.collection.clone());
+        if query.source == Source::Published {
+            qb.push(" AND published IS NOT NULL");
+        }
+        if let Some(status) = query.status {
+            qb.push(" AND status = ").push_bind(status.as_str());
+        }
+        // JSON field filters: SQLite-specific (json_extract / json_each).
+        for f in &query.filters {
+            check_identifier(&f.field)?;
+            if f.in_array {
+                qb.push(format!(
+                    " AND EXISTS (SELECT 1 FROM json_each({data_col}, '$.{}') AS j WHERE j.value = ",
+                    f.field
+                ));
+                bind_value(&mut qb, &f.value);
+                qb.push(")");
+            } else {
+                qb.push(format!(" AND json_extract({data_col}, '$.{}') = ", f.field));
+                bind_value(&mut qb, &f.value);
+            }
+        }
+        if let SortKey::Field { name, .. } = &query.sort.key {
+            check_identifier(name)?;
+        }
+        if let SortKey::Column(c) = &query.sort.key
+            && !SYSTEM_COLUMNS.contains(&c.as_str())
+        {
+            return Err(StoreError::Corrupt(format!("cannot sort by `{c}`")));
+        }
+        let key = sort_expr(&query.sort.key, data_col);
+        let (cmp, dir) = if query.sort.desc { ("<", "DESC") } else { (">", "ASC") };
+        if let Some(after) = &query.after {
+            qb.push(format!(" AND ({key} {cmp} "));
+            bind_value(&mut qb, &after.value);
+            qb.push(format!(" OR ({key} = "));
+            bind_value(&mut qb, &after.value);
+            qb.push(format!(" AND id {cmp} "))
+                .push_bind(after.id.clone())
+                .push("))");
+        }
+        qb.push(format!(" ORDER BY {key} {dir}, id {dir} LIMIT "));
+        qb.push_bind(i64::from(query.limit) + 1);
+
+        let rows: Vec<Row> = qb.build_query_as().fetch_all(&self.pool).await?;
+        let mut items = rows.into_iter().map(Entry::try_from).collect::<Result<Vec<_>>>()?;
+        let next = if items.len() > query.limit as usize {
+            items.truncate(query.limit as usize);
+            items.last().map(|e| Position {
+                value: sort_value(e, &query.sort.key, query.source),
+                id: e.id.clone(),
+            })
+        } else {
+            None
+        };
+        Ok(Page { items, next })
+    }
+
+    async fn update_entry(&self, u: EntryUpdate) -> Result<Entry> {
+        let mut tx = self.begin_write().await?;
+        let current = fetch_one_entry(&mut tx, &u.collection, &u.id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        if let Some(rev) = u.expected_rev
+            && rev != current.rev
+        {
+            return Err(StoreError::Conflict(Box::new(current)));
+        }
+        let (mut parent_id, mut position, mut path) = (
+            current.parent_id.clone(),
+            current.position.clone(),
+            current.path.clone(),
+        );
+        if u.tree {
+            let slug = u
+                .slug
+                .as_deref()
+                .ok_or(StoreError::Corrupt("a tree entry needs a slug".into()))?;
+            let moved = matches!(&u.parent_id, Some(p) if *p != current.parent_id);
+            if let Some(p) = &u.parent_id {
+                parent_id = p.clone();
+            }
+            let parent = match &parent_id {
+                Some(p) => {
+                    if p == &current.id {
+                        return Err(StoreError::Cycle);
+                    }
+                    let pp = parent_path(&mut tx, &u.collection, p).await?;
+                    if let Some(own) = &current.path
+                        && (pp == *own || pp.starts_with(&format!("{own}/")))
+                    {
+                        return Err(StoreError::Cycle);
+                    }
+                    Some(pp)
+                }
+                None => None,
+            };
+            if moved {
+                let last = last_position(&mut tx, &u.collection, parent_id.as_deref()).await?;
+                position = Some(fractional::key_after(last.as_deref()));
+            }
+            path = Some(join_path(parent.as_deref(), slug));
+        }
+        let data = serde_json::to_string(&u.data).expect("JSON serializes");
+        sqlx::query(
+            "UPDATE sintera_entries SET data = ?, slug = ?, rev = rev + 1, parent_id = ?, position = ?, path = ?, \
+             updated_by = ?, updated_at = ? WHERE id = ? AND rev = ?",
+        )
+        .bind(&data)
+        .bind(&u.slug)
+        .bind(&parent_id)
+        .bind(&position)
+        .bind(&path)
+        .bind(&u.by)
+        .bind(&u.at)
+        .bind(&u.id)
+        .bind(current.rev)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| map_unique(e, u.tree))?;
+
+        // The subtree path update: portable SQL (`||`, `substr`, `LIKE`). Slugs never contain
+        // LIKE wildcards, since they match the slug pattern.
+        if let (Some(old), Some(new)) = (&current.path, &path)
+            && old != new
+        {
+            sqlx::query(
+                "UPDATE sintera_entries SET path = ? || substr(path, ?) WHERE collection = ? AND path LIKE ? || '/%'",
+            )
+            .bind(new)
+            .bind(old.len() as i64 + 1)
+            .bind(&u.collection)
+            .bind(old)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| map_unique(e, true))?;
+        }
+        let entry = fetch_one_entry(&mut tx, &u.collection, &u.id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(entry)
+    }
+
+    async fn put_singleton(&self, put: SingletonPut) -> Result<(Entry, bool)> {
+        let mut tx = self.begin_write().await?;
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT id FROM sintera_entries WHERE collection = ? ORDER BY created_at, id LIMIT 1")
+                .bind(&put.collection)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let data = serde_json::to_string(&put.data).expect("JSON serializes");
+        let (id, created) = match existing {
+            Some(id) => {
+                let current = fetch_one_entry(&mut tx, &put.collection, &id)
+                    .await?
+                    .ok_or(StoreError::NotFound)?;
+                if let Some(rev) = put.expected_rev
+                    && rev != current.rev
+                {
+                    return Err(StoreError::Conflict(Box::new(current)));
+                }
+                sqlx::query(
+                    "UPDATE sintera_entries SET data = ?, rev = rev + 1, updated_by = ?, updated_at = ? WHERE id = ?",
+                )
+                .bind(&data)
+                .bind(&put.by)
+                .bind(&put.at)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+                (id, false)
+            }
+            None => {
+                if let Some(rev) = put.expected_rev
+                    && rev != 0
+                {
+                    return Err(StoreError::NotFound);
+                }
+                let id = sintera_core::entry::new_id();
+                sqlx::query(
+                    "INSERT INTO sintera_entries (id, collection, status, data, rev, created_by, updated_by, created_at, updated_at) \
+                     VALUES (?, ?, 'draft', ?, 1, ?, ?, ?, ?)",
+                )
+                .bind(&id)
+                .bind(&put.collection)
+                .bind(&data)
+                .bind(&put.by)
+                .bind(&put.by)
+                .bind(&put.at)
+                .bind(&put.at)
+                .execute(&mut *tx)
+                .await?;
+                (id, true)
+            }
+        };
+        let entry = fetch_one_entry(&mut tx, &put.collection, &id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok((entry, created))
+    }
+
+    async fn delete_entry(&self, collection: &str, id: &str, expected_rev: Option<i64>) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        let current = fetch_one_entry(&mut tx, collection, id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        if let Some(rev) = expected_rev
+            && rev != current.rev
+        {
+            return Err(StoreError::Conflict(Box::new(current)));
+        }
+        let children: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sintera_entries WHERE parent_id = ?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if children > 0 {
+            return Err(StoreError::HasChildren);
+        }
+        sqlx::query("DELETE FROM sintera_search WHERE entry_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM sintera_entries WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn publish_entry(&self, collection: &str, id: &str, expected_rev: i64, by: &str, at: &str) -> Result<Entry> {
+        let mut tx = self.begin_write().await?;
+        let current = fetch_one_entry(&mut tx, collection, id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        if current.rev != expected_rev {
+            return Err(StoreError::Conflict(Box::new(current)));
+        }
+        sqlx::query(
+            "UPDATE sintera_entries SET published = data, published_rev = rev, status = 'published', \
+             published_at = ?, updated_by = ? WHERE id = ?",
+        )
+        .bind(at)
+        .bind(by)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        let entry = fetch_one_entry(&mut tx, collection, id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(entry)
+    }
+
+    async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, _at: &str) -> Result<Entry> {
+        let mut tx = self.begin_write().await?;
+        let done = sqlx::query(
+            "UPDATE sintera_entries SET published = NULL, published_rev = NULL, status = 'draft', \
+             published_at = NULL, updated_by = ? WHERE collection = ? AND id = ?",
+        )
+        .bind(by)
+        .bind(collection)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() == 0 {
+            return Err(StoreError::NotFound);
+        }
+        let entry = fetch_one_entry(&mut tx, collection, id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(entry)
+    }
+}

@@ -1,0 +1,82 @@
+//! axum routers for sintera CMS: the public read API, the admin API and both OpenAPI specs.
+//!
+//! [`router`] returns a `Router` with its state applied; a host nests it under any prefix.
+
+mod admin;
+mod body;
+mod entry_json;
+mod error;
+mod identity;
+mod listing;
+pub mod openapi;
+mod public;
+mod state;
+
+pub use error::{ApiError, ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};
+pub use identity::{Identity, Principal};
+pub use state::{AppState, StateConfig, server_url as state_server_url};
+
+use axum::Router;
+use axum::routing::{get, post};
+
+/// The header every response from the CMS router carries, naming its configured base path.
+/// `sintera::Cms::verify_mount` uses it to check that the router is nested where `base_path`
+/// says.
+pub const BASE_PATH_HEADER: &str = "x-sintera-base-path";
+
+/// The CMS router: public API under `/api/v1`, admin API under `/admin/api`.
+pub fn router(state: AppState) -> Router {
+    let base = state.base_path().to_owned();
+    Router::new()
+        // Public API
+        .route("/api/v1/openapi.json", get(public::openapi))
+        .route("/api/v1/{collection}", get(public::collection))
+        .route("/api/v1/{collection}/by-slug/{slug}", get(public::by_slug))
+        .route("/api/v1/{collection}/by-path", get(public::by_path))
+        .route("/api/v1/{collection}/{id}", get(public::by_id))
+        // Admin API
+        .route("/admin/api/openapi.json", get(admin::openapi))
+        .route("/admin/api/models", get(admin::list_models))
+        .route("/admin/api/models/{name}", get(admin::get_model))
+        .route(
+            "/admin/api/collections/{collection}/entries",
+            get(admin::list_entries).post(admin::create_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}",
+            get(admin::get_entry)
+                .patch(admin::update_entry)
+                .delete(admin::delete_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/publish",
+            post(admin::publish_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/unpublish",
+            post(admin::unpublish_entry),
+        )
+        .route(
+            "/admin/api/singletons/{name}",
+            get(admin::get_singleton).put(admin::put_singleton),
+        )
+        .route("/admin/api/singletons/{name}/publish", post(admin::publish_singleton))
+        .route(
+            "/admin/api/singletons/{name}/unpublish",
+            post(admin::unpublish_singleton),
+        )
+        .fallback(error::fallback)
+        .method_not_allowed_fallback(error::method_not_allowed)
+        .layer(axum::middleware::map_response(
+            move |mut res: axum::response::Response| {
+                let base = base.clone();
+                async move {
+                    if let Ok(v) = http::HeaderValue::from_str(&base) {
+                        res.headers_mut().insert(BASE_PATH_HEADER, v);
+                    }
+                    res
+                }
+            },
+        ))
+        .with_state(state)
+}

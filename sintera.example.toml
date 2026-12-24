@@ -1,0 +1,18 @@
+# sintera CMS server config. Every key can be overridden by an environment variable:
+# SINTERA_LISTEN, SINTERA_CMS__BASE_PATH, SINTERA_CMS__DATA_DIR, ...
+# Run with: sintera serve --config sintera.toml
+
+# Address to listen on. Keep the admin API on a private address until auth lands (M2).
+listen = "127.0.0.1:8080"
+
+[cms]
+# Mount point of the CMS. Empty for the root.
+base_path = ""
+# Public origin, used for absolute URLs in the OpenAPI specs.
+# public_url = "https://cms.example.com"
+# Holds the database (sintera.db) and media unless they are set separately.
+data_dir = "data"
+# database = "data/sintera.db"
+# media_dir = "data/media"
+# Model files: *.yaml, *.yml or *.schema.json.
+models_dir = "models"
