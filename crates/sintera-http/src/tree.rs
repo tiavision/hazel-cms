@@ -356,6 +356,12 @@ pub async fn move_entry(
     }
     let expected = if_match(&headers)?;
     let body = json_body(&headers, &bytes)?;
+    if body.get("parent_id").is_none() {
+        return Err(ApiError::validation(vec![sintera_core::FieldError {
+            path: "/parent_id".into(),
+            message: "give the new parent's id, or null for the top level".into(),
+        }]));
+    }
     let mv: MoveBody = serde_json::from_value(body).map_err(|e| {
         ApiError::validation(vec![sintera_core::FieldError {
             path: String::new(),

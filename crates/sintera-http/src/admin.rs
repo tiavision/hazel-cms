@@ -425,7 +425,16 @@ pub async fn delete_entry(
     })?;
     let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query.as_deref().unwrap_or(""))
         .map_err(|_| ApiError::bad_request("malformed query string"))?;
-    let force = pairs.iter().any(|(k, v)| k == "force" && v == "true");
+    let mut force = false;
+    for (k, v) in &pairs {
+        if k == "force" {
+            force = match v.as_str() {
+                "true" => true,
+                "false" => false,
+                _ => return Err(ApiError::bad_request("`force` is `true` or `false`")),
+            };
+        }
+    }
     if !force {
         let backlinks = crate::wiki::admin_backlinks_of(&state, &access, &id).await?;
         if !backlinks.is_empty() {

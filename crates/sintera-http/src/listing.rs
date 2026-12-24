@@ -70,7 +70,6 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
                 links = match v.as_str() {
                     "broken" => Some(sintera_store::LinkFilter::Broken),
                     "orphans" => Some(sintera_store::LinkFilter::Orphans),
-                    "" => None,
                     _ => return Err(ApiError::bad_request("`links` must be `broken` or `orphans`")),
                 };
             }

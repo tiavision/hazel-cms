@@ -657,13 +657,15 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
             format!("{base}/by-path"),
             format!("{base}/by-slug/{{slug}}"),
         ] {
-            if let Some(params) = paths
-                .get_mut(&p)
-                .and_then(|x| x.get_mut("get"))
-                .and_then(|g| g.get_mut("parameters"))
-                .and_then(Value::as_array_mut)
-            {
-                params.extend(view_params(m));
+            let view = view_params(m);
+            if view.is_empty() {
+                continue;
+            }
+            if let Some(get) = paths.get_mut(&p).and_then(|x| x.get_mut("get")) {
+                if let Some(params) = get.get_mut("parameters").and_then(Value::as_array_mut) {
+                    params.extend(view);
+                }
+                get["responses"]["400"] = resp_ref("BadRequest");
             }
         }
     }

@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { parse } from '../node_modules/@tiaforge-ui/sinter-markdown/sinter/parse.ts';
+import { parse } from '../node_modules/@tiaforge-ui/sinter-markdown/sinter/parse';
 
 const dir = join(import.meta.dirname, '../../../tests/markdown');
 

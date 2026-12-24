@@ -243,10 +243,8 @@ impl ViewOptions {
         for (k, v) in pairs {
             match (k.as_str(), v.as_str()) {
                 ("links", "raw") => o.raw_links = true,
-                ("links", "") => {}
                 ("links", _) => return Err(ApiError::bad_request("`links` takes only `raw`")),
                 ("md", "tree") => o.md = true,
-                ("md", "") => {}
                 ("md", _) => return Err(ApiError::bad_request("`md` takes only `tree`")),
                 _ => {}
             }
