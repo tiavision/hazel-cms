@@ -123,7 +123,7 @@
           </div>
         </div>
       </template>
-      <template data-sn-if="$url.unpublished && form.entry && form.entry.status != 'published'">
+      <template data-sn-if="form.unpublished || ($url.unpublished && form.entry && form.entry.status != 'published')">
         <div data-tm-callout data-tm-tone="warning"><strong>Saved as a draft, but not published.</strong> Press Publish to try again.</div>
       </template>
       <template data-sn-if="cms.hasErrors(errors)">
@@ -190,9 +190,9 @@
         </template>
         <template data-sn-if="form.entry && cmsMe?.role != 'author' && !cmsModel?.personal">
           <button type="button" data-tm-variant="secondary"
-                  data-sn-attr="{ disabled: cms.formDirty(form), title: cms.formDirty(form) ? 'Save your changes first' : null }"
-                  data-sn-call="cmsApi.publish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.rev ?? 0, form.entry?.locale ?? '')"
-                  data-sn-then="form = cms.rebased(form, $result)"
+                  data-sn-attr="{ title: cms.formDirty(form) ? 'Saves your changes and publishes them' : null }"
+                  data-sn-call="cmsApi.saveAndPublish(model, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
+                  data-sn-then="form = cms.publishedForm(form, $result); errors = cms.NO_ERRORS; message = $result.saved ? '' : message"
                   data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Publish</button>
         </template>
         <template data-sn-if="form.entry?.status == 'published' && cmsMe?.role != 'author'">

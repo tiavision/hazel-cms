@@ -657,6 +657,8 @@ export interface Form {
   /** The page type, `''` for models without types. */
   type: string;
   baseType: string;
+  /** "Publish" saved the edits, but could not publish them. */
+  unpublished?: boolean;
 }
 
 /** The parts of a saved entry the form reads. */
@@ -705,6 +707,18 @@ export function oursOver(form: Form, current: SavedLike): Form {
  * entry as returned, keeping anything typed while the request was out.
  */
 export const rebased = oursOver;
+
+/** What `saveAndPublish` did: the entry, whether edits were saved first, and whether it is published now. */
+export interface PublishResult {
+  entry: SavedLike;
+  saved: boolean;
+  published: boolean;
+}
+
+/** The form after "Publish". Edits that were saved but not published are marked, to say so. */
+export function publishedForm(form: Form, r: PublishResult): Form {
+  return { ...(r.saved ? savedForm(r.entry) : rebased(form, r.entry)), unpublished: !r.published };
+}
 
 /** The errors without one field's, once it is edited. */
 export function withoutError(errors: FormErrors, name: string): FormErrors {

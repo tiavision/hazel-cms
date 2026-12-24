@@ -1,7 +1,7 @@
 // Requests that need more than an action attribute gives: an `If-Match` header with the revision the
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
-import { createData, fieldsOf, fromLocalInput, mediaIdsOf, patchBody, putData, refTargets, type Comparison, type Form, type ModelLike, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
+import { createData, fieldsOf, formDirty, fromLocalInput, mediaIdsOf, patchBody, putData, refTargets, type Comparison, type Form, type ModelLike, type PublishResult, type SavedLike, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -218,6 +218,23 @@ export async function createAndPublish(model: string, singleton: boolean, form: 
     return await publish(singleton ? null : model, singleton ? model : saved.id, saved.rev, saved.locale ?? '', ctx);
   } catch {
     return { ...saved, unpublished: true };
+  }
+}
+
+/**
+ * Publishes an entry (or a singleton's record), saving the form's edits first. When only the publishing
+ * fails after a save, the draft is kept: it comes back as not published.
+ */
+export async function saveAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, ctx: Ctx): Promise<PublishResult> {
+  const loaded = form.entry;
+  if (!loaded) throw new Error('nothing to publish yet');
+  const publishIt = (e: SavedLike) => publish(singleton ? null : model, singleton ? model : e.id, e.rev, e.locale ?? '', ctx);
+  if (!formDirty(form)) return { entry: await publishIt(loaded), saved: false, published: true };
+  const entry = await save(model, loaded.id, singleton, form, message, locale, ctx);
+  try {
+    return { entry: await publishIt(entry), saved: true, published: true };
+  } catch {
+    return { entry, saved: true, published: false };
   }
 }
 

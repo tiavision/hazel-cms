@@ -190,6 +190,18 @@ describe('history', () => {
     const after = cms.rebased(form, { id: 'e1', rev: 2, status: 'published', changed: false, data: { title: 'A' } });
     expect([after.entry!.status, after.draft.title, cms.formDirty(after)]).toEqual(['published', 'A, typing', true]);
   });
+
+  test('after Publish: saved edits are the new base, and a failed publish is marked until the next save', () => {
+    const form = cms.savedForm({ id: 'e1', rev: 2, status: 'draft', changed: false, data: { title: 'A' } });
+    form.draft = { title: 'B' };
+    const entry = { id: 'e1', rev: 3, status: 'draft', changed: false, data: { title: 'B' } };
+    const half = cms.publishedForm(form, { entry, saved: true, published: false });
+    expect([cms.formDirty(half), half.entry!.rev, half.unpublished]).toEqual([false, 3, true]);
+    expect(cms.savedForm(entry).unpublished).toBeUndefined();
+    half.draft = { title: 'B, typing' };
+    const done = cms.publishedForm(half, { entry: { ...entry, status: 'published' }, saved: false, published: true });
+    expect([done.entry!.status, done.draft.title, done.unpublished]).toEqual(['published', 'B, typing', false]);
+  });
 });
 
 describe('media', () => {

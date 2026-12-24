@@ -125,6 +125,46 @@ test('an editor creates, edits and saves a page, with validation errors and a co
   await page.getByRole('button', { name: 'Publish' }).click();
   await expect.poll(async () => (await page.request.get(`${ORIGIN}/cms/api/v1/pages/${id}`)).status()).toBe(200);
 
+  // Publish takes unsaved changes along, with the note for the history.
+  const live = async () => (await (await page.request.get(`${ORIGIN}/cms/api/v1/pages/${id}`)).json()).data.summary;
+  await page.getByLabel('Summary').fill('Straight out.');
+  await page.getByPlaceholder('What changed? (optional)').fill('Shorter');
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.poll(live).toBe('Straight out.');
+  await expect.poll(() => page.getByRole('region', { name: 'History' }).getByRole('listitem').first().innerText()).toContain('Shorter');
+  await expect.poll(() => page.getByRole('button', { name: 'Save draft' }).isDisabled()).toBe(true);
+  expect(await page.getByPlaceholder('What changed? (optional)').inputValue()).toBe('');
+
+  // What is not valid is neither saved nor published.
+  await title.fill('');
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Title: Required');
+  await title.fill('Getting started, mine');
+
+  // When only the publishing fails, the changes stay saved, and the next Publish takes them.
+  await page.route('**/publish', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"code":"busy","message":"Try again."}' }));
+  await page.getByLabel('Summary').fill('Second try.');
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Saved as a draft, but not published.');
+  expect((await api(page, `/collections/pages/entries/${id}`)).data.summary).toBe('Second try.');
+  expect(await live()).toBe('Straight out.');
+  await page.unroute('**/publish');
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.poll(live).toBe('Second try.');
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toBe('');
+
+  // Someone else's save meanwhile is not overwritten.
+  entry = await api(page, `/collections/pages/entries/${id}`);
+  await page.request.patch(`${ORIGIN}/cms/admin/api/collections/pages/entries/${id}`, {
+    headers: { 'If-Match': `"${entry.rev}"`, 'X-CMS-Request': '1' },
+    data: { data: { summary: 'Theirs, once more.' } },
+  });
+  await page.getByLabel('Summary').fill('Mine, once more.');
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('button', { name: 'Load their version' }).click();
+  await expect.poll(() => page.getByLabel('Summary').inputValue()).toBe('Theirs, once more.');
+  expect(await live()).toBe('Second try.');
+
   // Another one, created and published in one step; what is missing is named as for a draft.
   await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
   const both = page.getByRole('button', { name: 'Create and publish' });
