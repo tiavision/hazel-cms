@@ -1,2 +1,12 @@
 @import '@tiaforge-ui/temper/all.css';
 .site-tree-link { padding-inline-start: calc(0.5rem + var(--depth, 0) * 1rem); }
+
+/* A runbook's owner and test date, above its body. */
+.site-runbook {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--tm-space-xs) var(--tm-space-md);
+  margin: 0;
+}
+.site-runbook dt { font-weight: 600; }
+.site-runbook dd { margin: 0; }

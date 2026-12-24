@@ -470,7 +470,10 @@ async fn export_writes_nested_markdown_files() {
         index.starts_with(&format!("---\nid: {guides}\npath: guides\n")),
         "{index}"
     );
-    assert!(index.contains("title: Guides"), "{index}");
+    assert!(
+        index.contains("title: Guides") && index.contains("type: page"),
+        "{index}"
+    );
     assert!(index.ends_with("All [Setup](setup.md) guides.\n"), "{index}");
     let setup_md = read("pages/guides/setup.md");
     assert!(

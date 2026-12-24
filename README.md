@@ -175,6 +175,31 @@ A **tree** keeps `parent_id`, a sibling `position` and a `path` (slugs joined by
 Slugs are unique among siblings; renaming or moving a page rewrites the paths of its whole
 subtree in one transaction, and a move below its own descendant is refused.
 
+**Page types** give one tree several forms. The fields above are shared by every page; each type
+adds its own, and may limit which types go below it:
+
+```yaml
+types:
+  page: { label: Page }
+  runbook:
+    label: Runbook
+    fields:
+      owner: { type: string, required: true }
+      last_tested: { type: string, format: date }
+    children: [runbook]         # only runbooks below a runbook (default: any type)
+root_types: [page, runbook]     # optional: types allowed at the top level
+default_type: page              # optional: else the first type
+```
+
+Entries carry `type` beside `data` (`"type": "runbook"` in a create or PATCH; left out, a new
+page gets the default type). Creates, saves, moves and restores check the type's fields and the
+parent's `children` rule (422 at `/type` or `/parent_id`). Changing a page's type is a save that
+drops the fields the new type lacks; the revision before keeps them. Pages saved before the model
+had types count as the default type. In both OpenAPI specs a typed entry is a `oneOf` per type,
+so in a sinter site `doc.type == 'runbook'` narrows `doc.data` to the runbook's fields. Tree
+nodes and events carry `type`, lists filter by `?type=runbook,page`, and export writes `type` into
+the front matter.
+
 ## APIs
 
 Both specs are generated at runtime from the models and served with an ETag:
@@ -475,7 +500,7 @@ commands.
 | ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
 | ✅ M7 | Signed webhooks with retries and a delivery log, static binaries, container image, example site. |
 | ✅ M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events, export. |
-| M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter. `sintera import` (the other half of export). |
+| M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter (done). `sintera import` (the other half of export; in progress). |
 | M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
 | M11 | Localization: a variant per locale, each with its own draft and publish. |
 | M12 | Admin list widget for arrays of typed objects (no page builder). |

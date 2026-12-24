@@ -189,6 +189,9 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
         } else if let Some(s) = &e.published_slug {
             front.insert("slug".into(), Value::String(s.clone()));
         }
+        if let Some(t) = m.type_or_default(e.published_page_type.as_deref().or(e.page_type.as_deref())) {
+            front.insert("type".into(), Value::String(t));
+        }
         if let Some(at) = &e.published_at {
             front.insert("published_at".into(), Value::String(at.clone()));
         }

@@ -1,5 +1,5 @@
 <!-- A wiki page by its path, up to four levels deep (one pattern per depth: sinter has no catch-all
-     segment yet). Breadcrumbs above; the body comes as a tree parsed by the CMS (`md=tree`), so the
+     segment yet). Runbooks (a page type) show their owner. Breadcrumbs above; the body comes as a tree parsed by the CMS (`md=tree`), so the
      browser parses no Markdown; links to missing pages are red; "Linked from" below. Reloads live when
      something is republished. -->
 <site-layout data-sn-path="/wiki/:a /wiki/:a/:b /wiki/:a/:b/:c /wiki/:a/:b/:c/:d" data-sn-with="{ title: doc?.data.title }">
@@ -33,6 +33,13 @@
     <article data-tm-prose>
       <h1 data-sn-text="doc.data.title"></h1>
       <template data-sn-if="doc.data.summary"><p data-tm-muted data-sn-text="doc.data.summary"></p></template>
+      <!-- Page types: `doc.type` narrows `doc.data`, so only a runbook has `owner`. -->
+      <template data-sn-if="doc.type == 'runbook'">
+        <dl class="site-runbook" data-tm-callout>
+          <dt>Owner</dt><dd data-sn-text="doc.data.owner"></dd>
+          <dt>Last tested</dt><dd data-sn-text="doc.data.last_tested ?? 'Not yet'"></dd>
+        </dl>
+      </template>
       <md-doc data-sn-with="{ doc: doc.md?.body ?? null }">
         <!-- A link to a page that is missing or not published yet (x-cms-missing-url) shows red. -->
         <a slot="link" data-sn-attr="{ href: $slot.node.url, class: wiki.isMissing($slot.node.url) ? 'site-missing' : null, title: wiki.isMissing($slot.node.url) ? 'This page does not exist yet' : $slot.node.title }"><slot></slot></a>
