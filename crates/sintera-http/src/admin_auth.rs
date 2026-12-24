@@ -39,6 +39,15 @@ pub struct MeBody {
     /// Null for OIDC sessions (they sign out at `/auth/logout`), API keys, and hosts without one.
     #[schema(nullable)]
     pub sign_out_url: Option<String>,
+    /// For a host's sign-in: a link back to the host's own pages (`Identity::back_link`).
+    #[schema(nullable)]
+    pub back_link: Option<BackLinkBody>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackLinkBody {
+    pub label: String,
+    pub url: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -207,11 +216,16 @@ fn parse_body<T: serde::de::DeserializeOwned>(headers: &HeaderMap, bytes: &Bytes
 )]
 pub async fn me(State(state): State<AppState>, access: Access) -> Json<Value> {
     let mut body = me_json(&access);
-    let sign_out = match access.via {
-        Via::Host => state.identity().and_then(|i| i.logout_url()),
+    let host = match access.via {
+        Via::Host => state.identity(),
         Via::Session | Via::ApiKey => None,
     };
-    body["sign_out_url"] = json!(sign_out);
+    let back = host.as_ref().and_then(|i| i.back_link(access.role));
+    body["sign_out_url"] = json!(host.as_ref().and_then(|i| i.logout_url()));
+    body["back_link"] = json!(back.map(|b| BackLinkBody {
+        label: b.label,
+        url: b.url
+    }));
     Json(body)
 }
 

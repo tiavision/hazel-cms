@@ -498,3 +498,9 @@ describe('users', () => {
     expect(cms.roleOrNull('owner')).toBeNull();
   });
 });
+
+test('after "Create and publish", the entry\'s own page', () => {
+  expect(cms.createdUrl('pages', false, { id: 'X' }, '')).toBe('/c/pages/X');
+  expect(cms.createdUrl('pages', false, { id: 'X', unpublished: true }, '?locale=de')).toBe('/c/pages/X?locale=de&unpublished=1');
+  expect(cms.createdUrl('settings', true, { id: 'X', unpublished: true }, '')).toBe('/s/settings?unpublished=1');
+});

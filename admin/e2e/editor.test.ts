@@ -125,6 +125,37 @@ test('an editor creates, edits and saves a page, with validation errors and a co
   await page.getByRole('button', { name: 'Publish' }).click();
   await expect.poll(async () => (await page.request.get(`${ORIGIN}/cms/api/v1/pages/${id}`)).status()).toBe(200);
 
+  // Another one, created and published in one step; what is missing is named as for a draft.
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  const both = page.getByRole('button', { name: 'Create and publish' });
+  await both.click();
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Title: Required');
+  await page.getByLabel('Title').fill('At once');
+  await both.click();
+  await page.waitForURL(/\/c\/pages\/(?!new)[A-Z0-9]+$/);
+  const at = page.url().split('/').pop()!;
+  expect((await page.request.get(`${ORIGIN}/cms/api/v1/pages/${at}`)).status()).toBe(200);
+  expect(await both.count()).toBe(0);
+
+  // When only the publishing fails, the draft stays and is not created twice.
+  await page.route('**/publish', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"code":"busy","message":"Try again."}' }));
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  await page.getByLabel('Title').fill('Half way');
+  await both.click();
+  await page.waitForURL(/\/c\/pages\/[A-Z0-9]+\?unpublished=1$/);
+  const half = new URL(page.url()).pathname.split('/').pop()!;
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Saved as a draft, but not published.');
+  expect((await api(page, `/collections/pages/entries/${half}`)).status).toBe('draft');
+  await page.unroute('**/publish');
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await expect.poll(async () => (await api(page, `/collections/pages/entries/${half}`)).status).toBe('published');
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toBe('');
+  for (const title of ['At once', 'Half way']) {
+    const { items } = await api(page, `/collections/pages/entries?q=${encodeURIComponent(title)}`);
+    expect(items.length, title).toBe(1);
+    await page.request.delete(`${ORIGIN}/cms/admin/api/collections/pages/entries/${items[0].id}`, { headers: { 'If-Match': `"${items[0].rev}"`, 'X-CMS-Request': '1' } });
+  }
+
   // A child page, its parent picked by keyboard.
   await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
   await page.getByLabel('Title').fill('Install');

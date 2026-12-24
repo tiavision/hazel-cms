@@ -481,6 +481,12 @@ export interface FormErrors {
 
 export const NO_ERRORS: FormErrors = { fields: {}, general: [] };
 
+/** Where "Create and publish" goes on: the entry's own page, told when only its draft is there. `query` is its `localeQuery`. */
+export function createdUrl(model: string, singleton: boolean, result: { id: string; unpublished?: boolean }, query: string): string {
+  const to = singleton ? `/s/${model}` : `/c/${model}/${result.id}`;
+  return to + query + (result.unpublished ? `${query ? '&' : '?'}unpublished=1` : '');
+}
+
 /** The messages of a failed save, by field, from `$error`. */
 export function formErrors(
   error: { status: number | null; body: unknown; detail?: string | null; message: string } | null,

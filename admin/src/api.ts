@@ -208,6 +208,19 @@ export async function save(model: string, id: string | null, singleton: boolean,
   return updateEntry(model, id, form.entry.rev, body, locale, ctx);
 }
 
+/**
+ * Creates an entry (or a singleton's record) and publishes it. When only the publishing fails, the draft is
+ * there: it comes back with `unpublished`, so that the editor goes on with it instead of creating another.
+ */
+export async function createAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, ctx: Ctx): Promise<Saved & { unpublished?: boolean }> {
+  const saved = await save(model, null, singleton, form, message, locale, ctx);
+  try {
+    return await publish(singleton ? null : model, singleton ? model : saved.id, saved.rev, saved.locale ?? '', ctx);
+  } catch {
+    return { ...saved, unpublished: true };
+  }
+}
+
 /** Starts the `locale` version of an entry as a copy of its `from` version (or the default language's). */
 export async function translate(collection: string, id: string, locale: string, from: string, ctx: Ctx): Promise<Saved> {
   return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/translations`, { method: 'POST', body: { locale, ...(from ? { from } : {}) }, headers: csrf })) as Saved;

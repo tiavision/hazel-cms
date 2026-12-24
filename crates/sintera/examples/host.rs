@@ -53,6 +53,14 @@ impl sintera::Identity for HostIdentity {
     fn logout_url(&self) -> Option<String> {
         Some("/logout".into())
     }
+
+    // Authors have nothing to do on the host's own pages.
+    fn back_link(&self, role: Option<sintera::Role>) -> Option<sintera::BackLink> {
+        (role != Some(sintera::Role::Author)).then(|| sintera::BackLink {
+            label: "Back to the host".into(),
+            url: "/login".into(),
+        })
+    }
 }
 
 /// `POST /logout` (the admin's Sign out button) forgets who you are and goes back to `/login`.

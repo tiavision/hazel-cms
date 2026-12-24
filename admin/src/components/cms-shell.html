@@ -9,6 +9,10 @@
       <header>
         <a href="/__sintera__/admin/" data-tm-rail-label><strong>sintera</strong></a>
       </header>
+      <!-- Back to the app that embeds the CMS (Identity::back_link). -->
+      <template data-sn-if="cmsMe?.back_link">
+        <a data-tm-icon="arrow-left" data-sn-attr="{ href: cmsMe?.back_link?.url }"><span data-sn-text="cmsMe?.back_link?.label"></span></a>
+      </template>
       <a href="/__sintera__/admin/search" data-tm-icon="search"
          data-sn-attr="{ 'aria-current': current == '$search' ? 'page' : null }"><span>Search</span></a>
       <a href="/__sintera__/admin/changes" data-tm-icon="clock"

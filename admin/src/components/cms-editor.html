@@ -123,6 +123,9 @@
           </div>
         </div>
       </template>
+      <template data-sn-if="$url.unpublished && form.entry && form.entry.status != 'published'">
+        <div data-tm-callout data-tm-tone="warning"><strong>Saved as a draft, but not published.</strong> Press Publish to try again.</div>
+      </template>
       <template data-sn-if="cms.hasErrors(errors)">
         <div data-tm-callout data-tm-tone="danger" data-tm-layout="stack" data-tm-gap="xs">
           <strong>Not saved. Please check:</strong>
@@ -178,7 +181,13 @@
           <span data-tm-sr-only>What changed (optional, kept in the history)</span>
           <input type="text" maxlength="500" placeholder="What changed? (optional)" data-sn-model="message">
         </label>
-        <button data-sn-attr="{ disabled: !cmsModel || (!!form.entry && !cms.formDirty(form)) }" data-sn-text="cmsModel?.personal ? (form.entry ? 'Save' : 'Create') : form.entry ? 'Save draft' : 'Create draft'"></button>
+        <button data-sn-attr="{ 'data-tm-variant': !form.entry && cmsMe?.role != 'author' && !cmsModel?.personal ? 'secondary' : null, disabled: !cmsModel || (!!form.entry && !cms.formDirty(form)) }" data-sn-text="cmsModel?.personal ? (form.entry ? 'Save' : 'Create') : form.entry ? 'Save draft' : 'Create draft'"></button>
+        <template data-sn-if="cmsModel && !form.entry && cmsMe?.role != 'author' && !cmsModel.personal">
+          <button type="button"
+                  data-sn-call="cmsApi.createAndPublish(model, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
+                  data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; navigate('/__sintera__/admin' + cms.createdUrl(model, singleton ?? false, $result, cms.localeQuery(cmsModel, $url.locale)), { replace: true })"
+                  data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Create and publish</button>
+        </template>
         <template data-sn-if="form.entry && cmsMe?.role != 'author' && !cmsModel?.personal">
           <button type="button" data-tm-variant="secondary"
                   data-sn-attr="{ disabled: cms.formDirty(form), title: cms.formDirty(form) ? 'Save your changes first' : null }"

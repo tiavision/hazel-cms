@@ -4465,6 +4465,21 @@
           }
         }
       },
+      "BackLinkBody": {
+        "type": "object",
+        "required": [
+          "label",
+          "url"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "ChangeBody": {
         "type": "object",
         "description": "One change to an entry.",
@@ -4901,6 +4916,17 @@
               "null"
             ],
             "description": "For a host's sign-in: where the Sign out button posts a form (`Identity::logout_url`).\nNull for OIDC sessions (they sign out at `/auth/logout`), API keys, and hosts without one."
+          },
+          "back_link": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BackLinkBody",
+                "description": "For a host's sign-in: a link back to the host's own pages (`Identity::back_link`)."
+              }
+            ]
           }
         }
       },

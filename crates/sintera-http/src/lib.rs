@@ -37,7 +37,7 @@ pub use auth::{AuthConfig, OidcProviderConfig, RoleFromClaim};
 pub use error::{ApiError, ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};
 pub use events::{ContentEventBody, HEARTBEAT};
 pub use export::{ExportError, ExportReport, export};
-pub use identity::{Identity, Principal};
+pub use identity::{BackLink, Identity, Principal};
 pub use import::{ImportError, ImportOptions, ImportProblem, ImportReport, import};
 pub use media::{DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings};
 pub use personal::delete_personal;

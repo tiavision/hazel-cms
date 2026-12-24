@@ -81,6 +81,19 @@ test('someone new waits for a role, an admin gives them one', async () => {
   await cy.page.close();
 });
 
+test('the menu leads back to the host, for those it is for', async () => {
+  const eli = await signedIn('eli');
+  await eli.page.getByRole('navigation').getByRole('link', { name: 'Back to the host' }).click();
+  await eli.page.waitForURL(`${ORIGIN}/login`);
+  eli.done();
+  await eli.page.close();
+  const bo = await signedIn('bo');
+  await bo.page.getByRole('button', { name: 'Sign out' }).waitFor();
+  expect(await bo.page.getByRole('link', { name: 'Back to the host' }).count()).toBe(0);
+  bo.done();
+  await bo.page.close();
+});
+
 test('Sign out goes through the host', async () => {
   const eli = await signedIn('eli');
   await eli.page.getByRole('button', { name: 'Sign out' }).click();

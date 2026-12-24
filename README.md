@@ -735,7 +735,8 @@ tasks.await??;
   or `None`). Without a principal the admin API answers 401 with the host's `login_url`. A
   principal with `roles: None` takes its role from the CMS's users table, which admins edit
   (Admin, Users). With a `logout_url`, the admin shows a Sign out button that posts a plain
-  form there, so the host ends its own session and redirects.
+  form there, so the host ends its own session and redirects. With a `back_link`, its menu
+  starts with a link back to the host's own pages.
   API keys work alongside the host identity; the built-in OIDC login is optional.
 - **Database.** A separate SQLite file is recommended (SQLite has one writer at a time). A
   shared file works too: every CMS table is prefixed `sintera_`, and the CMS records its
