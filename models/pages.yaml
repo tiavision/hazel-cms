@@ -24,6 +24,11 @@ fields:
     x-cms-widget: textarea
     x-cms-label: Summary
     x-cms-help: One or two sentences shown in lists and search results.
+  cover:
+    type: string
+    x-cms-media: image/*
+    x-cms-label: Cover image
+    x-cms-help: Shown at the top of the page and in link previews.
   body:
     type: string
     x-cms-widget: markdown

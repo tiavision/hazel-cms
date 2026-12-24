@@ -1,0 +1,11 @@
+<!-- A media item's preview: the image itself, or the file type for anything else. -->
+<template data-sn-props="{ media: CmsMedia }">
+  <span class="cms-thumb">
+    <template data-sn-if="cms.isImage(media)">
+      <img loading="lazy" width="160" height="120" data-sn-attr="{ src: cms.mediaSrc(media), alt: media.alt }">
+    </template>
+    <template data-sn-else>
+      <span data-tm-icon="file" data-tm-muted data-sn-text="cms.fileKind(media)"></span>
+    </template>
+  </span>
+</template>

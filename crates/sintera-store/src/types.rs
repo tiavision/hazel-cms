@@ -293,3 +293,44 @@ pub(crate) struct NewEvent<'a> {
     pub at: &'a str,
     pub public: bool,
 }
+
+/// An uploaded file's record. The bytes are in a [`crate::BlobStore`] under `hash`.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Media {
+    pub id: String,
+    /// SHA-256 of the bytes, lowercase hex.
+    pub hash: String,
+    pub filename: String,
+    /// Sniffed from the bytes, never taken from the client.
+    pub mime_type: String,
+    pub size: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub alt: String,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Which media to list: newest first.
+#[derive(Debug, Clone, Default)]
+pub struct MediaQuery {
+    /// Part of the filename or alt text, case-insensitive.
+    pub search: Option<String>,
+    /// A MIME type prefix such as `image/`, or a whole type.
+    pub mime_prefix: Option<String>,
+    /// Only media uploaded by this caller id.
+    pub created_by: Option<String>,
+    pub limit: u32,
+    /// The id of the last item of the previous page.
+    pub before: Option<String>,
+}
+
+/// An entry that refers to a media item, in its draft or its published copy.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct MediaUse {
+    pub collection: String,
+    pub id: String,
+    /// Whether the published copy refers to it (else only the draft does).
+    pub published: bool,
+}

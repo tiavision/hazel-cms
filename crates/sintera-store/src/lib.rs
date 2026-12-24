@@ -5,10 +5,15 @@
 //! field filters, full-text search) are confined to clearly marked helpers, so a Postgres
 //! backend later means implementing the trait, not rewriting the CMS.
 
+mod blobs;
 mod sqlite;
 mod sqlite_auth;
+mod sqlite_media;
 mod types;
 
+pub use blobs::{BlobStore, FsBlobStore, blob_key};
+#[cfg(feature = "s3")]
+pub use blobs::{S3BlobStore, S3Config};
 pub use sqlite::{MIGRATIONS_TABLE, SqliteStore};
 pub use types::*;
 
@@ -34,6 +39,8 @@ pub enum StoreError {
     HasChildren,
     #[error("this would leave the CMS without an admin")]
     LastAdmin,
+    #[error("media storage: {0}")]
+    Blob(String),
     #[error("stored data is corrupt: {0}")]
     Corrupt(String),
     #[error(transparent)]
@@ -162,6 +169,22 @@ pub trait Store: Send + Sync + 'static {
     async fn append_audit(&self, entry: AuditEntry) -> Result<i64>;
     /// Newest first, entries with `seq < before` when given.
     async fn list_audit(&self, before: Option<i64>, limit: u32) -> Result<Vec<AuditEntry>>;
+
+    async fn create_media(&self, media: Media) -> Result<()>;
+    async fn get_media(&self, id: &str) -> Result<Option<Media>>;
+    async fn get_media_many(&self, ids: &[String]) -> Result<Vec<Media>>;
+    /// Newest first.
+    async fn list_media(&self, query: &MediaQuery) -> Result<Vec<Media>>;
+    /// Sets the alt text and filename.
+    async fn update_media(&self, id: &str, alt: &str, filename: &str, at: &str) -> Result<Media>;
+    /// Deletes the record, unless an entry still refers to it (`Err` with the uses then is not
+    /// used: check [`Store::media_uses`] first). Returns whether another record still holds the
+    /// same bytes; when none does, the caller deletes the blob.
+    async fn delete_media(&self, id: &str) -> Result<bool>;
+    /// Entries whose draft or published copy mention the media id.
+    async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>>;
+    /// Whether a published copy of any entry mentions the media id (what makes it public).
+    async fn media_is_published(&self, id: &str) -> Result<bool>;
 }
 
 pub(crate) fn json_object(text: &str) -> Result<Map<String, Value>> {

@@ -33,20 +33,84 @@ impl Database {
     }
 }
 
-/// Where uploaded media go. Uploads arrive in M6; the slot is part of the builder from M1 so
-/// host code does not change later.
-#[derive(Debug, Clone, Default)]
+/// Where uploaded media go. Files are stored by their SHA-256 (`ab/cd/<hash>`), so the same
+/// bytes are kept once.
+#[derive(Clone, Default)]
 pub enum Media {
-    /// No media storage.
+    /// No media storage: the media endpoints answer 404.
     #[default]
     None,
     /// A directory on the local filesystem.
     Fs(PathBuf),
+    /// An S3 bucket, or an S3-compatible store (needs the `s3` feature).
+    S3(S3Media),
+    /// A custom backend.
+    Store(Arc<dyn sintera_store::BlobStore>),
+}
+
+impl std::fmt::Debug for Media {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Media::None => f.write_str("None"),
+            Media::Fs(p) => f.debug_tuple("Fs").field(p).finish(),
+            Media::S3(c) => f.debug_tuple("S3").field(&c.bucket).finish(),
+            Media::Store(_) => f.write_str("Store(..)"),
+        }
+    }
+}
+
+/// Where an S3 bucket is; see [`Media::S3`]. Credentials not given come from the `AWS_*`
+/// environment variables.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct S3Media {
+    pub bucket: String,
+    pub region: Option<String>,
+    /// For S3-compatible stores, e.g. `https://s3.example.com` or `http://localhost:9000`.
+    pub endpoint: Option<String>,
+    /// A folder in the bucket, e.g. `cms/media`.
+    pub prefix: Option<String>,
+    pub access_key_id: Option<String>,
+    pub secret_access_key: Option<String>,
+    /// Address the bucket in the path (`endpoint/bucket/key`), as many S3-compatible stores need.
+    pub path_style: bool,
 }
 
 impl Media {
     pub fn fs(dir: impl Into<PathBuf>) -> Self {
         Media::Fs(dir.into())
+    }
+
+    pub fn s3(config: S3Media) -> Self {
+        Media::S3(config)
+    }
+
+    fn open(self) -> Result<Option<Arc<dyn sintera_store::BlobStore>>, Error> {
+        Ok(match self {
+            Media::None => None,
+            Media::Fs(dir) => Some(Arc::new(sintera_store::FsBlobStore::new(dir))),
+            Media::Store(s) => Some(s),
+            #[cfg(feature = "s3")]
+            Media::S3(c) => {
+                if c.bucket.is_empty() {
+                    return Err(Error::Config("media.s3.bucket is empty".into()));
+                }
+                let store = sintera_store::S3BlobStore::new(&sintera_store::S3Config {
+                    bucket: c.bucket,
+                    region: c.region,
+                    endpoint: c.endpoint,
+                    prefix: c.prefix,
+                    access_key_id: c.access_key_id,
+                    secret_access_key: c.secret_access_key,
+                    path_style: c.path_style,
+                })?;
+                Some(Arc::new(store))
+            }
+            #[cfg(not(feature = "s3"))]
+            Media::S3(_) => {
+                return Err(Error::Config("media in S3 needs sintera's `s3` feature".into()));
+            }
+        })
     }
 }
 
@@ -79,6 +143,7 @@ pub struct CmsBuilder {
     admin_ui: bool,
     keep_revisions: u32,
     event_retention_days: u32,
+    media_settings: sintera_http::MediaSettings,
 }
 
 impl CmsBuilder {
@@ -113,6 +178,20 @@ impl CmsBuilder {
 
     pub fn media(mut self, media: Media) -> Self {
         self.media = media;
+        self
+    }
+
+    /// The largest upload in bytes (default 20 MB).
+    pub fn media_max_bytes(mut self, bytes: u64) -> Self {
+        self.media_settings.max_bytes = bytes;
+        self
+    }
+
+    /// The accepted upload types, sniffed from the bytes: `image/png`, or `image/*` for a family
+    /// (default: PNG, JPEG, GIF, WebP, AVIF and PDF). SVG and HTML can be allowed, but are only
+    /// ever served as downloads.
+    pub fn media_types<S: Into<String>>(mut self, types: impl IntoIterator<Item = S>) -> Self {
+        self.media_settings.allowed_types = types.into_iter().map(Into::into).collect();
         self
     }
 
@@ -157,7 +236,12 @@ impl CmsBuilder {
             .base_path(config.base_path.clone())
             .models_dir(config.models_dir.clone())
             .database(Database::path(config.database_path()))
-            .media(Media::fs(config.media_path()))
+            .media(match &config.media.s3 {
+                Some(s3) => Media::S3(s3.clone()),
+                None => Media::fs(config.media_path()),
+            })
+            .media_max_bytes(config.media.max_size_mb.saturating_mul(1024 * 1024))
+            .media_types(config.media.allowed_types.clone())
             .auth(config.auth.clone())
             .admin_ui(config.admin_ui)
             .keep_revisions(config.keep_revisions)
@@ -186,8 +270,10 @@ impl CmsBuilder {
 
         let base_path = normalize_base_path(&self.base_path);
         let auth_copy = self.auth.clone();
+        let blobs = self.media.open()?;
         let state = AppState::new(
             store,
+            blobs,
             models,
             self.identity,
             StateConfig {
@@ -196,6 +282,7 @@ impl CmsBuilder {
                 auth: self.auth,
                 admin_ui: self.admin_ui,
                 keep_revisions: (self.keep_revisions > 0).then_some(self.keep_revisions),
+                media: self.media_settings,
             },
         )
         .map_err(Error::Config)?;
@@ -203,7 +290,6 @@ impl CmsBuilder {
             inner: Arc::new(Inner {
                 state,
                 auth: auth_copy,
-                media: self.media,
                 event_retention_days: self.event_retention_days,
                 events_from,
                 events: tokio::sync::broadcast::channel(EVENT_CAPACITY).0,
@@ -266,8 +352,6 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
 struct Inner {
     state: AppState,
     auth: AuthConfig,
-    #[allow(dead_code)] // used from M6
-    media: Media,
     event_retention_days: u32,
     /// Where the [`Cms::subscribe`] pump starts.
     events_from: i64,
@@ -296,6 +380,7 @@ impl Cms {
             admin_ui: true,
             keep_revisions: 50,
             event_retention_days: 7,
+            media_settings: sintera_http::MediaSettings::default(),
         }
     }
 

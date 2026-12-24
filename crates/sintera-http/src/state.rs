@@ -21,6 +21,8 @@ pub struct StateConfig {
     pub admin_ui: bool,
     /// Revisions kept per entry, besides those that were published. `None` keeps all.
     pub keep_revisions: Option<u32>,
+    /// Upload limits.
+    pub media: crate::media::MediaSettings,
 }
 
 /// Request validators derived from one model, compiled once.
@@ -47,6 +49,7 @@ pub(crate) struct AuthRuntime {
 
 struct Inner {
     store: Arc<dyn Store>,
+    blobs: Option<Arc<dyn sintera_store::BlobStore>>,
     models: Models,
     apis: HashMap<String, ModelApi>,
     identity: Option<Arc<dyn Identity>>,
@@ -64,6 +67,7 @@ pub struct AppState(Arc<Inner>);
 impl AppState {
     pub fn new(
         store: Arc<dyn Store>,
+        blobs: Option<Arc<dyn sintera_store::BlobStore>>,
         models: Models,
         identity: Option<Arc<dyn Identity>>,
         config: StateConfig,
@@ -93,6 +97,7 @@ impl AppState {
         let admin_spec = spec(openapi::admin_spec(&models, &server, &config.auth), "admin");
         Ok(Self(Arc::new(Inner {
             store,
+            blobs,
             models,
             apis,
             identity,
@@ -106,6 +111,15 @@ impl AppState {
 
     pub fn store(&self) -> &Arc<dyn Store> {
         &self.0.store
+    }
+
+    /// Where media bytes are stored; `None` when the CMS has no media storage.
+    pub fn blobs(&self) -> Option<&Arc<dyn sintera_store::BlobStore>> {
+        self.0.blobs.as_ref()
+    }
+
+    pub fn media_settings(&self) -> &crate::media::MediaSettings {
+        &self.0.config.media
     }
 
     pub fn models(&self) -> &Models {

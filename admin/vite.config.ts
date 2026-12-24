@@ -33,7 +33,7 @@ export default defineConfig({
   server: {
     // `sintera serve` on :8080 with an empty base path.
     proxy: Object.fromEntries(
-      ['/admin/api', '/auth'].map((p) => [
+      ['/admin/api', '/auth', '/media'].map((p) => [
         `${BASE}${p}`,
         { target: 'http://127.0.0.1:8080', rewrite: (path: string) => path.slice(BASE.length) },
       ]),

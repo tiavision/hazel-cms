@@ -55,13 +55,13 @@ pub fn check_scopes(scopes: &[String], models: &Models) -> Result<(), String> {
     }
     for s in scopes {
         match s.as_str() {
-            "read:public" | "read:drafts" | "write:*" => {}
+            "read:public" | "read:drafts" | "write:*" | "write:media" => {}
             other => match other.strip_prefix("write:") {
                 Some(c) if models.get(c).is_some() => {}
                 Some(c) => return Err(format!("`{s}`: there is no model `{c}`")),
                 None => {
                     return Err(format!(
-                        "unknown scope `{s}`; use read:public, read:drafts, write:* or write:<collection>"
+                        "unknown scope `{s}`; use read:public, read:drafts, write:*, write:media or write:<collection>"
                     ));
                 }
             },

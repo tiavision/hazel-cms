@@ -1,7 +1,7 @@
 // Requests that need more than an action attribute gives: an `If-Match` header with the revision the
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
-import { createData, patchBody, putData, type Form, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
+import { createData, patchBody, putData, type Form, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -143,4 +143,64 @@ export async function save(model: string, id: string | null, singleton: boolean,
   if (singleton) return putSingleton(model, form.entry?.rev ?? null, putData(form.draft), ctx);
   if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, ctx);
   return updateEntry(model, id, form.entry.rev, patchBody(form.draft, form.base, form.parent, form.baseParent), ctx);
+}
+
+/** Uploads a file into the media library. */
+export async function uploadMedia(file: File, alt: string, ctx: Ctx): Promise<MediaItem> {
+  const form = new FormData();
+  form.append('file', file);
+  if (alt.trim()) form.append('alt', alt.trim());
+  return (await ctx.request(`${API}/media`, { method: 'POST', body: form, headers: csrf })) as MediaItem;
+}
+
+export async function updateMedia(id: string, alt: string, filename: string, ctx: Ctx): Promise<MediaItem> {
+  return (await ctx.request(`${API}/media/${enc(id)}`, { method: 'PATCH', body: { alt, filename }, headers: csrf })) as MediaItem;
+}
+
+export async function deleteMedia(id: string, ctx: Ctx): Promise<null> {
+  await ctx.request(`${API}/media/${enc(id)}`, { method: 'DELETE', headers: csrf });
+  return null;
+}
+
+/** The media items a field holds, by id (missing ones left out). */
+export async function mediaByIds(ids: string[], ctx: Ctx): Promise<MediaItem[]> {
+  const found = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        return (await ctx.request(`${API}/media/${enc(id)}`)) as MediaItem;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return found.filter((m): m is MediaItem => m != null);
+}
+
+/**
+ * Inserts `text` at the cursor of the textarea inside the element `#targetId` (a Markdown field),
+ * as typing would: one undo step, and the editor hears its `input` event.
+ */
+export async function insertText(targetId: string, text: string, _ctx: Ctx): Promise<null> {
+  const el = document.getElementById(targetId)?.querySelector('textarea');
+  if (!el) return null;
+  const { selectionStart: start, selectionEnd: end, value } = el;
+  // In a paragraph of its own: a blank line before and after, unless at the start or the end.
+  const newlines = (s: string) => s.length - s.replace(/^\n{0,2}/, '').length;
+  const before = start == 0 ? '' : '\n'.repeat(2 - newlines([...value.slice(Math.max(0, start - 2), start)].reverse().join('')));
+  const after = end == value.length ? '' : '\n'.repeat(2 - newlines(value.slice(end, end + 2)));
+  const insert = before + text + after;
+  const visible = el.offsetParent != null;
+  if (visible) el.focus();
+  if (!visible || !document.execCommand('insertText', false, insert)) {
+    el.setRangeText(insert, start, end, 'end');
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: insert }));
+  }
+  return null;
+}
+
+/** Uploads files one after the other; stops at the first that fails. */
+export async function uploadAll(files: File[], ctx: Ctx): Promise<MediaItem[]> {
+  const out: MediaItem[] = [];
+  for (const f of files) out.push(await uploadMedia(f, '', ctx));
+  return out;
 }

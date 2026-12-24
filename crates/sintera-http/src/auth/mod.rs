@@ -93,6 +93,16 @@ pub enum Action<'a> {
     ManageUsers,
     ManageKeys,
     ReadAudit,
+    /// See the media library and files of unpublished media.
+    ReadMedia,
+    UploadMedia,
+    /// Change alt text or filename. `owner` is the uploader.
+    EditMedia {
+        owner: &'a str,
+    },
+    DeleteMedia {
+        owner: &'a str,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +154,10 @@ impl Access {
                 | Publish { collection }
                 | EditSingleton { collection } => self.can_write_with_key(collection),
                 ManageUsers | ManageKeys | ReadAudit => false,
+                ReadMedia => self.has_scope("read:drafts") || self.scopes.iter().any(|s| s.starts_with("write:")),
+                UploadMedia | EditMedia { .. } | DeleteMedia { .. } => {
+                    self.has_scope("write:*") || self.has_scope("write:media")
+                }
             };
             return if ok { Ok(()) } else { Err(Denied::Forbidden) };
         }
@@ -156,6 +170,10 @@ impl Access {
         let ok = match action {
             ReadModels => true,
             ManageUsers | ManageKeys | ReadAudit => false,
+            // Media are shared by every collection: a collection limit does not narrow them.
+            ReadMedia | UploadMedia => true,
+            EditMedia { .. } | DeleteMedia { .. } if role == Role::Editor => true,
+            EditMedia { owner } | DeleteMedia { owner } => owner == self.id,
             Read { collection } => self.in_scope(collection),
             Create { collection } | EditSingleton { collection } | Publish { collection } if role == Role::Editor => {
                 self.in_scope(collection)

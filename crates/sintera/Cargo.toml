@@ -12,9 +12,8 @@ readme = "../../README.md"
 default = ["oidc", "s3", "admin-ui"]
 # OIDC login (`/auth/login`, `/auth/callback`, `/auth/logout`).
 oidc = ["sintera-http/oidc"]
-# Reserved so host Cargo.toml files stay stable; each gains its code in a later milestone.
-# S3 media backend (M6).
-s3 = []
+# Media in an S3 bucket (S3-compatible stores included).
+s3 = ["sintera-store/s3"]
 # The embedded admin UI, served under {base_path}/admin/.
 admin-ui = ["sintera-http/admin-ui"]
 

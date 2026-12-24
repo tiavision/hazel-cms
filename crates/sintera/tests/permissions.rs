@@ -45,6 +45,7 @@ struct Fixture {
     author_page: String,
     victim_user: String,
     victim_key: String,
+    media: String,
     keys: Vec<(Who, String)>,
     _dir: tempfile::TempDir,
 }
@@ -60,6 +61,7 @@ async fn fixture() -> Fixture {
     let cms = sintera::Cms::builder()
         .models_dir(models_dir())
         .database(sintera::Database::path(dir.path().join("cms.db")))
+        .media(sintera::Media::fs(dir.path().join("media")))
         .identity(TestIdentity)
         .build()
         .await
@@ -126,6 +128,10 @@ async fn fixture() -> Fixture {
     )
     .await;
 
+    let r = upload(&app, "a.png", "image/png", &png(1, 1, 0), None, &[]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let media = r.body["id"].as_str().unwrap().to_owned();
+
     let mut keys = vec![];
     for (who, scopes) in [
         (KeyReadDrafts, json!(["read:drafts"])),
@@ -158,6 +164,7 @@ async fn fixture() -> Fixture {
         author_page,
         victim_user,
         victim_key,
+        media,
         keys,
         _dir: dir,
     }
@@ -196,6 +203,7 @@ fn cases() -> Vec<Case> {
         allowed,
     };
     let readers: &[Who] = &[Admin, Editor, Author, KeyReadDrafts, KeyWritePages];
+    let media_readers: &[Who] = &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages];
     let page_writers: &[Who] = &[Admin, Editor, KeyWritePages];
     let settings_editors: &[Who] = &[Admin, Editor, EditorSettingsOnly];
     let signed_in: &[Who] = &[
@@ -225,6 +233,29 @@ fn cases() -> Vec<Case> {
             &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages],
         ),
         c(Method::GET, "/admin/api/events?collections=pages", None, readers),
+        c(Method::GET, "/admin/api/media", None, media_readers),
+        // JSON is not an upload (400), but only after the permission check.
+        c(
+            Method::POST,
+            "/admin/api/media",
+            Some(json!({})),
+            &[Admin, Editor, EditorSettingsOnly, Author],
+        ),
+        c(Method::GET, "/admin/api/media/{media}", None, media_readers),
+        c(Method::GET, "/admin/api/media/{media}/usage", None, media_readers),
+        // The admin's upload: editors manage every file, authors only their own.
+        c(
+            Method::PATCH,
+            "/admin/api/media/{media}",
+            Some(json!({ "alt": "A dot" })),
+            &[Admin, Editor, EditorSettingsOnly],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/media/{media}",
+            None,
+            &[Admin, Editor, EditorSettingsOnly],
+        ),
         c(Method::GET, "/admin/api/collections/pages/entries", None, readers),
         c(
             Method::POST,
@@ -378,6 +409,7 @@ async fn permission_matrix() {
                 .replace("{author_page}", &f.author_page)
                 .replace("{user}", &f.victim_user)
                 .replace("{key}", &f.victim_key)
+                .replace("{media}", &f.media)
                 .replace("{name}", "pages");
             let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
             let allowed = case.allowed.contains(&who);
@@ -424,6 +456,7 @@ async fn matrix_covers_every_admin_operation() {
                 .replace("{author_page}", "{id}")
                 .replace("{user}", "{id}")
                 .replace("{key}", "{id}")
+                .replace("{media}", "{id}")
                 .replace("/revisions/1", "/revisions/{rev}");
             let p = p.split('?').next().unwrap();
             format!("{} {}", c.method, p)

@@ -5,9 +5,9 @@ A small, self-hosted headless CMS: one Rust binary on SQLite, a JSON API describ
 app can embed it and still ship one binary. Its first content models are a wiki: a `pages`
 tree and a `settings` singleton.
 
-Status: **milestone M5** (library shape, models, CRUD, OpenAPI, login, roles, API keys, an
-admin UI, drafts and revisions, live updates). Media, webhooks and the wiki features follow in
-M6 to M8; see [Roadmap](#roadmap).
+Status: **milestone M6** (library shape, models, CRUD, OpenAPI, login, roles, API keys, an
+admin UI, drafts and revisions, live updates, media). Webhooks and the wiki features follow in
+M7 and M8; see [Roadmap](#roadmap).
 
 ## Quick start
 
@@ -166,6 +166,8 @@ hash.
 | `GET /api/v1/{collection}/by-slug/{slug}` | One entry of a flat collection. |
 | `GET /api/v1/{tree}/by-path?path=guides/setup` | One entry of a tree. |
 | `GET /api/v1/{singleton}` | A singleton. |
+| `GET /api/v1/media/{id}` | A published file's details (alt text, size, type, `url`). |
+| `GET /media/{id}/{filename}` | The file itself (also `/media/{id}`). See [Media](#media). |
 | `GET /api/v1/events?collections=a,b` | Server-sent events: publish, unpublish and delete of public content ([Live updates](#live-updates)). |
 
 Lists return `{ "items": [...], "next": "<cursor>" | null }`. Responses carry an `ETag` and
@@ -180,6 +182,8 @@ honour `If-None-Match`.
 | `POST …/entries/{id}/publish`, `…/unpublish` | Copy the draft to the published copy, or remove it. |
 | `GET, PUT /admin/api/singletons/{name}` and `…/publish`, `…/unpublish` | Singletons. |
 | `GET /admin/api/models`, `/admin/api/models/{name}` | Models with their compiled schemas. |
+| `POST /admin/api/media` (multipart `file`, `alt`) | Upload into the media library. `GET` lists it (`q`, `type=image`, `mine=true`, `cursor`). |
+| `GET, PATCH, DELETE /admin/api/media/{id}`, `…/usage` | One file: alt text and filename, where it is used, delete (409 while entries use it). |
 | `GET /admin/api/events?collections=a,b` | Server-sent events of every change, drafts included, for the collections the caller may read. |
 | `GET …/entries/{id}/revisions` (`limit`, `before`) | The entry's history, newest first: who saved each revision and when, which one is the draft and which one is live. |
 | `GET …/revisions/{rev}`, `POST …/revisions/{rev}/restore` | One revision with its data; restore it as a new draft revision. Singletons have the same under `/admin/api/singletons/{name}/revisions`. |
@@ -199,6 +203,43 @@ Every save (create, edit, restore) is a revision. The CMS keeps the last `keep_r
 entry (default 50; 0 keeps all) plus every revision that was ever published. Restoring a
 revision saves its data as a new draft; the published copy waits for the next publish. The
 public API leaves out relations to entries that are not published.
+
+## Media
+
+Files are uploaded into one media library shared by all collections, and stored by their
+SHA-256 (`media/ab/cd/<hash>`): the same bytes uploaded twice are kept once. They go into the
+data directory's `media/` folder, or into S3 (or an S3-compatible store):
+
+```toml
+[cms.media]
+max_size_mb = 20
+allowed_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf"]
+
+[cms.media.s3]          # leave out to use media_dir
+bucket = "my-cms"
+region = "eu-central-1"
+# endpoint = "http://localhost:9000"   # S3-compatible stores; path_style = true for most
+# prefix = "cms/media"
+# Credentials: access_key_id / secret_access_key here, or the usual AWS_* variables.
+```
+
+- **Types.** An upload's type is read from its bytes, never from the client's header or
+  filename, and must be on `allowed_types` (`image/*` allows a family). SVG and HTML can be
+  allowed, but are always served as downloads.
+- **Serving.** Files are served with `X-Content-Type-Options: nosniff`, a
+  `Content-Disposition` (inline only for raster images, PDF, audio and video), a sandboxing
+  `Content-Security-Policy` and the hash as `ETag`.
+- **Who can fetch a file.** A file is public once a published entry refers to it. Until then
+  only people who can see the media library can fetch it.
+- **References.** A media field (`x-cms-media: image/*`) holds a media id. On save, the id must
+  exist and have an accepted type. Markdown refers to a file by its URL: the editor's
+  "Insert file" puts `![alt](/media/<id>/<name>)` at the cursor. Deleting a file that an entry
+  still uses, in its draft or its published copy, is refused with the list of those entries.
+- **Roles.** Admins and editors manage every file. Authors upload, and edit or delete only
+  their own uploads. API keys need `write:media` (or `write:*`) to upload.
+
+The admin has a media library page (upload by choosing or dropping files, alt text, usage,
+delete) and a picker that media fields and Markdown fields open.
 
 ## Live updates
 
@@ -266,8 +307,10 @@ tasks.await??;
   emits `tracing` events and never installs a subscriber.
 - **Config.** `sintera::Config` is a plain serde struct: read it from a `[cms]` section of your
   own config (`sintera::config::load`) or set it in code.
+- **Media.** `.media(Media::fs(dir))`, `Media::s3(S3Media { .. })` or `Media::Store(..)` (a
+  `BlobStore` of your own); `.media_max_bytes()` and `.media_types()` set the upload limits.
 - Cargo features (on by default): `oidc` for the built-in login, `admin-ui` for the embedded
-  admin; `s3` is reserved and gains its code in M6, so host `Cargo.toml` files stay stable. A
+  admin, `s3` for media in S3. A
   host with its own login can use `default-features = false, features = ["admin-ui"]`.
 - [`crates/sintera/examples/host.rs`](crates/sintera/examples/host.rs) is a complete small host
   (`cargo run -p sintera --example host`), the one the admin's browser tests run against.
@@ -308,7 +351,7 @@ commands.
 | ✅ M3 | Admin UI built with sinter and temper, first usable version. |
 | ✅ M4 | Drafts and revisions: history, restore. |
 | ✅ M5 | Live updates over SSE with resume. |
-| M6 | Media on the filesystem or S3. |
+| ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
 | M7 | Webhooks, container image and static binaries. |
 | M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, diffs, move events. |
 

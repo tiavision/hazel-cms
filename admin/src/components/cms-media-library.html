@@ -1,0 +1,131 @@
+<!-- The media library: upload by choosing or dropping files, search and filter, and per file its details:
+     alt text, filename, where it is used, and Delete (refused while entries use it). -->
+<template>
+  <div data-tm-layout="stack" data-tm-gap="lg"
+       data-sn-state="{ files: cms.noFiles(), dragging: false, error: '', sel: cms.noMedia(), edit: cms.mediaEdit(null), inUse: cms.noUses() }">
+    <sn-resource name="cmsMedia" src="/admin/api/media?q={$url.q || null}&type={$url.type || null}"
+                 select="items" key="id" paginate="{ append: { cursor: $item.id }, size: 48, more: 'next' }"></sn-resource>
+    <sn-resource name="cmsMediaUsage" src="/admin/api/media/{sel?.id}/usage" select="items" key="id" when="sel"></sn-resource>
+
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <h1 data-tm-grow>Media</h1>
+      <label role="button" data-tm-icon="upload">
+        <span>Upload</span>
+        <input type="file" multiple data-tm-sr-only
+               data-sn-on-change="files = cms.filesOf($el.files); error = ''; run('cms-upload')">
+      </label>
+    </div>
+    <span hidden id="cms-upload" data-sn-call="cmsApi.uploadAll(files)" data-sn-when="files.length > 0"
+          data-sn-then="files = cms.noFiles(); error = ''; refresh(cmsMedia)"
+          data-sn-catch="files = cms.noFiles(); error = $error.detail ?? $error.message; refresh(cmsMedia)"></span>
+
+    <div class="cms-drop" data-tm-pad="md" data-sn-attr="{ 'data-tm-drop': dragging ? 'inside' : null }"
+         data-sn-on-dragover="$event.preventDefault(); dragging = true"
+         data-sn-on-dragleave="dragging = false"
+         data-sn-on-drop="$event.preventDefault(); dragging = false; files = cms.filesOf($event.dataTransfer?.files); run('cms-upload')">
+      <p data-tm-muted>Drop files here to upload them.</p>
+    </div>
+    <div role="alert">
+      <template data-sn-if="error"><div data-tm-callout data-tm-tone="danger" data-sn-text="error"></div></template>
+    </div>
+    <p data-sn-show="files.length > 0" aria-busy="true">Uploading…</p>
+
+    <search data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <label data-tm-grow>
+        <span data-tm-sr-only>Search files</span>
+        <input type="search" placeholder="Search by name or alt text" data-sn-model="$url.q" data-sn-model-debounce="250">
+      </label>
+      <label>
+        <span data-tm-sr-only>Type</span>
+        <select data-sn-model="$url.type">
+          <option value="">All files</option>
+          <option value="image">Images</option>
+          <option value="application/pdf">PDFs</option>
+        </select>
+      </label>
+    </search>
+
+    <ul data-tm-layout="grid" data-tm-gap="md" style="--tm-min: 10rem" aria-label="Files">
+      <template data-sn-for="m in cmsMedia">
+        <li>
+          <article data-tm-layout="stack" data-tm-gap="xs">
+            <cms-media-thumb data-sn-with="{ media: m }"></cms-media-thumb>
+            <strong data-tm-truncate data-sn-text="m.filename"></strong>
+            <small data-tm-muted data-sn-text="cms.fileSize(m.size) + (m.width ? ' · ' + m.width + '×' + m.height : '')"></small>
+            <button type="button" data-tm-variant="secondary" data-tm-size="sm"
+                    data-sn-attr="{ 'aria-label': 'Details of ' + m.filename }"
+                    data-sn-on-click="sel = m; edit = cms.mediaEdit(m); inUse = cms.noUses(); openDialog('cms-media-item')">Details</button>
+          </article>
+        </li>
+      </template>
+    </ul>
+    <div role="status">
+      <template data-sn-if="$meta.cmsMedia.loadedAt && !cmsMedia.length && !$meta.cmsMedia.loading">
+        <p data-tm-muted data-sn-text="$url.q || $url.type ? 'No file matches.' : 'No files yet.'"></p>
+      </template>
+    </div>
+    <p data-sn-show="$meta.cmsMedia.loading" aria-busy="true">Loading…</p>
+    <template data-sn-if="$meta.cmsMedia.hasNext">
+      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsMedia, 'next')">Show more</button>
+    </template>
+
+    <dialog id="cms-media-item" aria-labelledby="cms-media-item-title" closedby="any" data-sn-on-close="sel = null">
+      <header>
+        <h2 id="cms-media-item-title" data-tm-truncate data-sn-text="sel?.filename ?? ''"></h2>
+        <button type="button" commandfor="cms-media-item" command="close" aria-label="Close"></button>
+      </header>
+      <template data-sn-if="sel">
+        <div data-tm-layout="stack" data-tm-gap="md">
+          <cms-media-thumb data-sn-with="{ media: sel }"></cms-media-thumb>
+          <dl data-tm-pairs>
+            <dt>Type</dt><dd data-sn-text="sel.mime_type"></dd>
+            <dt>Size</dt><dd data-sn-text="cms.fileSize(sel.size) + (sel.width ? ' · ' + sel.width + '×' + sel.height + ' px' : '')"></dd>
+            <dt>Uploaded</dt><dd data-sn-text="cms.shortDate(sel.created_at)"></dd>
+            <dt>File</dt><dd><a data-sn-attr="{ href: cms.mediaSrc(sel) }" target="_blank" rel="noopener">Open</a></dd>
+          </dl>
+          <form id="cms-media-save" data-tm-layout="stack" data-tm-gap="sm"
+                data-sn-call="cmsApi.updateMedia(sel?.id ?? '', edit.alt, edit.filename)" data-sn-when="sel"
+                data-sn-then="edit.saved = true; sel = $result; refresh(cmsMedia)" data-sn-catch="error = $error.message">
+            <label>Alt text
+              <textarea rows="2" maxlength="1000" data-sn-model="edit.alt" data-sn-on-input="edit.saved = false"></textarea>
+              <small data-tm-muted>What the image shows, for people who cannot see it. Inserted with the image.</small>
+            </label>
+            <label>Filename <input required maxlength="200" data-sn-model="edit.filename" data-sn-on-input="edit.saved = false"></label>
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+              <button>Save</button>
+              <span role="status" data-tm-muted data-sn-text="edit.saved ? 'Saved.' : ''"></span>
+            </div>
+          </form>
+          <section data-tm-layout="stack" data-tm-gap="xs" aria-labelledby="cms-media-usage">
+            <h3 id="cms-media-usage">Used in</h3>
+            <p data-sn-show="$meta.cmsMediaUsage.loading" aria-busy="true">Loading…</p>
+            <template data-sn-if="!$meta.cmsMediaUsage.loading && !(cmsMediaUsage ?? []).length">
+              <p data-tm-muted>No entry uses this file.</p>
+            </template>
+            <ul data-tm-list>
+              <template data-sn-for="u in cmsMediaUsage ?? []">
+                <li data-tm-layout="row" data-tm-justify="between">
+                  <a data-sn-href="/__sintera__/admin/c/{u.collection}/{u.id}" data-sn-text="u.title ?? u.id"></a>
+                  <span data-tm-badge data-sn-text="u.published ? 'Published' : 'Draft'"></span>
+                </li>
+              </template>
+            </ul>
+          </section>
+          <div role="alert">
+            <template data-sn-if="inUse.length">
+              <div data-tm-callout data-tm-tone="warning">Entries still use this file. Remove it there first.</div>
+            </template>
+          </div>
+        </div>
+      </template>
+      <footer>
+        <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
+                data-sn-confirm="'Delete “' + (sel?.filename ?? '') + '”? This cannot be undone.'"
+                data-sn-call="cmsApi.deleteMedia(sel?.id ?? '')" data-sn-when="sel"
+                data-sn-then="closeDialog('cms-media-item'); refresh(cmsMedia)"
+                data-sn-catch="inUse = cms.usesOf($error.body)">Delete</button>
+      </footer>
+    </dialog>
+  </div>
+</template>

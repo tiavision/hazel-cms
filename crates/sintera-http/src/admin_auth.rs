@@ -122,7 +122,8 @@ pub struct ApiKeyList {
 pub struct ApiKeyCreate {
     #[schema(min_length = 1, max_length = 100)]
     pub name: String,
-    /// `read:public`, `read:drafts`, `write:*` or `write:<collection>`.
+    /// `read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media) or
+    /// `write:<collection>`.
     #[schema(min_items = 1)]
     pub scopes: Vec<String>,
 }

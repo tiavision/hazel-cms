@@ -191,3 +191,45 @@ describe('history', () => {
     expect([after.entry!.status, after.draft.title, cms.formDirty(after)]).toEqual(['published', 'A, typing', true]);
   });
 });
+
+describe('media', () => {
+  const img = { id: 'M1', filename: 'a b.png', mime_type: 'image/png', size: 2048, alt: 'A [dot]', url: '/cms/media/M1/a%20b.png', created_at: '' };
+  const pdf = { ...img, id: 'M2', filename: 'Spec.pdf', mime_type: 'application/pdf', alt: '', url: '/media/M2/Spec.pdf' };
+
+  test('fields with x-cms-media use the media widget', () => {
+    const [cover, files] = cms.fieldsOf({
+      name: 'posts', label: 'Posts', kind: 'collection',
+      schema: { properties: { cover: { type: 'string', 'x-cms-media': 'image/*' }, files: { type: 'array', items: { type: 'string', 'x-cms-media': 'application/pdf' } } } },
+    });
+    expect([cover.widget, cover.media, cover.multiple]).toEqual(['media', 'image/*', false]);
+    expect([files.widget, files.media, files.multiple]).toEqual(['media', 'application/pdf', true]);
+  });
+
+  test('accept patterns', () => {
+    expect(cms.mediaType('image/*')).toBe('image');
+    expect(cms.mediaType('application/pdf')).toBe('application/pdf');
+    expect(cms.mediaType('image/*, application/pdf')).toBeNull();
+    expect(cms.accepts('image/*, application/pdf', 'application/pdf')).toBe(true);
+    expect(cms.accepts('image/*', 'application/pdf')).toBe(false);
+    expect(cms.accepts('', 'text/plain')).toBe(true);
+  });
+
+  test('markdown for an image or a file', () => {
+    expect(cms.mediaMarkdown(img)).toBe('![A \\[dot\\]](/cms/media/M1/a%20b.png)');
+    expect(cms.mediaMarkdown(pdf)).toBe('[Spec.pdf](/media/M2/Spec.pdf)');
+    expect(cms.fileKind(pdf)).toBe('PDF');
+    expect(cms.fileKind({ mime_type: 'image/svg+xml', filename: 'x.svg' })).toBe('SVG');
+    expect(cms.fileSize(2048)).toBe('2 KB');
+  });
+
+  test('choosing media for a field', () => {
+    const one = { field: 'cover', into: 'field' as const, accept: 'image/*', multiple: false };
+    const many = { ...one, field: 'files', multiple: true };
+    expect(cms.draftWithMedia({ cover: 'M0' }, one, 'M1')).toEqual({ cover: 'M1' });
+    expect(cms.draftWithMedia({ files: ['M0'] }, many, 'M1')).toEqual({ files: ['M0', 'M1'] });
+    expect(cms.draftWithMedia({ cover: 'M0' }, { ...one, into: 'markdown' }, 'M1')).toEqual({ cover: 'M0' });
+    expect(cms.withoutMedia(['M0', 'M1'], 'M0', true)).toEqual(['M1']);
+    expect(cms.withoutMedia('M0', 'M0', false)).toBeNull();
+    expect(cms.usesOf({ code: 'media_in_use', uses: [{ collection: 'posts', id: 'E', published: true }] })).toHaveLength(1);
+  });
+});

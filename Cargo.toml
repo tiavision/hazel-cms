@@ -16,7 +16,7 @@ sintera-store = { path = "crates/sintera-store", version = "0.1.0" }
 sintera-http = { path = "crates/sintera-http", version = "0.1.0", default-features = false }
 
 async-trait = "0.1"
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path", "original-uri"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path", "original-uri", "multipart"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = { version = "0.3", default-features = false }

@@ -82,3 +82,70 @@ pub async fn get(app: &Router, uri: &str) -> Res {
 pub async fn post(app: &Router, uri: &str, body: Value) -> Res {
     send(app, Method::POST, uri, Some(body), &[]).await
 }
+
+/// A multipart upload of one file (and optional alt text) to the media library.
+pub async fn upload(
+    app: &Router,
+    filename: &str,
+    content_type: &str,
+    bytes: &[u8],
+    alt: Option<&str>,
+    headers: &[(&str, &str)],
+) -> Res {
+    let boundary = "----sintera-test-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(b"\r\n");
+    if let Some(alt) = alt {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"alt\"\r\n\r\n{alt}\r\n").as_bytes(),
+        );
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let mut req = Request::builder()
+        .method(Method::POST)
+        .uri("/admin/api/media")
+        .header("x-cms-request", "1")
+        .header("content-type", format!("multipart/form-data; boundary={boundary}"));
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let res = app.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    Res {
+        status,
+        headers,
+        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    }
+}
+
+/// A 1×1 PNG, then `extra` bytes of padding in a trailing chunk-less tail (still sniffed as PNG).
+pub fn png(width: u32, height: u32, extra: usize) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    b.extend_from_slice(&width.to_be_bytes());
+    b.extend_from_slice(&height.to_be_bytes());
+    b.extend_from_slice(b"\x08\x06\0\0\0");
+    b.extend(std::iter::repeat_n(0u8, extra));
+    b
+}
+
+/// The raw bytes of a GET, with status and headers.
+pub async fn get_raw(app: &Router, uri: &str, headers: &[(&str, &str)]) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let mut req = Request::builder().uri(uri);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let res = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (status, headers, bytes)
+}

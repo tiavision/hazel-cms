@@ -1,8 +1,30 @@
-<!-- Media fields: the media library comes in a later version. -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+<!-- A media field: the chosen file (or files) with a preview, and Choose…, which asks the editor to open
+     the media picker (`pick`). `media` holds the items the form refers to, by id. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; media?: CmsMedia[] }"
+          data-sn-emits="{ edit: unknown; pick: CmsPick }">
   <div>
   <cms-label data-sn-with="{ field, error }">
-    <p data-tm-muted data-sn-attr="{ id: 'cms-' + field.name }">Media fields can be edited once the media library is built.</p>
+    <div data-tm-layout="stack" data-tm-gap="xs">
+      <ul data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-sn-attr="{ 'aria-label': field.label }">
+        <template data-sn-for="id in cms.listOf(value)">
+          <li data-tm-layout="stack" data-tm-gap="xs" data-sn-let="{ m: (media ?? []).find((x) => x.id == id) ?? null }">
+            <template data-sn-if="m">
+              <cms-media-thumb data-sn-with="{ media: m }"></cms-media-thumb>
+            </template>
+            <div data-tm-layout="row" data-tm-gap="xs">
+              <small data-tm-truncate data-sn-text="m?.filename ?? id"></small>
+              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x"
+                      data-sn-attr="{ 'aria-label': 'Remove ' + (m?.filename ?? id) }"
+                      data-sn-on-click="emit('edit', cms.withoutMedia(value, id, field.multiple))"></button>
+            </div>
+          </li>
+        </template>
+      </ul>
+      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-tm-icon="image"
+              data-sn-attr="{ id: 'cms-' + field.name, 'aria-label': (cms.listOf(value).length && !field.multiple ? 'Replace ' : 'Choose ') + field.label, 'aria-describedby': cms.describedBy(field, error) }"
+              data-sn-on-click="emit('pick', { field: field.name, into: 'field', accept: field.media ?? '', multiple: field.multiple })"
+              data-sn-text="cms.listOf(value).length && !field.multiple ? 'Replace…' : 'Choose…'"></button>
+    </div>
   </cms-label>
   </div>
 </template>

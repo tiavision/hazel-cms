@@ -81,6 +81,13 @@ impl ApiError {
             "the request body must be JSON with `Content-Type: application/json`",
         )
     }
+    /// 415 for an upload whose file type is not allowed.
+    pub fn unsupported_type(message: impl Into<String>) -> Self {
+        Self::plain(StatusCode::UNSUPPORTED_MEDIA_TYPE, "file_type_not_allowed", message)
+    }
+    pub fn payload_too_large(message: impl Into<String>) -> Self {
+        Self::plain(StatusCode::PAYLOAD_TOO_LARGE, "too_large", message)
+    }
     pub fn bad_gateway(message: impl Into<String>) -> Self {
         Self::plain(StatusCode::BAD_GATEWAY, "provider_unavailable", message)
     }

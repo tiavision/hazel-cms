@@ -1,0 +1,398 @@
+//! Media: uploads, type checks, storage by hash, who may fetch a file, and references.
+
+mod common;
+
+use axum::Router;
+use common::*;
+use http::{Method, StatusCode};
+use serde_json::json;
+
+const PAGES: &str = "/admin/api/collections/pages/entries";
+
+struct Setup {
+    cms: sintera::Cms,
+    app: Router,
+    dir: tempfile::TempDir,
+}
+
+/// The repository's models plus `posts`, with a cover image and attachments.
+async fn setup(tune: impl FnOnce(sintera::CmsBuilder) -> sintera::CmsBuilder) -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let models = dir.path().join("models");
+    std::fs::create_dir(&models).unwrap();
+    for f in std::fs::read_dir(models_dir()).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), models.join(f.file_name())).unwrap();
+    }
+    std::fs::write(
+        models.join("posts.yaml"),
+        "label: Posts\nkind: collection\ntitle_field: title\nfields:\n  title:\n    type: string\n    required: true\n  \
+         cover:\n    type: string\n    x-cms-media: image/*\n  files:\n    type: array\n    items:\n      type: string\n      \
+         x-cms-media: application/pdf\n",
+    )
+    .unwrap();
+    let b = sintera::Cms::builder()
+        .models_dir(models)
+        .database(sintera::Database::path(dir.path().join("cms.db")))
+        .media(sintera::Media::fs(dir.path().join("media")))
+        .identity(TestIdentity);
+    let cms = tune(b).build().await.unwrap();
+    let app = cms.router();
+    Setup { cms, app, dir }
+}
+
+const ANON: &[(&str, &str)] = &[("x-test-anonymous", "1")];
+
+#[tokio::test]
+async fn upload_sniffs_the_type_and_a_file_is_public_once_a_published_entry_uses_it() {
+    let s = setup(|b| b).await;
+    let r = upload(
+        &s.app,
+        "../Dot Ü.png",
+        "text/plain",
+        &png(3, 2, 10),
+        Some(" A dot "),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let id = r.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.body["mime_type"], "image/png", "from the bytes, not the header");
+    assert_eq!(r.body["filename"], "Dot Ü.png");
+    assert_eq!(
+        (r.body["width"].as_i64(), r.body["height"].as_i64()),
+        (Some(3), Some(2))
+    );
+    assert_eq!(r.body["alt"], "A dot");
+    assert_eq!(r.body["size"], 39);
+    let url = r.body["url"].as_str().unwrap().to_owned();
+    assert_eq!(url, format!("/media/{id}/Dot%20%C3%9C.png"));
+    assert_eq!(r.headers["location"], format!("/admin/api/media/{id}").as_str());
+    let hash = r.body["sha256"].as_str().unwrap();
+    assert!(
+        s.dir
+            .path()
+            .join(format!("media/{}/{}/{hash}", &hash[..2], &hash[2..4]))
+            .exists()
+    );
+
+    // Not used by anything published: only the library's readers get it.
+    let (status, _, _) = get_raw(&s.app, &url, ANON).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, h, body) = get_raw(&s.app, &url, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, png(3, 2, 10));
+    assert_eq!(h["cache-control"], "private, max-age=3600");
+    assert_eq!(
+        get(&s.app, &format!("/api/v1/media/{id}")).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // A draft that uses it does not make it public; publishing does.
+    let page = post(
+        &s.app,
+        PAGES,
+        json!({ "data": { "title": "P", "body": format!("![A dot]({url})") } }),
+    )
+    .await;
+    let pid = page.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(get_raw(&s.app, &url, ANON).await.0, StatusCode::NOT_FOUND);
+    post(&s.app, &format!("{PAGES}/{pid}/publish"), json!(null)).await;
+    let (status, h, body) = get_raw(&s.app, &url, ANON).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, png(3, 2, 10));
+    assert_eq!(h["content-type"], "image/png");
+    assert_eq!(h["x-content-type-options"], "nosniff");
+    assert_eq!(h["cache-control"], "public, max-age=3600");
+    assert_eq!(
+        h["content-disposition"],
+        "inline; filename=\"Dot _.png\"; filename*=UTF-8''Dot%20%C3%9C.png"
+    );
+    assert!(h["content-security-policy"].to_str().unwrap().contains("sandbox"));
+    let etag = h["etag"].to_str().unwrap().to_owned();
+    // The id alone finds it too, and the ETag answers 304.
+    assert_eq!(get_raw(&s.app, &format!("/media/{id}"), ANON).await.0, StatusCode::OK);
+    assert_eq!(
+        get_raw(&s.app, &url, &[("if-none-match", &etag), ANON[0]]).await.0,
+        StatusCode::NOT_MODIFIED
+    );
+    let public = send(&s.app, Method::GET, &format!("/api/v1/media/{id}"), None, ANON).await;
+    assert_eq!(public.status, StatusCode::OK);
+    assert_eq!(public.body["alt"], "A dot");
+    assert!(public.body.get("sha256").is_none() && public.body.get("created_by").is_none());
+
+    // Unpublished again: private again.
+    post(&s.app, &format!("{PAGES}/{pid}/unpublish"), json!(null)).await;
+    assert_eq!(get_raw(&s.app, &url, ANON).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn only_allowed_types_within_the_size_limit_are_accepted() {
+    let s = setup(|b| b.media_max_bytes(1000)).await;
+    let r = upload(&s.app, "a.png", "image/png", b"not an image at all", None, &[]).await;
+    assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{}", r.body);
+    assert_eq!(r.body["code"], "file_type_not_allowed");
+    let svg = br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#;
+    let r = upload(&s.app, "a.png", "image/png", svg, None, &[]).await;
+    assert_eq!(
+        r.status,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "SVG is not allowed by default"
+    );
+    let r = upload(&s.app, "big.png", "image/png", &png(1, 1, 2000), None, &[]).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", r.body);
+    assert_eq!(
+        upload(&s.app, "e.png", "image/png", b"", None, &[]).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let r = send(&s.app, Method::POST, "/admin/api/media", Some(json!({})), &[]).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+
+    // Allowed on purpose, SVG is still never shown inline.
+    let s = setup(|b| b.media_types(["image/*"])).await;
+    let r = upload(&s.app, "logo.svg", "image/svg+xml", svg, None, &[]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["mime_type"], "image/svg+xml");
+    let (status, h, _) = get_raw(&s.app, r.body["url"].as_str().unwrap(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(h["content-disposition"].to_str().unwrap().starts_with("attachment;"));
+    assert_eq!(h["x-content-type-options"], "nosniff");
+    assert!(h["content-security-policy"].to_str().unwrap().contains("sandbox"));
+    let r = upload(&s.app, "doc.pdf", "application/pdf", b"%PDF-1.7\n%%EOF", None, &[]).await;
+    assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "PDF is not image/*");
+}
+
+#[tokio::test]
+async fn the_same_bytes_are_stored_once_and_removed_with_the_last_record() {
+    let s = setup(|b| b).await;
+    let a = upload(&s.app, "a.png", "image/png", &png(1, 1, 0), None, &[])
+        .await
+        .body;
+    let b = upload(&s.app, "b.png", "image/png", &png(1, 1, 0), Some("Other alt"), &[])
+        .await
+        .body;
+    assert_ne!(a["id"], b["id"]);
+    assert_eq!(a["sha256"], b["sha256"]);
+    let hash = a["sha256"].as_str().unwrap();
+    let blob = s
+        .dir
+        .path()
+        .join(format!("media/{}/{}/{hash}", &hash[..2], &hash[2..4]));
+
+    let del = |id: &serde_json::Value| {
+        let uri = format!("/admin/api/media/{}", id.as_str().unwrap());
+        let app = s.app.clone();
+        async move { send(&app, Method::DELETE, &uri, None, &[]).await.status }
+    };
+    assert_eq!(del(&a["id"]).await, StatusCode::NO_CONTENT);
+    assert!(blob.exists(), "b still uses the bytes");
+    assert_eq!(del(&a["id"]).await, StatusCode::NOT_FOUND);
+    assert_eq!(del(&b["id"]).await, StatusCode::NO_CONTENT);
+    assert!(!blob.exists());
+}
+
+#[tokio::test]
+async fn deleting_media_in_use_is_refused_with_the_entries() {
+    let s = setup(|b| b).await;
+    let m = upload(&s.app, "a.png", "image/png", &png(1, 1, 0), None, &[])
+        .await
+        .body;
+    let id = m["id"].as_str().unwrap().to_owned();
+    let post_r = post(
+        &s.app,
+        "/admin/api/collections/posts/entries",
+        json!({ "data": { "title": "Hello", "cover": id } }),
+    )
+    .await;
+    assert_eq!(post_r.status, StatusCode::CREATED, "{}", post_r.body);
+    let post_id = post_r.body["id"].as_str().unwrap().to_owned();
+
+    let usage = get(&s.app, &format!("/admin/api/media/{id}/usage")).await;
+    assert_eq!(
+        usage.body,
+        json!({ "items": [{ "collection": "posts", "id": post_id, "title": "Hello", "published": false }] })
+    );
+    let r = send(&s.app, Method::DELETE, &format!("/admin/api/media/{id}"), None, &[]).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.body["code"], "media_in_use");
+    assert_eq!(r.body["uses"][0]["title"], "Hello");
+
+    // Once the entry lets go, the file can go.
+    let r = send(
+        &s.app,
+        Method::PATCH,
+        &format!("/admin/api/collections/posts/entries/{post_id}"),
+        Some(json!({ "data": { "cover": null } })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = send(&s.app, Method::DELETE, &format!("/admin/api/media/{id}"), None, &[]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn media_fields_take_existing_media_of_the_accepted_types() {
+    let s = setup(|b| b).await;
+    let img = upload(&s.app, "a.png", "image/png", &png(1, 1, 0), None, &[])
+        .await
+        .body["id"]
+        .clone();
+    let pdf = upload(&s.app, "a.pdf", "application/pdf", b"%PDF-1.7\n%%EOF", None, &[])
+        .await
+        .body["id"]
+        .clone();
+    let posts = "/admin/api/collections/posts/entries";
+    let r = post(
+        &s.app,
+        posts,
+        json!({ "data": { "title": "T", "cover": pdf, "files": [pdf, "01JNOPE0000000000000000000"] } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let errors: Vec<(&str, &str)> = r.body["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["path"].as_str().unwrap(), e["message"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            ("/data/cover", "this field takes image/*, not application/pdf"),
+            ("/data/files/1", "no such media"),
+        ]
+    );
+    let r = post(
+        &s.app,
+        posts,
+        json!({ "data": { "title": "T", "cover": img, "files": [pdf] } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+}
+
+#[tokio::test]
+async fn library_lists_searches_and_edits() {
+    let s = setup(|b| b).await;
+    for (name, alt) in [("one.png", "First"), ("two.png", "Second"), ("doc.pdf", "")] {
+        let bytes = if name.ends_with(".pdf") {
+            b"%PDF-1.7\n%%EOF".to_vec()
+        } else {
+            png(1, name.len() as u32, 0)
+        };
+        let mime = if name.ends_with(".pdf") {
+            "application/pdf"
+        } else {
+            "image/png"
+        };
+        assert_eq!(
+            upload(&s.app, name, mime, &bytes, Some(alt), &[]).await.status,
+            StatusCode::CREATED
+        );
+    }
+    let names = |uri: &str| {
+        let app = s.app.clone();
+        let uri = uri.to_owned();
+        async move {
+            let r = get(&app, &uri).await;
+            assert_eq!(r.status, StatusCode::OK, "{uri}: {}", r.body);
+            (
+                r.body["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| m["filename"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>(),
+                r.body["next"].clone(),
+            )
+        }
+    };
+    assert_eq!(names("/admin/api/media").await.0, ["doc.pdf", "two.png", "one.png"]);
+    assert_eq!(names("/admin/api/media?type=image").await.0, ["two.png", "one.png"]);
+    assert_eq!(names("/admin/api/media?q=SEC").await.0, ["two.png"]);
+    let (first, next) = names("/admin/api/media?limit=2").await;
+    assert_eq!(first, ["doc.pdf", "two.png"]);
+    let (rest, next) = names(&format!("/admin/api/media?limit=2&cursor={}", next.as_str().unwrap())).await;
+    assert_eq!((rest, next), (vec!["one.png".to_owned()], serde_json::Value::Null));
+    assert_eq!(
+        get(&s.app, "/admin/api/media?type=x%y").await.status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Authors upload, and edit only their own.
+    let author = &[("x-test-user", "ann"), ("x-test-role", "author")];
+    let own = upload(&s.app, "mine.png", "image/png", &png(2, 2, 0), None, author).await;
+    assert_eq!(own.status, StatusCode::CREATED);
+    let own_id = own.body["id"].as_str().unwrap();
+    let r = send(
+        &s.app,
+        Method::PATCH,
+        &format!("/admin/api/media/{own_id}"),
+        Some(json!({ "alt": "Mine", "filename": "../renamed.png" })),
+        author,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        (r.body["alt"].as_str(), r.body["filename"].as_str()),
+        (Some("Mine"), Some("renamed.png"))
+    );
+    let mine = send(&s.app, Method::GET, "/admin/api/media?mine=true", None, author).await;
+    assert_eq!(mine.body["items"].as_array().unwrap().len(), 1);
+    let r = send(
+        &s.app,
+        Method::PATCH,
+        &format!("/admin/api/media/{own_id}"),
+        Some(json!({ "alt": 3, "size": 1 })),
+        author,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.body["errors"].as_array().unwrap().len(), 2);
+
+    // A key needs write:media (or write:*) to upload.
+    let (_, key) = s
+        .cms
+        .create_api_key("uploader", vec!["write:media".into()])
+        .await
+        .unwrap();
+    let bearer = format!("Bearer {key}");
+    let r = upload(
+        &s.app,
+        "k.png",
+        "image/png",
+        &png(5, 5, 0),
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let (_, key) = s.cms.create_api_key("pages", vec!["write:pages".into()]).await.unwrap();
+    let bearer = format!("Bearer {key}");
+    let r = upload(
+        &s.app,
+        "k.png",
+        "image/png",
+        &png(5, 5, 0),
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn without_media_storage_the_endpoints_say_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let cms = sintera::Cms::builder()
+        .models_dir(models_dir())
+        .database(sintera::Database::path(dir.path().join("cms.db")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
+    let r = upload(&cms.router(), "a.png", "image/png", &png(1, 1, 0), None, &[]).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert!(r.body["message"].as_str().unwrap().contains("no media storage"));
+}

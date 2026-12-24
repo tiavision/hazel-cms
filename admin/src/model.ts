@@ -44,6 +44,8 @@ export interface Field {
   choices: Choice[];
   /** The collection a relation points to. */
   relation: string | null;
+  /** The media types a media field accepts (`x-cms-media`, e.g. `image/*`). */
+  media: string | null;
 }
 
 /** The parts of a model (`GET /admin/api/models`) the helpers read. */
@@ -70,6 +72,7 @@ function widgetOf(p: Schema, items: Schema | null): Widget {
   const w = str(p['x-cms-widget']);
   if (w && (WIDGETS as readonly string[]).includes(w)) return w as Widget;
   if (p['x-cms-relation'] || items?.['x-cms-relation']) return 'relation';
+  if (p['x-cms-media'] || items?.['x-cms-media']) return 'media';
   if (p['enum'] || items?.['enum']) return 'select';
   switch (p['type']) {
     case 'string':
@@ -113,6 +116,7 @@ export function fieldsOf(model: ModelLike | null | undefined): Field[] {
       step: num(p['multipleOf']) ?? (p['type'] == 'integer' ? 1 : null),
       choices: values.map((v) => ({ value: String(v), label: labels[String(v)] ?? String(v) })),
       relation: str(p['x-cms-relation']) ?? str(items?.['x-cms-relation']),
+      media: str(p['x-cms-media']) ?? str(items?.['x-cms-media']),
     };
   });
 }
@@ -405,7 +409,7 @@ export function parentField(model: ModelLike): Field {
   return {
     name: 'parent_id', label: 'Parent', help: 'The page this one sits under. Empty for the top level.', widget: 'relation',
     required: false, type: 'string', multiple: false, minLength: null, maxLength: null, pattern: null, min: null, max: null,
-    step: null, choices: [], relation: model.name,
+    step: null, choices: [], relation: model.name, media: null,
   };
 }
 
@@ -571,4 +575,134 @@ export function valueText(field: Field, value: unknown, titles: Titles = {}): st
   if (typeof value == 'boolean') return value ? 'Yes' : 'No';
   if (typeof value == 'object') return cut(JSON.stringify(value));
   return cut(String(value));
+}
+
+/** A media item, as the admin API returns it (the spec's `MediaBody`). */
+export interface MediaItem {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size: number;
+  width?: number | null;
+  height?: number | null;
+  alt: string;
+  url: string;
+  created_by?: string | null;
+  created_at: string;
+}
+
+/** What the media picker is choosing for: a media field, or an image in a Markdown field. */
+export interface Pick {
+  field: string;
+  /** `field`: the media field's value; `markdown`: an image inserted at the cursor. */
+  into: 'field' | 'markdown';
+  accept: string;
+  multiple: boolean;
+}
+
+export const noPick = (): Pick | null => null;
+export const noMedia = (): MediaItem | null => null;
+export const noFile = (): File | null => null;
+
+/** The `type` filter of the media list for an `x-cms-media` value: `image/*` lists images. */
+export function mediaType(accept: string | null | undefined): string | null {
+  const a = (accept ?? '').trim();
+  if (!a || a.includes(',') || a == '*/*' || a == '*') return null;
+  return a.endsWith('/*') ? a.slice(0, -2) : a;
+}
+
+/** Whether `mime` is one `accept` names (`image/*`, `application/pdf`, a comma-separated list). */
+export function accepts(accept: string | null | undefined, mime: string): boolean {
+  if (!accept) return true;
+  return accept.split(',').some((p) => {
+    const t = p.trim();
+    if (t == '*' || t == '*/*') return true;
+    return t.endsWith('/*') ? mime.startsWith(t.slice(0, -1)) : t == mime;
+  });
+}
+
+export function isImage(m: { mime_type: string } | null | undefined): boolean {
+  return !!m && /^image\/(png|jpeg|gif|webp|avif)$/.test(m.mime_type);
+}
+
+/** `12 KB`, `3.4 MB`. */
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** The Markdown of an image (or, for other files, a link) to a media item. */
+export function mediaMarkdown(m: MediaItem): string {
+  const text = (isImage(m) ? m.alt : m.alt || m.filename).replace(/[[\]\\]/g, '\\$&');
+  const url = m.url.includes(' ') || m.url.includes(')') ? `<${m.url}>` : m.url;
+  return isImage(m) ? `![${text}](${url})` : `[${text}](${url})`;
+}
+
+/** A media field's value after choosing `id`: the id, or the list with it added. */
+export function withMedia(value: unknown, id: string, multiple: boolean): string | string[] {
+  return multiple ? toggled(value, id, true) : id;
+}
+
+/** The value after removing `id`. */
+export function withoutMedia(value: unknown, id: string, multiple: boolean): string | string[] | null {
+  return multiple ? listOf(value).filter((x) => x != id) : null;
+}
+
+export const noFiles = (): File[] => [];
+
+/** The files of a file input or a drop, as a list. */
+export function filesOf(list: FileList | null | undefined): File[] {
+  return list ? Array.from(list) : [];
+}
+
+/** The URL a preview loads: the file itself (the admin may see files no published entry uses yet). */
+export function mediaSrc(m: MediaItem): string {
+  return m.url;
+}
+
+/** A short name for a file's type: `PDF`, `SVG`, `MP4`. */
+export function fileKind(m: { mime_type: string; filename: string }): string {
+  const sub = m.mime_type.split('/')[1] ?? '';
+  const name = sub.replace(/\+.*$/, '').replace(/^x-/, '');
+  return (name || m.filename.split('.').pop() || 'file').toUpperCase();
+}
+
+/** The media ids a form's media fields hold, for loading their previews. */
+export function mediaIdsOf(fields: Field[], draft: Draft | null | undefined): string[] {
+  const ids = fields.filter((f) => f.widget == 'media').flatMap((f) => listOf(draft?.[f.name]));
+  return [...new Set(ids)];
+}
+
+/** The draft after the media picker chose `id` for a media field (unchanged for a Markdown insert). */
+export function draftWithMedia(draft: Draft, pick: Pick | null, id: string): Draft {
+  if (!pick || pick.into != 'field') return draft;
+  return { ...draft, [pick.field]: withMedia(draft[pick.field], id, pick.multiple) };
+}
+
+/** An entry that uses a media item (`GET /admin/api/media/{id}/usage`, and a refused delete). */
+export interface MediaUse {
+  collection: string;
+  id: string;
+  title?: string | null;
+  published: boolean;
+}
+
+export const noUses = (): MediaUse[] => [];
+
+/** The entries a refused delete names (409 `media_in_use`). */
+export function usesOf(body: unknown): MediaUse[] {
+  const uses = body && typeof body == 'object' && 'uses' in body ? (body as { uses: unknown }).uses : null;
+  return Array.isArray(uses) ? (uses as MediaUse[]) : [];
+}
+
+/** The details form of a media item. */
+export interface MediaEdit {
+  alt: string;
+  filename: string;
+  saved: boolean;
+}
+
+export function mediaEdit(m: MediaItem | null): MediaEdit {
+  return { alt: m?.alt ?? '', filename: m?.filename ?? '', saved: false };
 }

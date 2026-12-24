@@ -20,8 +20,10 @@ pub struct Config {
     pub database: Option<PathBuf>,
     /// The directory of model files.
     pub models_dir: PathBuf,
-    /// Where uploaded media go. Default: `<data_dir>/media`. Used from M6.
+    /// Where uploaded media go. Default: `<data_dir>/media`. Not used with `[cms.media.s3]`.
     pub media_dir: Option<PathBuf>,
+    /// Upload limits, and S3 instead of the media directory (`[cms.media]`).
+    pub media: MediaConfig,
     /// Login, sessions and API keys (`[cms.auth]`).
     pub auth: sintera_http::AuthConfig,
     /// Serve the built-in admin UI under `<base_path>/admin/` (`admin_ui = false` turns it off,
@@ -43,10 +45,36 @@ impl Default for Config {
             database: None,
             models_dir: PathBuf::from("models"),
             media_dir: None,
+            media: MediaConfig::default(),
             auth: sintera_http::AuthConfig::default(),
             admin_ui: true,
             keep_revisions: 50,
             event_retention_days: 7,
+        }
+    }
+}
+
+/// `[cms.media]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MediaConfig {
+    /// The largest upload, in MB.
+    pub max_size_mb: u64,
+    /// Accepted types, sniffed from the bytes: `image/png`, or `image/*` for a family.
+    pub allowed_types: Vec<String>,
+    /// Keep media in S3 (or an S3-compatible store) instead of `media_dir`.
+    pub s3: Option<crate::S3Media>,
+}
+
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self {
+            max_size_mb: 20,
+            allowed_types: sintera_http::DEFAULT_ALLOWED_TYPES
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            s3: None,
         }
     }
 }

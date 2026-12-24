@@ -14,6 +14,8 @@ export type {
   SavedLike as CmsEntryLike,
   RevisionInfo as CmsRevision,
   RevisionFull as CmsRevisionFull,
+  MediaItem as CmsMedia,
+  Pick as CmsPick,
 } from './model';
 export type { Saved as CmsSaved } from './api';
 

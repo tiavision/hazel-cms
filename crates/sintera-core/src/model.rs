@@ -445,6 +445,25 @@ impl Model {
         out
     }
 
+    /// Media fields: the field, the types it accepts (`x-cms-media`, e.g. `image/*`) and whether it
+    /// holds several (an array whose items carry `x-cms-media`).
+    pub fn media_fields(&self) -> Vec<(&str, &str, bool)> {
+        let mut out = Vec::new();
+        for f in &self.fields {
+            if let Some(t) = f.schema.get("x-cms-media").and_then(Value::as_str) {
+                out.push((f.name.as_str(), t, false));
+            } else if let Some(t) = f
+                .schema
+                .get("items")
+                .and_then(|i| i.get("x-cms-media"))
+                .and_then(Value::as_str)
+            {
+                out.push((f.name.as_str(), t, true));
+            }
+        }
+        out
+    }
+
     /// The default list sort, from `x-cms-list.sort`, else `-updated_at`.
     pub fn default_admin_sort(&self) -> String {
         self.schema
@@ -492,6 +511,8 @@ fn default_widget(f: &Map<String, Value>) -> Option<&'static str> {
             let items = f.get("items")?;
             if items.get("x-cms-relation").is_some() {
                 Some("relation")
+            } else if items.get("x-cms-media").is_some() {
+                Some("media")
             } else if items.get("enum").is_some() {
                 Some("select")
             } else if items.get("type").and_then(Value::as_str) == Some("string") {

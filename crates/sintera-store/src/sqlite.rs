@@ -1076,6 +1076,38 @@ impl Store for SqliteStore {
         crate::sqlite_auth::prune_login_states(&self.pool, created_before).await
     }
 
+    async fn create_media(&self, media: Media) -> Result<()> {
+        crate::sqlite_media::create(&self.pool, media).await
+    }
+
+    async fn get_media(&self, id: &str) -> Result<Option<Media>> {
+        crate::sqlite_media::get(&self.pool, id).await
+    }
+
+    async fn get_media_many(&self, ids: &[String]) -> Result<Vec<Media>> {
+        crate::sqlite_media::get_many(&self.pool, ids).await
+    }
+
+    async fn list_media(&self, query: &MediaQuery) -> Result<Vec<Media>> {
+        crate::sqlite_media::list(&self.pool, query).await
+    }
+
+    async fn update_media(&self, id: &str, alt: &str, filename: &str, at: &str) -> Result<Media> {
+        crate::sqlite_media::update(&self.pool, id, alt, filename, at).await
+    }
+
+    async fn delete_media(&self, id: &str) -> Result<bool> {
+        crate::sqlite_media::delete(&self.pool, id).await
+    }
+
+    async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>> {
+        crate::sqlite_media::uses(&self.pool, id).await
+    }
+
+    async fn media_is_published(&self, id: &str) -> Result<bool> {
+        crate::sqlite_media::is_published(&self.pool, id).await
+    }
+
     async fn create_api_key(&self, key: ApiKey) -> Result<()> {
         crate::sqlite_auth::create_api_key(&self.pool, key).await
     }

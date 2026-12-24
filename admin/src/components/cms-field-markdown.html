@@ -1,10 +1,17 @@
 <!-- Markdown, edited with sinter-richtext's <rt-editor>; the preview is drawn the way the site draws it.
+     "Insert file" asks the editor for the media picker (`pick`); the chosen file goes in at the cursor.
      The textarea's own native `change` (on blur) bubbles through the tag too and carries no detail: only
      the editor's event, with the text, is passed on. -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown; pick: CmsPick }">
   <div data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }">
     <!-- rt-editor names its textarea itself (label); the label above it is only visible text. -->
-    <label data-sn-text="field.label"></label>
+    <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-align="center">
+      <label data-sn-text="field.label"></label>
+      <!-- The picker inserts the chosen file at the cursor: an image, or a link to any other file. -->
+      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="image"
+              data-sn-attr="{ 'aria-label': 'Insert an image or file into ' + field.label }"
+              data-sn-on-click="emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })">Insert file</button>
+    </div>
     <rt-editor data-sn-with="{ label: field.label, value: String(value ?? ''), layout: 'tabs', rows: 12, maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error }"
                data-sn-on-change="typeof $event.detail === 'string' && emit('edit', $event.detail)">
       <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: md.parse(String(value ?? '')) }"></md-doc>

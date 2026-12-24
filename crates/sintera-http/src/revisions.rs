@@ -168,6 +168,7 @@ pub async fn restore_entry_revision(
     let slug = ensure_slug(m, &mut data)?;
     // The model may have changed since: the old data must still be valid.
     check(m, &data)?;
+    crate::media::check_media_fields(&state, m, &data).await?;
     let e = state
         .store()
         .update_entry(EntryUpdate {

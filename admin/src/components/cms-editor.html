@@ -4,14 +4,20 @@
      saved meanwhile), and asks before leaving with unsaved changes. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
-       data-sn-state="{ form: cms.newForm(), errors: cms.NO_ERRORS, conflict: cms.noConflict() }">
+       data-sn-state="{ form: cms.newForm(), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia() }">
     <sn-resource name="cmsModel" src="/admin/api/models/{model}"></sn-resource>
     <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}" when="!singleton && id && id != 'new'"
                  then="form = cms.loadedForm(form, $result)"></sn-resource>
     <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}" when="singleton"
                  then="form = cms.loadedForm(form, $result)"></sn-resource>
     <sn-resource name="cmsRefs" type="CmsTitles" call="cmsApi.refTitles(cms.refTargets(cmsModel, cmsModels, form.base, form.baseParent))" when="cmsModel"></sn-resource>
+    <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsOf(cmsModel), form.draft))" when="cmsModel"></sn-resource>
     <cms-unsaved data-sn-with="{ dirty: cms.formDirty(form) }"></cms-unsaved>
+    <!-- One media picker for every media and Markdown field: `pick` says which field asked, and how. -->
+    <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null }"
+                      data-sn-on-choose="chosen = $event.detail; form.draft = cms.draftWithMedia(form.draft, pick, $event.detail.id); pick?.into == 'markdown' && run('cms-insert-media')"></cms-media-picker>
+    <span hidden id="cms-insert-media" data-sn-call="cmsApi.insertText('cms-' + (pick?.field ?? ''), chosen ? cms.mediaMarkdown(chosen) : '')"
+          data-sn-when="pick && chosen"></span>
 
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
@@ -66,12 +72,18 @@
         </div>
       </template>
       <template data-sn-for="f in cms.fieldsOf(cmsModel)">
-        <div data-sn-on-edit="form.draft[f.name] = $event.detail; errors = cms.withoutError(errors, f.name)">
+        <div data-sn-on-edit="form.draft[f.name] = $event.detail; errors = cms.withoutError(errors, f.name)"
+             data-sn-on-pick="pick = $event.detail; openDialog('cms-media-picker')">
           <template data-sn-if="f.widget == 'relation'">
             <cms-field-relation data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), titles: cmsRefs ?? {}, titleField: cms.titleFieldOf(cmsModels, f.relation) }"></cms-field-relation>
           </template>
           <template data-sn-else>
-            <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', markdown: 'cms-field-markdown', tags: 'cms-field-tags', media: 'cms-field-media', json: 'cms-field-json' }[f.widget]" data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name) }"></sn-component>
+            <template data-sn-if="f.widget == 'media'">
+              <cms-field-media data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), media: cmsFormMedia ?? [] }"></cms-field-media>
+            </template>
+            <template data-sn-else>
+              <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', markdown: 'cms-field-markdown', tags: 'cms-field-tags', json: 'cms-field-json' }[f.widget]" data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name) }"></sn-component>
+            </template>
           </template>
         </div>
       </template>

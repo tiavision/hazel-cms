@@ -269,6 +269,7 @@ pub async fn create_entry(
     let parent_id = body.get("parent_id").and_then(Value::as_str).map(str::to_owned);
     let slug = ensure_slug(m, &mut data)?;
     check(m, &data)?;
+    crate::media::check_media_fields(&state, m, &data).await?;
     let id = sintera_core::entry::new_id();
     let e = state
         .store()
@@ -350,6 +351,7 @@ pub async fn update_entry(
     };
     let slug = ensure_slug(m, &mut data)?;
     check(m, &data)?;
+    crate::media::check_media_fields(&state, m, &data).await?;
     let e = state
         .store()
         .update_entry(EntryUpdate {
@@ -506,6 +508,7 @@ pub async fn put_singleton(
     }
     let data = take_object(&mut body, "data");
     check(m, &data)?;
+    crate::media::check_media_fields(&state, m, &data).await?;
     let (e, created) = state
         .store()
         .put_singleton(SingletonPut {

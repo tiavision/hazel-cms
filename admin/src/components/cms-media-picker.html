@@ -1,0 +1,46 @@
+<!-- The media library as a dialog (one per page, id `cms-media-picker`): search, upload, and choose one
+     item, which is emitted as `choose`. `accept` (an `x-cms-media` value such as `image/*`) narrows the list
+     and the upload. Open it with openDialog('cms-media-picker'). -->
+<template data-sn-props="{ accept?: string | null }" data-sn-emits="{ choose: CmsMedia }">
+  <dialog id="cms-media-picker" aria-labelledby="cms-media-picker-title" closedby="any" data-tm-layout="stack"
+          data-sn-state="{ q: '', files: cms.noFiles(), error: '' }">
+    <sn-resource name="cmsPickList" src="/admin/api/media?q={q || null}&type={cms.mediaType(accept)}&limit=48" select="items" key="id"></sn-resource>
+    <header>
+      <h2 id="cms-media-picker-title">Choose a file</h2>
+      <button type="button" commandfor="cms-media-picker" command="close" aria-label="Close"></button>
+    </header>
+    <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <label data-tm-grow>
+        <span data-tm-sr-only>Search files</span>
+        <input type="search" placeholder="Search files" data-sn-model="q" data-sn-model-debounce="250">
+      </label>
+      <label role="button" data-tm-icon="upload">
+        <span>Upload</span>
+        <input type="file" data-tm-sr-only data-sn-attr="{ accept: accept ?? null }"
+               data-sn-on-change="files = cms.filesOf($el.files); error = ''; run('cms-pick-upload')">
+      </label>
+      <span hidden id="cms-pick-upload" data-sn-call="cmsApi.uploadAll(files)" data-sn-when="files.length > 0"
+            data-sn-then="files = cms.noFiles(); refresh(cmsPickList); $result.length == 1 && emit('choose', $result[0]); $result.length == 1 && closeDialog('cms-media-picker')"
+            data-sn-catch="files = cms.noFiles(); error = $error.detail ?? $error.message"></span>
+    </div>
+    <div role="alert">
+      <template data-sn-if="error"><p data-tm-tone="danger" data-sn-text="error"></p></template>
+    </div>
+    <ul data-tm-layout="grid" data-tm-gap="sm" data-tm-grow data-tm-scroll="y" style="--tm-min: 9rem" aria-label="Files">
+      <template data-sn-for="m in cmsPickList.filter((x) => cms.accepts(accept, x.mime_type))">
+        <li>
+          <button type="button" data-tm-variant="ghost" data-tm-layout="stack" data-tm-gap="xs"
+                  data-sn-attr="{ 'aria-label': 'Choose ' + m.filename }"
+                  data-sn-on-click="emit('choose', m); closeDialog('cms-media-picker')">
+            <cms-media-thumb data-sn-with="{ media: m }"></cms-media-thumb>
+            <small data-tm-truncate data-sn-text="m.filename"></small>
+          </button>
+        </li>
+      </template>
+    </ul>
+    <p data-sn-show="$meta.cmsPickList.loading" aria-busy="true">Loading…</p>
+    <template data-sn-if="$meta.cmsPickList.loadedAt && !cmsPickList.length && !$meta.cmsPickList.loading">
+      <p data-tm-muted data-sn-text="q ? 'No file matches.' : 'No files yet. Upload one.'"></p>
+    </template>
+  </dialog>
+</template>

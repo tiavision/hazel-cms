@@ -34,7 +34,7 @@
 mod cms;
 pub mod config;
 
-pub use cms::{Cms, CmsBuilder, Database, Error, Media};
+pub use cms::{Cms, CmsBuilder, Database, Error, Media, S3Media};
 pub use config::Config;
 
 pub use sintera_store::ContentEvent;
@@ -70,6 +70,7 @@ pub mod openapi {
             auth: config.auth.clone(),
             admin_ui: false,
             keep_revisions: None,
+            media: Default::default(),
         })
     }
 }

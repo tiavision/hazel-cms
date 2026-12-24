@@ -13,6 +13,7 @@ mod error;
 mod events;
 mod identity;
 mod listing;
+mod media;
 pub mod openapi;
 mod public;
 mod revisions;
@@ -23,6 +24,7 @@ pub use auth::{AuthConfig, OidcProviderConfig, RoleFromClaim};
 pub use error::{ApiError, ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};
 pub use events::{ContentEventBody, HEARTBEAT};
 pub use identity::{Identity, Principal};
+pub use media::{DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings};
 pub use state::{AppState, StateConfig, server_url as state_server_url};
 
 use axum::Router;
@@ -47,6 +49,9 @@ pub fn router(state: AppState) -> Router {
         // Public API
         .route("/api/v1/openapi.json", get(public::openapi))
         .route("/api/v1/events", get(events::public_events))
+        .route("/api/v1/media/{id}", get(media::public_media))
+        .route("/media/{id}", get(media::serve_file))
+        .route("/media/{id}/{filename}", get(media::serve_file))
         .route("/api/v1/{collection}", get(public::collection))
         .route("/api/v1/{collection}/by-slug/{slug}", get(public::by_slug))
         .route("/api/v1/{collection}/by-path", get(public::by_path))
@@ -69,6 +74,24 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/admin/api/audit", get(admin_auth::list_audit))
         .route("/admin/api/events", get(events::admin_events))
+        .route(
+            "/admin/api/media",
+            get(media::list_media)
+                .post(media::upload_media)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    // The form around the file, too.
+                    usize::try_from(state.media_settings().max_bytes)
+                        .unwrap_or(usize::MAX)
+                        .saturating_add(64 * 1024),
+                )),
+        )
+        .route(
+            "/admin/api/media/{id}",
+            get(media::get_media)
+                .patch(media::update_media)
+                .delete(media::delete_media),
+        )
+        .route("/admin/api/media/{id}/usage", get(media::media_usage))
         .route("/admin/api/models", get(admin::list_models))
         .route("/admin/api/models/{name}", get(admin::get_model))
         .route(

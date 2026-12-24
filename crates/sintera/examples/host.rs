@@ -102,6 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .base_path("/cms")
         .models_dir(models)
         .database(sintera::Database::path(data.join("cms.db")))
+        .media(sintera::Media::fs(data.join("media")))
         .identity(HostIdentity)
         .build()
         .await?;

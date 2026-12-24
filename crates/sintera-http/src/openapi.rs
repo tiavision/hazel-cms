@@ -17,11 +17,12 @@ use crate::auth::AuthConfig;
 use crate::error::{ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};
 use crate::events::ContentEventBody;
 use crate::listing::MAX_LIMIT;
+use crate::media::{MediaBody, MediaInUseBody, MediaList, MediaUpdate, MediaUpload, MediaUsage, MediaUseBody};
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(crate::public::openapi, crate::events::public_events),
-    components(schemas(ErrorBody, ContentEventBody))
+    paths(crate::public::openapi, crate::events::public_events, crate::media::public_media),
+    components(schemas(ErrorBody, ContentEventBody, MediaBody))
 )]
 struct PublicFixed;
 
@@ -40,6 +41,12 @@ struct PublicFixed;
         crate::admin_auth::revoke_api_key,
         crate::admin_auth::list_audit,
         crate::events::admin_events,
+        crate::media::upload_media,
+        crate::media::list_media,
+        crate::media::get_media,
+        crate::media::update_media,
+        crate::media::delete_media,
+        crate::media::media_usage,
     ),
     components(schemas(
         ErrorBody,
@@ -61,6 +68,13 @@ struct PublicFixed;
         AuditEntryBody,
         AuditList,
         ContentEventBody,
+        MediaBody,
+        MediaList,
+        MediaUseBody,
+        MediaUsage,
+        MediaInUseBody,
+        MediaUpload,
+        MediaUpdate,
     ))
 )]
 struct AdminFixed;

@@ -14,6 +14,9 @@
         <a data-sn-href="/__sintera__/admin/c/{m.name}" data-tm-icon="folder"
            data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
       </template>
+      <span data-tm-caption data-tm-rail-label>Library</span>
+      <a href="/__sintera__/admin/media" data-tm-icon="image"
+         data-sn-attr="{ 'aria-current': current == '$media' ? 'page' : null }"><span>Media</span></a>
       <template data-sn-if="cmsModels.some((x) => x.kind == 'singleton')">
         <span data-tm-caption data-tm-rail-label>Settings</span>
       </template>

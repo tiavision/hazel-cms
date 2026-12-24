@@ -23,6 +23,20 @@ models_dir = "models"
 # Days the event log keeps changes for event streams that reconnect (0 = keep all).
 # event_retention_days = 7
 
+[cms.media]
+# The largest upload, in MB.
+# max_size_mb = 20
+# Accepted types, read from the file's bytes ("image/*" allows a family).
+# allowed_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf"]
+
+# Keep media in S3 (or an S3-compatible store) instead of media_dir.
+# [cms.media.s3]
+# bucket = "my-cms"
+# region = "eu-central-1"
+# endpoint = "http://localhost:9000"
+# path_style = true
+# prefix = "cms/media"
+
 [cms.auth]
 # Who becomes admin on first login: "<issuer>|<subject>", or an email the provider has verified.
 # bootstrap_admins = ["https://id.example.com|<pocket-id-user-id>"]

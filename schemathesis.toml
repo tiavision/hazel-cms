@@ -2,6 +2,7 @@
 #
 # Schema-valid requests may still get 400 or 422 for rules a JSON Schema cannot express:
 # an opaque pagination cursor that does not decode (400), a parent page that does not exist or
-# a slug another entry already uses (422). Everything else stays strict.
+# a slug another entry already uses (422), an upload whose bytes are not an allowed file type (415)
+# or a media id that does not exist (422). Everything else stays strict.
 [checks.positive_data_acceptance]
-expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "422"]
+expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "413", "415", "422"]
