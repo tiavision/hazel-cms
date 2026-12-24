@@ -3,7 +3,8 @@
      the row is a drop target for <alloy-drop> around the tree (`data-al-drop`) and its title what is dragged
      (`data-al-drag`), apart from the handle, so the two drags never start from the same press. `dragged` is
      the page being dragged onto another, to refuse targets it cannot go to. The toggle and Move… buttons emit
-     `toggle` and `plan`. `personal` pages have no status: they are never published. Events of the groups inside bubble up to the tree. -->
+     `toggle` and `plan`. `personal` pages have no status: they are never published. Events of the groups inside bubble up to the tree; a `move`
+     is prevented, so that the groups around this one leave it alone. -->
 <template data-sn-props="{ collection: string; items: CmsTreeNode[]; parent: string; closed: string[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; dragged: string; personal?: boolean }"
           data-sn-emits="{ flip: string; plan: CmsTreeNode; reorder: CmsMovePlan }">
   <div class="cms-tree-group">

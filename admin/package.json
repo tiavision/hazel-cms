@@ -9,15 +9,14 @@
     "check": "sinter check --strict && temper check .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "test": "vitest run",
-    "e2e": "vitest run --config e2e/vitest.config.ts",
-    "postinstall": "node scripts/patch-alloy.mjs"
+    "e2e": "vitest run --config e2e/vitest.config.ts"
   },
   "dependencies": {
-    "@tiaforge-ui/sinter": "0.24.0",
-    "@tiaforge-ui/sinter-markdown": "0.24.0",
+    "@tiaforge-ui/sinter": "0.25.0",
+    "@tiaforge-ui/sinter-markdown": "0.25.0",
     "@tiaforge-ui/sinter-richtext": "file:../vendor/sinter-richtext",
     "@tiaforge-ui/temper": "0.5.0",
-    "@tiavision/sinter-alloy": "0.2.1",
+    "@tiavision/sinter-alloy": "0.3.0",
     "diff": "9.0.0"
   },
   "devDependencies": {

@@ -217,8 +217,19 @@ test('an editor creates, edits and saves a page, with validation errors and a co
   // The settings singleton, with a relation to a page.
   await page.getByRole('navigation').getByRole('link', { name: 'Settings' }).click();
   await page.getByLabel('Site title').fill('My wiki');
-  await page.getByRole('combobox', { name: 'Home page' }).fill('Getting');
+  // With the pointer, then again with the keyboard: a pick shows as a badge and empties the field.
+  const home = page.getByRole('combobox', { name: 'Home page' });
+  const picked = page.getByRole('button', { name: 'Remove Getting started, mine' });
+  await home.fill('Getting');
   await page.getByRole('option', { name: 'Getting started, mine' }).click();
+  await picked.click();
+  await expect.poll(() => picked.count()).toBe(0);
+  await home.fill('Getting');
+  await page.getByRole('option', { name: 'Getting started, mine' }).waitFor();
+  await home.press('ArrowDown');
+  await home.press('Enter');
+  await picked.waitFor();
+  expect(await home.inputValue()).toBe('');
   await save(page);
   await expect.poll(async () => (await api(page, '/singletons/settings')).data).toEqual({ site_title: 'My wiki', home_page: id });
   done();

@@ -1,1 +1,0 @@
-(function(){var{observe:e,requests:t}=globalThis[Symbol.for(`sinter.early.rt`)];e(()=>({ir:{},fns:[],scopes:()=>[],render:()=>{},req:(e,t,n,r=[{h:{"X-CMS-Request":`1`}}])=>{e(()=>`/__sintera__/auth/providers`,r[0]),e(()=>`/__sintera__/admin/api/me`,r[0])}}),t())})();

@@ -1,0 +1,1 @@
+(function(){var{observe:e,st:t}=globalThis[Symbol.for(`sinter.early.rt`)];e(()=>{let e=[e=>({})];return{ir:{},fns:e,scopes:n=>{let r=[];return r[0]=t(n,e[0],0),r},render:()=>{}}})})();

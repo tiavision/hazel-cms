@@ -141,8 +141,7 @@ keys and Space again), drag its title onto another page to put it below that pag
 level"), or use "Move…" to pick a parent and place with the keyboard. Every move is one call of the
 move endpoint. Blocks fields show their items as cards: add an item of a kind, edit it inline,
 close it, remove it, and reorder by dragging or with the keyboard. The sortable lists and drag and
-drop come from [sinter-alloy](https://github.com/tiavision/sinter-alloy) (patched at install by
-`admin/scripts/patch-alloy.mjs` so the tree's nested lists measure only their own rows). A search or filter switches to
+drop come from [sinter-alloy](https://github.com/tiavision/sinter-alloy). A search or filter switches to
 a flat table with paths. Markdown fields have "Link page" (find a page, insert an `entry:` link);
 the form shows which pages link here ("Linked from") and asks before deleting a linked page. The
 list filters pages with broken links and pages nothing links to, and Search (in the rail) searches

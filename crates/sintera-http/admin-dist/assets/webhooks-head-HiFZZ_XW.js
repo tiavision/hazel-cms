@@ -1,1 +1,0 @@
-(function(){var{observe:e,st:t,requests:n}=globalThis[Symbol.for(`sinter.early.rt`)];e(()=>{let e=[e=>({})];return{ir:{},fns:e,scopes:n=>{let r=[];return r[0]=t(n,e[0],0),r},render:()=>{},req:(e,t,n,r=[{h:{"X-CMS-Request":`1`}}])=>{e(()=>`/__sintera__/admin/api/me`,r[0]),e(()=>`/__sintera__/admin/api/models`,r[0]),e(()=>`/__sintera__/admin/api/webhooks`,r[0])}}},n())})();

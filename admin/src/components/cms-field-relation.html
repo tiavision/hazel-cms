@@ -1,9 +1,9 @@
-<!-- A link to another entry (or several): search the target collection by title as you type. -->
+<!-- A link to another entry (or several): search the target collection by title as you type (sinter-alloy's combobox). -->
 <template data-sn-props="{ field: CmsField; value: unknown; error: string | null; titles?: { [id: string]: string }; titleField?: string | null }"
           data-sn-emits="{ edit: unknown }">
   <div>
   <cms-label data-sn-with="{ field, error }">
-    <div data-tm-layout="stack" data-tm-gap="xs" data-sn-state="{ q: '', results: cms.noRefs(), picked: cms.noTitles(), open: false }">
+    <div data-tm-layout="stack" data-tm-gap="xs" data-sn-state="{ q: '', results: cms.noRefs(), picked: cms.noTitles() }">
       <ul data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap" data-sn-attr="{ 'aria-label': field.label }">
         <template data-sn-for="id in cms.listOf(value)">
           <li data-tm-badge>
@@ -14,19 +14,13 @@
           </li>
         </template>
       </ul>
-      <div data-tm-combo>
-        <input type="search" role="combobox" autocomplete="off" placeholder="Search…" data-sn-model="q"
-               data-sn-attr="{ id: 'cms-' + field.name, 'aria-expanded': open && results.length > 0, 'aria-controls': cms.inputId(field.name) + '-list', 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }"
-               data-sn-call="cmsApi.searchEntries(field.relation ?? '', titleField ?? null, q)" data-sn-trigger="input" data-sn-debounce="200"
-               data-sn-concurrency="latest" data-sn-then="results = $result; open = true"
-               data-sn-options data-sn-on-sn-dismiss="open = false">
-        <div data-tm-menu role="listbox" data-sn-attr="{ id: 'cms-' + field.name + '-list', 'aria-label': field.label }" data-sn-show="open && results.length > 0">
-          <template data-sn-for="r in results">
-            <button type="button" role="option" data-sn-text="r.title"
-                    data-sn-on-click="picked[r.id] = r.title; emit('edit', field.multiple ? cms.toggled(value, r.id, true) : r.id); open = false; q = ''"></button>
-          </template>
-        </div>
-      </div>
+      <alloy-combobox data-sn-with="{ items: results, keyOf: (r) => r.id, nameOf: (r) => r.title, text: { list: field.label } }"
+                      data-sn-call="cmsApi.searchEntries(field.relation ?? '', titleField ?? null, $event.detail)" data-sn-trigger="query" data-sn-debounce="200"
+                      data-sn-concurrency="latest" data-sn-then="results = $result"
+                      data-sn-on-pick="$event.preventDefault(); picked[$event.detail.id] = $event.detail.title; emit('edit', field.multiple ? cms.toggled(value, $event.detail.id, true) : $event.detail.id); q = ''">
+        <input slot="field" type="search" autocomplete="off" placeholder="Search…" data-sn-model="q" data-sn-options
+               data-sn-attr="{ id: 'cms-' + field.name, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }">
+      </alloy-combobox>
     </div>
   </cms-label>
   </div>

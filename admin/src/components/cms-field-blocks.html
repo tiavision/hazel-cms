@@ -18,7 +18,7 @@
     </template>
 
     <alloy-sortable data-sn-with="{ items: cms.blockRows(field, value, keys), keyOf: (r) => r.key, nameOf: (r) => r.name, label: field.label }"
-                    data-sn-on-move="$event.preventDefault(); keys = cms.keysMoved(keys, cms.blockCount(value), $event.detail); emit('edit', cms.blockMoved(value, $event.detail))">
+                    data-sn-on-move="keys = cms.keysMoved(keys, cms.blockCount(value), $event.detail); emit('edit', cms.blockMoved(value, $event.detail))">
       <div slot="item" class="cms-block" data-tm-grow data-tm-layout="stack" data-tm-gap="sm"
            data-sn-let="{ r: $slot.item, open: !shut.includes($slot.item.key), itemError: cms.errorFor(errors, field.name + '.' + $slot.item.index) ?? cms.errorFor(errors, field.name + '.' + $slot.item.index + '.type') }"
            data-sn-attr="{ id: 'cms-' + field.name + '.' + r.index, 'aria-label': r.name }">
