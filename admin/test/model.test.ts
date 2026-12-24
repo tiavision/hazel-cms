@@ -116,10 +116,10 @@ describe('errors', () => {
         ],
       },
     });
-    expect(errors.fields).toEqual({ title: 'Required', tags: 'too long; too long' });
-    expect(errors.general).toEqual(['something else', '/parent_id: no such page']);
+    expect(errors.fields).toEqual({ title: 'Required', tags: 'too long; too long', parent_id: 'no such page' });
+    expect(errors.general).toEqual(['something else']);
     expect(cms.errorList(errors, cms.fieldsOf(pages)).map((e) => e.name)).toEqual(['title', 'tags']);
-    expect(cms.withoutError(errors, 'title').fields).toEqual({ tags: 'too long; too long' });
+    expect(cms.withoutError(errors, 'title').fields).toEqual({ tags: 'too long; too long', parent_id: 'no such page' });
   });
 
   test('a 409 is a conflict, not a message', () => {
@@ -279,5 +279,54 @@ describe('page tree', () => {
 
   test('writes link labels safely', () => {
     expect(cms.entryLink({ id: 'X', title: 'A [b]' })).toBe('[A \\[b\\]](entry:X)');
+  });
+});
+
+describe('page types', () => {
+  const typed: cms.ModelLike = {
+    name: 'docs',
+    label: 'Docs',
+    kind: 'tree',
+    title_field: 'title',
+    schema: {
+      type: 'object',
+      required: ['title'],
+      properties: { title: { type: 'string' }, body: { type: 'string' }, owner: { type: 'string' } },
+      'x-cms-types': {
+        page: { label: 'Page', fields: [] },
+        runbook: { label: 'Runbook', fields: ['owner'], required: ['owner'], children: ['runbook'] },
+      },
+      'x-cms-default-type': 'page',
+    },
+  };
+
+  test('types and their fields', () => {
+    expect(cms.typesOf(typed).map((t) => t.name)).toEqual(['page', 'runbook']);
+    expect(cms.hasTypes(pages)).toBe(false);
+    expect(cms.newType(typed)).toBe('page');
+    expect(cms.newType(typed, 'runbook')).toBe('runbook');
+    expect(cms.newType(typed, 'nope')).toBe('page');
+    expect(cms.fieldsFor(typed, 'page').map((f) => f.name)).toEqual(['title', 'body']);
+    const rb = cms.fieldsFor(typed, 'runbook');
+    expect(rb.map((f) => f.name)).toEqual(['title', 'body', 'owner']);
+    expect(rb.find((f) => f.name == 'owner')?.required).toBe(true);
+    expect(cms.childType(cms.typesOf(typed), 'runbook')).toBe('runbook');
+    expect(cms.childType(cms.typesOf(typed), 'page')).toBe('');
+  });
+
+  test('saving sends the type and only its fields', () => {
+    const form = { ...cms.newForm(null, 'page'), draft: { title: 'A', owner: 'ops' } };
+    expect(cms.typedForm(form, typed).draft).toEqual({ title: 'A' });
+    const saved = cms.savedForm({ id: '1', rev: 1, type: 'page', data: { title: 'A' } } as cms.SavedLike);
+    expect(cms.formDirty(saved)).toBe(false);
+    const changed = { ...saved, type: 'runbook' };
+    expect(cms.formDirty(changed)).toBe(true);
+    expect(cms.patchBody(changed.draft, changed.base, '', '', changed.type, changed.baseType)).toEqual({ data: {}, type: 'runbook' });
+  });
+
+  test('type and parent errors land on their fields', () => {
+    const e = cms.formErrors({ status: 422, body: { errors: [{ path: '/type', message: 'no' }, { path: '/parent_id', message: 'not here' }] }, message: '' });
+    expect(e.fields).toEqual({ type: 'no', parent_id: 'not here' });
+    expect(cms.errorText({ body: { errors: [{ message: 'a' }, { message: 'b' }] }, message: 'x' })).toBe('a; b');
   });
 });

@@ -4,8 +4,9 @@
      saved meanwhile), and asks before leaving with unsaved changes. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
-       data-sn-state="{ form: cms.newForm($url.parent), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef() }">
-    <sn-resource name="cmsModel" src="/admin/api/models/{model}"></sn-resource>
+       data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef() }">
+    <sn-resource name="cmsModel" src="/admin/api/models/{model}"
+                 then="form = form.entry || form.type ? form : cms.newForm(form.parent, cms.newType($result, $url.type))"></sn-resource>
     <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}" when="!singleton && id && id != 'new'"
                  then="form = cms.loadedForm(form, $result)"></sn-resource>
     <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}" when="singleton"
@@ -13,7 +14,7 @@
     <sn-resource name="cmsRefs" type="CmsTitles" call="cmsApi.refTitles(cms.refTargets(cmsModel, cmsModels, form.base, form.baseParent))" when="cmsModel"></sn-resource>
     <sn-resource name="cmsBacklinks" src="/admin/api/collections/{model}/entries/{id}/backlinks" select="items" key="id"
                  when="!singleton && id && id != 'new' && cms.hasMarkdown(cmsModel)"></sn-resource>
-    <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsOf(cmsModel), form.draft))" when="cmsModel"></sn-resource>
+    <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft))" when="cmsModel"></sn-resource>
     <cms-unsaved data-sn-with="{ dirty: cms.formDirty(form) }"></cms-unsaved>
     <!-- One media picker for every media and Markdown field: `pick` says which field asked, and how. -->
     <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null }"
@@ -76,7 +77,7 @@
         <div data-tm-callout data-tm-tone="danger" data-tm-layout="stack" data-tm-gap="xs">
           <strong>Not saved. Please check:</strong>
           <ul>
-            <template data-sn-for="e in cms.errorList(errors, cms.fieldsOf(cmsModel))">
+            <template data-sn-for="e in cms.errorList(errors, cms.formFields(cmsModel, form.type))">
               <li><a data-sn-href="#cms-{e.name}" data-sn-text="e.label + ': ' + e.message"></a></li>
             </template>
             <template data-sn-for="m in errors.general"><li data-sn-text="m"></li></template>
@@ -86,16 +87,21 @@
     </div>
 
     <form id="cms-save" novalidate data-tm-layout="stack" data-tm-gap="md"
-          data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, form, message)"
+          data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, cms.typedForm(form, cmsModel), message)"
           data-sn-when="cmsModel && !conflict"
           data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' && navigate('/__sintera__/admin/c/' + model + '/' + $result.id, { replace: true })"
           data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">
       <template data-sn-if="cmsModel?.kind == 'tree'">
         <div data-sn-on-edit="form.parent = String($event.detail ?? '')">
-          <cms-field-relation data-sn-with="{ field: cms.parentField(cmsModel), value: form.parent, error: null, titles: cmsRefs ?? {}, titleField: cmsModel.title_field ?? null }"></cms-field-relation>
+          <cms-field-relation data-sn-with="{ field: cms.parentField(cmsModel), value: form.parent, error: cms.errorFor(errors, 'parent_id'), titles: cmsRefs ?? {}, titleField: cmsModel.title_field ?? null }"></cms-field-relation>
         </div>
       </template>
-      <template data-sn-for="f in cms.fieldsOf(cmsModel)">
+      <template data-sn-if="cms.hasTypes(cmsModel)">
+        <div data-sn-on-edit="form.type = String($event.detail ?? ''); errors = cms.withoutError(errors, 'type')">
+          <cms-field-select data-sn-with="{ field: cms.typeField(cmsModel, !!form.entry), value: form.type, error: cms.errorFor(errors, 'type') }"></cms-field-select>
+        </div>
+      </template>
+      <template data-sn-for="f in cms.fieldsFor(cmsModel, form.type)">
         <div data-sn-on-edit="form.draft[f.name] = $event.detail; errors = cms.withoutError(errors, f.name)"
              data-sn-on-pick="pick = $event.detail; openDialog('cms-media-picker')"
              data-sn-on-linkto="linkField = $event.detail; linkTo = null; openDialog('cms-link-picker')">

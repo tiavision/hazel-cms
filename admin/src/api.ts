@@ -29,8 +29,8 @@ const csrf = { 'X-CMS-Request': '1' };
 const ifMatch = (rev: number | null) => (rev == null ? csrf : { ...csrf, 'If-Match': `"${rev}"` });
 
 /** Creates a draft. */
-export async function createEntry(collection: string, data: object, parentId: string | null, message: string, ctx: Ctx): Promise<Saved> {
-  const body = { data, ...(parentId ? { parent_id: parentId } : {}), ...withMessage(message) };
+export async function createEntry(collection: string, data: object, parentId: string | null, message: string, ctx: Ctx, type = ''): Promise<Saved> {
+  const body = { data, ...(parentId ? { parent_id: parentId } : {}), ...(type ? { type } : {}), ...withMessage(message) };
   return (await ctx.request(`${API}/collections/${enc(collection)}/entries`, { method: 'POST', body, headers: csrf })) as Saved;
 }
 
@@ -156,8 +156,8 @@ export async function refTitles(
  */
 export async function save(model: string, id: string | null, singleton: boolean, form: Form, message: string, ctx: Ctx): Promise<Saved> {
   if (singleton) return putSingleton(model, form.entry?.rev ?? null, putData(form.draft), message, ctx);
-  if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, message, ctx);
-  const body = { ...patchBody(form.draft, form.base, form.parent, form.baseParent), ...withMessage(message) };
+  if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, message, ctx, form.type);
+  const body = { ...patchBody(form.draft, form.base, form.parent, form.baseParent, form.type, form.baseType), ...withMessage(message) };
   return updateEntry(model, id, form.entry.rev, body, ctx);
 }
 

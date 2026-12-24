@@ -20,6 +20,7 @@ export type {
   ModelChoice as CmsModelChoice,
   TreeNode as CmsTreeNode,
   Backlink as CmsBacklink,
+  PageType as CmsPageType,
 } from './model';
 export type { Saved as CmsSaved } from './api';
 

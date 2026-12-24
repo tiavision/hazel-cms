@@ -94,31 +94,117 @@ export function fieldsOf(model: ModelLike | null | undefined): Field[] {
   const schema = model?.schema ?? {};
   const props = (schema['properties'] ?? {}) as { [name: string]: Schema };
   const required = Array.isArray(schema['required']) ? (schema['required'] as string[]) : [];
-  return Object.entries(props).map(([name, p]) => {
-    const items = p['type'] == 'array' && p['items'] && typeof p['items'] == 'object' ? (p['items'] as Schema) : null;
-    const src = items ?? p;
-    const values = Array.isArray(src['enum']) ? (src['enum'] as unknown[]) : [];
-    const labels = (src['x-cms-labels'] ?? {}) as { [v: string]: string };
-    const widget = widgetOf(p, items);
-    return {
-      name,
-      label: str(p['x-cms-label']) ?? humanize(name),
-      help: str(p['x-cms-help']),
-      widget,
-      required: required.includes(name),
-      type: str(p['type']) ?? 'string',
-      multiple: p['type'] == 'array',
-      minLength: num(src['minLength']),
-      maxLength: num(src['maxLength']),
-      pattern: str(src['pattern']),
-      min: num(p['minimum']) ?? num(p['exclusiveMinimum']),
-      max: num(p['maximum']) ?? num(p['exclusiveMaximum']),
-      step: num(p['multipleOf']) ?? (p['type'] == 'integer' ? 1 : null),
-      choices: values.map((v) => ({ value: String(v), label: labels[String(v)] ?? String(v) })),
-      relation: str(p['x-cms-relation']) ?? str(items?.['x-cms-relation']),
-      media: str(p['x-cms-media']) ?? str(items?.['x-cms-media']),
-    };
-  });
+  return Object.entries(props).map(([name, p]) => fieldOf(name, p, required.includes(name)));
+}
+
+/** One field from its schema. */
+function fieldOf(name: string, p: Schema, isRequired: boolean): Field {
+  const items = p['type'] == 'array' && p['items'] && typeof p['items'] == 'object' ? (p['items'] as Schema) : null;
+  const src = items ?? p;
+  const values = Array.isArray(src['enum']) ? (src['enum'] as unknown[]) : [];
+  const labels = (src['x-cms-labels'] ?? {}) as { [v: string]: string };
+  const widget = widgetOf(p, items);
+  return {
+    name,
+    label: str(p['x-cms-label']) ?? humanize(name),
+    help: str(p['x-cms-help']),
+    widget,
+    required: isRequired,
+    type: str(p['type']) ?? 'string',
+    multiple: p['type'] == 'array',
+    minLength: num(src['minLength']),
+    maxLength: num(src['maxLength']),
+    pattern: str(src['pattern']),
+    min: num(p['minimum']) ?? num(p['exclusiveMinimum']),
+    max: num(p['maximum']) ?? num(p['exclusiveMaximum']),
+    step: num(p['multipleOf']) ?? (p['type'] == 'integer' ? 1 : null),
+    choices: values.map((v) => ({ value: String(v), label: labels[String(v)] ?? String(v) })),
+    relation: str(p['x-cms-relation']) ?? str(items?.['x-cms-relation']),
+    media: str(p['x-cms-media']) ?? str(items?.['x-cms-media']),
+  };
+}
+
+/** A page type of a tree model (`x-cms-types`). */
+export interface PageType {
+  name: string;
+  label: string;
+  /** The type's own fields; the model's other fields are shared. */
+  fields: string[];
+  required: string[];
+  /** The types allowed below a page of this type; null for any. */
+  children: string[] | null;
+}
+
+/** The model's page types, in model order; empty for a model without types. */
+export function typesOf(model: ModelLike | null | undefined): PageType[] {
+  const t = (model?.schema['x-cms-types'] ?? {}) as { [name: string]: Schema };
+  const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x == 'string') : []);
+  return Object.entries(t).map(([name, d]) => ({
+    name,
+    label: str(d['label']) ?? humanize(name),
+    fields: names(d['fields']),
+    required: names(d['required']),
+    children: Array.isArray(d['children']) ? names(d['children']) : null,
+  }));
+}
+
+export function hasTypes(model: ModelLike | null | undefined): boolean {
+  return typesOf(model).length > 0;
+}
+
+/** The type a new page gets: `wanted` if the model has it, else the model's default type ('' without types). */
+export function newType(model: ModelLike | null | undefined, wanted?: string | null): string {
+  const types = typesOf(model);
+  if (wanted && types.some((t) => t.name == wanted)) return wanted;
+  return str(model?.schema['x-cms-default-type']) ?? types[0]?.name ?? '';
+}
+
+/** The type to offer for a new page under a page of type `parent`: the first allowed one. */
+export function childType(types: readonly PageType[], parent: string | null | undefined): string {
+  const allowed = types.find((t) => t.name == parent)?.children;
+  return allowed?.[0] ?? '';
+}
+
+export function typeLabel(types: readonly PageType[], name: string | null | undefined): string {
+  return types.find((t) => t.name == name)?.label ?? name ?? '';
+}
+
+/** The fields a page of type `type` has: the shared ones and the type's own (all, without types). */
+export function fieldsFor(model: ModelLike | null | undefined, type: string | null | undefined): Field[] {
+  const types = typesOf(model);
+  if (!types.length) return fieldsOf(model);
+  const own = types.find((t) => t.name == type);
+  const owned = new Set(types.flatMap((t) => t.fields));
+  return fieldsOf(model)
+    .filter((f) => !owned.has(f.name) || own?.fields.includes(f.name))
+    .map((f) => (own?.required.includes(f.name) ? { ...f, required: true } : f));
+}
+
+/** The page type as a select field of the form. */
+export function typeField(model: ModelLike, saved: boolean): Field {
+  return {
+    name: 'type', label: 'Page type',
+    help: saved ? 'Changing it drops the fields the new type does not have (the history keeps them).' : null,
+    widget: 'select', required: true, type: 'string', multiple: false, minLength: null, maxLength: null, pattern: null,
+    min: null, max: null, step: null, choices: typesOf(model).map((t) => ({ value: t.name, label: t.label })), relation: null, media: null,
+  };
+}
+
+/** The form's fields for the error summary: parent and type (where shown), then the data fields. */
+export function formFields(model: ModelLike | null | undefined, type: string | null | undefined): Field[] {
+  if (!model) return [];
+  const head = model.kind == 'tree' ? [parentField(model)] : [];
+  if (hasTypes(model)) head.push(typeField(model, false));
+  return [...head, ...fieldsFor(model, type)];
+}
+
+/** The form with only the fields its type has, for saving. */
+export function typedForm(form: Form, model: ModelLike | null | undefined): Form {
+  if (!hasTypes(model)) return form;
+  const keep = new Set(fieldsFor(model, form.type).map((f) => f.name));
+  const draft: Draft = {};
+  for (const [k, v] of Object.entries(form.draft)) if (keep.has(k)) draft[k] = v;
+  return { ...form, draft };
 }
 
 /** The fields a list shows, from the model's `x-cms-list.columns`. */
@@ -363,12 +449,22 @@ export function formErrors(error: { status: number | null; body: unknown; detail
         const req = /"([^"]+)" is a required property/.exec(msg);
         if (req) out.fields[req[1]!] = 'Required';
         else out.general.push(msg);
+      } else if (e.path == '/type' || e.path == '/parent_id') {
+        out.fields[e.path.slice(1)] = msg;
       } else out.general.push(`${e.path}: ${msg}`);
     }
     return out;
   }
   if (error.status != 409) out.general.push(error.detail || error.message);
   return out;
+}
+
+/** One line for a failed request: its field messages when it has some, else its detail. */
+export function errorText(error: { body: unknown; detail?: string | null; message: string } | null): string {
+  if (!error) return '';
+  const errs = (error.body as { errors?: FieldErrorBody[] } | null)?.errors;
+  const msgs = Array.isArray(errs) ? errs.map((e) => e.message).filter((m): m is string => !!m) : [];
+  return msgs.length ? msgs.join('; ') : error.detail || error.message;
 }
 
 /** The entry as the server has it now, from a 409. */
@@ -414,9 +510,17 @@ export function parentField(model: ModelLike): Field {
 }
 
 /** The body of a PATCH: changed data, and `parent_id` when it moved. Null when nothing changed. */
-export function patchBody(draft: Draft, base: Draft | null | undefined, parent: string, baseParent: string): { data: Draft; parent_id?: string | null } {
-  const body: { data: Draft; parent_id?: string | null } = { data: patchData(draft, base) };
+export function patchBody(
+  draft: Draft,
+  base: Draft | null | undefined,
+  parent: string,
+  baseParent: string,
+  type = '',
+  baseType = '',
+): { data: Draft; parent_id?: string | null; type?: string } {
+  const body: { data: Draft; parent_id?: string | null; type?: string } = { data: patchData(draft, base) };
   if (parent != baseParent) body.parent_id = parent || null;
+  if (type && type != baseType) body.type = type;
   return body;
 }
 
@@ -454,24 +558,30 @@ export interface Form {
   /** A tree's parent: the id, or `''` for the top level. */
   parent: string;
   baseParent: string;
+  /** The page type, `''` for models without types. */
+  type: string;
+  baseType: string;
 }
 
 /** The parts of a saved entry the form reads. */
 export interface SavedLike extends EntryLike {
   rev: number;
   parent_id?: string | null;
+  type?: string | null;
 }
 
 /** A new entry's form; `parent` places a new tree page under that page. */
-export function newForm(parent?: string | null): Form {
+export function newForm(parent?: string | null, type?: string | null): Form {
   const p = parent ?? '';
-  return { entry: null, draft: {}, base: {}, parent: p, baseParent: p };
+  const t = type ?? '';
+  return { entry: null, draft: {}, base: {}, parent: p, baseParent: p, type: t, baseType: t };
 }
 
 /** The form for an entry as saved. */
 export function savedForm(entry: SavedLike): Form {
   const parent = entry.parent_id ?? '';
-  return { entry, draft: draftOf(entry), base: draftOf(entry), parent, baseParent: parent };
+  const type = entry.type ?? '';
+  return { entry, draft: draftOf(entry), base: draftOf(entry), parent, baseParent: parent, type, baseType: type };
 }
 
 /**
@@ -483,7 +593,7 @@ export function loadedForm(form: Form, entry: SavedLike): Form {
 }
 
 export function formDirty(form: Form): boolean {
-  return isDirty(form.draft, form.base) || form.parent != form.baseParent;
+  return isDirty(form.draft, form.base) || form.parent != form.baseParent || form.type != form.baseType;
 }
 
 /** The form after the user chose the server's version in a conflict. */
@@ -491,7 +601,7 @@ export const theirs = savedForm;
 
 /** The revision to save over after a conflict: the server's, keeping the edits. */
 export function oursOver(form: Form, current: SavedLike): Form {
-  return { ...form, entry: current, base: draftOf(current) };
+  return { ...form, entry: current, base: draftOf(current), baseParent: current.parent_id ?? '', baseType: current.type ?? '' };
 }
 
 /**
@@ -832,6 +942,7 @@ export interface TreeNode {
   children: number;
   status: string;
   published: boolean;
+  type?: string | null;
 }
 
 /** A row of the tree view: the node, whether it is open, and the label to show. */

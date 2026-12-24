@@ -158,3 +158,38 @@ test('on a phone, the list scrolls inside itself and the page does not widen', a
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   done();
 });
+
+test('page types: pick a type, its own fields, children get an allowed type', async () => {
+  const { page, done } = await signedIn('eli');
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  const type = page.getByLabel('Page type');
+  await expect.poll(() => type.inputValue()).toBe('page');
+  await expect.poll(() => page.getByLabel('Owner').count()).toBe(0);
+
+  // A runbook shows (and needs) its owner.
+  await type.selectOption('runbook');
+  await page.getByLabel('Title').fill('Deploys');
+  await save(page);
+  await expect.poll(() => page.getByRole('alert').innerText()).toContain('Owner');
+  await page.getByLabel('Owner').fill('platform');
+  await save(page);
+  await page.waitForURL(/\/c\/pages\/(?!new)[A-Z0-9]+$/);
+  const deploys = await api(page, `/collections/pages/entries/${page.url().split('/').pop()}`);
+  expect(deploys.type).toBe('runbook');
+  expect(deploys.data.owner).toBe('platform');
+
+  // The tree shows the type; a page added under a runbook starts as a runbook.
+  await page.goto(`${ORIGIN}/cms/admin/c/pages`);
+  const item = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Deploys', exact: true }) });
+  await expect.poll(() => item.innerText()).toContain('Runbook');
+  await page.getByRole('button', { name: 'Add a page under Deploys' }).click();
+  await page.waitForURL(/\/c\/pages\/new\?parent=.*type=runbook/);
+  await expect.poll(() => page.getByLabel('Page type').inputValue()).toBe('runbook');
+
+  // A plain page cannot go there: the server says why, on the type.
+  await page.getByLabel('Page type').selectOption('page');
+  await page.getByLabel('Title').fill('Notes');
+  await save(page);
+  await expect.poll(() => page.getByRole('alert').innerText()).toContain('cannot go under a Runbook');
+  done();
+});
