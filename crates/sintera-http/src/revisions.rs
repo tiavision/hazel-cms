@@ -145,6 +145,13 @@ pub async fn get_entry_revision(
     Ok(Json(full(&api.model, &r, &current)))
 }
 
+/// An older version may hold fields the model has lost since (the history keeps their content):
+/// they are left out of what is restored.
+fn drop_removed_fields(m: &Model, page_type: Option<&str>, data: &mut serde_json::Map<String, Value>) {
+    let fields = m.fields_for(page_type);
+    data.retain(|k, _| fields.iter().any(|f| f.name == *k));
+}
+
 /// Restores a revision's data as a new draft. The page stays where it is in the tree; its
 /// slug comes back with the data. The published copy is untouched until the next publish.
 pub async fn restore_entry_revision(
@@ -184,6 +191,7 @@ pub async fn restore_entry_revision(
         .await?;
         crate::page_types::check_children(&state, m, &current.id, &current.locale, page_type.as_deref()).await?;
     }
+    drop_removed_fields(m, page_type.as_deref(), &mut data);
     let slug = ensure_slug(m, &mut data)?;
     // The model may have changed since: the old data must still be valid.
     crate::page_types::check(m, page_type.as_deref(), &data)?;
@@ -275,7 +283,8 @@ pub async fn restore_singleton_revision(
     {
         return Err(ApiError::conflict(admin_entry(m, &current)));
     }
-    let r = one(&state, m, &current, rev).await?;
+    let mut r = one(&state, m, &current, rev).await?;
+    drop_removed_fields(m, None, &mut r.data);
     check(m, &r.data)?;
     crate::media::check_media_fields(&state, m, &r.data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &r.data);

@@ -86,6 +86,7 @@ struct PublicFixed;
         ModelInfo,
         ModelList,
         crate::content_types::ModelChange,
+        crate::content_types::Migrate,
         MeBody,
         UserBody,
         UserList,

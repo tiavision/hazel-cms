@@ -50,6 +50,8 @@ pub use webhooks::{
 pub use wiki::{reindex, stored_models};
 
 use axum::Router;
+use axum::extract::FromRequest;
+use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 
 /// The header every response from the CMS router carries, naming its configured base path.
@@ -256,8 +258,34 @@ pub fn router(state: AppState) -> Router {
                 }
             },
         ))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), content_writes))
         .layer(axum::middleware::from_fn(private_responses))
         .with_state(state)
+}
+
+/// Requests that write content wait for a content type change to finish, and the other way
+/// round (see [`AppState::lock_content`]).
+async fn content_writes(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req.uri().path();
+    let writes = !req.method().is_safe()
+        && (path.starts_with("/admin/api/collections/") || path.starts_with("/admin/api/singletons/"));
+    if !writes {
+        return next.run(req).await;
+    }
+    // Read the body first: a slow upload must not keep a change waiting.
+    let (parts, body) = req.into_parts();
+    let whole = axum::extract::Request::from_parts(parts.clone(), body);
+    let body = match axum::body::Bytes::from_request(whole, &()).await {
+        Ok(b) => b,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let _guard = state.lock_content().await;
+    next.run(axum::extract::Request::from_parts(parts, axum::body::Body::from(body)))
+        .await
 }
 
 /// Keeps drafts, users and sign-in answers out of every cache.

@@ -289,6 +289,7 @@ pub async fn publish_due(state: &AppState) -> usize {
             return done;
         }
         for d in due {
+            let _guard = state.lock_content().await;
             let Some(m) = state.models().get(&d.collection).cloned() else {
                 continue;
             };

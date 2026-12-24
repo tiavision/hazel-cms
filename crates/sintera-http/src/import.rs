@@ -292,6 +292,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
     if !from.is_dir() {
         return Err(ImportError::Invalid(format!("{} is not a folder", from.display())));
     }
+    let _guard = state.lock_content().await;
     let current = state.models();
     let models: Vec<&Model> = current.iter().map(|m| m.as_ref()).collect();
     let mut files = Vec::new();

@@ -1,6 +1,6 @@
 //! Content types stored in SQLite (created through the admin API).
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::types::StoredModel;
 use crate::{Result, StoreError};
@@ -41,7 +41,7 @@ pub(crate) async fn list(pool: &SqlitePool) -> Result<Vec<StoredModel>> {
 }
 
 /// Creates the model, or replaces its definition (keeping `created_*`).
-pub(crate) async fn put(pool: &SqlitePool, m: StoredModel) -> Result<StoredModel> {
+pub(crate) async fn put(conn: &mut SqliteConnection, m: StoredModel) -> Result<StoredModel> {
     let definition = serde_json::to_string(&m.definition).expect("JSON serializes");
     sqlx::query(
         "INSERT INTO sintera_models (name, definition, created_by, created_at, updated_by, updated_at) \
@@ -55,13 +55,13 @@ pub(crate) async fn put(pool: &SqlitePool, m: StoredModel) -> Result<StoredModel
     .bind(&m.created_at)
     .bind(&m.updated_by)
     .bind(&m.updated_at)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     sqlx::query_as::<_, ModelRow>(
         "SELECT name, definition, created_by, created_at, updated_by, updated_at FROM sintera_models WHERE name = ?",
     )
     .bind(&m.name)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?
     .try_into()
 }

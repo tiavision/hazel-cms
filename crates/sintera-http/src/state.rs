@@ -77,8 +77,9 @@ struct Inner {
     /// The models and what is derived from them. Replaced as a whole when a content type is
     /// created or changed through the admin API.
     catalog: RwLock<Arc<Catalog>>,
-    /// Model changes are checked and applied one at a time.
-    model_change: tokio::sync::Mutex<()>,
+    /// Read-locked while content is written, write-locked while a model change is checked and
+    /// applied: so no entry is saved against a model that is being replaced.
+    content: Arc<tokio::sync::RwLock<()>>,
     identity: Option<Arc<dyn Identity>>,
     config: StateConfig,
     auth: AuthRuntime,
@@ -211,7 +212,7 @@ impl AppState {
             store,
             blobs,
             catalog: RwLock::new(Arc::new(catalog)),
-            model_change: tokio::sync::Mutex::new(()),
+            content: Default::default(),
             identity,
             config,
             auth,
@@ -239,9 +240,17 @@ impl AppState {
         *self.0.catalog.write().expect("catalog lock") = prepared.0;
     }
 
-    /// Held while a model change is checked and applied, so two changes never race.
-    pub(crate) async fn lock_model_changes(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.0.model_change.lock().await
+    /// Held while a model change is checked and applied: waits for content being written, and
+    /// keeps new writes waiting.
+    pub(crate) async fn lock_model_changes(&self) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        self.0.content.clone().write_owned().await
+    }
+
+    /// Held while content is written. Not reentrant: taking it twice in one task can deadlock
+    /// with a waiting model change, so only the router's middleware, scheduled publishing and
+    /// import take it.
+    pub(crate) async fn lock_content(&self) -> tokio::sync::OwnedRwLockReadGuard<()> {
+        self.0.content.clone().read_owned().await
     }
 
     pub fn store(&self) -> &Arc<dyn Store> {

@@ -1182,7 +1182,7 @@
           "Models"
         ],
         "summary": "Create or change a content type.",
-        "description": "The body is the model's definition, the same shape as a model file (`label`, `kind`,\n`title_field`, `slug_field`, `fields`, ...). Models from files cannot be changed here (409\n`defined_in_file`). For now a change must keep every existing entry valid and must not touch\nwhat is built from stored content: a field's relation, media types, Markdown or search\nsettings, the kind, the title and slug fields, languages, or the page type rules of a tree with\npages. Anything else is refused with 422.",
+        "description": "The body is the model's definition, the same shape as a model file (`label`, `kind`,\n`title_field`, `slug_field`, `fields`, ...). Models from files cannot be changed here (409\n`defined_in_file`). `migrate` beside the definition says what happens to existing content:\n`{\"rename\": {\"venue\": \"place\"}, \"remove\": [\"seats\"], \"fill\": {\"price\": 0}}`. After that,\nevery entry (draft and published copy) must fit the new definition, or the change is refused,\nnaming the fields. For now a change must not touch\nwhat is built from stored content: a field's relation, media types, Markdown or search\nsettings, the kind, the title and slug fields, languages, or the page type rules of a tree with\npages. Anything else is refused with 422.",
         "operationId": "putModel",
         "parameters": [
           {
@@ -1205,7 +1205,7 @@
           }
         ],
         "requestBody": {
-          "description": "The model definition, as in a model file",
+          "description": "The model definition, as in a model file, and optionally `migrate` (see `Migrate`)",
           "content": {
             "application/json": {
               "schema": {
@@ -5136,6 +5136,36 @@
             "description": "Whether the published copy refers to it (else only the draft does)."
           }
         }
+      },
+      "Migrate": {
+        "type": "object",
+        "description": "What a change does to the content there is. Applied to drafts, published copies and the\nhistory in one transaction with the new definition.",
+        "properties": {
+          "rename": {
+            "type": "object",
+            "description": "Fields that get another name, old to new. Their content moves along, in the history too.",
+            "default": {},
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields to remove although entries hold content in them. Older versions keep it.",
+            "default": []
+          },
+          "fill": {
+            "type": "object",
+            "description": "Values for entries that have none in a field, by the field's (new) name."
+          }
+        },
+        "additionalProperties": false
       },
       "ModelChange": {
         "type": "object",

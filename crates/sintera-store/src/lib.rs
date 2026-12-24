@@ -389,6 +389,9 @@ pub trait Store: Send + Sync + 'static {
     async fn list_models(&self) -> Result<Vec<StoredModel>>;
     /// Creates a model or replaces its definition; `created_*` of an existing one are kept.
     async fn put_model(&self, model: StoredModel) -> Result<StoredModel>;
+    /// Saves a model's new definition and rewrites its entries, their published copies, their
+    /// revisions and what they derive, all or nothing. Revision numbers and dates stay.
+    async fn migrate_model(&self, migration: ModelMigration) -> Result<MigrationReport>;
     /// [`StoreError::NotFound`] when there is no such stored model.
     async fn delete_model(&self, name: &str) -> Result<()>;
 }

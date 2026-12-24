@@ -210,12 +210,37 @@ CMS at startup. A CMS may start with an empty models directory and get all its t
 
 A change is checked against every entry first (drafts and published copies, every language). It
 is made only if all of them still fit, so a new optional field, labels and help, a looser limit,
-or removing a field nobody filled in are fine, and a required field is fine once every entry has
-a value. For now it may not change what stored content is built from: a field's relation, media
-types, Markdown or search settings, the kind, the title or slug field, `localized`, `personal`,
-or the page type rules of a tree. Those are refused with 422 and a sentence per field, as is a
-change that some entries would not fit (`"1 entry would no longer fit `price`: …"`). Personal
-types are defined in files only.
+or removing a field nobody filled in need nothing more. When content has to change too, `migrate`
+beside the definition says how:
+
+```json
+{
+  "label": "Shows",
+  "fields": { "…": "the definition as it should be" },
+  "migrate": {
+    "rename": { "venue": "place" },
+    "remove": ["seats"],
+    "fill": { "price": 0 }
+  }
+}
+```
+
+- **`rename`** (old name to new) moves a field's content along: in drafts, published copies and
+  the history. The title and slug fields can be renamed too, and two fields can swap names.
+- **`remove`** removes a field together with what entries hold in it. Older versions in the
+  history keep the content, so it comes back if the field does and such a version is restored.
+  (Renaming another field to that name later drops it from the history; the dry run says so.)
+- **`fill`** puts a value where a field is empty, for a field that becomes required. The slug,
+  relations and media cannot be filled in.
+
+The content, what is built from it (links, search, parsed Markdown) and the definition change in
+one transaction; saves, scheduled publishing and imports wait for it. Revision numbers and dates
+stay, and no events or webhooks are sent. What no longer fits after that is refused with 422 and
+a sentence per field (`"1 entry would no longer fit `price`: …"`), as are, for now, changes to
+what a field links to, its media types, Markdown or search settings, the kind, `localized`,
+`personal`, and the page type rules of a tree. Personal types are defined in files only.
+
+Restoring an older version leaves out fields the model no longer has.
 
 Once saved, the new models are served at once: the APIs, the admin, MCP and both OpenAPI specs,
 whose `info.version` and ETag change with them, so a site built against the spec (a sinter site's
@@ -778,7 +803,7 @@ commands.
 | ✅ M12 | Content blocks: a list of typed items with a sortable admin widget (no page builder); drag and drop in the page tree. |
 | ✅ M13 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
 | ✅ M14 | Preview links for drafts, scheduled publish and unpublish. |
-| ✅ M15 | Content types created and changed through the admin API, stored in the database, with a dry run; changes that keep content valid only (step 1). |
+| ✅ M15 | Content types created and changed through the admin API, stored in the database, with a dry run; fields renamed, removed and filled in together with their content. |
 
 M9 to M14 are planned in [docs/roadmap.md](docs/roadmap.md).
 

@@ -466,3 +466,346 @@ async fn a_cms_can_start_with_no_model_files() {
         .expect("a name in a file and in the database");
     assert!(err.to_string().contains("`shows` is defined in a model file"), "{err}");
 }
+
+const ENTRIES: &str = "/admin/api/collections/shows/entries";
+
+fn migrating(mut def: Value, migrate: Value) -> Value {
+    def["migrate"] = migrate;
+    def
+}
+
+/// `shows()` with `from` under the name `to`.
+fn renamed(mut def: Value, from: &str, to: &str) -> Value {
+    let schema = def["fields"].as_object_mut().unwrap().remove(from).unwrap();
+    def["fields"][to] = schema;
+    def
+}
+
+/// A published show, changed since: revision 1 is online, revision 2 the draft.
+async fn gala(app: &axum::Router) -> String {
+    let e = post(
+        app,
+        ENTRIES,
+        json!({ "data": { "title": "Gala", "venue": "Hall A", "description": "A velvet *night*." } }),
+    )
+    .await;
+    let id = e.body["id"].as_str().unwrap().to_owned();
+    let p = post(app, &format!("{ENTRIES}/{id}/publish"), json!(null)).await;
+    assert_eq!(p.status, StatusCode::OK, "{}", p.body);
+    let r = send(
+        app,
+        Method::PATCH,
+        &format!("{ENTRIES}/{id}"),
+        Some(json!({ "data": { "venue": "Hall B" } })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    id
+}
+
+#[tokio::test]
+async fn a_renamed_field_takes_its_content_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cms, app) = cms_at(dir.path()).await;
+    assert_eq!(put(&app, SHOWS, shows()).await.status, StatusCode::CREATED);
+    let id = gala(&app).await;
+
+    // Without saying it is a rename, it is refused, and the message says what to do.
+    let mut def = renamed(renamed(shows(), "venue", "place"), "description", "story");
+    let r = put(&app, SHOWS, def.clone()).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body.to_string().contains("migrate.rename"), "{}", r.body);
+
+    def["fields"]["place"]["x-cms-label"] = json!("Place");
+    let body = migrating(
+        def.clone(),
+        json!({ "rename": { "venue": "place", "description": "story" } }),
+    );
+    let dry = put(&app, &format!("{SHOWS}?dry_run=true"), body.clone()).await;
+    assert_eq!(dry.status, StatusCode::OK, "{}", dry.body);
+    let entry = get(&app, &format!("{ENTRIES}/{id}")).await.body;
+    assert_eq!(entry["data"]["venue"], "Hall B", "a dry run changes nothing");
+    assert_eq!(get(&app, SHOWS).await.body["definition"], shows());
+
+    let r = put(&app, SHOWS, body).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["changes"], dry.body["changes"]);
+    assert!(
+        r.body["changes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Field “Venue” (venue) is now “Place” (place), with its content")),
+        "{}",
+        r.body
+    );
+    assert_eq!(
+        r.body["model"]["definition"], def,
+        "`migrate` is not part of the definition"
+    );
+
+    // The draft, the published copy with its parsed Markdown, the search index and the history.
+    let after = get(&app, &format!("{ENTRIES}/{id}")).await.body;
+    assert_eq!(after["data"]["place"], "Hall B");
+    assert!(after["data"].get("venue").is_none());
+    assert_eq!(after["rev"], entry["rev"]);
+    let public = get(&app, &format!("/api/v1/shows/{id}?md=tree")).await.body;
+    assert_eq!(public["data"]["place"], "Hall A");
+    assert!(
+        public["md"]["story"].is_object() || public["md"]["story"].is_array(),
+        "{public}"
+    );
+    let found = get(&app, "/api/v1/search?q=velvet").await.body;
+    assert_eq!(found["items"].as_array().unwrap().len(), 1, "{found}");
+    let first = get(&app, &format!("{ENTRIES}/{id}/revisions/1")).await.body;
+    assert_eq!(first["data"]["place"], "Hall A", "{first}");
+    let back = post(&app, &format!("{ENTRIES}/{id}/revisions/1/restore"), json!(null)).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+    assert_eq!(back.body["data"]["place"], "Hall A");
+    let spec = get(&app, "/api/v1/openapi.json").await.body;
+    assert!(
+        spec["components"]["schemas"]["ShowsData"]["properties"]
+            .get("place")
+            .is_some()
+    );
+
+    // The same after a restart.
+    drop(app);
+    drop(cms);
+    let (_cms, app) = cms_at(dir.path()).await;
+    assert_eq!(
+        get(&app, &format!("/api/v1/shows/{id}")).await.body["data"]["place"],
+        "Hall A"
+    );
+}
+
+#[tokio::test]
+async fn title_and_slug_fields_can_be_renamed_and_names_swapped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    let mut start = shows();
+    start["fields"]["support"] = json!({ "type": "string" });
+    assert_eq!(put(&app, SHOWS, start.clone()).await.status, StatusCode::CREATED);
+    let e = post(
+        &app,
+        ENTRIES,
+        json!({ "data": { "title": "Gala", "venue": "Hall", "support": "Band" } }),
+    )
+    .await;
+    let id = e.body["id"].as_str().unwrap().to_owned();
+    let mut def = renamed(renamed(start, "title", "name"), "slug", "address");
+    def["title_field"] = json!("name");
+    def["slug_field"] = json!("address");
+    let rename = json!({ "rename": { "title": "name", "slug": "address", "venue": "support", "support": "venue" } });
+    let r = put(&app, SHOWS, migrating(def, rename)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let e = get(&app, &format!("{ENTRIES}/{id}")).await.body;
+    assert_eq!(
+        e["data"],
+        json!({ "name": "Gala", "address": "gala", "venue": "Band", "support": "Hall" })
+    );
+    assert_eq!(
+        post(&app, &format!("{ENTRIES}/{id}/publish"), json!(null)).await.status,
+        StatusCode::OK
+    );
+    let by_slug = get(&app, "/api/v1/shows/by-slug/gala").await;
+    assert_eq!(by_slug.body["data"]["name"], "Gala", "{}", by_slug.body);
+}
+
+#[tokio::test]
+async fn a_field_with_content_is_removed_when_asked_and_stays_in_the_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    assert_eq!(put(&app, SHOWS, shows()).await.status, StatusCode::CREATED);
+    let id = gala(&app).await;
+    let mut def = shows();
+    def["fields"].as_object_mut().unwrap().remove("venue");
+    let r = put(&app, SHOWS, migrating(def.clone(), json!({ "remove": ["venue"] }))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body["changes"],
+        json!(["Field “Venue” (venue) removed, with its content in 1 entry (older versions in the history keep it)"])
+    );
+    assert!(
+        get(&app, &format!("{ENTRIES}/{id}")).await.body["data"]
+            .get("venue")
+            .is_none()
+    );
+    assert!(
+        get(&app, &format!("/api/v1/shows/{id}")).await.body["data"]
+            .get("venue")
+            .is_none()
+    );
+    let first = get(&app, &format!("{ENTRIES}/{id}/revisions/1")).await.body;
+    assert_eq!(first["data"]["venue"], "Hall A");
+
+    // Restoring an older version leaves the removed field out.
+    let back = post(&app, &format!("{ENTRIES}/{id}/revisions/1/restore"), json!(null)).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+    assert!(back.body["data"].get("venue").is_none());
+
+    // With the field back, so is what the history held.
+    assert_eq!(put(&app, SHOWS, shows()).await.status, StatusCode::OK);
+    let back = post(&app, &format!("{ENTRIES}/{id}/revisions/1/restore"), json!(null)).await;
+    assert_eq!(back.body["data"]["venue"], "Hall A", "{}", back.body);
+
+    // A renamed field takes the name over in the history too, and the dry run says so.
+    assert_eq!(
+        put(&app, SHOWS, migrating(def.clone(), json!({ "remove": ["venue"] })))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let def = renamed(def, "starts_at", "venue");
+    let body = migrating(def, json!({ "rename": { "starts_at": "venue" } }));
+    let dry = put(&app, &format!("{SHOWS}?dry_run=true"), body.clone()).await;
+    assert!(
+        dry.body.to_string().contains("content of an earlier field"),
+        "{}",
+        dry.body
+    );
+    assert_eq!(put(&app, SHOWS, body).await.body["changes"], dry.body["changes"]);
+    let first = get(&app, &format!("{ENTRIES}/{id}/revisions/1")).await.body;
+    assert!(first["data"].get("venue").is_none(), "{first}");
+}
+
+#[tokio::test]
+async fn a_required_field_is_filled_in_where_it_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    assert_eq!(put(&app, SHOWS, shows()).await.status, StatusCode::CREATED);
+    let id = gala(&app).await;
+    post(&app, ENTRIES, json!({ "data": { "title": "No hall yet" } })).await;
+
+    let mut def = with_field(
+        shows(),
+        "price",
+        json!({ "type": "number", "minimum": 0, "required": true }),
+    );
+    def["fields"]["venue"]["required"] = json!(true);
+    let bad = put(
+        &app,
+        SHOWS,
+        migrating(def.clone(), json!({ "fill": { "price": -1, "venue": "Main" } })),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", bad.body);
+    assert_eq!(bad.body["errors"][0]["path"], "/fields/price");
+    let r = put(
+        &app,
+        SHOWS,
+        migrating(def, json!({ "fill": { "price": 0, "venue": "Main" } })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body["changes"],
+        json!([
+            "“Venue” (venue) is now required",
+            "“Venue” (venue) is filled in for 1 entry without a value",
+            "New field `price`",
+            "`price` is filled in for 2 entries without a value"
+        ])
+    );
+    let list = get(&app, ENTRIES).await.body;
+    let venues: std::collections::BTreeSet<&str> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["data"]["venue"].as_str().unwrap())
+        .collect();
+    assert_eq!(venues, ["Hall B", "Main"].into(), "what was there stays");
+    let public = get(&app, &format!("/api/v1/shows/{id}")).await.body;
+    assert_eq!(public["data"]["price"], 0);
+    // Both the online and the draft version can be restored.
+    let back = post(&app, &format!("{ENTRIES}/{id}/revisions/1/restore"), json!(null)).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+}
+
+#[tokio::test]
+async fn migrate_instructions_must_fit_the_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    let r = put(&app, SHOWS, migrating(shows(), json!({ "fill": { "venue": "x" } }))).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(put(&app, SHOWS, shows()).await.status, StatusCode::CREATED);
+    for (def, migrate, path) in [
+        (
+            shows(),
+            json!({ "rename": { "nope": "venue" } }),
+            "/migrate/rename/nope",
+        ),
+        (
+            shows(),
+            json!({ "rename": { "venue": "place" } }),
+            "/migrate/rename/venue",
+        ),
+        (
+            renamed(shows(), "venue", "place"),
+            json!({ "rename": { "venue": "starts_at" } }),
+            "/migrate/rename/venue",
+        ),
+        (shows(), json!({ "remove": ["venue"] }), "/migrate/remove"),
+        (shows(), json!({ "fill": { "slug": "same" } }), "/migrate/fill/slug"),
+        (
+            with_field(shows(), "page", json!({ "type": "string", "x-cms-relation": "pages" })),
+            json!({ "fill": { "page": "some-id" } }),
+            "/migrate/fill/page",
+        ),
+        (shows(), json!({ "drop": ["venue"] }), "/migrate"),
+    ] {
+        let r = put(&app, SHOWS, migrating(def, migrate.clone())).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{migrate}: {}", r.body);
+        assert_eq!(r.body["errors"][0]["path"], path, "{migrate}: {}", r.body);
+    }
+}
+
+/// Saves that arrive while fields are renamed back and forth land under the name the model has
+/// at that moment, or are refused; none is stored under the other name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn saves_during_a_change_never_miss_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    assert_eq!(put(&app, SHOWS, shows()).await.status, StatusCode::CREATED);
+    let writers: Vec<_> = (0..4)
+        .map(|w| {
+            let app = app.clone();
+            tokio::spawn(async move {
+                for i in 0..25 {
+                    let field = if i % 2 == 0 { "venue" } else { "place" };
+                    let r = post(
+                        &app,
+                        ENTRIES,
+                        json!({ "data": { "title": format!("Show {w} {i}"), field: "Hall" } }),
+                    )
+                    .await;
+                    assert!(
+                        r.status == StatusCode::CREATED || r.status == StatusCode::UNPROCESSABLE_ENTITY,
+                        "{}",
+                        r.body
+                    );
+                }
+            })
+        })
+        .collect();
+    let place = renamed(shows(), "venue", "place");
+    for i in 0..10 {
+        let (def, rename) = if i % 2 == 0 {
+            (place.clone(), json!({ "venue": "place" }))
+        } else {
+            (shows(), json!({ "place": "venue" }))
+        };
+        let r = put(&app, SHOWS, migrating(def, json!({ "rename": rename }))).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+    for w in writers {
+        w.await.unwrap();
+    }
+    let list = get(&app, &format!("{ENTRIES}?limit=100")).await.body;
+    let items = list["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    for e in items {
+        assert_eq!(e["data"]["venue"], "Hall", "{e}");
+        assert!(e["data"].get("place").is_none(), "{e}");
+    }
+}

@@ -861,3 +861,49 @@ pub struct StoredModel {
     pub updated_by: String,
     pub updated_at: String,
 }
+
+/// A change to a stored model that rewrites the content it has, in one transaction (see
+/// [`crate::Store::migrate_model`]).
+#[derive(Clone)]
+pub struct ModelMigration {
+    pub model: StoredModel,
+    /// The new form of an entry variant. Called for every variant, whatever its state.
+    pub entry: RewriteEntryFn,
+    /// The new form of one of its revisions.
+    pub revision: RewriteRevisionFn,
+    /// `false` rolls everything back at the end: only the report is wanted.
+    pub commit: bool,
+}
+
+pub type RewriteEntryFn = std::sync::Arc<dyn Fn(&Entry) -> RewrittenEntry + Send + Sync>;
+pub type RewriteRevisionFn = std::sync::Arc<dyn Fn(&RevisionToRewrite) -> RewrittenRevision + Send + Sync>;
+
+pub struct RewrittenEntry {
+    pub data: Map<String, Value>,
+    pub draft: Derived,
+    /// The published copy, what it derives and its parsed Markdown; `None` when the entry has
+    /// no published copy.
+    pub published: Option<(Map<String, Value>, Derived, Option<String>)>,
+}
+
+pub struct RevisionToRewrite {
+    pub data: Map<String, Value>,
+    pub page_type: Option<String>,
+    /// Whether this is the entry's draft or its published copy as it is now, not an older version.
+    pub current: bool,
+}
+
+pub struct RewrittenRevision {
+    pub data: Map<String, Value>,
+    /// Whether content of an earlier field had to give way to a renamed one.
+    pub dropped: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MigrationReport {
+    /// Entry variants whose draft or published copy changed.
+    pub entries: u64,
+    pub revisions: u64,
+    /// Revisions that lost content of an earlier field.
+    pub dropped: u64,
+}

@@ -2305,7 +2305,80 @@ impl Store for SqliteStore {
     }
 
     async fn put_model(&self, model: StoredModel) -> Result<StoredModel> {
-        crate::sqlite_models::put(&self.pool, model).await
+        crate::sqlite_models::put(&mut *self.pool.acquire().await?, model).await
+    }
+
+    async fn migrate_model(&self, migration: ModelMigration) -> Result<MigrationReport> {
+        let ModelMigration {
+            model,
+            entry: rewrite_entry,
+            revision: rewrite_revision,
+            commit,
+        } = migration;
+        let to_text = |m: &serde_json::Map<String, Value>| serde_json::to_string(m).expect("JSON serializes");
+        let mut report = MigrationReport::default();
+        let mut tx = self.begin_write().await?;
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM sintera_entries WHERE collection = ? ORDER BY id")
+            .bind(&model.name)
+            .fetch_all(&mut *tx)
+            .await?;
+        for id in ids {
+            let e = fetch_one_entry(&mut tx, &model.name, &id)
+                .await?
+                .ok_or(StoreError::NotFound)?;
+            let new = rewrite_entry(&e);
+            let published = new.published.as_ref().map(|(data, ..)| data);
+            if new.data != e.data || published != e.published.as_ref() {
+                report.entries += 1;
+            }
+            sqlx::query("UPDATE sintera_entries SET data = ?, published = ?, published_md = ? WHERE id = ?")
+                .bind(to_text(&new.data))
+                .bind(published.map(to_text))
+                .bind(new.published.as_ref().and_then(|(_, _, md)| md.as_deref()))
+                .bind(&e.row_id)
+                .execute(&mut *tx)
+                .await?;
+            write_derived(&mut tx, &e, "draft", &new.draft).await?;
+            if let Some((_, derived, _)) = &new.published {
+                write_derived(&mut tx, &e, "published", derived).await?;
+            }
+            let revs: Vec<i64> = sqlx::query_scalar("SELECT rev FROM sintera_revisions WHERE entry_id = ?")
+                .bind(&e.row_id)
+                .fetch_all(&mut *tx)
+                .await?;
+            for rev in revs {
+                let (text, page_type): (String, Option<String>) =
+                    sqlx::query_as("SELECT data, page_type FROM sintera_revisions WHERE entry_id = ? AND rev = ?")
+                        .bind(&e.row_id)
+                        .bind(rev)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                let old = RevisionToRewrite {
+                    data: json_object(&text)?,
+                    page_type,
+                    current: rev == e.rev || Some(rev) == e.published_rev,
+                };
+                let new = rewrite_revision(&old);
+                report.dropped += u64::from(new.dropped);
+                if new.data == old.data {
+                    continue;
+                }
+                report.revisions += 1;
+                sqlx::query("UPDATE sintera_revisions SET data = ? WHERE entry_id = ? AND rev = ?")
+                    .bind(to_text(&new.data))
+                    .bind(&e.row_id)
+                    .bind(rev)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        crate::sqlite_models::put(&mut tx, model).await?;
+        if commit {
+            tx.commit().await?;
+        } else {
+            tx.rollback().await?;
+        }
+        Ok(report)
     }
 
     async fn delete_model(&self, name: &str) -> Result<()> {

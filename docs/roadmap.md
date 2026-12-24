@@ -300,11 +300,12 @@ database beside the model files, with a dry run. Only changes that leave every e
 valid and need nothing rebuilt; everything else is refused with a sentence. The model set is
 swapped at once, with both specs and their ETag.
 
-**Step 2** (needs approval): changes with a data step in one transaction: renaming a field (its
-data in entries and revisions moves along), a new required field with a value to fill in, safe
-type changes, and removing a field or type that holds content after a confirmation (revisions
-keep the old data). Changes to relation, media, Markdown and search settings with the rebuild
-they need.
+**Step 2, built**: changes with a data step in one transaction, given as `migrate`
+beside the definition: renaming fields (content and history move along), removing fields that
+hold content (the history keeps it), and filling in values for fields that become required.
+Safe type changes (whole number to number, short to long text) need no data step and worked
+before. Left for later: changing relation, media, Markdown and search settings of a field in use,
+and removing a page type or a whole type that has entries.
 
 **Step 3** (needs approval): a "Content types" page in the admin: a plain form with field kinds
 in everyday words, showing the dry run before saving. A live event when the models change, so
