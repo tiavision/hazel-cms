@@ -395,6 +395,7 @@ pub(crate) fn normalize_base_path(p: &str) -> String {
 async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<(), Error> {
     for m in models.iter() {
         let mut query = ListQuery {
+            parent: None,
             collection: m.name.clone(),
             source: Source::Draft,
             status: None,

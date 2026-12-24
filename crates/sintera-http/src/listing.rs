@@ -117,6 +117,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
     let after = cursor.map(|c| decode_cursor(&c, &sort_str)).transpose()?;
     Ok(ParsedList {
         query: ListQuery {
+            parent: None,
             collection: model.name.clone(),
             source: if admin { Source::Draft } else { Source::Published },
             status,

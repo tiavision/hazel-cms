@@ -52,7 +52,7 @@ pub(crate) fn cached(headers: &HeaderMap, body: axum::body::Bytes, etag: &str) -
         .into_response()
 }
 
-fn public_model(state: &AppState, name: &str) -> Result<Arc<Model>, ApiError> {
+pub(crate) fn public_model(state: &AppState, name: &str) -> Result<Arc<Model>, ApiError> {
     state
         .models()
         .get(name)
@@ -111,12 +111,16 @@ async fn one(state: &AppState, headers: &HeaderMap, m: &Model, lookup: Lookup<'_
     let v = e
         .and_then(|e| public_entry(m, &e, None))
         .ok_or_else(|| ApiError::not_found("no such published entry"))?;
-    let [v] = with_published_relations(state, m, [v]).await?;
+    let [mut v] = with_published_relations(state, m, [v]).await?;
+    if m.is_tree() {
+        let id = v["id"].as_str().unwrap_or_default().to_owned();
+        v["breadcrumbs"] = serde_json::to_value(crate::tree::breadcrumbs(state, m, &id).await?).expect("serializes");
+    }
     Ok(json_with_etag(headers, &v))
 }
 
 /// Public entries never point at unpublished ones: relations to them are dropped.
-async fn with_published_relations<C>(state: &AppState, m: &Model, mut entries: C) -> Result<C, ApiError>
+pub(crate) async fn with_published_relations<C>(state: &AppState, m: &Model, mut entries: C) -> Result<C, ApiError>
 where
     C: AsMut<[Value]>,
 {

@@ -486,6 +486,13 @@ impl Store for SqliteStore {
         if let Some(status) = query.status {
             qb.push(" AND status = ").push_bind(status.as_str());
         }
+        if let Some(parent) = &query.parent {
+            qb.push(match query.source {
+                Source::Draft => " AND parent_id = ",
+                Source::Published => " AND published_parent_id = ",
+            })
+            .push_bind(parent.clone());
+        }
         // JSON field filters: SQLite-specific (json_extract / json_each).
         for f in &query.filters {
             check_identifier(&f.field)?;
@@ -923,6 +930,138 @@ impl Store for SqliteStore {
             out.extend(found);
         }
         Ok(out)
+    }
+
+    async fn move_entry(&self, mv: EntryMove) -> Result<Entry> {
+        let mut tx = self.begin_write().await?;
+        let current = fetch_one_entry(&mut tx, &mv.collection, &mv.id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        if let Some(rev) = mv.expected_rev
+            && rev != current.rev
+        {
+            return Err(StoreError::Conflict(Box::new(current)));
+        }
+        let (Some(own_path), Some(slug)) = (current.path.clone(), current.slug.clone()) else {
+            return Err(StoreError::Corrupt(format!("entry {} is not a tree page", mv.id)));
+        };
+        let parent_path = match &mv.parent_id {
+            Some(p) => {
+                if *p == mv.id {
+                    return Err(StoreError::Cycle);
+                }
+                let pp = parent_path(&mut tx, &mv.collection, p).await?;
+                if pp == own_path || pp.starts_with(&format!("{own_path}/")) {
+                    return Err(StoreError::Cycle);
+                }
+                Some(pp)
+            }
+            None => None,
+        };
+        // The new place among the new siblings (this page left out).
+        let q = match &mv.parent_id {
+            Some(_) => {
+                "SELECT id, position FROM sintera_entries WHERE collection = ? AND parent_id = ? AND id <> ? \
+                 ORDER BY position, id"
+            }
+            None => {
+                "SELECT id, position FROM sintera_entries WHERE collection = ? AND parent_id IS NULL \
+                 AND path IS NOT NULL AND ? IS NULL AND id <> ? ORDER BY position, id"
+            }
+        };
+        let siblings: Vec<(String, Option<String>)> = sqlx::query_as(q)
+            .bind(&mv.collection)
+            .bind(&mv.parent_id)
+            .bind(&mv.id)
+            .fetch_all(&mut *tx)
+            .await?;
+        let index = match &mv.after {
+            Some(a) => {
+                siblings
+                    .iter()
+                    .position(|(id, _)| id == a)
+                    .ok_or(StoreError::NotASibling)?
+                    + 1
+            }
+            None => 0,
+        };
+        let before = index.checked_sub(1).and_then(|i| siblings[i].1.as_deref());
+        let next = siblings.get(index).and_then(|s| s.1.as_deref());
+        let position = fractional::key_between(before, next);
+        let reparent = mv.parent_id != current.parent_id;
+        if reparent {
+            let path = join_path(parent_path.as_deref(), &slug);
+            sqlx::query(
+                "UPDATE sintera_entries SET parent_id = ?, position = ?, path = ?, rev = rev + 1, updated_by = ?, \
+                 updated_at = ? WHERE id = ?",
+            )
+            .bind(&mv.parent_id)
+            .bind(&position)
+            .bind(&path)
+            .bind(&mv.by)
+            .bind(&mv.at)
+            .bind(&mv.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| map_unique(e, true))?;
+            if path != own_path {
+                sqlx::query(
+                    "UPDATE sintera_entries SET path = ? || substr(path, ?) WHERE collection = ? AND path LIKE ? || '/%'",
+                )
+                .bind(&path)
+                .bind(own_path.len() as i64 + 1)
+                .bind(&mv.collection)
+                .bind(&own_path)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| map_unique(e, true))?;
+            }
+        } else {
+            sqlx::query("UPDATE sintera_entries SET position = ? WHERE id = ?")
+                .bind(&position)
+                .bind(&mv.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let entry = fetch_one_entry(&mut tx, &mv.collection, &mv.id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        if reparent {
+            record_revision(&mut tx, &entry, &mv.revision).await?;
+        }
+        let seq = record_event(
+            &mut tx,
+            NewEvent {
+                op: "move",
+                collection: &entry.collection,
+                entry_id: &entry.id,
+                rev: Some(entry.rev),
+                path: entry.path.as_deref(),
+                old_path: Some(own_path.as_str()),
+                by: &mv.by,
+                at: &mv.at,
+                // The order of published siblings changes at once; a new parent waits for publish.
+                public: !reparent && entry.published.is_some(),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        self.committed(seq);
+        Ok(entry)
+    }
+
+    async fn tree_nodes(&self, collection: &str, source: Source, title_field: Option<&str>) -> Result<Vec<TreeNode>> {
+        crate::sqlite_tree::nodes(&self.pool, collection, source, title_field).await
+    }
+
+    async fn ancestors(
+        &self,
+        collection: &str,
+        id: &str,
+        source: Source,
+        title_field: Option<&str>,
+    ) -> Result<Vec<TreeNode>> {
+        crate::sqlite_tree::ancestors(&self.pool, collection, id, source, title_field).await
     }
 
     async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, at: &str) -> Result<Entry> {

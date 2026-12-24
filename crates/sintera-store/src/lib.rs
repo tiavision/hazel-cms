@@ -9,6 +9,7 @@ mod blobs;
 mod sqlite;
 mod sqlite_auth;
 mod sqlite_media;
+mod sqlite_tree;
 mod sqlite_webhooks;
 mod types;
 
@@ -36,6 +37,9 @@ pub enum StoreError {
     ParentNotFound,
     #[error("an entry cannot be moved below itself")]
     Cycle,
+    /// A move named a sibling to follow that is not a child of the new parent.
+    #[error("`after` is not a page under the new parent")]
+    NotASibling,
     #[error("the entry has child entries; move or delete them first")]
     HasChildren,
     #[error("this would leave the CMS without an admin")]
@@ -120,6 +124,24 @@ pub trait Store: Send + Sync + 'static {
     fn changes(&self) -> tokio::sync::watch::Receiver<i64>;
 
     /// Clears the published copy.
+    /// Moves a tree page under another parent and/or among its siblings. A new parent is a
+    /// save (a new revision, the draft path changes); a reorder only rewrites the position.
+    async fn move_entry(&self, mv: EntryMove) -> Result<Entry>;
+
+    /// Every page of a tree collection, in no particular order. `Published` reads each page's
+    /// published parent, path, slug and title (pages never published keep their draft ones,
+    /// so callers can walk past them).
+    async fn tree_nodes(&self, collection: &str, source: Source, title_field: Option<&str>) -> Result<Vec<TreeNode>>;
+
+    /// The ancestors of a tree page, root first, read as [`Store::tree_nodes`] does.
+    async fn ancestors(
+        &self,
+        collection: &str,
+        id: &str,
+        source: Source,
+        title_field: Option<&str>,
+    ) -> Result<Vec<TreeNode>>;
+
     async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, at: &str) -> Result<Entry>;
 
     // --- Users, sessions, API keys, audit (M2) ---

@@ -279,6 +279,19 @@ fn cases() -> Vec<Case> {
             &[Admin, Editor, EditorSettingsOnly],
         ),
         c(Method::GET, "/admin/api/collections/pages/entries", None, readers),
+        c(Method::GET, "/admin/api/collections/pages/tree", None, readers),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{admin_page}/move",
+            Some(json!({ "parent_id": null })),
+            page_writers,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{author_page}/move",
+            Some(json!({ "parent_id": null })),
+            &[Admin, Editor, Author, KeyWritePages],
+        ),
         c(
             Method::POST,
             "/admin/api/collections/pages/entries",

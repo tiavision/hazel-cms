@@ -327,6 +327,205 @@
         }
       }
     },
+    "/api/v1/pages/tree": {
+      "get": {
+        "operationId": "getPagesTree",
+        "summary": "The published Pages as a tree, for navigation",
+        "tags": [
+          "Pages"
+        ],
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "description": "Only the pages below this one (an id or a path); the whole tree when left out.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "description": "How many levels to include.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page tree",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreeBody"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/pages/{id}/children": {
+      "get": {
+        "operationId": "listPagesChildren",
+        "summary": "List the published child pages of one of Pages",
+        "tags": [
+          "Pages"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key; prefix `-` for descending. Lists are paginated by this key.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "published_at",
+                "-published_at",
+                "slug",
+                "-slug",
+                "path",
+                "-path",
+                "position",
+                "-position",
+                "title",
+                "-title",
+                "summary",
+                "-summary",
+                "cover",
+                "-cover",
+                "body",
+                "-body"
+              ]
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "Comma-separated fields to include in `data`.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(title|slug|summary|cover|body|tags)(,(title|slug|summary|cover|body|tags))*$"
+            }
+          },
+          {
+            "name": "filter[title]",
+            "in": "query",
+            "description": "Only entries whose `title` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[slug]",
+            "in": "query",
+            "description": "Only entries whose `slug` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[summary]",
+            "in": "query",
+            "description": "Only entries whose `summary` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[cover]",
+            "in": "query",
+            "description": "Only entries whose `cover` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[body]",
+            "in": "query",
+            "description": "Only entries whose `body` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[tags]",
+            "in": "query",
+            "description": "Only entries whose `tags` contains this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published child pages, by position unless sorted otherwise",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagesList"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
     "/api/v1/pages/by-path": {
       "get": {
         "operationId": "getPagesByPath",
@@ -416,6 +615,28 @@
   },
   "components": {
     "schemas": {
+      "Breadcrumb": {
+        "type": "object",
+        "description": "An ancestor of a page, for breadcrumbs.",
+        "required": [
+          "id",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
       "ContentEventBody": {
         "type": "object",
         "description": "One `content` event of a stream. Events carry no content: fetch the entry to see it.",
@@ -567,6 +788,74 @@
           }
         }
       },
+      "TreeBody": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TreeNodeBody"
+            },
+            "description": "Pages in tree order (a parent before its children, siblings by position)."
+          }
+        }
+      },
+      "TreeNodeBody": {
+        "type": "object",
+        "description": "One page in a navigation tree.",
+        "required": [
+          "id",
+          "slug",
+          "path",
+          "position",
+          "depth",
+          "children"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent shown in this tree: the nearest published ancestor in the public API."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Slugs from the root joined by `/`."
+          },
+          "position": {
+            "type": "string",
+            "description": "Sort key among siblings."
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 for the pages right below the root of the request.",
+            "minimum": 0
+          },
+          "children": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many child pages it has, also below the requested depth.",
+            "minimum": 0
+          }
+        }
+      },
       "PagesData": {
         "x-cms-name": "pages",
         "title": "Pages",
@@ -645,6 +934,7 @@
           "published_at",
           "parent_id",
           "path",
+          "breadcrumbs",
           "data"
         ],
         "properties": {
@@ -677,6 +967,13 @@
           },
           "path": {
             "type": "string"
+          },
+          "breadcrumbs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Breadcrumb"
+            },
+            "description": "The published ancestors, root first."
           },
           "data": {
             "$ref": "#/components/schemas/PagesData"

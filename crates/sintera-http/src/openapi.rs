@@ -22,7 +22,14 @@ use crate::media::{MediaBody, MediaInUseBody, MediaList, MediaUpdate, MediaUploa
 #[derive(OpenApi)]
 #[openapi(
     paths(crate::public::openapi, crate::events::public_events, crate::media::public_media),
-    components(schemas(ErrorBody, ContentEventBody, MediaBody))
+    components(schemas(
+        ErrorBody,
+        ContentEventBody,
+        MediaBody,
+        crate::tree::TreeNodeBody,
+        crate::tree::TreeBody,
+        crate::tree::Breadcrumb
+    ))
 )]
 struct PublicFixed;
 
@@ -93,6 +100,8 @@ struct PublicFixed;
         crate::webhooks::DeliveryList,
         crate::webhooks::WebhookPayload,
         crate::webhooks::WebhookEvent,
+        crate::tree::AdminTreeNodeBody,
+        crate::tree::AdminTreeBody,
     ))
 )]
 struct AdminFixed;
@@ -238,7 +247,7 @@ fn admin_entry_schema(m: &Model, data: Value) -> Value {
     json!({ "type": "object", "required": required, "properties": p, "additionalProperties": false })
 }
 
-fn public_entry_schema(m: &Model, data: Value) -> Value {
+fn public_entry_schema(m: &Model, data: Value, single: bool) -> Value {
     let mut p = Map::new();
     p.insert("id".into(), json!({ "type": "string" }));
     p.insert("collection".into(), json!({ "type": "string", "const": m.name }));
@@ -253,6 +262,16 @@ fn public_entry_schema(m: &Model, data: Value) -> Value {
     if m.is_tree() {
         p.insert("parent_id".into(), json!({ "type": ["string", "null"] }));
         p.insert("path".into(), json!({ "type": "string" }));
+        if single {
+            p.insert(
+                "breadcrumbs".into(),
+                json!({
+                    "type": "array",
+                    "items": schema_ref("Breadcrumb"),
+                    "description": "The published ancestors, root first.",
+                }),
+            );
+        }
     }
     p.insert("data".into(), data);
     let required: Vec<&String> = p.keys().collect();
@@ -445,7 +464,7 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
         let t = m.type_name();
         let schemas = &mut schemas;
         schemas[format!("{t}Data")] = public_data(m);
-        schemas[&t] = public_entry_schema(m, schema_ref(&format!("{t}Data")));
+        schemas[&t] = public_entry_schema(m, schema_ref(&format!("{t}Data")), true);
         let base = format!("/api/v1/{}", m.name);
         let paths = &mut paths;
         if m.kind == ModelKind::Singleton {
@@ -459,7 +478,7 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
             continue;
         }
         schemas[format!("{t}Fields")] = partial_data(m);
-        schemas[format!("{t}ListItem")] = public_entry_schema(m, schema_ref(&format!("{t}Fields")));
+        schemas[format!("{t}ListItem")] = public_entry_schema(m, schema_ref(&format!("{t}Fields")), false);
         schemas[format!("{t}List")] = list_schema(schema_ref(&format!("{t}ListItem")));
         let mut params = list_params(m, false);
         params.push(param_ref("IfNoneMatch"));
@@ -484,6 +503,38 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
             "responses": get_responses(ok_json("The entry", schema_ref(&t), true)),
         });
         if m.is_tree() {
+            let mut r = get_responses(ok_json("The page tree", schema_ref("TreeBody"), true));
+            r["400"] = resp_ref("BadRequest");
+            paths[format!("{base}/tree")]["get"] = json!({
+                "operationId": format!("get{t}Tree"),
+                "summary": format!("The published {} as a tree, for navigation", m.label),
+                "tags": [m.label],
+                "parameters": [
+                    { "name": "root", "in": "query",
+                      "description": "Only the pages below this one (an id or a path); the whole tree when left out.",
+                      "schema": { "type": "string" } },
+                    { "name": "depth", "in": "query", "description": "How many levels to include.",
+                      "schema": { "type": "integer", "minimum": 1, "maximum": crate::tree::MAX_TREE_DEPTH } },
+                    param_ref("IfNoneMatch"),
+                ],
+                "responses": r,
+            });
+            let mut params = list_params(m, false);
+            params.insert(0, id_param());
+            params.push(param_ref("IfNoneMatch"));
+            let mut r = get_responses(ok_json(
+                "Published child pages, by position unless sorted otherwise",
+                schema_ref(&format!("{t}List")),
+                true,
+            ));
+            r["400"] = resp_ref("BadRequest");
+            paths[format!("{base}/{{id}}/children")]["get"] = json!({
+                "operationId": format!("list{t}Children"),
+                "summary": format!("List the published child pages of one of {}", m.label),
+                "tags": [m.label],
+                "parameters": params,
+                "responses": r,
+            });
             let mut r = get_responses(ok_json("The entry", schema_ref(&t), true));
             r["400"] = resp_ref("BadRequest");
             paths[format!("{base}/by-path")]["get"] = json!({
@@ -543,6 +594,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
         spec["components"]["securitySchemes"]["apiKey"] = api_key_scheme();
         spec["security"] = json!([{ "session": [] }, { "apiKey": [] }]);
         let sc = &mut spec["components"]["schemas"];
+        sc["MoveBody"] = crate::tree::move_body_schema();
         sc["RevisionSummary"] = revision_summary_schema();
         sc["RevisionList"] = json!({
             "type": "object",
@@ -691,6 +743,17 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
             },
         });
         publish_ops(paths, &item, &t, &m.label, &entry, &tags, true);
+        if m.is_tree() {
+            tree_ops(
+                paths,
+                &format!("/admin/api/collections/{}", m.name),
+                &t,
+                &m.label,
+                vec![],
+                &entry,
+                &tags,
+            );
+        }
         schemas[format!("{t}Revision")] = revision_schema(false, m.is_tree(), data_ref.clone());
         revision_ops(paths, &item, &t, &m.label, vec![id_param()], &entry, &tags);
     }
@@ -698,6 +761,51 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
     add_auth_responses(&mut paths);
     spec["paths"] = paths;
     spec
+}
+
+/// The admin tree and the move operation of a tree collection under `base`
+/// (`/admin/api/collections/{name}`).
+fn tree_ops(paths: &mut Value, base: &str, t: &str, label: &str, params: Vec<Value>, entry: &Value, tags: &Value) {
+    let tree = format!("{base}/tree");
+    if !params.is_empty() {
+        paths[&tree]["parameters"] = json!(params);
+    }
+    paths[&tree]["get"] = json!({
+        "operationId": format!("get{t}Tree"),
+        "summary": format!("Every page of {label} as a tree, drafts included"),
+        "tags": tags,
+        "parameters": [
+            { "name": "root", "in": "query", "description": "Only the pages below this one (an id or a path).", "schema": { "type": "string" } },
+            { "name": "depth", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": crate::tree::MAX_TREE_DEPTH } },
+        ],
+        "responses": {
+            "200": ok_json("The tree", schema_ref("AdminTreeBody"), false),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+        },
+    });
+    let mv = format!("{base}/entries/{{id}}/move");
+    let mut p = params;
+    p.push(id_param());
+    paths[&mv]["parameters"] = json!(p);
+    paths[&mv]["post"] = json!({
+        "operationId": format!("move{t}"),
+        "summary": format!("Move one of {label} under another parent or among its siblings"),
+        "description": "A new parent saves a new revision; a reorder only changes the position.",
+        "tags": tags,
+        "parameters": [param_ref("IfMatch")],
+        "requestBody": { "required": true, "content": json_content(schema_ref("MoveBody")) },
+        "responses": {
+            "200": ok_json("Moved", entry.clone(), true),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+            "409": resp_ref("Conflict"),
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
 }
 
 fn revision_summary_schema() -> Value {
@@ -989,6 +1097,15 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         "Entry",
         "an entry",
         vec![coll.clone(), id_param()],
+        &entry_ref,
+        &tags,
+    );
+    tree_ops(
+        paths,
+        "/admin/api/collections/{collection}",
+        "Entry",
+        "a tree collection",
+        vec![coll.clone()],
         &entry_ref,
         &tags,
     );

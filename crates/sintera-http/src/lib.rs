@@ -18,6 +18,7 @@ pub mod openapi;
 mod public;
 mod revisions;
 mod state;
+mod tree;
 mod webhooks;
 
 pub use admin_auth::issue_api_key;
@@ -60,7 +61,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/{collection}", get(public::collection))
         .route("/api/v1/{collection}/by-slug/{slug}", get(public::by_slug))
         .route("/api/v1/{collection}/by-path", get(public::by_path))
+        .route("/api/v1/{collection}/tree", get(tree::public_tree))
         .route("/api/v1/{collection}/{id}", get(public::by_id))
+        .route("/api/v1/{collection}/{id}/children", get(tree::public_children))
         // Admin API
         .route("/admin/api/openapi.json", get(admin::openapi))
         .route("/admin/api/me", get(admin_auth::me))
@@ -125,6 +128,11 @@ pub fn router(state: AppState) -> Router {
             get(admin::get_entry)
                 .patch(admin::update_entry)
                 .delete(admin::delete_entry),
+        )
+        .route("/admin/api/collections/{collection}/tree", get(tree::admin_tree))
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/move",
+            post(tree::move_entry),
         )
         .route(
             "/admin/api/collections/{collection}/entries/{id}/publish",

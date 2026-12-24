@@ -133,6 +133,8 @@ pub struct ListQuery {
     pub filters: Vec<Filter>,
     /// Only entries whose `field` contains `text`, ignoring ASCII case.
     pub search: Option<Search>,
+    /// Trees: only the children of this entry (its published children for `Published`).
+    pub parent: Option<String>,
     pub sort: Sort,
     pub limit: u32,
     pub after: Option<Position>,
@@ -424,4 +426,35 @@ pub struct DeliveryAttempt {
     pub next_attempt_at: Option<String>,
     pub response_status: Option<i64>,
     pub error: Option<String>,
+}
+
+/// A tree page as navigation sees it: no content beyond the title.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TreeNode {
+    pub id: String,
+    /// The parent in the copy read (for the published copy, the parent it was published under).
+    pub parent_id: Option<String>,
+    pub position: String,
+    pub path: String,
+    pub slug: String,
+    /// The title field's value, when the model has one and it is a string.
+    pub title: Option<String>,
+    /// Whether the entry has a published copy.
+    pub published: bool,
+    pub status: String,
+}
+
+/// A move of a tree page: to another parent, to another place among its siblings, or both.
+#[derive(Debug, Clone)]
+pub struct EntryMove {
+    pub collection: String,
+    pub id: String,
+    pub expected_rev: Option<i64>,
+    /// The new parent; `None` for the top level.
+    pub parent_id: Option<String>,
+    /// The sibling to place it after; `None` for the first place.
+    pub after: Option<String>,
+    pub by: String,
+    pub at: String,
+    pub revision: RevisionMeta,
 }
