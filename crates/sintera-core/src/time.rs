@@ -27,6 +27,11 @@ pub fn seconds_until(s: &str) -> i64 {
     parse(s).map_or(0, |t| (t - OffsetDateTime::now_utc()).whole_seconds())
 }
 
+/// How long ago `s` was (zero when it is in the future; `None` when it does not parse).
+pub fn age(s: &str) -> Option<std::time::Duration> {
+    parse(s).map(|t| (OffsetDateTime::now_utc() - t).try_into().unwrap_or_default())
+}
+
 /// Parses a timestamp written by [`now`] or [`from_now`].
 pub fn parse(s: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()

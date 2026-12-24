@@ -27,6 +27,8 @@ pub struct StateConfig {
     pub secret_key: Option<crate::webhooks::SecretKey>,
     /// How the search index is built and queried.
     pub search_mode: sintera_core::search::SearchMode,
+    /// Webhook events closer together than this go out as one delivery.
+    pub webhook_debounce: std::time::Duration,
 }
 
 /// Request validators derived from one model, compiled once.
@@ -183,6 +185,10 @@ impl AppState {
 
     pub fn search_mode(&self) -> sintera_core::search::SearchMode {
         self.0.config.search_mode
+    }
+
+    pub fn webhook_debounce(&self) -> std::time::Duration {
+        self.0.config.webhook_debounce
     }
 
     #[cfg_attr(not(feature = "oidc"), allow(dead_code))]

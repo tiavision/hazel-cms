@@ -65,10 +65,15 @@ impl Receiver {
 }
 
 async fn open_cms(dir: &std::path::Path) -> (sintera::Cms, Router) {
+    open_cms_with(dir, Duration::from_millis(20)).await
+}
+
+async fn open_cms_with(dir: &std::path::Path, debounce: Duration) -> (sintera::Cms, Router) {
     let cms = sintera::Cms::builder()
         .models_dir(models_dir())
         .database(sintera::Database::path(dir.join("cms.db")))
         .identity(TestIdentity)
+        .webhook_debounce(debounce)
         .build()
         .await
         .unwrap();
@@ -412,4 +417,83 @@ async fn without_a_secret_key_webhooks_are_unavailable() {
     let r = post(&app, HOOKS, json!({ "name": "x", "url": "https://example.com/hook" })).await;
     assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "{}", r.body);
     assert_eq!(r.body["code"], "webhooks_unavailable");
+}
+
+async fn create_child(app: &Router, title: &str, parent: &str, body: &str) -> String {
+    let r = post(
+        app,
+        PAGES,
+        json!({ "data": { "title": title, "body": body }, "parent_id": parent }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    r.body["id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_subtree_move_sends_one_delivery_naming_the_affected_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cms, app) = open_cms_with(dir.path(), Duration::from_millis(300)).await;
+    let (token, task) = run(&cms);
+    let mut rx = Receiver::start().await;
+
+    let guides = create_page(&app, "Guides").await;
+    let setup = create_child(&app, "Setup", &guides, "").await;
+    let linux = create_child(&app, "Linux", &setup, "").await;
+    let mac = create_child(&app, "Mac", &setup, "").await;
+    let docs = create_page(&app, "Docs").await;
+    let home = create_page(&app, "Home").await;
+    let r = send(
+        &app,
+        Method::PATCH,
+        &format!("{PAGES}/{home}"),
+        Some(json!({ "data": { "body": "Start with [[Setup]]." } })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let (_hook, _) = create_hook(
+        &app,
+        json!({ "name": "Rebuild", "url": rx.url, "ops": ["publish", "move"], "drafts": true }),
+    )
+    .await;
+
+    // Publishing in a burst: one delivery with every event.
+    for id in [&guides, &setup, &linux, &mac, &docs, &home] {
+        publish(&app, id).await;
+    }
+    let (_, payload, _) = rx.next().await;
+    let events = payload["events"].as_array().unwrap();
+    assert_eq!(events.len(), 6, "{payload}");
+    rx.nothing().await;
+
+    // Moving Setup under Docs: one move event; Linux, Mac and Home are affected.
+    let r = post(&app, &format!("{PAGES}/{setup}/move"), json!({ "parent_id": docs })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let (_, payload, _) = rx.next().await;
+    let events = payload["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1, "{payload}");
+    assert_eq!(events[0]["op"], "move");
+    assert_eq!(events[0]["path"], "docs/setup");
+    assert_eq!(events[0]["old_path"], "guides/setup");
+    let mut want = vec![linux.clone(), mac.clone()];
+    want.sort();
+    // Draft links: Home links to Setup in its draft too.
+    let mut with_home = want.clone();
+    with_home.push(home.clone());
+    with_home.sort();
+    assert_eq!(events[0]["affected"], json!(with_home), "{payload}");
+
+    // Publishing the move changes public URLs: the same pages are affected.
+    publish(&app, &setup).await;
+    let (_, payload, _) = rx.next().await;
+    let events = payload["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1, "{payload}");
+    assert_eq!(events[0]["op"], "publish");
+    assert_eq!(events[0]["old_path"], "guides/setup");
+    assert_eq!(events[0]["affected"], json!(with_home), "{payload}");
+    rx.nothing().await;
+
+    token.cancel();
+    task.await.unwrap().unwrap();
 }

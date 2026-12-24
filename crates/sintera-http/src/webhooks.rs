@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use sintera_core::FieldError;
-use sintera_store::{DeliveryAttempt, DeliveryStatus, Store, StoreError, Webhook, WebhookDelivery};
+use sintera_store::{ContentEvent, DeliveryAttempt, DeliveryStatus, Store, StoreError, Webhook, WebhookDelivery};
 use tokio_util::sync::CancellationToken;
 use utoipa::ToSchema;
 
@@ -270,6 +270,10 @@ pub struct WebhookEvent {
     #[schema(nullable)]
     pub locale: Option<String>,
     pub by: String,
+    /// Ids of other entries whose rendered output changed too (see the event streams), `"all"`,
+    /// or null.
+    #[schema(schema_with = crate::events::affected_schema)]
+    pub affected: Option<sintera_store::Affected>,
 }
 
 fn webhook_body(w: Webhook) -> WebhookBody {
@@ -808,9 +812,23 @@ fn new_delivery(webhook_id: &str, events: Vec<WebhookEvent>, test: bool) -> Webh
     }
 }
 
+/// What [`queue_webhook_events`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Queued {
+    /// Deliveries queued.
+    pub deliveries: usize,
+    /// When some events wait for the debounce window to pass: how long until the next look.
+    pub wait: Option<Duration>,
+}
+
 /// Turns the events each active webhook has not looked at yet into queued deliveries.
-pub async fn queue_webhook_events(store: &dyn Store) -> Result<usize, StoreError> {
-    let mut queued = 0;
+///
+/// Events closer together than `debounce` go out as one delivery: the newest event a webhook
+/// wants must be `debounce` old before its delivery is queued. A steady stream of changes
+/// still sends at least every ten windows, and a full batch goes out at once.
+pub async fn queue_webhook_events(store: &dyn Store, debounce: Duration) -> Result<Queued, StoreError> {
+    let mut out = Queued::default();
+    let age = |at: &str| sintera_core::time::age(at).unwrap_or(Duration::MAX);
     for w in store.list_webhooks().await? {
         if !w.active {
             continue;
@@ -821,9 +839,23 @@ pub async fn queue_webhook_events(store: &dyn Store) -> Result<usize, StoreError
             let Some(end) = batch.last().map(|e| e.seq) else {
                 break;
             };
-            let events: Vec<WebhookEvent> = batch
-                .iter()
-                .filter(|e| w.wants(e))
+            let wanted: Vec<&ContentEvent> = batch.iter().filter(|e| w.wants(e)).collect();
+            let full = batch.len() >= EVENTS_PER_DELIVERY as usize;
+            if !full
+                && !debounce.is_zero()
+                && let (Some(first), Some(newest)) = (wanted.first(), wanted.last())
+            {
+                let quiet = age(&newest.at);
+                let waited = age(&first.at);
+                let longest = debounce.saturating_mul(10);
+                if quiet < debounce && waited < longest {
+                    let next = (debounce - quiet).min(longest - waited);
+                    out.wait = Some(out.wait.map_or(next, |w| w.min(next)));
+                    break;
+                }
+            }
+            let events: Vec<WebhookEvent> = wanted
+                .into_iter()
                 .map(|e| WebhookEvent {
                     seq: e.seq,
                     at: e.at.clone(),
@@ -836,10 +868,11 @@ pub async fn queue_webhook_events(store: &dyn Store) -> Result<usize, StoreError
                     public: e.public,
                     locale: None,
                     by: e.by.clone(),
+                    affected: e.affected.clone(),
                 })
                 .collect();
             let delivery = (!events.is_empty()).then(|| new_delivery(&w.id, events, false));
-            queued += usize::from(delivery.is_some());
+            out.deliveries += usize::from(delivery.is_some());
             match store.queue_webhook_events(&w.id, end, delivery).await {
                 Ok(()) => {}
                 // Deleted meanwhile.
@@ -849,7 +882,7 @@ pub async fn queue_webhook_events(store: &dyn Store) -> Result<usize, StoreError
             last = end;
         }
     }
-    Ok(queued)
+    Ok(out)
 }
 
 /// The wait before the attempt after `attempts` failed ones; `None` when they are used up.
@@ -983,23 +1016,28 @@ pub async fn run_webhooks(state: AppState, shutdown: CancellationToken) {
     let mut changes = state.store().changes();
     let wake = state.webhook_wake();
     loop {
-        if let Err(e) = queue_webhook_events(state.store().as_ref()).await {
-            tracing::warn!(error = %e, "could not queue webhook deliveries");
-        }
+        let debounced = match queue_webhook_events(state.store().as_ref(), state.webhook_debounce()).await {
+            Ok(q) => q.wait,
+            Err(e) => {
+                tracing::warn!(error = %e, "could not queue webhook deliveries");
+                None
+            }
+        };
         tokio::select! {
             _ = shutdown.cancelled() => return,
             r = deliver_due(&state, &client) => if let Err(e) = r {
                 tracing::warn!(error = %e, "could not send webhook deliveries");
             },
         }
-        let wait = match state.store().next_webhook_attempt().await {
+        let retry = match state.store().next_webhook_attempt().await {
             Ok(Some(at)) => sintera_core::time::seconds_until(&at).clamp(1, 60) as u64,
             _ => 60,
         };
+        let wait = Duration::from_secs(retry).min(debounced.map_or(Duration::MAX, |d| d + Duration::from_millis(5)));
         tokio::select! {
             _ = shutdown.cancelled() => return,
             _ = wake.notified() => {}
-            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+            _ = tokio::time::sleep(wait) => {}
             changed = changes.changed() => if changed.is_err() {
                 shutdown.cancelled().await;
                 return;

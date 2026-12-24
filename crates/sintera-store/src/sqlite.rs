@@ -336,11 +336,61 @@ async fn clear_published(conn: &mut SqliteConnection, entry_id: &str) -> Result<
     Ok(())
 }
 
+/// Above this many ids, `affected` is `"all"`.
+pub const MAX_AFFECTED: usize = 500;
+
+/// Entries whose rendered output an event changes without changing them: on a tree, the
+/// pages below a moved page (their paths and breadcrumbs change), and entries linking to the
+/// page or to those below it (their link URLs or titles change). `None` when there are none,
+/// `"all"` above [`MAX_AFFECTED`].
+async fn affected(conn: &mut SqliteConnection, ev: &NewEvent<'_>) -> Result<Option<String>> {
+    // Draft moves change draft paths and draft links; the rest change what the public sees.
+    let (state, path_col, subtree) = match ev.op {
+        "move" => ("draft", "path", ev.old_path.is_some() && ev.old_path != ev.path),
+        "publish" | "unpublish" | "delete" => ("published", "published_path", true),
+        _ => return Ok(None),
+    };
+    if ev.op == "move" && !subtree {
+        // A reorder: only the order among siblings changes.
+        return Ok(None);
+    }
+    let prefix = if subtree {
+        ev.path.map(|p| format!("{p}/"))
+    } else {
+        None
+    };
+    let sql = format!(
+        "WITH t(id) AS (SELECT ?1 UNION SELECT id FROM sintera_entries \
+           WHERE ?2 IS NOT NULL AND collection = ?3 AND substr({path_col}, 1, length(?2)) = ?2) \
+         SELECT id FROM t WHERE id <> ?1 \
+         UNION SELECT source_id FROM sintera_links \
+           WHERE state = ?4 AND target_id IN (SELECT id FROM t) AND source_id <> ?1 \
+         LIMIT {}",
+        MAX_AFFECTED + 1
+    );
+    let mut ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(ev.entry_id)
+        .bind(prefix)
+        .bind(ev.collection)
+        .bind(state)
+        .fetch_all(&mut *conn)
+        .await?;
+    Ok(match ids.len() {
+        0 => None,
+        n if n > MAX_AFFECTED => Some("all".into()),
+        _ => {
+            ids.sort();
+            Some(serde_json::to_string(&ids).expect("strings serialize"))
+        }
+    })
+}
+
 /// Appends an event to the log inside the write's transaction; returns its `seq`.
 async fn record_event(conn: &mut SqliteConnection, ev: NewEvent<'_>) -> Result<i64> {
+    let affected = affected(conn, &ev).await?;
     let seq: i64 = sqlx::query_scalar(
-        "INSERT INTO sintera_events (at, op, collection, entry_id, rev, path, old_path, by, public) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO sintera_events (at, op, collection, entry_id, rev, path, old_path, by, public, affected) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
     )
     .bind(ev.at)
     .bind(ev.op)
@@ -351,6 +401,7 @@ async fn record_event(conn: &mut SqliteConnection, ev: NewEvent<'_>) -> Result<i
     .bind(ev.old_path)
     .bind(ev.by)
     .bind(ev.public)
+    .bind(affected)
     .fetch_one(&mut *conn)
     .await?;
     Ok(seq)
@@ -368,6 +419,7 @@ struct EventRow {
     old_path: Option<String>,
     by: String,
     public: bool,
+    affected: Option<String>,
 }
 
 impl From<EventRow> for ContentEvent {
@@ -383,6 +435,7 @@ impl From<EventRow> for ContentEvent {
             old_path: r.old_path,
             by: r.by,
             public: r.public,
+            affected: r.affected.as_deref().and_then(Affected::from_column),
         }
     }
 }
@@ -1277,7 +1330,7 @@ impl Store for SqliteStore {
 
     async fn events_after(&self, seq: i64, limit: u32) -> Result<Vec<ContentEvent>> {
         let rows: Vec<EventRow> = sqlx::query_as(
-            "SELECT seq, at, op, collection, entry_id, rev, path, old_path, by, public FROM sintera_events \
+            "SELECT seq, at, op, collection, entry_id, rev, path, old_path, by, public, affected FROM sintera_events \
              WHERE seq > ? ORDER BY seq LIMIT ?",
         )
         .bind(seq)

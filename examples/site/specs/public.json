@@ -956,6 +956,22 @@
               "null"
             ],
             "description": "Who made the change (admin stream only)."
+          },
+          "affected": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

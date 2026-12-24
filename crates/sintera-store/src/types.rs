@@ -285,6 +285,36 @@ pub struct ContentEvent {
     pub by: String,
     /// Whether the public stream sends it: publish, unpublish, and delete of a published entry.
     pub public: bool,
+    /// Other entries whose rendered output this change alters: pages below a moved page, and
+    /// entries linking to the page (or to those below it) on a move, publish, unpublish or
+    /// delete.
+    pub affected: Option<Affected>,
+}
+
+/// The `affected` ids of an event, or all entries when there are too many to list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Affected {
+    All,
+    Ids(Vec<String>),
+}
+
+impl Affected {
+    /// Reads the event log column: a JSON array of ids, or `all`.
+    pub(crate) fn from_column(s: &str) -> Option<Self> {
+        if s == "all" {
+            return Some(Affected::All);
+        }
+        serde_json::from_str(s).ok().map(Affected::Ids)
+    }
+}
+
+impl serde::Serialize for Affected {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Affected::All => s.serialize_str("all"),
+            Affected::Ids(ids) => ids.serialize(s),
+        }
+    }
 }
 
 /// What a write records in the event log (seq and time are added by the store).

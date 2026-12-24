@@ -55,6 +55,23 @@ pub struct ContentEventBody {
     /// Who made the change (admin stream only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// Ids of other entries whose rendered output this change alters: pages below a moved page,
+    /// and entries linking to the page or to those below it. `"all"` when there are more than
+    /// 500. Null when there are none.
+    #[schema(schema_with = affected_schema)]
+    pub affected: Option<sintera_store::Affected>,
+}
+
+/// `affected`: a list of ids, `"all"`, or null.
+pub(crate) fn affected_schema() -> utoipa::openapi::schema::Schema {
+    serde_json::from_value(json!({
+        "oneOf": [
+            { "type": "array", "items": { "type": "string" } },
+            { "type": "string", "const": "all" },
+            { "type": "null" },
+        ],
+    }))
+    .expect("a valid schema")
 }
 
 impl ContentEventBody {
@@ -69,6 +86,7 @@ impl ContentEventBody {
             path: e.path.clone(),
             old_path: e.old_path.clone(),
             by: admin.then(|| e.by.clone()),
+            affected: e.affected.clone(),
         }
     }
 }

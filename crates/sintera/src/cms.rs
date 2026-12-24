@@ -387,6 +387,7 @@ impl CmsBuilder {
                 media: self.media_settings,
                 secret_key,
                 search_mode,
+                webhook_debounce: self.webhook_debounce,
             },
         )
         .map_err(Error::Config)?;
