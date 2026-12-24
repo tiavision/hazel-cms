@@ -14,7 +14,7 @@ export default defineConfig({
   plugins: [
     sinter({
       strict: true,
-      libraries: ['@tiaforge-ui/sinter-markdown', '@tiaforge-ui/sinter-richtext', '@tiavision/sinter-alloy'],
+      libraries: ['@tiaforge-ui/sinter-markdown', '@tiavision/sinter-richtext', '@tiavision/sinter-alloy'],
       apis: {
         cms: {
           base: BASE,
@@ -45,7 +45,7 @@ export default defineConfig({
                     priority: 5,
                     // what it shares with the other pages (sinter's runtime) stays in the shared chunk
                     includeDependenciesRecursively: false,
-                    test: /[\\/]node_modules[\\/](?:prosemirror-|orderedmap|w3c-keyname|rope-sequence|@tiaforge-ui[\\/]sinter-(?:markdown|richtext[\\/]sinter[\\/](?:components|visual)))/,
+                    test: /[\\/]node_modules[\\/](?:prosemirror-|orderedmap|w3c-keyname|rope-sequence|@tiaforge-ui[\\/]sinter-markdown|@tiavision[\\/]sinter-richtext[\\/]sinter[\\/](?:components|visual))/,
                   },
                 ],
               },

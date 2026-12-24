@@ -1,4 +1,4 @@
-# @tiaforge-ui/sinter-richtext
+# @tiavision/sinter-richtext
 
 Two markdown editors for [sinter](https://github.com/tiaforge/sinter):
 
@@ -21,12 +21,12 @@ the app's own fills, so it shows what the page will.
 ## Using it
 
 ```sh
-npm install @tiaforge-ui/sinter-richtext @tiaforge-ui/sinter-markdown
+npm install @tiavision/sinter-richtext @tiaforge-ui/sinter-markdown
 ```
 
 ```js
 // vite.config.js: both packages are component libraries
-sinter({ libraries: ['@tiaforge-ui/sinter-markdown', '@tiaforge-ui/sinter-richtext'] })
+sinter({ libraries: ['@tiaforge-ui/sinter-markdown', '@tiavision/sinter-richtext'] })
 ```
 
 ```ts
@@ -93,7 +93,7 @@ elements in a layer of its own (temper), put that layer first (`@layer tm, sinte
 A picker of the app's own (a page to link to, a file) puts markdown in at the cursor, in either editor:
 
 ```ts
-import { insertMarkdown } from '@tiaforge-ui/sinter-richtext';
+import { insertMarkdown } from '@tiavision/sinter-richtext';
 insertMarkdown(field, '![A boat](/media/boat.jpg)', { block: true }); // field: the editor, or an element around it
 ```
 
@@ -143,7 +143,7 @@ composition alone. The commands are pure functions of `{ text, start, end }`, ex
 for an app's own scripts:
 
 ```ts
-import { bold, type TextState } from '@tiaforge-ui/sinter-richtext';
+import { bold, type TextState } from '@tiavision/sinter-richtext';
 bold({ text: 'a b c', start: 2, end: 3 }); // { text: 'a **b** c', start: 4, end: 5 }
 ```
 
@@ -220,13 +220,14 @@ beside this folder, built) and put the version back before committing.
 
 From GitHub: Actions → Release → Run workflow on `main`, with a version such as `0.2.0` (`0.2.0-rc.1` is a
 pre-release, published under npm's `next` tag). The workflow (`.github/workflows/release.yml`) runs CI, commits
-"Release v<version>" on `main` with the version in `package.json` and its lockfile, tags it, publishes to npm with
-provenance and makes the GitHub release. Pull `main` afterwards. When the publish fails after the tag was pushed
+"Release v<version>" on `main` with the version in `package.json` and its lockfile, tags it, publishes to npm (with a
+provenance statement only while the repository is public: npm makes none for a private one) and makes the GitHub
+release. Pull `main` afterwards. When the publish fails after the tag was pushed
 (npm refused it), run it again with the same version: it publishes the tagged commit.
 
 It publishes through npm's trusted publishing (OIDC, no token stored in GitHub), which npm lets a package set up only
 once the package exists. So the first version (`0.1.0`, already in `package.json`) is published by hand, once, by an
-npm account that may publish to the `@tiaforge-ui` scope:
+npm account that may publish to the `@tiavision` scope (the npm user tiavision, which publishes sinter-alloy):
 
 ```sh
 git checkout main && git pull && npm ci && npx sinter check && npm test

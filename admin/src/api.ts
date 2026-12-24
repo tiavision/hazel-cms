@@ -1,7 +1,7 @@
 // Requests that need more than an action attribute gives: an `If-Match` header with the revision the
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
-import { insertMarkdown } from '@tiaforge-ui/sinter-richtext';
+import { insertMarkdown } from '@tiavision/sinter-richtext';
 import { createData, fieldsOf, formDirty, fromLocalInput, mediaIdsOf, patchBody, putData, refTargets, type Comparison, type Form, type ModelLike, type PublishResult, type SavedLike, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 

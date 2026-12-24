@@ -166,7 +166,7 @@ Working on it: `cd admin && npm ci && npm run dev` (proxies the API to `sintera 
 :8080), then `npm run check`, `npm run typecheck`, `npm test` and `npm run build`, and commit
 the build. `npm run e2e` drives it in Chromium against the host example
 (`cargo build -p sintera --example host` first). The Markdown editor,
-`@tiaforge-ui/sinter-richtext`, is vendored under `vendor/` until it is on npm.
+`@tiavision/sinter-richtext`, is vendored under `vendor/` until it is on npm.
 
 ## Content models
 
