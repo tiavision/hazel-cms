@@ -1,0 +1,31 @@
+<!-- Search the wiki: published pages whose title or text has the words, with the matches marked. -->
+<site-layout data-sn-path="/search" data-sn-with="{ title: 'Search' }">
+  <sn-resource name="hits" src="/api/v1/search?q={$url.q}&limit=20" when="$url.q" select="items" key="id"></sn-resource>
+  <h1>Search</h1>
+  <search>
+    <label>
+      <span data-tm-sr-only>Search the wiki</span>
+      <input type="search" placeholder="Words to find" data-sn-model="$url.q" data-sn-model-debounce="300">
+    </label>
+  </search>
+  <ol data-tm-list aria-label="Results">
+    <template data-sn-if="$url.q">
+      <template data-sn-for="h in hits">
+        <li data-tm-layout="stack" data-tm-gap="xs">
+          <a data-sn-href="/wiki/{h.path ?? ''}" data-sn-text="h.title"></a>
+          <p class="site-snippet" data-tm-muted>
+            <template data-sn-for="p in h.snippet.parts">
+              <template data-sn-if="p.hit"><mark data-sn-text="p.text"></mark></template>
+              <template data-sn-else><template data-sn-text="p.text"></template></template>
+            </template>
+          </p>
+        </li>
+      </template>
+    </template>
+  </ol>
+  <div role="status">
+    <template data-sn-if="$url.q && $meta.hits.loadedAt && !hits.length && !$meta.hits.loading">
+      <p data-tm-muted>Nothing matches.</p>
+    </template>
+  </div>
+</site-layout>

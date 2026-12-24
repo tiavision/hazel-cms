@@ -5,10 +5,15 @@ API. Its pages are checked at build time against the exported spec in `specs/pub
 model change that breaks a page fails `sinter check` instead of the live site.
 
 - `/` shows the home page chosen in the `settings` singleton, or the top pages.
-- `/wiki/<path>` shows a page of the `pages` tree by its path, up to four levels deep, with
-  breadcrumbs and the Markdown body rendered by sinter-markdown.
-- The page tree and the open page reload when something is published, unpublished or deleted
-  (server-sent events from `/api/v1/events`).
+- `/wiki/<path>` shows a page of the `pages` tree by its path, up to four levels deep, with the
+  breadcrumbs the API sends and a "Linked from" list (`/api/v1/pages/{id}/backlinks`).
+- The body arrives already parsed (`?md=tree`): the CMS parses Markdown on publish, so the browser
+  only renders the tree with sinter-markdown's `<md-doc>`. Links between pages arrive as site URLs
+  (`x-cms-url: /wiki/{path}` in `models/pages.yaml`); links to pages that do not exist or are not
+  published point at `#missing` (`x-cms-missing-url`) and show red.
+- `/search?q=` searches published pages (`/api/v1/search`) and marks the matching words.
+- The page tree (`/api/v1/pages/tree`) and the open page reload when something is published,
+  unpublished or deleted (server-sent events from `/api/v1/events`).
 
 ## Run it
 

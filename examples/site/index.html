@@ -1,17 +1,17 @@
 <!-- The start page: the home page chosen in the settings, or the list of top pages. -->
 <site-layout data-sn-path="/" data-sn-with="{ title: null }">
-  <sn-resource name="home" src="/api/v1/pages/{settings?.data.home_page}" when="settings?.data.home_page"></sn-resource>
+  <sn-resource name="home" src="/api/v1/pages/{settings?.data.home_page}?md=tree" when="settings?.data.home_page"></sn-resource>
   <template data-sn-if="home">
     <article data-tm-prose>
       <h1 data-sn-text="home.data.title"></h1>
-      <md-doc data-sn-with="{ doc: md.parse(home.data.body ?? '') }"></md-doc>
+      <md-doc data-sn-with="{ doc: home.md?.body ?? null }"></md-doc>
     </article>
   </template>
   <template data-sn-else>
     <h1 data-sn-text="settings?.data.site_title ?? 'Wiki'"></h1>
     <ul data-tm-list>
-      <template data-sn-for="p in tree.filter((x) => !x.path.includes('/'))">
-        <li><a data-sn-href="/wiki/{p.path}" data-sn-text="p.data.title ?? p.path"></a></li>
+      <template data-sn-for="p in tree.filter((x) => x.depth == 1)">
+        <li><a data-sn-href="/wiki/{p.path}" data-sn-text="p.title ?? p.path"></a></li>
       </template>
     </ul>
   </template>

@@ -717,7 +717,7 @@ fn md_schemas(schemas: &mut Value) {
     schemas["MdRoot"] = node("root", json!({ "children": blocks }), &["children"]);
     schemas["MdBlock"] = json!({ "oneOf": [
         node("paragraph", json!({ "children": inlines }), &["children"]),
-        node("heading", json!({ "depth": { "type": "integer", "minimum": 1, "maximum": 6 }, "slug": { "type": "string" }, "children": inlines }), &["depth", "slug", "children"]),
+        node("heading", json!({ "depth": { "type": "integer", "enum": [1, 2, 3, 4, 5, 6] }, "slug": { "type": "string" }, "children": inlines }), &["depth", "slug", "children"]),
         node("thematicBreak", json!({}), &[]),
         node("blockquote", json!({ "children": blocks }), &["children"]),
         node("list", json!({ "ordered": { "type": "boolean" }, "start": nullable("integer"), "spread": { "type": "boolean" }, "children": { "type": "array", "items": schema_ref("MdListItem") } }), &["ordered", "start", "spread", "children"]),

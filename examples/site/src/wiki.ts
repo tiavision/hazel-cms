@@ -25,3 +25,8 @@ export function ancestors(path: string): string[] {
 export function titleAt(pages: { path: string; data: { title?: string } }[], path: string): string {
   return pages.find((p) => p.path == path)?.data.title ?? path.split('/').pop() ?? path;
 }
+
+/** Whether a link points at a page that does not exist or is not published (`x-cms-missing-url`). */
+export function isMissing(url: string | null | undefined): boolean {
+  return url == '#missing';
+}

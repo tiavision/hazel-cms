@@ -12,13 +12,14 @@
 </head>
 <body>
   <sn-resource name="settings" src="/api/v1/settings"></sn-resource>
-  <sn-resource name="tree" src="/api/v1/pages?sort=path&limit=100&fields=title" select="items" key="id"></sn-resource>
+  <sn-resource name="tree" src="/api/v1/pages/tree" select="items" key="id"></sn-resource>
   <div data-tm-shell>
     <nav data-tm-rail popover id="rail" aria-label="Pages">
       <header><a href="/" data-tm-rail-label><strong data-sn-text="settings?.data.site_title ?? 'Wiki'"></strong></a></header>
+      <a href="/search" data-tm-icon="search"><span>Search</span></a>
       <template data-sn-for="p in tree">
-        <a data-sn-href="/wiki/{p.path}" data-sn-style="{ '--depth': wiki.depth(p.path) }" class="site-tree-link"
-           data-sn-text="p.data.title ?? p.path"></a>
+        <a data-sn-href="/wiki/{p.path}" data-sn-style="{ '--depth': p.depth - 1 }" class="site-tree-link"
+           data-sn-text="p.title ?? p.path"></a>
       </template>
     </nav>
     <main data-tm-layout="stack" data-tm-gap="lg" data-tm-pad="lg" data-tm-gutter>

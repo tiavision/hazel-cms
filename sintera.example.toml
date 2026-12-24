@@ -64,3 +64,13 @@ models_dir = "models"
 # client_id = "<client id>"
 # client_secret_env = "POCKET_ID_CLIENT_SECRET"
 # scopes = ["openid", "email", "profile", "groups"]
+
+[cms.search]
+# How full-text search matches words: "default" (prefix match, accents folded), "trigram"
+# (any substring of 3+ characters), or a Snowball stemmer for your language ("german",
+# "english", "french", ...). Changing it rebuilds the index at the next start.
+# mode = "default"
+
+[cms.webhooks]
+# Changes closer together than this go out as one delivery.
+# debounce_ms = 2000

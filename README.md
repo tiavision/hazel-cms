@@ -44,6 +44,8 @@ The server reads an optional TOML config (`--config sintera.toml`, see
 | `sintera openapi --admin-ui` | Prints the generic admin spec the admin UI is checked against (`{collection}` instead of one set of paths per model). |
 | `sintera check-models` | Checks the model files and prints a summary. |
 | `sintera api-key create --name ci --scope write:pages` | Creates an API key and prints it once. |
+| `sintera export --out dir` | Writes published content as Markdown files with YAML front matter (see [Wiki](#wiki)). |
+| `sintera reindex` | Rebuilds the search index, the links table and the parsed Markdown from the entries. |
 
 ## Sign-in, roles and API keys
 
@@ -119,7 +121,14 @@ number, toggle, date, date-time, select, tags, Markdown with preview, relation p
 media arrives in M6). Validation errors appear at their fields and in a summary that links to
 them; a save over someone else's newer revision offers "Load their version" or "Save mine over
 it". Authors are not offered Publish. Under the form, the history lists each revision with its
-author and time, shows an old one's fields, and restores it as the draft.
+author, time and edit summary, shows an old one's fields, and restores it as the draft.
+
+Tree collections list their pages as a tree: open and close a page's children, add a page under
+one, or move a page to another parent or place among its siblings. A search or filter switches to
+a flat table with paths. Markdown fields have "Link page" (find a page, insert an `entry:` link);
+the form shows which pages link here ("Linked from") and asks before deleting a linked page. The
+list filters pages with broken links and pages nothing links to, and Search (in the rail) searches
+all content.
 
 - It is built once and embedded in the binary (`crates/sintera-http/admin-dist`, feature
   `admin-ui`). The build writes every URL under the placeholder `/__sintera__`, which the server
@@ -181,6 +190,10 @@ hash.
 | `GET /api/v1/{collection}/by-slug/{slug}` | One entry of a flat collection. |
 | `GET /api/v1/{tree}/by-path?path=guides/setup` | One entry of a tree. |
 | `GET /api/v1/{singleton}` | A singleton. |
+| `GET /api/v1/{tree}/tree?root=&depth=` | Ids, titles, paths and positions of published pages, for navigation. |
+| `GET /api/v1/{tree}/{id}/children` | A page's published children, in order. |
+| `GET /api/v1/{collection}/{id}/backlinks` | Published entries that link here. |
+| `GET /api/v1/search?q=&collections=&limit=&cursor=` | Full-text search over published entries, best first, with a highlighted snippet. |
 | `GET /api/v1/media/{id}` | A published file's details (alt text, size, type, `url`). |
 | `GET /media/{id}/{filename}` | The file itself (also `/media/{id}`). See [Media](#media). |
 | `GET /api/v1/events?collections=a,b` | Server-sent events: publish, unpublish and delete of public content ([Live updates](#live-updates)). |
@@ -196,6 +209,8 @@ honour `If-None-Match`.
 | `GET, PATCH, DELETE …/entries/{id}` | PATCH replaces the fields it names; `null` removes one. Trees also take `parent_id` to move. |
 | `POST …/entries/{id}/publish`, `…/unpublish` | Copy the draft to the published copy, or remove it. |
 | `GET, PUT /admin/api/singletons/{name}` and `…/publish`, `…/unpublish` | Singletons. |
+| `GET /admin/api/collections/{tree}/tree`, `POST …/entries/{id}/move` | The whole tree with drafts; move a page (`{ "parent_id", "after" }`). |
+| `GET …/entries/{id}/backlinks`, `GET /admin/api/search?q=` | Drafts that link here; search drafts. The list also takes `links=broken\|orphans`. |
 | `GET /admin/api/models`, `/admin/api/models/{name}` | Models with their compiled schemas. |
 | `POST /admin/api/media` (multipart `file`, `alt`) | Upload into the media library. `GET` lists it (`q`, `type=image`, `mine=true`, `cursor`). |
 | `GET, PATCH, DELETE /admin/api/media/{id}`, `…/usage` | One file: alt text and filename, where it is used, delete (409 while entries use it). |
@@ -204,6 +219,9 @@ honour `If-None-Match`.
 | `POST …/webhooks/{id}/test`, `…/secret`, `GET …/deliveries`, `POST …/deliveries/{d}/retry` | Send a test, replace the secret, the delivery log, send a delivery again. |
 | `GET …/entries/{id}/revisions` (`limit`, `before`) | The entry's history, newest first: who saved each revision and when, which one is the draft and which one is live. |
 | `GET …/revisions/{rev}`, `POST …/revisions/{rev}/restore` | One revision with its data; restore it as a new draft revision. Singletons have the same under `/admin/api/singletons/{name}/revisions`. |
+
+Writes may carry an edit summary, `"message"`, stored with the revision. Deleting an entry
+that others link to answers 409 `entry_linked` with the list, unless `?force=true`.
 
 Writes take `If-Match: <rev>` (entry responses send `ETag: "<rev>"`); a stale revision returns
 409 with the current entry. Invalid bodies return 422 with
@@ -217,9 +235,46 @@ public URL only when it is published again, and its published subpages follow it
 published entry whose draft has changed shows `changed: true`.
 
 Every save (create, edit, restore) is a revision. The CMS keeps the last `keep_revisions` per
-entry (default 50; 0 keeps all) plus every revision that was ever published. Restoring a
+entry (default 50; 0 keeps all) plus every revision that was ever published. A model can set its
+own: `x-cms-revisions: all` (a wiki keeps its whole history) or a number. Restoring a
 revision saves its data as a new draft; the published copy waits for the next publish. The
 public API leaves out relations to entries that are not published.
+
+## Wiki
+
+The `pages` model is a wiki: a tree with Markdown bodies that link to each other.
+
+- **Links.** In Markdown, a link to another entry is `[text](entry:<id>~slug)`. Only the id
+  counts; the slug after `~` is a readable hint that the CMS refreshes on every save. Editors can
+  type `[[Page title]]`, `[[guides/setup]]` or `[[Page|label]]`: on save it becomes an id link
+  (a title that matches two pages is a 422; one that matches none stays as typed). So renaming
+  or moving a page never breaks a link to it.
+- **Public URLs.** The public API rewrites `entry:` links to site URLs with the model's
+  `x-cms-url` (`/wiki/{path}`; also `{id}` and `{slug}`), and links to missing or unpublished
+  entries to `x-cms-missing-url` (e.g. `#missing`, for red links). Each entry also carries
+  `links`: `{ "<id>": { "url", "title", "exists" } }`. `?links=raw` keeps the stored links.
+- **Parsed Markdown.** Publishing parses each Markdown field into the tree sinter-markdown's
+  `md.parse` makes (parsed in Rust; a shared corpus in CI keeps the two the same). `?md=tree`
+  adds it as `md`, with links rewritten, so a site renders `<md-doc>` without parsing in the
+  browser.
+- **Backlinks** come from a links table kept on every save and publish (draft and published
+  rows): `GET …/{id}/backlinks`, "Linked from" in the admin.
+- **Search** uses SQLite FTS5 over the title, `x-cms-search` fields (a weight, or `true`) and
+  Markdown text, with every query word quoted (user input is never FTS5 syntax). Set the mode for
+  your language; changing it rebuilds the index at the next start:
+
+  ```toml
+  [cms.search]
+  mode = "german"   # "default" (prefix match, accents folded), "trigram" (substrings), or a
+                    # Snowball stemmer: arabic, danish, dutch, english, finnish, french, german, …
+  ```
+
+- **Events.** A page that moves sends `move` with `path` and `old_path`. Events also carry
+  `affected`: other entries whose rendered output changed (the pages below a moved page, and the
+  entries linking to it), or `"all"` above 500.
+- **Export.** `sintera export --out dir` writes each published entry as Markdown with YAML front
+  matter: `pages/guides/index.md` for a page with children, `pages/guides/setup.md` for one
+  without, `entry:` links as relative file links, and the media they use under `media/`.
 
 ## Media
 
@@ -319,8 +374,11 @@ X-CMS-Signature: sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b9
   replaced). Compare it in constant time before trusting the body. In Node:
   `'sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex')`; in Rust,
   `sintera::webhook_signature(secret, body)`.
-- **Batching.** Changes made close together arrive in one delivery (up to 100 events), oldest
-  first. `locale` is always null until content localization (M11).
+- **Batching.** A delivery waits until no change has come for `debounce_ms` (default 2000;
+  `[cms.webhooks] debounce_ms`), then sends every change since in one delivery (up to 100
+  events), oldest first; a steady stream of changes still sends every ten windows. A subtree move
+  is one `move` event whose `affected` lists the pages below it. `locale` is always null until
+  content localization (M11).
 - **Retries.** A delivery succeeds on any 2xx answer within 10 seconds. Otherwise it is tried
   again after 10 s, 1 min, 5 min and 25 min, then marked failed. Retries keep the delivery id,
   so a receiver can skip one it has seen. Redirects are not followed.
@@ -416,7 +474,7 @@ commands.
 | ✅ M5 | Live updates over SSE with resume. |
 | ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
 | ✅ M7 | Signed webhooks with retries and a delivery log, static binaries, container image, example site. |
-| M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events. |
+| ✅ M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events, export. |
 | M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter. |
 | M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
 | M11 | Localization: a variant per locale, each with its own draft and publish. |

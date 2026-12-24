@@ -1,19 +1,24 @@
 <!-- A wiki page by its path, up to four levels deep (one pattern per depth: sinter has no catch-all
-     segment yet). Breadcrumbs above, the Markdown body, and a live reload when it is republished. -->
+     segment yet). Breadcrumbs above; the body comes as a tree parsed by the CMS (`md=tree`), so the
+     browser parses no Markdown; links to missing pages are red; "Linked from" below. Reloads live when
+     something is republished. -->
 <site-layout data-sn-path="/wiki/:a /wiki/:a/:b /wiki/:a/:b/:c /wiki/:a/:b/:c/:d" data-sn-with="{ title: doc?.data.title }">
-  <sn-resource name="doc" src="/api/v1/pages/by-path?path={wiki.pathOf($url.a, $url.b, $url.c, $url.d)}"></sn-resource>
+  <sn-resource name="doc" src="/api/v1/pages/by-path?path={wiki.pathOf($url.a, $url.b, $url.c, $url.d)}&md=tree"></sn-resource>
+  <sn-resource name="linkedFrom" src="/api/v1/pages/{doc?.id}/backlinks" when="doc" select="items" key="id"></sn-resource>
   <sn-sync src="/api/v1/events?collections=pages" heartbeat="30s">
     <sn-event name="content" resource="doc" op="refresh"></sn-event>
     <sn-event name="content" resource="tree" op="refresh"></sn-event>
+    <sn-event name="content" resource="linkedFrom" op="refresh"></sn-event>
     <sn-event name="reset" resource="doc" op="refresh"></sn-event>
     <sn-event name="reset" resource="tree" op="refresh"></sn-event>
+    <sn-event name="reset" resource="linkedFrom" op="refresh"></sn-event>
   </sn-sync>
 
   <nav aria-label="Breadcrumbs">
     <ol data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap" role="list">
       <li><a href="/">Home</a></li>
-      <template data-sn-for="a in wiki.ancestors(wiki.pathOf($url.a, $url.b, $url.c, $url.d))">
-        <li>/ <a data-sn-href="/wiki/{a}" data-sn-text="wiki.titleAt(tree, a)"></a></li>
+      <template data-sn-for="b in doc?.breadcrumbs ?? []">
+        <li>/ <a data-sn-href="/wiki/{b.path}" data-sn-text="b.title ?? b.path"></a></li>
       </template>
     </ol>
   </nav>
@@ -28,7 +33,20 @@
     <article data-tm-prose>
       <h1 data-sn-text="doc.data.title"></h1>
       <template data-sn-if="doc.data.summary"><p data-tm-muted data-sn-text="doc.data.summary"></p></template>
-      <md-doc data-sn-with="{ doc: md.parse(doc.data.body ?? '') }"></md-doc>
+      <md-doc data-sn-with="{ doc: doc.md?.body ?? null }">
+        <!-- A link to a page that is missing or not published yet (x-cms-missing-url) shows red. -->
+        <a slot="link" data-sn-attr="{ href: $slot.node.url, class: wiki.isMissing($slot.node.url) ? 'site-missing' : null, title: wiki.isMissing($slot.node.url) ? 'This page does not exist yet' : $slot.node.title }"><slot></slot></a>
+      </md-doc>
     </article>
+    <template data-sn-if="linkedFrom.length">
+      <aside data-tm-layout="stack" data-tm-gap="xs" aria-labelledby="linked-from">
+        <h2 id="linked-from" data-tm-caption>Linked from</h2>
+        <ul data-tm-list>
+          <template data-sn-for="l in linkedFrom">
+            <li><a data-sn-href="/wiki/{l.path ?? ''}" data-sn-text="l.title ?? l.path"></a></li>
+          </template>
+        </ul>
+      </aside>
+    </template>
   </template>
 </site-layout>
