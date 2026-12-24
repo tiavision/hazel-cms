@@ -5,9 +5,24 @@ A small, self-hosted headless CMS: one Rust binary on SQLite, a JSON API describ
 app can embed it and still ship one binary. Its first content models are a wiki: a `pages`
 tree and a `settings` singleton.
 
-Status: **milestone M6** (library shape, models, CRUD, OpenAPI, login, roles, API keys, an
-admin UI, drafts and revisions, live updates, media). Webhooks and the wiki features follow in
-M7 and M8; see [Roadmap](#roadmap).
+Status: **milestone M7** (library shape, models, CRUD, OpenAPI, login, roles, API keys, an
+admin UI, drafts and revisions, live updates, media, webhooks, release builds). The wiki
+features follow in M8; see [Roadmap](#roadmap).
+
+## Install
+
+Static Linux binaries (x86_64 and ARM64) are attached to each
+[release](https://github.com/tiavision/sintera/releases), and a container image is published
+at `ghcr.io/tiavision/sintera`:
+
+```sh
+docker run -p 8080:8080 -v sintera-data:/data ghcr.io/tiavision/sintera
+```
+
+[docs/deploy.md](docs/deploy.md) covers configuration, a reverse proxy, backups and upgrades.
+
+[examples/site](examples/site) is a small wiki built with sinter against the exported public
+spec: pages by path, breadcrumbs, Markdown, and live reload on publish.
 
 ## Quick start
 
@@ -185,6 +200,8 @@ honour `If-None-Match`.
 | `POST /admin/api/media` (multipart `file`, `alt`) | Upload into the media library. `GET` lists it (`q`, `type=image`, `mine=true`, `cursor`). |
 | `GET, PATCH, DELETE /admin/api/media/{id}`, `…/usage` | One file: alt text and filename, where it is used, delete (409 while entries use it). |
 | `GET /admin/api/events?collections=a,b` | Server-sent events of every change, drafts included, for the collections the caller may read. |
+| `GET, POST /admin/api/webhooks`, `GET, PATCH, DELETE …/webhooks/{id}` | Webhooks (admins only). Create returns the signing secret once. |
+| `POST …/webhooks/{id}/test`, `…/secret`, `GET …/deliveries`, `POST …/deliveries/{d}/retry` | Send a test, replace the secret, the delivery log, send a delivery again. |
 | `GET …/entries/{id}/revisions` (`limit`, `before`) | The entry's history, newest first: who saved each revision and when, which one is the draft and which one is live. |
 | `GET …/revisions/{rev}`, `POST …/revisions/{rev}/restore` | One revision with its data; restore it as a new draft revision. Singletons have the same under `/admin/api/singletons/{name}/revisions`. |
 
@@ -275,6 +292,49 @@ data: {"seq":42,"at":"2026-01-21T10:00:00Z","op":"move","collection":"pages","id
 In a host, `cms.subscribe()` returns a `tokio::sync::broadcast::Receiver<ContentEvent>` of the
 same changes (fed by `cms.run`).
 
+## Webhooks
+
+Admins add webhooks in the admin (Admin, Webhooks) or through `/admin/api/webhooks`: a URL,
+the collections and ops it hears (none ticked: all), and whether draft changes count. A new
+webhook hears `publish`, `unpublish` and `delete` of every collection, without drafts: what a
+static site rebuilds on.
+
+The CMS POSTs JSON to the URL:
+
+```
+POST /rebuild HTTP/1.1
+Content-Type: application/json
+User-Agent: sintera/0.1.0
+X-CMS-Webhook: 01JF…
+X-CMS-Delivery: 01JG…
+X-CMS-Signature: sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+
+{"webhook":"01JF…","delivery":"01JG…","test":false,"created_at":"…",
+ "events":[{"seq":42,"at":"…","op":"publish","collection":"pages","id":"01J…","rev":3,
+            "path":"guides/setup","old_path":null,"public":true,"locale":null,"by":"01J…"}]}
+```
+
+- **Signature.** `X-CMS-Signature` is `sha256=` and the hex HMAC-SHA256 of the raw body, keyed
+  with the webhook's secret (`whsec_…`, shown once when the webhook is created or its secret
+  replaced). Compare it in constant time before trusting the body. In Node:
+  `'sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex')`; in Rust,
+  `sintera::webhook_signature(secret, body)`.
+- **Batching.** Changes made close together arrive in one delivery (up to 100 events), oldest
+  first. `locale` is always null until content localization (M9).
+- **Retries.** A delivery succeeds on any 2xx answer within 10 seconds. Otherwise it is tried
+  again after 10 s, 1 min, 5 min and 25 min, then marked failed. Retries keep the delivery id,
+  so a receiver can skip one it has seen. Redirects are not followed.
+- **Restarts.** Deliveries are stored before they are sent, and each webhook remembers the
+  newest change it has looked at, so changes made while the server was down are sent when it
+  starts, once.
+- **Log.** The admin shows each delivery with its status, attempts, last answer or error and
+  payload, with "Retry now" and "Send test". Finished deliveries are kept 30 days.
+- **Paused** webhooks queue nothing; turned on again, they hear changes from then on.
+- **Secrets at rest** are encrypted (ChaCha20-Poly1305) with a key kept outside the database:
+  `secret_key` in the config (32 bytes, base64; e.g. `openssl rand -base64 32`), or else the
+  file `sintera.key` beside the database, created on first start. Back the key up with the
+  database: without it, webhook secrets must be replaced.
+
 ## Embedding in a host app
 
 ```rust
@@ -307,6 +367,9 @@ tasks.await??;
   emits `tracing` events and never installs a subscriber.
 - **Config.** `sintera::Config` is a plain serde struct: read it from a `[cms]` section of your
   own config (`sintera::config::load`) or set it in code.
+- **Webhooks** are sent by `cms.run`. Their secret key defaults to `<database>.key` beside a
+  `Database::path`; with a host pool, set `.secret_key(SecretKey::from_base64(..)?)` or
+  `.secret_key_file(path)`, or webhooks answer 503.
 - **Media.** `.media(Media::fs(dir))`, `Media::s3(S3Media { .. })` or `Media::Store(..)` (a
   `BlobStore` of your own); `.media_max_bytes()` and `.media_types()` set the upload limits.
 - Cargo features (on by default): `oidc` for the built-in login, `admin-ui` for the embedded
@@ -352,7 +415,7 @@ commands.
 | ✅ M4 | Drafts and revisions: history, restore. |
 | ✅ M5 | Live updates over SSE with resume. |
 | ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
-| M7 | Webhooks, container image and static binaries. |
+| ✅ M7 | Signed webhooks with retries and a delivery log, static binaries, container image, example site. |
 | M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events. |
 | M9 | Localization: a variant per locale, each with its own draft and publish. |
 | M10 | Admin list widget for arrays of typed objects (no page builder). |

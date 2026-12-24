@@ -1,0 +1,34 @@
+<!-- A wiki page by its path, up to four levels deep (one pattern per depth: sinter has no catch-all
+     segment yet). Breadcrumbs above, the Markdown body, and a live reload when it is republished. -->
+<site-layout data-sn-path="/wiki/:a /wiki/:a/:b /wiki/:a/:b/:c /wiki/:a/:b/:c/:d" data-sn-with="{ title: doc?.data.title }">
+  <sn-resource name="doc" src="/api/v1/pages/by-path?path={wiki.pathOf($url.a, $url.b, $url.c, $url.d)}"></sn-resource>
+  <sn-sync src="/api/v1/events?collections=pages" heartbeat="30s">
+    <sn-event name="content" resource="doc" op="refresh"></sn-event>
+    <sn-event name="content" resource="tree" op="refresh"></sn-event>
+    <sn-event name="reset" resource="doc" op="refresh"></sn-event>
+    <sn-event name="reset" resource="tree" op="refresh"></sn-event>
+  </sn-sync>
+
+  <nav aria-label="Breadcrumbs">
+    <ol data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap" role="list">
+      <li><a href="/">Home</a></li>
+      <template data-sn-for="a in wiki.ancestors(wiki.pathOf($url.a, $url.b, $url.c, $url.d))">
+        <li>/ <a data-sn-href="/wiki/{a}" data-sn-text="wiki.titleAt(tree, a)"></a></li>
+      </template>
+    </ol>
+  </nav>
+  <p data-sn-show="$meta.doc.loading && !doc" aria-busy="true">Loading…</p>
+  <template data-sn-if="$meta.doc.error">
+    <div role="alert" data-tm-callout data-tm-tone="warning">
+      <strong>Page not found</strong>
+      <span>There is no published page at this address.</span>
+    </div>
+  </template>
+  <template data-sn-if="doc">
+    <article data-tm-prose>
+      <h1 data-sn-text="doc.data.title"></h1>
+      <template data-sn-if="doc.data.summary"><p data-tm-muted data-sn-text="doc.data.summary"></p></template>
+      <md-doc data-sn-with="{ doc: md.parse(doc.data.body ?? '') }"></md-doc>
+    </article>
+  </template>
+</site-layout>

@@ -1,0 +1,29 @@
+<!-- Every page: the site title from the settings singleton, the page tree, and the page itself. The tree
+     and the open page reload when something is published, unpublished or deleted. -->
+<!doctype html>
+<html lang="en" data-sn-props="{ title?: string | null }">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title data-sn-text="title ? title + ' · ' + (settings?.data.site_title ?? '') : (settings?.data.site_title ?? 'Wiki')">Wiki</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <sn-resource name="settings" src="/api/v1/settings"></sn-resource>
+  <sn-resource name="tree" src="/api/v1/pages?sort=path&limit=100&fields=title" select="items" key="id"></sn-resource>
+  <div data-tm-shell>
+    <nav data-tm-rail popover id="rail" aria-label="Pages">
+      <header><a href="/" data-tm-rail-label><strong data-sn-text="settings?.data.site_title ?? 'Wiki'"></strong></a></header>
+      <template data-sn-for="p in tree">
+        <a data-sn-href="/wiki/{p.path}" data-sn-style="{ '--depth': wiki.depth(p.path) }" class="site-tree-link"
+           data-sn-text="p.data.title ?? p.path"></a>
+      </template>
+    </nav>
+    <main data-tm-layout="stack" data-tm-gap="lg" data-tm-pad="lg" data-tm-gutter>
+      <slot></slot>
+    </main>
+  </div>
+</body>
+</html>

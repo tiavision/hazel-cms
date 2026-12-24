@@ -118,6 +118,8 @@ async fn serve(config: ServerConfig) -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()),
         )
         .with_writer(std::io::stderr)
+        // Plain text where the output is not a terminal (containers, journald).
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .init();
     let cms = sintera::Cms::builder().config(&config.cms).build().await?;
     let app = match cms.base_path() {

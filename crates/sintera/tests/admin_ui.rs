@@ -128,3 +128,20 @@ fn admin_spec_is_current() {
          `SINTERA_CMS__BASE_PATH=/__sintera__ cargo run -p sintera-server -- openapi --admin-ui > admin/specs/admin.json`"
     );
 }
+
+/// `examples/site/specs/public.json` is what the example site's pages are checked against: the
+/// public spec of the repository's models. Regenerate it with
+/// `cargo run -p sintera-server -- openapi --public > examples/site/specs/public.json`.
+#[test]
+fn example_site_spec_is_current() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let committed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("examples/site/specs/public.json")).unwrap()).unwrap();
+    let models = sintera::Models::load_dir(&root.join("models")).unwrap();
+    let generated = sintera::openapi::public(&models, &sintera::Config::default());
+    assert!(
+        committed == generated,
+        "examples/site/specs/public.json is out of date; regenerate it with \
+         `cargo run -p sintera-server -- openapi --public > examples/site/specs/public.json`"
+    );
+}

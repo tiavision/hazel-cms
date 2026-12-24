@@ -68,3 +68,22 @@ jobs:
       - run: cargo build -p sintera --example host
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
+
+  site:
+    name: example site (check, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/site/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build

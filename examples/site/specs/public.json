@@ -1,0 +1,950 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "sintera CMS public API",
+    "description": "Published content. Lists use cursor pagination; responses carry an ETag.",
+    "version": "2fe73abd2f6f83a3",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "x-sintera-version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Changes to published content, as server-sent events.",
+        "description": "Each change is an event named `content` whose `id` is its `seq` and whose data is a\n`ContentEvent`. An idle stream sends a `heartbeat` event every 25 seconds. On reconnect,\n`Last-Event-ID` (or `?after=`) replays every change after that id, then the stream continues\nlive. When that id is older than the kept log (or unknown), the stream starts with a `reset`\nevent: reload what you show, then carry on.",
+        "operationId": "streamPublicEvents",
+        "parameters": [
+          {
+            "name": "collections",
+            "in": "query",
+            "description": "Comma-separated collection names. Default: every public collection.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Resume after this `seq`, like `Last-Event-ID`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,18}$"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Resume after this `seq`; browsers send it when they reconnect.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A stream of `content`, `heartbeat` and `reset` events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentEventBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such public collection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media/{id}": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "A published media item's details. Media that no published entry refers to are not found.",
+        "operationId": "getPublicMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The media item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such media, or none that is published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "Spec"
+        ],
+        "summary": "The public OpenAPI spec.",
+        "operationId": "getPublicOpenApi",
+        "responses": {
+          "200": {
+            "description": "This OpenAPI document",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/v1/pages": {
+      "get": {
+        "operationId": "listPages",
+        "summary": "List published Pages",
+        "tags": [
+          "Pages"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key; prefix `-` for descending. Lists are paginated by this key.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "published_at",
+                "-published_at",
+                "slug",
+                "-slug",
+                "path",
+                "-path",
+                "position",
+                "-position",
+                "title",
+                "-title",
+                "summary",
+                "-summary",
+                "cover",
+                "-cover",
+                "body",
+                "-body"
+              ]
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "Comma-separated fields to include in `data`.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(title|slug|summary|cover|body|tags)(,(title|slug|summary|cover|body|tags))*$"
+            }
+          },
+          {
+            "name": "filter[title]",
+            "in": "query",
+            "description": "Only entries whose `title` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[slug]",
+            "in": "query",
+            "description": "Only entries whose `slug` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[summary]",
+            "in": "query",
+            "description": "Only entries whose `summary` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[cover]",
+            "in": "query",
+            "description": "Only entries whose `cover` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[body]",
+            "in": "query",
+            "description": "Only entries whose `body` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[tags]",
+            "in": "query",
+            "description": "Only entries whose `tags` contains this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published Pages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagesList"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/pages/{id}": {
+      "get": {
+        "operationId": "getPages",
+        "summary": "Get one of Pages by id",
+        "tags": [
+          "Pages"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pages"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/pages/by-path": {
+      "get": {
+        "operationId": "getPagesByPath",
+        "summary": "Get one of Pages by path",
+        "tags": [
+          "Pages"
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "Slugs from the root joined by `/`, e.g. `guides/setup/linux`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pages"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "summary": "Get Settings",
+        "tags": [
+          "Settings"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ContentEventBody": {
+        "type": "object",
+        "description": "One `content` event of a stream. Events carry no content: fetch the entry to see it.",
+        "required": [
+          "seq",
+          "at",
+          "op",
+          "collection",
+          "id"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Increases with every change. Also the SSE `id`, so a reconnect resumes after it."
+          },
+          "at": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string",
+            "description": "`create`, `update`, `move` (a tree page's path changed), `publish`, `unpublish` or\n`delete`. The public stream sends only `publish`, `unpublish` and `delete`.",
+            "pattern": "^(create|update|move|publish|unpublish|delete)$"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "The entry's id."
+          },
+          "rev": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The draft's revision after the change; for `publish`, the revision now published."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page's path after the change. In the public stream, its public path."
+          },
+          "old_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the path before the change, when the change moved the page."
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who made the change (admin stream only)."
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "The body of every error response except 401, 409 and 422.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A stable machine-readable code, e.g. `not_found`."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "MediaBody": {
+        "type": "object",
+        "description": "A media item, as both APIs show it.",
+        "required": [
+          "id",
+          "filename",
+          "mime_type",
+          "size",
+          "alt",
+          "url",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "mime_type": {
+            "type": "string",
+            "description": "Read from the bytes when uploaded."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In bytes."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Images only."
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "alt": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The file, root-relative: `<base_path>/media/<id>/<filename>`."
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 of the bytes (admin API only)."
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "PagesData": {
+        "x-cms-name": "pages",
+        "title": "Pages",
+        "description": "Wiki pages, arranged as a tree.",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-cms-label": "Title",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Slug",
+            "x-cms-help": "Part of the page's URL. Filled in from the title when left empty.",
+            "x-cms-widget": "text",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 120
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "x-cms-widget": "textarea",
+            "x-cms-label": "Summary",
+            "x-cms-help": "One or two sentences shown in lists and search results."
+          },
+          "cover": {
+            "type": "string",
+            "x-cms-media": "image/*",
+            "x-cms-label": "Cover image",
+            "x-cms-help": "Shown at the top of the page and in link previews.",
+            "x-cms-widget": "media"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-widget": "markdown",
+            "x-cms-label": "Body"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50
+            },
+            "uniqueItems": true,
+            "x-cms-label": "Tags",
+            "x-cms-widget": "tags"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "title",
+        "x-cms-slug-field": "slug",
+        "x-cms-list": {
+          "columns": [
+            "title",
+            "path",
+            "updated_at"
+          ],
+          "sort": "path"
+        }
+      },
+      "Pages": {
+        "type": "object",
+        "required": [
+          "id",
+          "collection",
+          "slug",
+          "rev",
+          "published_at",
+          "parent_id",
+          "path",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string",
+            "const": "pages"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rev": {
+            "type": "integer",
+            "description": "The revision that was published."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PagesData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PagesFields": {
+        "x-cms-name": "pages",
+        "title": "Pages",
+        "description": "The entry data. With `fields`, only the named fields.",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-cms-label": "Title",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Slug",
+            "x-cms-help": "Part of the page's URL. Filled in from the title when left empty.",
+            "x-cms-widget": "text",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 120
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "x-cms-widget": "textarea",
+            "x-cms-label": "Summary",
+            "x-cms-help": "One or two sentences shown in lists and search results."
+          },
+          "cover": {
+            "type": "string",
+            "x-cms-media": "image/*",
+            "x-cms-label": "Cover image",
+            "x-cms-help": "Shown at the top of the page and in link previews.",
+            "x-cms-widget": "media"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-widget": "markdown",
+            "x-cms-label": "Body"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50
+            },
+            "uniqueItems": true,
+            "x-cms-label": "Tags",
+            "x-cms-widget": "tags"
+          }
+        },
+        "x-cms-list": {
+          "columns": [
+            "title",
+            "path",
+            "updated_at"
+          ],
+          "sort": "path"
+        },
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "title",
+        "x-cms-slug-field": "slug"
+      },
+      "PagesListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "collection",
+          "slug",
+          "rev",
+          "published_at",
+          "parent_id",
+          "path",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string",
+            "const": "pages"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rev": {
+            "type": "integer",
+            "description": "The revision that was published."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PagesFields"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PagesList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PagesListItem"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; null on the last page."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettingsData": {
+        "x-cms-name": "settings",
+        "title": "Settings",
+        "type": "object",
+        "properties": {
+          "site_title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-cms-label": "Site title",
+            "x-cms-widget": "text"
+          },
+          "home_page": {
+            "type": "string",
+            "x-cms-relation": "pages",
+            "x-cms-label": "Home page",
+            "x-cms-help": "The page shown at the site's root.",
+            "x-cms-widget": "relation"
+          }
+        },
+        "required": [
+          "site_title"
+        ],
+        "additionalProperties": false,
+        "x-cms-kind": "singleton",
+        "x-cms-title-field": "site_title"
+      },
+      "Settings": {
+        "type": "object",
+        "required": [
+          "id",
+          "collection",
+          "rev",
+          "published_at",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string",
+            "const": "settings"
+          },
+          "rev": {
+            "type": "integer",
+            "description": "The revision that was published."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SettingsData"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Entity tag of the response. Send it back as `If-None-Match` to get 304 when nothing changed.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "parameters": {
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "description": "Page size.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "The `next` value of the previous page.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "A query parameter or header is not valid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorBody"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such entry, or the collection does not exist.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorBody"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Not modified since the ETag in `If-None-Match`."
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ]
+}

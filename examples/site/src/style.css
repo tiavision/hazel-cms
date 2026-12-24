@@ -1,0 +1,2 @@
+@import '@tiaforge-ui/temper/all.css';
+.site-tree-link { padding-inline-start: calc(0.5rem + var(--depth, 0) * 1rem); }

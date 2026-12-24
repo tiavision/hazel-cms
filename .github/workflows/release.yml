@@ -1,0 +1,114 @@
+name: Release
+
+# A tag `v*` builds static Linux binaries (x86_64 and ARM64, musl), publishes them as a GitHub
+# release, and pushes a multi-arch image to ghcr.io/<owner>/sintera. Run by hand
+# (workflow_dispatch), it builds everything and publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  binaries:
+    name: binary (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            arch: amd64
+          - target: aarch64-unknown-linux-musl
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: pip install ziglang cargo-zigbuild
+      - run: cargo zigbuild --release --locked -p sintera-server --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [ "$GITHUB_REF_TYPE" = tag ] || version="dev"
+          name="sintera-${version}-${{ matrix.target }}"
+          mkdir -p "pkg/$name" "dist/${{ matrix.arch }}"
+          cp target/${{ matrix.target }}/release/sintera "dist/${{ matrix.arch }}/"
+          cp target/${{ matrix.target }}/release/sintera LICENSE README.md sintera.example.toml "pkg/$name/"
+          cp -r models docs "pkg/$name/"
+          tar -C pkg -czf "pkg/$name.tar.gz" "$name"
+          (cd pkg && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+      - name: The binary is static and runs
+        if: matrix.arch == 'amd64'
+        run: |
+          file dist/amd64/sintera | grep -q "statically linked"
+          dist/amd64/sintera --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.arch }}
+          path: |
+            pkg/*.tar.gz
+            pkg/*.sha256
+            dist/
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: binaries
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" pkg/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  image:
+    name: container image
+    needs: binaries
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          merge-multiple: true
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
+      - uses: docker/login-action@v3
+        if: github.ref_type == 'tag'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.ref_type == 'tag' }}
+          tags: ${{ steps.meta.outputs.tags || 'sintera:dev' }}
+          labels: ${{ steps.meta.outputs.labels }}

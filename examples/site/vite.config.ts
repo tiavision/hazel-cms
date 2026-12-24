@@ -1,0 +1,26 @@
+import { defineConfig } from 'vite';
+import sinter from '@tiaforge-ui/sinter/vite';
+import temper from '@tiaforge-ui/temper/vite';
+
+// The CMS the site reads. In development, Vite forwards /api and /media to it, so the site and
+// the API share an origin; in production, serve the built site and the CMS behind one host the
+// same way (see README.md).
+const CMS = process.env.SINTERA_URL ?? 'http://127.0.0.1:8080';
+
+export default defineConfig({
+  plugins: [
+    sinter({
+      strict: true,
+      libraries: ['@tiaforge-ui/sinter-markdown'],
+      apis: {
+        // `sintera openapi --public > specs/public.json`: every path and field the pages use is
+        // checked against it, so a model change that breaks the site fails `sinter check`.
+        cms: { base: '', openapi: 'specs/public.json' },
+      },
+    }),
+    temper(),
+  ],
+  server: {
+    proxy: Object.fromEntries(['/api', '/media'].map((p) => [p, { target: CMS }])),
+  },
+});

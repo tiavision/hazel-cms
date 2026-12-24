@@ -1,0 +1,24 @@
+{
+  "name": "sintera-example-site",
+  "private": true,
+  "type": "module",
+  "description": "A small wiki built with sinter against sintera's exported public API spec",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "sinter check --strict && temper check .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tiaforge-ui/sinter": "0.24.0",
+    "@tiaforge-ui/sinter-markdown": "0.24.0",
+    "@tiaforge-ui/temper": "0.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^5.1.0"
+  }
+}
