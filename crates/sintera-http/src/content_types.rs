@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Bytes;
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use http::{HeaderMap, StatusCode};
@@ -161,6 +162,7 @@ impl Migrate {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ChangeParams {
     /// Check the change and say what it would do, without saving it.
     #[serde(default)]
@@ -188,6 +190,7 @@ pub struct ChangeParams {
     responses(
         (status = 200, description = "Changed (or, with dry_run, what would change)", body = ModelChange),
         (status = 201, description = "Created", body = ModelChange),
+        (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "Admins and keys with `manage:models` only", body = crate::error::ErrorBody),
         (status = 409, description = "The model is defined in a file", body = crate::error::ErrorBody),
@@ -199,11 +202,12 @@ pub async fn put_model(
     State(state): State<AppState>,
     access: Access,
     Path(name): Path<String>,
-    Query(params): Query<ChangeParams>,
+    params: Result<Query<ChangeParams>, QueryRejection>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
     access.require(Action::ManageModels)?;
+    let Query(params) = params.map_err(|e| ApiError::bad_request(e.body_text()))?;
     let mut definition = json_body(&headers, &bytes)?;
     let Value::Object(def) = &mut definition else {
         return Err(ApiError::field("", "the body must be a model definition (an object)"));

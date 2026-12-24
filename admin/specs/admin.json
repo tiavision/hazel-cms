@@ -1196,9 +1196,9 @@
           },
           {
             "name": "dry_run",
-            "in": "path",
+            "in": "query",
             "description": "Check the change and say what it would do, without saving it.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -1232,6 +1232,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ModelChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }

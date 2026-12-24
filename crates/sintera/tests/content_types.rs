@@ -69,6 +69,11 @@ async fn a_new_content_type_is_served_at_once_with_a_fresh_spec() {
     );
     assert_eq!(get(&app, SHOWS).await.status, StatusCode::NOT_FOUND);
 
+    let bad = put(&app, &format!("{SHOWS}?dry_run=perhaps"), shows()).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad.body["code"], "bad_request", "{}", bad.body);
+    assert_eq!(get(&app, SHOWS).await.status, StatusCode::NOT_FOUND);
+
     let created = put(&app, SHOWS, shows()).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     assert_eq!(created.body["model"]["stored"], true);
