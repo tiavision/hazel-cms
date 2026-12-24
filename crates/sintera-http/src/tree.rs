@@ -292,7 +292,7 @@ pub async fn public_children(
     } else {
         format!("{raw}&sort=position")
     };
-    let mut parsed = listing::parse(&m, Some(&raw), false)?;
+    let mut parsed = listing::parse(&m, Some(&raw), false, state.time_zone())?;
     let locale = parsed.resolve_locale(&state, &m)?;
     let parent = state
         .store()

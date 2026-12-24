@@ -51,6 +51,9 @@ pub struct Config {
     /// The content languages, the default first, e.g. `["en", "de"]`. Models with
     /// `localized: true` keep a version per language.
     pub locales: Vec<String>,
+    /// The time zone list filters work out `today` in, e.g. `Europe/Berlin` (an event without an
+    /// end time stays upcoming until the end of its day there). Default: the system's time zone.
+    pub time_zone: Option<String>,
 }
 
 /// `[cms.mcp]`.
@@ -111,6 +114,7 @@ impl Default for Config {
             webhooks: WebhooksConfig::default(),
             mcp: McpConfig::default(),
             locales: Vec::new(),
+            time_zone: None,
         }
     }
 }

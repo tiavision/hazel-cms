@@ -93,7 +93,7 @@ pub async fn collection(
     if m.is_singleton() {
         return one(&state, &headers, &m, Lookup::Singleton, query.as_deref(), &lp).await;
     }
-    let mut parsed = listing::parse(&m, query.as_deref(), false)?;
+    let mut parsed = listing::parse(&m, query.as_deref(), false, state.time_zone())?;
     parsed.resolve_locale(&state, &m)?;
     let page = state.store().list_entries(&parsed.query).await?;
     let sources: Vec<&sintera_core::Entry> = page.items.iter().filter(|e| e.published.is_some()).collect();

@@ -205,6 +205,7 @@ pub struct CmsBuilder {
     webhook_debounce: std::time::Duration,
     mcp: bool,
     locales: Vec<String>,
+    time_zone: Option<String>,
 }
 
 impl CmsBuilder {
@@ -331,6 +332,13 @@ impl CmsBuilder {
         self
     }
 
+    /// The time zone list filters work out `today` in, e.g. `Europe/Berlin`: an event without an
+    /// end stays upcoming until the end of its day there. Default: the system's time zone.
+    pub fn time_zone(mut self, name: impl Into<String>) -> Self {
+        self.time_zone = Some(name.into());
+        self
+    }
+
     /// Serves the read-only MCP endpoint at `{base_path}/mcp`, for AI agents (default off).
     pub fn mcp(mut self, enabled: bool) -> Self {
         self.mcp = enabled;
@@ -356,6 +364,7 @@ impl CmsBuilder {
             .webhook_debounce(std::time::Duration::from_millis(config.webhooks.debounce_ms))
             .mcp(config.mcp.enabled)
             .locales(config.locales.clone());
+        b.time_zone = config.time_zone.clone();
         b.public_url = config.public_url.clone();
         b.search_mode = config.search.mode.parse().map_err(|e| format!("search.mode: {e}"));
         b.secret_key = Some(match &config.secret_key {
@@ -415,6 +424,14 @@ impl CmsBuilder {
         // `subscribe()` receivers get every event after this point, even when run() starts later.
         let events_from = store.event_bounds().await?.map_or(0, |(_, max)| max);
 
+        let time_zone = match &self.time_zone {
+            Some(name) => jiff::tz::TimeZone::get(name).map_err(|_| {
+                Error::Config(format!(
+                    "time_zone: `{name}` is not a time zone such as `Europe/Berlin`"
+                ))
+            })?,
+            None => jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC),
+        };
         let base_path = normalize_base_path(&self.base_path);
         let auth_copy = self.auth.clone();
         let blobs = self.media.open()?;
@@ -436,6 +453,7 @@ impl CmsBuilder {
                 webhook_debounce: self.webhook_debounce,
                 mcp: self.mcp,
                 locales: self.locales,
+                time_zone: Some(time_zone),
             },
         )
         .map_err(Error::Config)?;
@@ -499,6 +517,8 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
             status: None,
             scheduled: false,
             filters: vec![],
+            compares: vec![],
+            timeline: None,
             search: None,
             sort: Sort {
                 key: SortKey::Column("created_at".into()),
@@ -583,6 +603,7 @@ impl Cms {
             webhook_debounce: std::time::Duration::from_secs(2),
             mcp: false,
             locales: Vec::new(),
+            time_zone: None,
         }
     }
 

@@ -360,7 +360,7 @@ pub async fn list_entries(
     let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
-    let mut parsed = listing::parse(m, query.as_deref(), true)?;
+    let mut parsed = listing::parse(m, query.as_deref(), true, state.time_zone())?;
     parsed.resolve_locale(&state, m)?;
     let page = state.store().list_entries(&parsed.query).await?;
     let mut items: Vec<Value> = page

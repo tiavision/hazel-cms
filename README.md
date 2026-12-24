@@ -326,7 +326,7 @@ hash.
 
 | Route | Returns |
 |---|---|
-| `GET /api/v1/{collection}` | A page of published entries. `limit`, `cursor`, `sort=-published_at`, `fields=a,b`, `filter[field]=value` (array fields: contains). |
+| `GET /api/v1/{collection}` | A page of published entries. `limit`, `cursor`, `sort=-published_at`, `fields=a,b`, `filter[field]=value` (array fields: contains), `filter[field][after]=…` / `[before]=…` on numbers, dates and times (`now`, `today` and dates in the configured `time_zone`), `upcoming=starts_at[,ends_at]` / `past=…` (an entry is upcoming until its end, or without one until the end of the day it starts; soonest / latest first). |
 | `GET /api/v1/{collection}/{id}` | One entry. |
 | `GET /api/v1/{collection}/by-slug/{slug}` | One entry of a flat collection. |
 | `GET /api/v1/{tree}/by-path?path=guides/setup` | One entry of a tree. |

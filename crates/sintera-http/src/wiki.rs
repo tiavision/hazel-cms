@@ -1144,6 +1144,8 @@ pub async fn reindex(state: &AppState) -> Result<usize, sintera_store::StoreErro
                     status: None,
                     scheduled: false,
                     filters: vec![],
+                    compares: vec![],
+                    timeline: None,
                     search: None,
                     links: None,
                     page_types: None,

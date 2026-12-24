@@ -302,6 +302,8 @@ async fn lists(store: &dyn Store) {
         status: None,
         scheduled: false,
         filters: vec![],
+        compares: vec![],
+        timeline: None,
         search: None,
         sort: Sort {
             key: SortKey::Field {
@@ -660,6 +662,8 @@ async fn published_places(store: &dyn Store) {
         status: None,
         scheduled: false,
         filters: vec![],
+        compares: vec![],
+        timeline: None,
         search: None,
         sort: Sort {
             key: SortKey::Column("path".into()),

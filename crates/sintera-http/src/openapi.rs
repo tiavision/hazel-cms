@@ -734,6 +734,67 @@ fn list_params(m: &Model, admin: bool) -> Vec<Value> {
             "schema": { "type": ty },
         }));
     }
+    let mut dates = Vec::new();
+    for f in &m.fields {
+        let Some(kind) = crate::listing::ordered(f) else {
+            continue;
+        };
+        let schema = match kind {
+            crate::listing::Ordered::Number => json!({ "type": "number" }),
+            crate::listing::Ordered::Date => {
+                dates.push(f.name.as_str());
+                json!({ "type": "string", "pattern": "^(today|now|[0-9]{4}-[0-9]{2}-[0-9]{2})$" })
+            }
+            crate::listing::Ordered::DateTime => {
+                dates.push(f.name.as_str());
+                json!({ "type": "string" })
+            }
+        };
+        let values = match kind {
+            crate::listing::Ordered::Number => "",
+            crate::listing::Ordered::Date => " A date (`2026-12-24`), or `today` (in the CMS's time zone).",
+            crate::listing::Ordered::DateTime => {
+                " A time (`2026-12-24T18:00:00Z`), `now`, or a date or `today` for the start of that day in the CMS's time zone."
+            }
+        };
+        for (side, what) in [("after", "later than"), ("before", "earlier than")] {
+            params.push(json!({
+                "name": format!("filter[{}][{side}]", f.name),
+                "in": "query",
+                "description": format!("Only entries whose `{}` is {what} this value; entries without one are left out.{values}", f.name),
+                "schema": schema,
+            }));
+        }
+    }
+    if !dates.is_empty() {
+        let mut choices: Vec<String> = dates.iter().map(|d| (*d).to_owned()).collect();
+        for start in &dates {
+            for end in &dates {
+                if start != end {
+                    choices.push(format!("{start},{end}"));
+                }
+            }
+        }
+        for (name, what) in [
+            (
+                "upcoming",
+                "Only entries still to come, soonest first unless `sort` says otherwise.",
+            ),
+            (
+                "past",
+                "Only entries that are over, latest first unless `sort` says otherwise.",
+            ),
+        ] {
+            params.push(json!({
+                "name": name,
+                "in": "query",
+                "description": format!(
+                    "{what} Name the start field, and optionally the end field (`starts_at,ends_at`). An entry is upcoming until its end, when it has one, and otherwise until the end of the day it starts, in the CMS's time zone; `now` is the time of the request. Use `upcoming` or `past`, not both."
+                ),
+                "schema": { "type": "string", "enum": choices },
+            }));
+        }
+    }
     params
 }
 

@@ -1882,6 +1882,7 @@ checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
  "jiff-core 0.1.8",
  "jiff-static 0.2.46",
+ "jiff-tzdb 0.1.10",
  "jiff-tzdb-platform 0.1.3",
  "log",
  "portable-atomic",
@@ -3833,6 +3834,7 @@ dependencies = [
  "http",
  "http-body-util",
  "image",
+ "jiff 0.2.46",
  "jsonschema",
  "openidconnect",
  "reqwest 0.12.28",
@@ -3886,6 +3888,7 @@ dependencies = [
  "imagesize",
  "include_dir",
  "infer",
+ "jiff 0.2.46",
  "openidconnect",
  "reqwest 0.12.28",
  "serde",

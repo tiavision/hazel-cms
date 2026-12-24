@@ -20,6 +20,7 @@ admin-ui = ["sintera-http/admin-ui"]
 [dependencies]
 axum.workspace = true
 figment.workspace = true
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sintera-core.workspace = true

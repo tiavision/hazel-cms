@@ -20,6 +20,9 @@ models_dir = "models"
 # admin_ui = true
 # Content languages, the default first. Models with `localized: true` keep a version per language.
 # locales = ["en", "de"]
+# The time zone "today" is worked out in, for lists of upcoming or past entries (an entry without an
+# end time stays upcoming until the end of the day it starts). Default: the system's time zone.
+# time_zone = "Europe/Berlin"
 # Revisions kept per entry besides every published one (0 keeps all).
 # keep_revisions = 50
 # Days the event log keeps changes, for "Recent changes" and event streams that reconnect (0 = keep all).

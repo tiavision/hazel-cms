@@ -1,10 +1,13 @@
-//! List query parameters: `limit`, `cursor`, `sort`, `fields`, `filter[field]`, `status`, `q`.
+//! List query parameters: `limit`, `cursor`, `sort`, `fields`, `filter[field]`,
+//! `filter[field][after]`, `filter[field][before]`, `upcoming`, `past`, `status`, `q`.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sintera_core::{EntryStatus, FieldKind, Model};
-use sintera_store::{Filter, ListQuery, Position, SYSTEM_COLUMNS, Search, Sort, SortKey, Source};
+use sintera_store::{
+    Compare, CompareAs, CompareOp, Filter, ListQuery, Position, SYSTEM_COLUMNS, Search, Sort, SortKey, Source, Timeline,
+};
 
 use crate::error::ApiError;
 
@@ -44,7 +47,9 @@ fn type_filter(model: &Model, v: &str) -> Result<sintera_store::TypeFilter, ApiE
     })
 }
 
-pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList, ApiError> {
+/// Parses a list request. `zone` is the CMS's time zone: what `today` means.
+pub fn parse(model: &Model, raw: Option<&str>, admin: bool, zone: &jiff::tz::TimeZone) -> Result<ParsedList, ApiError> {
+    let clock = Clock::new(zone);
     let pairs: Vec<(String, String)> =
         serde_urlencoded::from_str(raw.unwrap_or("")).map_err(|_| ApiError::bad_request("malformed query string"))?;
     let mut limit = DEFAULT_LIMIT;
@@ -54,6 +59,8 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
     let mut status = None;
     let mut scheduled = false;
     let mut filters = Vec::new();
+    let mut compares = Vec::new();
+    let mut timeline: Option<Timeline> = None;
     let mut search = None;
     let mut links = None;
     let mut page_types = None;
@@ -122,9 +129,18 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
                     ));
                 }
             },
+            "upcoming" | "past" => {
+                if timeline.is_some() {
+                    return Err(ApiError::bad_request("use one of `upcoming` and `past`, once"));
+                }
+                timeline = Some(parse_timeline(model, &k, &v, &clock)?);
+            }
             _ => {
-                if let Some(name) = k.strip_prefix("filter[").and_then(|r| r.strip_suffix(']')) {
-                    filters.push(filter(model, name, &v)?);
+                if let Some(inner) = k.strip_prefix("filter[").and_then(|r| r.strip_suffix(']')) {
+                    match inner.split_once("][") {
+                        Some((name, op)) => compares.push(compare(model, name, op, &v, &clock)?),
+                        None => filters.push(filter(model, inner, &v)?),
+                    }
                 }
             }
         }
@@ -134,6 +150,11 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
         model.default_admin_sort()
     } else {
         "-published_at".to_owned()
+    };
+    // Upcoming entries come soonest first, past ones latest first, unless asked otherwise.
+    let default_sort = match &timeline {
+        Some(t) if sort.is_none() => format!("{}{}", if t.past { "-" } else { "" }, t.start.field),
+        _ => default_sort,
     };
     let keys = model.sort_keys();
     let sort_str = match sort {
@@ -179,6 +200,8 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
             status,
             scheduled,
             filters,
+            compares,
+            timeline,
             search,
             sort: Sort { key, desc },
             limit,
@@ -238,6 +261,176 @@ fn filter(model: &Model, name: &str, raw: &str) -> Result<Filter, ApiError> {
         field: name.to_owned(),
         value,
         in_array,
+    })
+}
+
+/// What `now` and `today` mean for one request, in the CMS's time zone.
+struct Clock {
+    now: String,
+    today: String,
+    start_of_today: String,
+    zone: jiff::tz::TimeZone,
+}
+
+impl Clock {
+    fn new(zone: &jiff::tz::TimeZone) -> Self {
+        let now = jiff::Timestamp::now().to_zoned(zone.clone());
+        let start = now.start_of_day().map(|z| z.timestamp()).unwrap_or(now.timestamp());
+        Self {
+            now: instant(now.timestamp()),
+            today: now.date().to_string(),
+            start_of_today: instant(start),
+            zone: zone.clone(),
+        }
+    }
+}
+
+/// A point in time as sintera writes timestamps: `2026-01-22T09:00:00.000Z`.
+fn instant(t: jiff::Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// How a field can be compared with `after` and `before`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ordered {
+    Number,
+    Date,
+    DateTime,
+}
+
+pub(crate) fn ordered(field: &sintera_core::model::Field) -> Option<Ordered> {
+    match field.kind {
+        FieldKind::Number | FieldKind::Integer => Some(Ordered::Number),
+        FieldKind::String => match field.schema.get("format").and_then(Value::as_str) {
+            Some("date") => Some(Ordered::Date),
+            Some("date-time") => Some(Ordered::DateTime),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `filter[name][after]` or `filter[name][before]`.
+fn compare(model: &Model, name: &str, op: &str, raw: &str, clock: &Clock) -> Result<Compare, ApiError> {
+    let op = match op {
+        "after" => CompareOp::After,
+        "before" => CompareOp::Before,
+        _ => {
+            return Err(ApiError::bad_request(format!(
+                "`filter[{name}][{op}]`: use `[after]` or `[before]`"
+            )));
+        }
+    };
+    let field = model
+        .field(name)
+        .ok_or_else(|| ApiError::bad_request(format!("cannot filter by `{name}`")))?;
+    let kind = ordered(field).ok_or_else(|| {
+        ApiError::bad_request(format!(
+            "cannot compare `{name}`: `after` and `before` work on numbers, dates and dates with a time"
+        ))
+    })?;
+    let side = if op == CompareOp::After { "after" } else { "before" };
+    let bad = |what: &str| ApiError::bad_request(format!("`filter[{name}][{side}]`: `{raw}` is not {what}"));
+    let (bound, kind) = match kind {
+        Ordered::Number => {
+            let n = raw
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| bad("a number"))?;
+            let v = if n.fract() == 0.0 && n.abs() < 9e15 {
+                json!(n as i64)
+            } else {
+                json!(n)
+            };
+            (v, CompareAs::Value)
+        }
+        Ordered::Date => {
+            let d = match raw {
+                "today" | "now" => clock.today.clone(),
+                _ => raw
+                    .parse::<jiff::civil::Date>()
+                    .map_err(|_| bad("a date such as `2026-12-24`, `today` or `now`"))?
+                    .to_string(),
+            };
+            (json!(d), CompareAs::Value)
+        }
+        Ordered::DateTime => {
+            let t = match raw {
+                "now" => clock.now.clone(),
+                "today" => clock.start_of_today.clone(),
+                _ => {
+                    let what = "a time such as `2026-12-24T18:00:00Z`, a date, `now` or `today`";
+                    if let Ok(t) = raw.parse::<jiff::Timestamp>() {
+                        instant(t)
+                    } else {
+                        let d = raw.parse::<jiff::civil::Date>().map_err(|_| bad(what))?;
+                        let z = d.to_zoned(clock.zone.clone()).map_err(|_| bad(what))?;
+                        instant(z.timestamp())
+                    }
+                }
+            };
+            (json!(t), CompareAs::Instant)
+        }
+    };
+    Ok(Compare {
+        field: name.to_owned(),
+        op,
+        bound,
+        kind,
+    })
+}
+
+/// `upcoming=start[,end]` or `past=start[,end]`. An entry is upcoming until its end, when it has
+/// one; otherwise until the end of the day it starts on (in the CMS's time zone).
+fn parse_timeline(model: &Model, key: &str, raw: &str, clock: &Clock) -> Result<Timeline, ApiError> {
+    let names: Vec<&str> = raw.split(',').collect();
+    if names.is_empty() || names.len() > 2 || names.iter().any(|n| n.is_empty()) {
+        return Err(ApiError::bad_request(format!(
+            "`{key}`: name the start field, and optionally the end field, e.g. `starts_at,ends_at`"
+        )));
+    }
+    let date_field = |name: &str| {
+        model
+            .field(name)
+            .and_then(|f| ordered(f).filter(|k| *k != Ordered::Number))
+            .ok_or_else(|| ApiError::bad_request(format!("`{key}`: `{name}` is not a date field of {}", model.name)))
+    };
+    let start = match date_field(names[0])? {
+        Ordered::Date => Compare {
+            field: names[0].to_owned(),
+            op: CompareOp::AtOrAfter,
+            bound: json!(clock.today),
+            kind: CompareAs::Value,
+        },
+        _ => Compare {
+            field: names[0].to_owned(),
+            op: CompareOp::AtOrAfter,
+            bound: json!(clock.start_of_today),
+            kind: CompareAs::Instant,
+        },
+    };
+    let end = match names.get(1) {
+        None => None,
+        Some(name) => Some(match date_field(name)? {
+            Ordered::Date => Compare {
+                field: (*name).to_owned(),
+                op: CompareOp::AtOrAfter,
+                bound: json!(clock.today),
+                kind: CompareAs::Value,
+            },
+            _ => Compare {
+                field: (*name).to_owned(),
+                op: CompareOp::After,
+                bound: json!(clock.now),
+                kind: CompareAs::Instant,
+            },
+        }),
+    };
+    Ok(Timeline {
+        start,
+        end,
+        past: key == "past",
     })
 }
 

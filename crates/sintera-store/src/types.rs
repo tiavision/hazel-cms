@@ -177,6 +177,45 @@ pub struct Filter {
     pub in_array: bool,
 }
 
+/// How a [`Compare`] filter compares a field with its bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareOp {
+    /// Later or greater than the bound.
+    After,
+    /// Later or greater than the bound, or equal to it.
+    AtOrAfter,
+    /// Earlier or smaller than the bound.
+    Before,
+}
+
+/// What a field's value is compared as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareAs {
+    /// Numbers, and dates written `YYYY-MM-DD` (which order correctly as text).
+    Value,
+    /// RFC 3339 timestamps, compared as points in time whatever offset they were written with.
+    Instant,
+}
+
+/// Only entries whose `field` is after or before `bound`. Entries without a value for the field
+/// never match.
+#[derive(Debug, Clone)]
+pub struct Compare {
+    pub field: String,
+    pub op: CompareOp,
+    pub bound: Value,
+    pub kind: CompareAs,
+}
+
+/// Only upcoming (or only past) entries: an entry with a value for `end` is upcoming while
+/// `end` holds; otherwise, while `start` holds. Past entries are the others that have a `start`.
+#[derive(Debug, Clone)]
+pub struct Timeline {
+    pub start: Compare,
+    pub end: Option<Compare>,
+    pub past: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SortKey {
     /// A system column: `created_at`, `updated_at`, `published_at`, `slug`, `path`, `position`.
@@ -212,6 +251,10 @@ pub struct ListQuery {
     /// Only entries with a scheduled publish or unpublish.
     pub scheduled: bool,
     pub filters: Vec<Filter>,
+    /// Only entries whose fields are after or before a bound (`filter[f][after]`, …).
+    pub compares: Vec<Compare>,
+    /// Only upcoming or only past entries.
+    pub timeline: Option<Timeline>,
     /// Only entries whose `field` contains `text`, ignoring ASCII case.
     pub search: Option<Search>,
     /// Only entries with broken links, or orphans (admin list filters).

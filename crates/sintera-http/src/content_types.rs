@@ -413,6 +413,8 @@ async fn count_and_check(
             status: None,
             scheduled: false,
             filters: vec![],
+            compares: vec![],
+            timeline: None,
             search: None,
             sort: Sort {
                 key: SortKey::Column("created_at".into()),

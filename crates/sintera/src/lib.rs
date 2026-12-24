@@ -80,6 +80,7 @@ pub mod openapi {
             webhook_debounce: Default::default(),
             mcp: false,
             locales: Vec::new(),
+            time_zone: Default::default(),
         })
     }
 }

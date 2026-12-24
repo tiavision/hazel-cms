@@ -830,6 +830,31 @@ fn bind_value(qb: &mut QueryBuilder<Sqlite>, v: &Value) {
     };
 }
 
+/// `field <op> bound`, NULL when the entry has no value for the field. SQLite-specific.
+fn push_compare(qb: &mut QueryBuilder<Sqlite>, c: &Compare, data_col: &str) -> Result<()> {
+    check_identifier(&c.field)?;
+    let op = match c.op {
+        CompareOp::After => ">",
+        CompareOp::AtOrAfter => ">=",
+        CompareOp::Before => "<",
+    };
+    let value = format!("json_extract({data_col}, '$.{}')", c.field);
+    match c.kind {
+        CompareAs::Value => {
+            qb.push(format!("({value} {op} "));
+            bind_value(qb, &c.bound);
+            qb.push(")");
+        }
+        CompareAs::Instant => {
+            // julianday() reads `Z` and `+01:00` alike; millisecond precision is plenty.
+            qb.push(format!("(julianday({value}) {op} julianday("));
+            bind_value(qb, &c.bound);
+            qb.push("))");
+        }
+    }
+    Ok(())
+}
+
 /// The SQL expression a list sorts by. SQLite-specific for data fields (`json_extract`).
 fn sort_expr(key: &SortKey, data_col: &str) -> String {
     match key {
@@ -1113,6 +1138,37 @@ impl Store for SqliteStore {
                 qb.push(format!(" AND json_extract({data_col}, '$.{}') = ", f.field));
                 bind_value(&mut qb, &f.value);
             }
+        }
+        for c in &query.compares {
+            qb.push(" AND ");
+            push_compare(&mut qb, c, data_col)?;
+        }
+        if let Some(t) = &query.timeline {
+            check_identifier(&t.start.field)?;
+            qb.push(if t.past { " AND NOT " } else { " AND " });
+            qb.push("COALESCE(");
+            match &t.end {
+                Some(end) => {
+                    check_identifier(&end.field)?;
+                    qb.push(format!(
+                        "CASE WHEN json_extract({data_col}, '$.{}') IS NOT NULL THEN ",
+                        end.field
+                    ));
+                    push_compare(&mut qb, end, data_col)?;
+                    qb.push(" ELSE ");
+                    push_compare(&mut qb, &t.start, data_col)?;
+                    qb.push(" END");
+                }
+                None => {
+                    push_compare(&mut qb, &t.start, data_col)?;
+                }
+            }
+            // Entries without a start are neither upcoming nor past.
+            qb.push(format!(
+                ", {}) AND json_extract({data_col}, '$.{}') IS NOT NULL",
+                if t.past { 1 } else { 0 },
+                t.start.field
+            ));
         }
         if let Some(search) = &query.search {
             check_identifier(&search.field)?;

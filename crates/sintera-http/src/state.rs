@@ -34,6 +34,9 @@ pub struct StateConfig {
     /// The content languages, the default first (e.g. `["en", "de"]`). Models with
     /// `localized: true` keep one variant per language; they need at least one here.
     pub locales: Vec<String>,
+    /// What `today` means in list filters (`upcoming`, `past`, `filter[f][after]=today`).
+    /// `None`: UTC.
+    pub time_zone: Option<jiff::tz::TimeZone>,
 }
 
 /// Whether `s` looks like a language tag: `de`, `en-GB`, `zh-Hant`, `pt-br`.
@@ -323,6 +326,12 @@ impl AppState {
     }
 
     /// The default language (`""` when none is configured).
+    /// The time zone list filters work out `today` in.
+    pub fn time_zone(&self) -> &jiff::tz::TimeZone {
+        static UTC: jiff::tz::TimeZone = jiff::tz::TimeZone::UTC;
+        self.0.config.time_zone.as_ref().unwrap_or(&UTC)
+    }
+
     pub fn default_locale(&self) -> &str {
         self.0.config.locales.first().map(String::as_str).unwrap_or("")
     }

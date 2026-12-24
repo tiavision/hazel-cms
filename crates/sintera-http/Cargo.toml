@@ -36,6 +36,7 @@ sintera-store.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
 tower.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
