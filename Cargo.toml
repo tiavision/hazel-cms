@@ -12,6 +12,7 @@ repository = "https://github.com/tiavision/sintera"
 [workspace.dependencies]
 sintera = { path = "crates/sintera", version = "0.1.0" }
 sintera-core = { path = "crates/sintera-core", version = "0.1.0" }
+sintera-images = { path = "crates/sintera-images", version = "0.1.0" }
 sintera-store = { path = "crates/sintera-store", version = "0.1.0" }
 sintera-http = { path = "crates/sintera-http", version = "0.1.0", default-features = false }
 
@@ -48,3 +49,24 @@ tempfile = "3"
 [profile.release]
 strip = true
 lto = "thin"
+
+# Image encoding (sintera-images) is unusably slow unoptimised; tests and debug builds encode real
+# images, so the codecs are optimised even there.
+[profile.dev.package.rav1e]
+opt-level = 3
+[profile.dev.package.ravif]
+opt-level = 3
+[profile.dev.package.fast_image_resize]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.jpeg-encoder]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.sintera-images]
+opt-level = 3

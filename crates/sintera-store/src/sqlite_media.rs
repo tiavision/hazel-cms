@@ -5,7 +5,8 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use crate::types::*;
 use crate::{Result, StoreError};
 
-const COLUMNS: &str = "id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at";
+const COLUMNS: &str =
+    "id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at, kind, color, alpha";
 
 /// `text` for a LIKE pattern, with `%`, `_` and `\` escaped (use `ESCAPE '\'`).
 fn like_escape(text: &str) -> String {
@@ -21,8 +22,8 @@ fn like_escape(text: &str) -> String {
 
 pub(crate) async fn create(pool: &SqlitePool, m: Media) -> Result<()> {
     sqlx::query(
-        "INSERT INTO sintera_media (id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sintera_media (id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at, \
+         kind, color, alpha) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&m.id)
     .bind(&m.hash)
@@ -35,6 +36,9 @@ pub(crate) async fn create(pool: &SqlitePool, m: Media) -> Result<()> {
     .bind(&m.created_by)
     .bind(&m.created_at)
     .bind(&m.updated_at)
+    .bind(&m.kind)
+    .bind(&m.color)
+    .bind(m.alpha)
     .execute(pool)
     .await?;
     Ok(())
@@ -161,5 +165,47 @@ pub(crate) async fn is_published(pool: &SqlitePool, id: &str) -> Result<bool> {
         .fetch_one(pool)
         .await?
             != 0,
+    )
+}
+
+pub(crate) async fn set_image_info(pool: &SqlitePool, hash: &str, info: &MediaImageInfo) -> Result<()> {
+    // Per bytes, not per record: every upload of the same file gets it.
+    sqlx::query("UPDATE sintera_media SET width = ?, height = ?, kind = ?, color = ?, alpha = ? WHERE hash = ?")
+        .bind(info.width)
+        .bind(info.height)
+        .bind(&info.kind)
+        .bind(&info.color)
+        .bind(info.alpha)
+        .bind(hash)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn variant_count(pool: &SqlitePool, hash: &str) -> Result<u64> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sintera_media_variants WHERE hash = ?")
+        .bind(hash)
+        .fetch_one(pool)
+        .await?;
+    Ok(n as u64)
+}
+
+pub(crate) async fn add_variant(pool: &SqlitePool, hash: &str, key: &str, size: i64, at: &str) -> Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO sintera_media_variants (hash, key, size, created_at) VALUES (?, ?, ?, ?)")
+        .bind(hash)
+        .bind(key)
+        .bind(size)
+        .bind(at)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn take_variants(pool: &SqlitePool, hash: &str) -> Result<Vec<String>> {
+    Ok(
+        sqlx::query_scalar("DELETE FROM sintera_media_variants WHERE hash = ? RETURNING key")
+            .bind(hash)
+            .fetch_all(pool)
+            .await?,
     )
 }

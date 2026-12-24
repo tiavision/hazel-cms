@@ -222,6 +222,7 @@ hash.
 | `GET /api/v1/search?q=&collections=&limit=&cursor=` | Full-text search over published entries, best first, with a highlighted snippet. |
 | `GET /api/v1/media/{id}` | A published file's details (alt text, size, type, `url`). |
 | `GET /media/{id}/{filename}` | The file itself (also `/media/{id}`). See [Media](#media). |
+| `GET /img?url=…&w=…` | A resized image (`&h=…&fit=cover` to crop). See [Image sizes](#image-sizes). |
 | `GET /api/v1/events?collections=a,b` | Server-sent events: publish, unpublish and delete of public content ([Live updates](#live-updates)). |
 
 Lists return `{ "items": [...], "next": "<cursor>" | null }`. Responses carry an `ETag` and
@@ -348,6 +349,37 @@ region = "eu-central-1"
 
 The admin has a media library page (upload by choosing or dropping files, alt text, usage,
 delete) and a picker that media fields and Markdown fields open.
+
+### Image sizes
+
+`GET /img?url=<media url>&w=<width>` returns a resized copy of an image in the media library,
+and `&h=<height>&fit=cover` a crop of it, cut from the centre. The shape is the one sinter's
+`images.remote` expects, so a sinter site gets `srcset`s of CMS images with no code of its own:
+
+```js
+sinter({ images: { remote: {
+  url: 'https://cms.example.com/img?url={url}&w={w}&q={q}',
+  cover: 'https://cms.example.com/img?url={url}&w={w}&h={h}&fit=cover&q={q}',
+  origins: ['https://cms.example.com'],   // or 'self' when the site and the CMS share a host
+} } })
+```
+
+- **Only this CMS's media.** `url` is a `/media/<id>/…` URL of this CMS (root-relative or
+  absolute); nothing is fetched from elsewhere. Who may fetch the file may fetch its sizes.
+- **Sizes.** The width rounds up to the next of 64, 96, 128, 192, 256, 320, 384, 480, 640, 768,
+  960, 1200, 1440, 1920, 2560 (sinter's fluid widths and steps for small boxes), and never past
+  the original's width, so each image has a bounded number of sizes.
+- **Formats and quality are sinter's.** On upload, a JPEG, PNG or WebP image is analysed as
+  sinter's build analyses static images: a PNG whose lossless WebP costs over twice its AVIF is
+  a `photo`, other PNGs are `graphic`s, JPEG and WebP are photos; the dominant colour
+  (`color`, for a placeholder) and alpha are read too. The media APIs return `kind` and `color`.
+  A photo is sent as AVIF (quality 60) to browsers that accept it, else JPEG (82; PNG with
+  alpha); a graphic as lossless WebP, else PNG. `q` is accepted but the quality is fixed.
+  GIF, AVIF and SVG files are redirected to the file as it is.
+- **Caching.** Each size is encoded once (at most two at a time) and stored in the media storage
+  next to the original; at most 100 per image are stored. Responses carry `Vary: Accept` and an
+  `ETag`; once public, `Cache-Control: public, max-age=31536000, immutable`. The sizes are
+  deleted with the last media item holding their original.
 
 ## MCP for AI agents
 
@@ -504,6 +536,7 @@ tasks.await??;
 | `sintera-core` | Models, schema compilation, validation, entry logic. No HTTP, no database. |
 | `sintera-store` | The `Store` trait and its SQLite implementation (sqlx), with the CMS's own migrations. |
 | `sintera-http` | axum routers, public and admin APIs, OpenAPI assembly. |
+| `sintera-images` | Image analysis and resizing with sinter's settings, in pure Rust. |
 | `sintera-server` | The standalone `sintera` binary, a thin wrapper. |
 
 All storage goes through the `Store` trait, with SQL kept portable to Postgres except for the
@@ -539,7 +572,7 @@ commands.
 | ✅ M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
 | M11 | Localization: a variant per locale, each with its own draft and publish. |
 | M12 | Admin list widget for arrays of typed objects (no page builder). |
-| M13 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
+| ✅ M13 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
 | M14 | Preview links for drafts, scheduled publish and unpublish. |
 
 M9 to M14 are planned in [docs/roadmap.md](docs/roadmap.md).

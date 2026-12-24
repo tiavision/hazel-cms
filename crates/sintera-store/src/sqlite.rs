@@ -1794,6 +1794,22 @@ impl Store for SqliteStore {
         crate::sqlite_media::is_published(&self.pool, id).await
     }
 
+    async fn set_media_image_info(&self, hash: &str, info: &MediaImageInfo) -> Result<()> {
+        crate::sqlite_media::set_image_info(&self.pool, hash, info).await
+    }
+
+    async fn media_variant_count(&self, hash: &str) -> Result<u64> {
+        crate::sqlite_media::variant_count(&self.pool, hash).await
+    }
+
+    async fn add_media_variant(&self, hash: &str, key: &str, size: i64, at: &str) -> Result<()> {
+        crate::sqlite_media::add_variant(&self.pool, hash, key, size, at).await
+    }
+
+    async fn take_media_variants(&self, hash: &str) -> Result<Vec<String>> {
+        crate::sqlite_media::take_variants(&self.pool, hash).await
+    }
+
     async fn create_webhook(&self, webhook: Webhook) -> Result<()> {
         crate::sqlite_webhooks::create(&self.pool, webhook).await
     }

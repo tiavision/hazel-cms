@@ -394,6 +394,23 @@ pub struct Media {
     pub created_by: String,
     pub created_at: String,
     pub updated_at: String,
+    /// Images: `photo` or `graphic` (how variants are encoded). None until analysed.
+    pub kind: Option<String>,
+    /// Images: the dominant colour, `#rrggbb`, a placeholder while it loads. None with alpha.
+    pub color: Option<String>,
+    /// Images: whether any pixel is see-through. None until analysed.
+    pub alpha: Option<bool>,
+}
+
+/// What an image analysis found about a media file's bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaImageInfo {
+    /// After EXIF orientation.
+    pub width: i64,
+    pub height: i64,
+    pub kind: String,
+    pub color: Option<String>,
+    pub alpha: bool,
 }
 
 /// Which media to list: newest first.

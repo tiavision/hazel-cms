@@ -1141,6 +1141,22 @@
           "alt": {
             "type": "string"
           },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Images: `photo` or `graphic`, how resized variants (`/img`) are encoded. Null for other\nfiles, and for images uploaded before image sizes until their first resize.",
+            "pattern": "^(photo|graphic)$"
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Images: the dominant colour (`#rrggbb`), a placeholder while the image loads. Null for\nimages with see-through pixels.",
+            "pattern": "^#[0-9a-f]{6}$"
+          },
           "url": {
             "type": "string",
             "description": "The file, root-relative: `<base_path>/media/<id>/<filename>`."

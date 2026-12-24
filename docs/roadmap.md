@@ -202,6 +202,24 @@ Resized, responsive images on request, cached by hash.
   musl build; libvips is faster but adds a C dependency. Variants are encoded once and kept in the
   blob store under the original's hash plus the settings.
 
+**Built**, in pure Rust (new crate `sintera-images`: `image`, `fast_image_resize`,
+`ravif`, `jpeg-encoder`), so the static musl build stays. Differences from the plan above:
+
+- Widths round up to a finer ladder than sinter's five fluid widths (64 … 2560, each step at most
+  1.5× the one before), since sinter also asks for 1x/2x/3x of small fixed boxes such as avatars.
+- Formats follow sinter's `<picture>` per kind rather than "AVIF, then WebP": a photo is AVIF,
+  else JPEG (PNG with alpha); a graphic is lossless WebP, else PNG.
+- `q` is accepted and checked (1–100) but not used: the qualities are sinter's fixed settings.
+- ravif encodes AVIF only with 4:4:4 chroma, so photos are 4:4:4 at quality 60 (sinter: 4:2:0),
+  a little larger. JPEG is progressive with optimised Huffman tables, not mozjpeg. AVIF speed 6
+  without assembly (no `nasm` needed to build): about 2 s for a 2560 px photo on 4 cores, once.
+- The photo/graphic test samples the PNG with nearest-neighbour instead of Lanczos: the pure-Rust
+  lossless WebP encoder pays far more than libwebp for the colours smoothing adds to a graphic.
+- Upload stores `kind`, `color` and `alpha` (and the size after EXIF orientation); media uploaded
+  before are analysed on their first resize. Variants are recorded in `sintera_media_variants`
+  (at most 100 stored per original) and deleted with the original's bytes. GIF, AVIF and SVG
+  are redirected to the file unchanged (no pure-Rust AVIF decoder).
+
 ## M14: Preview and scheduling
 
 - Preview: a model sets `x-cms-preview-url: https://site.example.com/{path}?preview={token}`; the

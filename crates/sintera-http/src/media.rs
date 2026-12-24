@@ -145,6 +145,14 @@ pub struct MediaBody {
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub alt: String,
+    /// Images: `photo` or `graphic`, how resized variants (`/img`) are encoded. Null for other
+    /// files, and for images uploaded before image sizes until their first resize.
+    #[schema(pattern = "^(photo|graphic)$")]
+    pub kind: Option<String>,
+    /// Images: the dominant colour (`#rrggbb`), a placeholder while the image loads. Null for
+    /// images with see-through pixels.
+    #[schema(pattern = "^#[0-9a-f]{6}$")]
+    pub color: Option<String>,
     /// The file, root-relative: `<base_path>/media/<id>/<filename>`.
     pub url: String,
     /// SHA-256 of the bytes (admin API only).
@@ -166,6 +174,8 @@ impl MediaBody {
             width: m.width,
             height: m.height,
             alt: m.alt.clone(),
+            kind: m.kind.clone(),
+            color: m.color.clone(),
             url: media_url(state, m),
             sha256: admin.then(|| m.hash.clone()),
             created_by: admin.then(|| m.created_by.clone()),
@@ -375,13 +385,23 @@ pub(crate) async fn store_media(
                 allowed.join(", ")
             ))
         })?;
-    let (width, height) = if mime.starts_with("image/") {
+    let (mut width, mut height) = if mime.starts_with("image/") {
         imagesize::blob_size(&bytes)
             .map(|s| (Some(s.width as i64), Some(s.height as i64)))
             .unwrap_or((None, None))
     } else {
         (None, None)
     };
+    // Kind, dominant colour and alpha for resized variants (`/img`), and the size after EXIF
+    // orientation, which is how the image is shown.
+    let image = if sintera_images::resizable(mime) {
+        crate::images::analyze(bytes.clone()).await
+    } else {
+        None
+    };
+    if let Some(i) = &image {
+        (width, height) = (Some(i.width), Some(i.height));
+    }
     let hash = format!("{:x}", Sha256::digest(&bytes));
     let size = bytes.len() as i64;
     blobs.put(&hash, bytes).await?;
@@ -398,6 +418,9 @@ pub(crate) async fn store_media(
         created_by: by.to_owned(),
         created_at: now.clone(),
         updated_at: now,
+        kind: image.as_ref().map(|i| i.kind.clone()),
+        color: image.as_ref().and_then(|i| i.color.clone()),
+        alpha: image.as_ref().map(|i| i.alpha),
     };
     state.store().create_media(media.clone()).await?;
     Ok(media)
@@ -678,6 +701,9 @@ pub async fn delete_media(
         if let Err(e) = blobs.delete(&m.hash).await {
             tracing::warn!(error = %e, hash = %m.hash, "could not delete a media file");
         }
+    }
+    if !shared {
+        crate::images::delete_variants(&state, &m.hash).await;
     }
     state.audit(&access.id, "media.delete", None, Some(&m.id), None).await;
     Ok(StatusCode::NO_CONTENT)

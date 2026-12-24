@@ -13,6 +13,7 @@ mod error;
 mod events;
 mod export;
 mod identity;
+mod images;
 mod import;
 mod listing;
 mod locales;
@@ -65,6 +66,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/openapi.json", get(public::openapi))
         .route("/api/v1/events", get(events::public_events))
         .route("/api/v1/media/{id}", get(media::public_media))
+        .route("/img", get(images::image))
         .route("/media/{id}", get(media::serve_file))
         .route("/media/{id}/{filename}", get(media::serve_file))
         .route("/api/v1/{collection}", get(public::collection))

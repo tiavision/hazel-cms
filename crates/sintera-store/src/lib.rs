@@ -287,6 +287,14 @@ pub trait Store: Send + Sync + 'static {
     async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>>;
     /// Whether a published copy of any entry mentions the media id (what makes it public).
     async fn media_is_published(&self, id: &str) -> Result<bool>;
+    /// Stores what an image analysis found, on every record with these bytes.
+    async fn set_media_image_info(&self, hash: &str, info: &MediaImageInfo) -> Result<()>;
+    /// How many resized variants of these bytes are stored.
+    async fn media_variant_count(&self, hash: &str) -> Result<u64>;
+    /// Records a resized variant stored in the blob store under `key`.
+    async fn add_media_variant(&self, hash: &str, key: &str, size: i64, at: &str) -> Result<()>;
+    /// Forgets the variants of these bytes and returns their blob keys, for the caller to delete.
+    async fn take_media_variants(&self, hash: &str) -> Result<Vec<String>>;
 
     // --- Webhooks (M7) ---
 
