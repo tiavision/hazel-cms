@@ -428,3 +428,59 @@ async fn edit_summaries_and_full_history() {
     assert_eq!(items.len(), 56, "{}", items.len());
     assert!(items.iter().any(|i| i["message"] == "edit 54"), "{}", r.body);
 }
+
+#[tokio::test]
+async fn export_writes_nested_markdown_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let cms = sintera::Cms::builder()
+        .models_dir(models_dir())
+        .database(sintera::Database::path(dir.path().join("cms.db")))
+        .media(sintera::Media::fs(dir.path().join("media")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
+    let app = cms.router();
+    let r = upload(&app, "dot.png", "image/png", &png(1, 1, 0), None, &[]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let media = r.body["id"].as_str().unwrap().to_owned();
+    let guides = page(&app, "Guides", None, json!({})).await;
+    let setup = page(&app, "Setup", Some(&guides), json!({})).await;
+    let about = page(&app, "About", None, json!({ "cover": media, "summary": "Who we are" })).await;
+    let draft = page(&app, "Draft", None, json!({ "body": "unpublished" })).await;
+    patch(&app, &guides, json!({ "data": { "body": "All [[Setup]] guides." } })).await;
+    patch(
+        &app,
+        &setup,
+        json!({ "data": { "body": "Back to [[Guides]] or [[About]]." } }),
+    )
+    .await;
+    // About links to a draft: that link stays an id link.
+    patch(&app, &about, json!({ "data": { "body": "# About\n\nSee [[Draft]]." } })).await;
+    for id in [&guides, &setup, &about] {
+        publish(&app, id).await;
+    }
+
+    let out = dir.path().join("export");
+    let report = cms.export(&out).await.unwrap();
+    assert_eq!((report.entries, report.media), (3, 1));
+    let read = |p: &str| std::fs::read_to_string(out.join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
+    let index = read("pages/guides/index.md");
+    assert!(
+        index.starts_with(&format!("---\nid: {guides}\npath: guides\n")),
+        "{index}"
+    );
+    assert!(index.contains("title: Guides"), "{index}");
+    assert!(index.ends_with("All [Setup](setup.md) guides.\n"), "{index}");
+    let setup_md = read("pages/guides/setup.md");
+    assert!(
+        setup_md.contains("[Guides](index.md)") && setup_md.contains("[About](../about.md)"),
+        "{setup_md}"
+    );
+    let about_md = read("pages/about.md");
+    assert!(about_md.contains(&format!("cover: {media}")), "{about_md}");
+    assert!(about_md.contains("summary: Who we are"), "{about_md}");
+    assert!(about_md.contains(&format!("(entry:{draft}~draft)")), "{about_md}");
+    assert!(out.join(format!("media/{media}/dot.png")).is_file());
+    assert!(!out.join("pages/draft.md").exists());
+}

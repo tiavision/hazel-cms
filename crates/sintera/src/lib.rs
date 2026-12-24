@@ -36,6 +36,7 @@ pub mod config;
 
 pub use cms::{Cms, CmsBuilder, Database, Error, Media, S3Media};
 pub use config::Config;
+pub use sintera_http::ExportReport;
 pub use sintera_http::{SecretKey, WebhookEvent, WebhookPayload, signature as webhook_signature};
 
 pub use sintera_store::ContentEvent;

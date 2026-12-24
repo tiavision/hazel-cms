@@ -176,6 +176,8 @@ pub enum Error {
     Config(String),
     #[error("mount check failed: {0}")]
     Mount(String),
+    #[error("export: {0}")]
+    Export(#[from] sintera_http::ExportError),
 }
 
 enum ModelSource {
@@ -514,6 +516,13 @@ impl Cms {
     /// from the entries (`sintera reindex`). Returns the number of entries.
     pub async fn reindex(&self) -> Result<usize, Error> {
         Ok(sintera_http::reindex(&self.inner.state).await?)
+    }
+
+    /// Writes the published content as Markdown files with YAML front matter under `out`
+    /// (`sintera export`): tree collections as nested folders, `entry:` links as relative file
+    /// links, and the media that published entries mention under `media/`.
+    pub async fn export(&self, out: &std::path::Path) -> Result<sintera_http::ExportReport, Error> {
+        Ok(sintera_http::export(&self.inner.state, out).await?)
     }
 
     /// The CMS router with its state applied: public API, admin API, event streams and the

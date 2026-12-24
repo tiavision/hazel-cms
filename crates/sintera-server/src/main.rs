@@ -40,6 +40,14 @@ enum Command {
     /// Manage API keys.
     #[command(subcommand)]
     ApiKey(ApiKeyCommand),
+    /// Write published content as Markdown files with front matter, plus the media it uses.
+    Export {
+        /// The output directory (created if missing; existing files are overwritten).
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Rebuild the search index, the links table and the parsed Markdown from the entries.
+    Reindex,
 }
 
 #[derive(Subcommand)]
@@ -100,6 +108,23 @@ async fn main() -> anyhow::Result<()> {
                 println!("{:<24} {:<10} {} field(s)", m.name, m.kind.as_str(), m.fields.len());
             }
             println!("{} model(s) OK, revision {}", models.len(), models.revision());
+            Ok(())
+        }
+        Command::Export { out } => {
+            let cms = sintera::Cms::builder().config(&config.cms).build().await?;
+            let r = cms.export(&out).await?;
+            eprintln!(
+                "Exported {} entries and {} media file(s) to {}",
+                r.entries,
+                r.media,
+                out.display()
+            );
+            Ok(())
+        }
+        Command::Reindex => {
+            let cms = sintera::Cms::builder().config(&config.cms).build().await?;
+            let n = cms.reindex().await?;
+            eprintln!("Reindexed {n} entries");
             Ok(())
         }
         Command::ApiKey(ApiKeyCommand::Create { name, scopes }) => {
