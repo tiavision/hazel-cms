@@ -1,9 +1,9 @@
 <!-- Find a page to link to, as a dialog (one per page, id `cms-link-picker`): searches titles and text of
-     every collection, and emits the chosen entry as `choose`. Open it with openDialog('cms-link-picker'). -->
-<template data-sn-emits="{ choose: CmsRef }">
+     every collection (or those in `collections`, comma-separated), and emits the chosen entry as `choose`. Open it with openDialog('cms-link-picker'). -->
+<template data-sn-props="{ collections?: string | null }" data-sn-emits="{ choose: CmsRef }">
   <dialog id="cms-link-picker" aria-labelledby="cms-link-picker-title" closedby="any" data-tm-layout="stack"
           data-sn-state="{ q: '' }">
-    <sn-resource name="cmsLinkHits" src="/admin/api/search?q={q}&limit=20" when="q.trim()" select="items" key="id"></sn-resource>
+    <sn-resource name="cmsLinkHits" src="/admin/api/search?q={q}&collections={collections ?? null}&limit=20" when="q.trim()" select="items" key="id"></sn-resource>
     <header>
       <h2 id="cms-link-picker-title">Link to a page</h2>
       <button type="button" commandfor="cms-link-picker" command="close" aria-label="Close"></button>

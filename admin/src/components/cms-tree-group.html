@@ -3,8 +3,8 @@
      the row is a drop target for <alloy-drop> around the tree (`data-al-drop`) and its title what is dragged
      (`data-al-drag`), apart from the handle, so the two drags never start from the same press. `dragged` is
      the page being dragged onto another, to refuse targets it cannot go to. The toggle and Move… buttons emit
-     `toggle` and `plan`. Events of the groups inside bubble up to the tree. -->
-<template data-sn-props="{ collection: string; items: CmsTreeNode[]; parent: string; closed: string[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; dragged: string }"
+     `toggle` and `plan`. `personal` pages have no status: they are never published. Events of the groups inside bubble up to the tree. -->
+<template data-sn-props="{ collection: string; items: CmsTreeNode[]; parent: string; closed: string[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; dragged: string; personal?: boolean }"
           data-sn-emits="{ flip: string; plan: CmsTreeNode; reorder: CmsMovePlan }">
   <div class="cms-tree-group">
   <alloy-sortable
@@ -28,7 +28,7 @@
           <span data-tm-badge data-tm-tone="danger" data-sn-attr="{ title: 'Shown in ' + cms.localeName(n.locale ?? '') }"
                 data-sn-text="'Not translated · ' + (n.locale ?? '').toUpperCase()"></span>
         </template>
-        <template data-sn-else>
+        <template data-sn-else data-sn-if="!personal">
           <span data-tm-badge data-sn-let="{ s: cms.statusOf({ status: n.status, changed: false }) }"
                 data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
         </template>
@@ -40,7 +40,7 @@
                 data-sn-on-click="emit('plan', n)"></button>
       </div>
       <template data-sn-if="open && n.children > 0">
-        <cms-tree-group data-sn-with="{ collection, items, parent: n.id, closed, types, roots, locale, dragged }"></cms-tree-group>
+        <cms-tree-group data-sn-with="{ collection, items, parent: n.id, closed, types, roots, locale, dragged, personal }"></cms-tree-group>
       </template>
     </div>
   </alloy-sortable>

@@ -27,6 +27,9 @@
       <a data-sn-href="/__sintera__/admin/c/{collection}/new?locale={$url.locale || null}" data-tm-icon="plus" role="button">New</a>
     </div>
 
+    <template data-sn-if="cmsModel?.personal">
+      <p data-tm-muted>Only you see what is here.</p>
+    </template>
     <template data-sn-if="$meta.cmsModel.error">
       <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="$meta.cmsModel.error.status == 404 ? 'There is no collection with this name.' : $meta.cmsModel.error.message"></div>
     </template>
@@ -46,15 +49,17 @@
         <span data-tm-sr-only>Search titles</span>
         <input type="search" placeholder="Search titles" data-sn-model="$url.q" data-sn-model-debounce="250">
       </label>
-      <label>
-        <span data-tm-sr-only>Status</span>
-        <select data-sn-model="$url.status">
-          <option value="">All</option>
-          <option value="draft">Drafts</option>
-          <option value="published">Published</option>
-          <option value="scheduled">Scheduled</option>
-        </select>
-      </label>
+      <template data-sn-if="!cmsModel?.personal">
+        <label>
+          <span data-tm-sr-only>Status</span>
+          <select data-sn-model="$url.status">
+            <option value="">All</option>
+            <option value="draft">Drafts</option>
+            <option value="published">Published</option>
+            <option value="scheduled">Scheduled</option>
+          </select>
+        </label>
+      </template>
       <template data-sn-if="cms.hasMarkdown(cmsModel)">
         <label>
           <span data-tm-sr-only>Links</span>
@@ -68,7 +73,7 @@
     </search>
 
     <template data-sn-if="cms.showTree(cmsModel, $url)">
-      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel), roots: cms.rootTypes(cmsModel), locale: cms.localeOf(cmsModel, $url.locale) }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
+      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel), roots: cms.rootTypes(cmsModel), locale: cms.localeOf(cmsModel, $url.locale), personal: cmsModel?.personal ?? false }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
     </template>
     <template data-sn-else>
     <div data-tm-scroll>
@@ -85,7 +90,7 @@
             </th>
           </template>
           <template data-sn-if="cms.localesOf(cmsModel).length"><th scope="col">Languages</th></template>
-          <th scope="col">Status</th>
+          <template data-sn-if="!cmsModel?.personal"><th scope="col">Status</th></template>
         </tr>
       </thead>
       <tbody>
@@ -109,12 +114,14 @@
                 </span>
               </td>
             </template>
-            <td>
-              <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
-                <span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
-                <template data-sn-for="l in cms.scheduleLines(e)"><span data-tm-badge data-sn-text="l"></span></template>
-              </span>
-            </td>
+            <template data-sn-if="!cmsModel?.personal">
+              <td>
+                <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
+                  <span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
+                  <template data-sn-for="l in cms.scheduleLines(e)"><span data-tm-badge data-sn-text="l"></span></template>
+                </span>
+              </td>
+            </template>
           </tr>
         </template>
       </tbody>

@@ -16,7 +16,7 @@
                data-sn-on-change="files = cms.filesOf($el.files); error = ''; run('cms-upload')">
       </label>
     </div>
-    <span hidden id="cms-upload" data-sn-call="cmsApi.uploadAll(files)" data-sn-when="files.length > 0"
+    <span hidden id="cms-upload" data-sn-call="cmsApi.uploadAll(files, false)" data-sn-when="files.length > 0"
           data-sn-then="files = cms.noFiles(); error = ''; refresh(cmsMedia)"
           data-sn-catch="files = cms.noFiles(); error = $error.detail ?? $error.message; refresh(cmsMedia)"></span>
 
@@ -52,6 +52,7 @@
           <article data-tm-layout="stack" data-tm-gap="xs">
             <cms-media-thumb data-sn-with="{ media: m }"></cms-media-thumb>
             <strong data-tm-truncate data-sn-text="m.filename"></strong>
+            <template data-sn-if="m.personal"><span data-tm-badge data-tm-self="start">Only you</span></template>
             <small data-tm-muted data-sn-text="cms.fileSize(m.size) + (m.width ? ' · ' + m.width + '×' + m.height : '')"></small>
             <button type="button" data-tm-variant="secondary" data-tm-size="sm"
                     data-sn-attr="{ 'aria-label': 'Details of ' + m.filename }"
@@ -81,6 +82,7 @@
           <dl data-tm-pairs>
             <dt>Type</dt><dd data-sn-text="sel.mime_type"></dd>
             <dt>Size</dt><dd data-sn-text="cms.fileSize(sel.size) + (sel.width ? ' · ' + sel.width + '×' + sel.height + ' px' : '')"></dd>
+            <template data-sn-if="sel.personal"><dt>Seen by</dt><dd>Only you</dd></template>
             <dt>Uploaded</dt><dd data-sn-text="cms.shortDate(sel.created_at)"></dd>
             <dt>File</dt><dd><a data-sn-attr="{ href: cms.mediaSrc(sel) }" target="_blank" rel="noopener">Open</a></dd>
           </dl>

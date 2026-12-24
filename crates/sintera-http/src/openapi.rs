@@ -1162,12 +1162,17 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
         schemas[format!("{t}List")] = list_schema(schema_ref(&format!("{t}ListItem")));
         let base = format!("/admin/api/collections/{}/entries", m.name);
         let item = format!("{base}/{{id}}");
-        let links = json!({
+        let mut links = json!({
             "Get": { "operationId": format!("get{t}"), "parameters": { "id": "$response.body#/id" } },
             "Update": { "operationId": format!("update{t}"), "parameters": { "id": "$response.body#/id" } },
             "Delete": { "operationId": format!("delete{t}"), "parameters": { "id": "$response.body#/id" } },
             "Publish": { "operationId": format!("publish{t}"), "parameters": { "id": "$response.body#/id" } },
         });
+        if m.personal
+            && let Some(l) = links.as_object_mut()
+        {
+            l.remove("Publish");
+        }
         let mut created = ok_json("Created", entry.clone(), true);
         created["headers"]["Location"] =
             json!({ "description": "URL of the new entry.", "schema": { "type": "string" } });
@@ -1238,7 +1243,10 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 "409": linked_conflict(),
             },
         });
-        publish_ops(paths, &item, &t, &m.label, &entry, &tags, true, m.public);
+        // Personal entries are never published.
+        if !m.personal {
+            publish_ops(paths, &item, &t, &m.label, &entry, &tags, true, m.public);
+        }
         if m.is_tree() {
             tree_ops(
                 paths,

@@ -5,8 +5,8 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use crate::types::*;
 use crate::{Result, StoreError};
 
-const COLUMNS: &str =
-    "id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at, kind, color, alpha";
+const COLUMNS: &str = "id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at, kind, color, alpha, \
+     personal";
 
 /// `text` for a LIKE pattern, with `%`, `_` and `\` escaped (use `ESCAPE '\'`).
 fn like_escape(text: &str) -> String {
@@ -23,7 +23,7 @@ fn like_escape(text: &str) -> String {
 pub(crate) async fn create(pool: &SqlitePool, m: Media) -> Result<()> {
     sqlx::query(
         "INSERT INTO sintera_media (id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at, \
-         kind, color, alpha) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         kind, color, alpha, personal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&m.id)
     .bind(&m.hash)
@@ -39,6 +39,7 @@ pub(crate) async fn create(pool: &SqlitePool, m: Media) -> Result<()> {
     .bind(&m.kind)
     .bind(&m.color)
     .bind(m.alpha)
+    .bind(m.personal)
     .execute(pool)
     .await?;
     Ok(())
@@ -55,7 +56,7 @@ pub(crate) async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Media>> {
 
 pub(crate) async fn find(pool: &SqlitePool, hash: &str, filename: &str) -> Result<Option<Media>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM sintera_media WHERE hash = ? AND filename = ? ORDER BY created_at, id LIMIT 1"
+        "SELECT {COLUMNS} FROM sintera_media WHERE hash = ? AND filename = ? AND personal = 0 ORDER BY created_at, id LIMIT 1"
     )))
     .bind(hash)
     .bind(filename)
@@ -77,7 +78,11 @@ pub(crate) async fn get_many(pool: &SqlitePool, ids: &[String]) -> Result<Vec<Me
 }
 
 pub(crate) async fn list(pool: &SqlitePool, query: &MediaQuery) -> Result<Vec<Media>> {
-    let mut q = QueryBuilder::<Sqlite>::new(format!("SELECT {COLUMNS} FROM sintera_media WHERE 1 = 1"));
+    let mut q = QueryBuilder::<Sqlite>::new(format!("SELECT {COLUMNS} FROM sintera_media WHERE (personal = 0"));
+    if let Some(viewer) = &query.viewer {
+        q.push(" OR created_by = ").push_bind(viewer.clone());
+    }
+    q.push(")");
     if let Some(s) = query.search.as_deref().filter(|s| !s.is_empty()) {
         let pattern = format!("%{}%", like_escape(&s.to_lowercase()));
         q.push(" AND (lower(filename) LIKE ")
@@ -155,19 +160,22 @@ pub(crate) async fn uses(pool: &SqlitePool, id: &str) -> Result<Vec<MediaUse>> {
         .collect())
 }
 
+/// Whether a published entry of `collections` refers to it. Never for personal media: an id written
+/// into someone's published page must not open the file.
 pub(crate) async fn is_published(pool: &SqlitePool, id: &str, collections: &[&str]) -> Result<bool> {
     if collections.is_empty() {
         return Ok(false);
     }
     let marks = vec!["?"; collections.len()].join(", ");
     let sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM sintera_entries WHERE published LIKE ? ESCAPE '\\' AND collection IN ({marks}))"
+        "SELECT EXISTS (SELECT 1 FROM sintera_entries WHERE published LIKE ? ESCAPE '\\' AND collection IN ({marks})) \
+             AND NOT EXISTS (SELECT 1 FROM sintera_media WHERE id = ? AND personal = 1)"
     );
     let mut q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(format!("%{}%", like_escape(id)));
     for c in collections {
         q = q.bind(*c);
     }
-    Ok(q.fetch_one(pool).await? != 0)
+    Ok(q.bind(id).fetch_one(pool).await? != 0)
 }
 
 pub(crate) async fn set_image_info(pool: &SqlitePool, hash: &str, info: &MediaImageInfo) -> Result<()> {

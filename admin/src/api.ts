@@ -179,11 +179,12 @@ export async function translate(collection: string, id: string, locale: string, 
   return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/translations`, { method: 'POST', body: { locale, ...(from ? { from } : {}) }, headers: csrf })) as Saved;
 }
 
-/** Uploads a file into the media library. */
-export async function uploadMedia(file: File, alt: string, ctx: Ctx): Promise<MediaItem> {
+/** Uploads a file into the media library; a `personal` one is seen by its uploader only. */
+export async function uploadMedia(file: File, alt: string, personal: boolean, ctx: Ctx): Promise<MediaItem> {
   const form = new FormData();
   form.append('file', file);
   if (alt.trim()) form.append('alt', alt.trim());
+  if (personal) form.append('personal', 'true');
   return (await ctx.request(`${API}/media`, { method: 'POST', body: form, headers: csrf })) as MediaItem;
 }
 
@@ -250,9 +251,9 @@ export async function insertInline(targetId: string, text: string, _ctx: Ctx): P
 }
 
 /** Uploads files one after the other; stops at the first that fails. */
-export async function uploadAll(files: File[], ctx: Ctx): Promise<MediaItem[]> {
+export async function uploadAll(files: File[], personal: boolean, ctx: Ctx): Promise<MediaItem[]> {
   const out: MediaItem[] = [];
-  for (const f of files) out.push(await uploadMedia(f, '', ctx));
+  for (const f of files) out.push(await uploadMedia(f, '', personal, ctx));
   return out;
 }
 

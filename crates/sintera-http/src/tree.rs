@@ -243,7 +243,7 @@ pub async fn public_tree(
     let mut nodes = state
         .store()
         .tree_nodes(
-            &m.name,
+            m.key(),
             &state.locale_chain(&locale),
             Source::Published,
             m.title_field.as_deref(),
@@ -296,7 +296,7 @@ pub async fn public_children(
     let locale = parsed.resolve_locale(&state, &m)?;
     let parent = state
         .store()
-        .get_entry(&m.name, &locale, sintera_store::Lookup::Id(&id))
+        .get_entry(m.key(), &locale, sintera_store::Lookup::Id(&id))
         .await?
         .filter(|e| e.published.is_some())
         .ok_or_else(|| ApiError::not_found("no such published entry"))?;
@@ -325,7 +325,7 @@ pub(crate) async fn breadcrumbs(
     let up = state
         .store()
         .ancestors(
-            &m.name,
+            m.key(),
             id,
             &state.locale_chain(locale),
             Source::Published,
@@ -351,7 +351,7 @@ pub async fn admin_tree(
     RawQuery(query): RawQuery,
     lp: LocaleParams,
 ) -> Result<axum::Json<AdminTreeBody>, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
     if !m.is_tree() {
@@ -362,7 +362,7 @@ pub async fn admin_tree(
     let nodes = state
         .store()
         .tree_nodes(
-            &m.name,
+            m.key(),
             &state.locale_chain(&locale),
             Source::Draft,
             m.title_field.as_deref(),
@@ -399,7 +399,7 @@ pub async fn move_entry(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
     if !m.is_tree() {
@@ -434,7 +434,7 @@ pub async fn move_entry(
     let e = state
         .store()
         .move_entry(EntryMove {
-            collection: m.name.clone(),
+            collection: m.key().to_owned(),
             id: id.clone(),
             locale,
             expected_rev: expected,

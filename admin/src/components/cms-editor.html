@@ -19,10 +19,10 @@
     <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft))" when="cmsModel"></sn-resource>
     <cms-unsaved data-sn-with="{ dirty: cms.formDirty(form) }"></cms-unsaved>
     <!-- One media picker for every media and Markdown field: `pick` says which field asked, and how. -->
-    <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null }"
+    <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null, personal: cmsModel?.personal ?? false }"
                       data-sn-on-choose="chosen = $event.detail; form.draft = cms.draftWithMedia(form.draft, pick, $event.detail.id); pick?.into == 'markdown' && run('cms-insert-media')"></cms-media-picker>
     <!-- One link picker for every Markdown field: `linkField` says which field asked. -->
-    <cms-link-picker data-sn-on-choose="linkTo = $event.detail; run('cms-insert-link')"></cms-link-picker>
+    <cms-link-picker data-sn-with="{ collections: cms.linkCollections(cmsModel, cmsModels) }" data-sn-on-choose="linkTo = $event.detail; run('cms-insert-link')"></cms-link-picker>
     <span hidden id="cms-insert-link" data-sn-call="cmsApi.insertInline('cms-' + (linkField ?? ''), linkTo ? cms.entryLink(linkTo) : '')"
           data-sn-when="linkField && linkTo"></span>
     <span hidden id="cms-insert-media" data-sn-call="cmsApi.insertText('cms-' + (pick?.field ?? ''), chosen ? cms.mediaMarkdown(chosen) : '')"
@@ -36,7 +36,10 @@
     </div>
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
       <h1 data-tm-grow data-sn-text="form.entry ? (singleton ? cmsModel?.label ?? '' : cms.titleOf(form.entry, cmsModel)) : 'New entry'"></h1>
-      <template data-sn-if="form.entry">
+      <template data-sn-if="cmsModel?.personal">
+        <span data-tm-badge>Only you</span>
+      </template>
+      <template data-sn-else data-sn-if="form.entry">
         <span data-tm-badge data-sn-let="{ s: cms.statusOf(form.entry) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
       </template>
       <template data-sn-for="l in cms.scheduleLines(form.entry)">
@@ -175,8 +178,8 @@
           <span data-tm-sr-only>What changed (optional, kept in the history)</span>
           <input type="text" maxlength="500" placeholder="What changed? (optional)" data-sn-model="message">
         </label>
-        <button data-sn-attr="{ disabled: !cmsModel || (!!form.entry && !cms.formDirty(form)) }" data-sn-text="form.entry ? 'Save draft' : 'Create draft'"></button>
-        <template data-sn-if="form.entry && cmsMe?.role != 'author'">
+        <button data-sn-attr="{ disabled: !cmsModel || (!!form.entry && !cms.formDirty(form)) }" data-sn-text="cmsModel?.personal ? (form.entry ? 'Save' : 'Create') : form.entry ? 'Save draft' : 'Create draft'"></button>
+        <template data-sn-if="form.entry && cmsMe?.role != 'author' && !cmsModel?.personal">
           <button type="button" data-tm-variant="secondary"
                   data-sn-attr="{ disabled: cms.formDirty(form), title: cms.formDirty(form) ? 'Save your changes first' : null }"
                   data-sn-call="cmsApi.publish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.rev ?? 0, form.entry?.locale ?? '')"
@@ -188,7 +191,7 @@
                   data-sn-call="cmsApi.unpublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.locale ?? '')"
                   data-sn-then="form = cms.rebased(form, $result)">Unpublish</button>
         </template>
-        <template data-sn-if="form.entry && cmsMe?.role != 'author'">
+        <template data-sn-if="form.entry && cmsMe?.role != 'author' && !cmsModel?.personal">
           <button type="button" data-tm-variant="ghost" data-tm-icon="clock"
                   data-sn-on-click="sched = cms.scheduleForm(form.entry); openDialog('cms-schedule')">Schedule…</button>
         </template>

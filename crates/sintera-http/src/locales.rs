@@ -70,7 +70,7 @@ pub async fn add_locales(state: &AppState, m: &Model, items: &mut [Value], publi
         .collect();
     ids.sort();
     ids.dedup();
-    let variants = state.store().variant_status(&m.name, &ids).await?;
+    let variants = state.store().variant_status(m.key(), &ids).await?;
     for item in items.iter_mut() {
         let Some(id) = item["id"].as_str().map(str::to_owned) else {
             continue;

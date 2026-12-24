@@ -94,7 +94,7 @@ async fn list(state: &AppState, m: &Model, current: &Entry, query: Option<&str>)
     let (limit, before) = page_params(query)?;
     let mut rows = state
         .store()
-        .list_revisions(&m.name, &current.id, &current.locale, before, limit + 1)
+        .list_revisions(m.key(), &current.id, &current.locale, before, limit + 1)
         .await?;
     let next = if rows.len() > limit as usize {
         rows.truncate(limit as usize);
@@ -109,7 +109,7 @@ async fn list(state: &AppState, m: &Model, current: &Entry, query: Option<&str>)
 async fn one(state: &AppState, m: &Model, current: &Entry, rev: i64) -> Result<Revision, ApiError> {
     state
         .store()
-        .get_revision(&m.name, &current.id, &current.locale, rev)
+        .get_revision(m.key(), &current.id, &current.locale, rev)
         .await?
         .ok_or_else(|| ApiError::not_found(format!("no revision {rev} (it may have been pruned)")))
 }
@@ -121,7 +121,7 @@ pub async fn list_entry_revisions(
     lp: crate::locales::LocaleParams,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Value>, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
@@ -136,7 +136,7 @@ pub async fn get_entry_revision(
     lp: crate::locales::LocaleParams,
 ) -> Result<Json<Value>, ApiError> {
     let rev = parse_rev(&rev)?;
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
@@ -155,7 +155,7 @@ pub async fn restore_entry_revision(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let rev = parse_rev(&rev)?;
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
     let expected = if_match(&headers)?;
@@ -197,7 +197,7 @@ pub async fn restore_entry_revision(
         .store()
         .update_entry(EntryUpdate {
             retyped,
-            collection: m.name.clone(),
+            collection: m.key().to_owned(),
             locale: current.locale.clone(),
             shared,
             id,
@@ -283,7 +283,7 @@ pub async fn restore_singleton_revision(
     let (e, _) = state
         .store()
         .put_singleton(SingletonPut {
-            collection: m.name.clone(),
+            collection: m.key().to_owned(),
             locale: current.locale.clone(),
             shared,
             expected_rev: Some(current.rev),

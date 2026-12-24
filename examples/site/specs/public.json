@@ -1228,6 +1228,13 @@
               "null"
             ]
           },
+          "personal": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only the uploader sees it (admin API only)."
+          },
           "created_at": {
             "type": "string"
           },

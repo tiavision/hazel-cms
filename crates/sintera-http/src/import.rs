@@ -334,8 +334,8 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
     if let Some(name) = &opts.collection {
         let i = models
             .iter()
-            .position(|m| &m.name == name && !m.is_singleton())
-            .ok_or_else(|| ImportError::Invalid(format!("there is no collection `{name}`")))?;
+            .position(|m| &m.name == name && !m.is_singleton() && !m.personal)
+            .ok_or_else(|| ImportError::Invalid(format!("there is no shared collection `{name}`")))?;
         let g = group_of(&mut groups, i, locale_of(models[i], None), String::new());
         groups[g].3 = files
             .iter()
@@ -370,7 +370,10 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 }
                 continue;
             }
-            match models.iter().position(|m| m.name == head && !m.is_singleton()) {
+            match models
+                .iter()
+                .position(|m| m.name == head && !m.is_singleton() && !m.personal)
+            {
                 Some(i) if folder.is_some() && !models[i].localized => report.skipped.push(ImportProblem {
                     file: f.clone(),
                     message: format!("{} is not localized, so it has no language folders", models[i].name),
@@ -386,7 +389,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 }
                 None => report.skipped.push(ImportProblem {
                     file: f.clone(),
-                    message: format!("`{head}` is not a collection"),
+                    message: format!("`{head}` is not a shared collection"),
                 }),
             }
         }
@@ -1068,6 +1071,7 @@ async fn add_media(
         bytes.into(),
         "",
         BY,
+        false,
     )
     .await
     .map_err(|e| describe(&e))

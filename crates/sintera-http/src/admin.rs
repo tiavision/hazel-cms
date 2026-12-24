@@ -43,6 +43,9 @@ pub struct ModelInfo {
     pub localized: bool,
     /// The languages entries of this model can have, the default first; empty unless `localized`.
     pub locales: Vec<String>,
+    /// Whether each person has entries of their own that nobody else sees. They are never
+    /// published.
+    pub personal: bool,
     /// Whether the model has a preview page for drafts (`x-cms-preview-url`, public models).
     pub preview: bool,
     /// The compiled JSON Schema (draft 2020-12) of the entry data, with `x-cms-*` keywords.
@@ -66,6 +69,7 @@ fn model_info(m: &Model, locales: &[String]) -> ModelInfo {
         slug_field: m.slug_field.clone(),
         public: m.public,
         localized: m.localized,
+        personal: m.personal,
         locales: if m.localized { locales.to_vec() } else { Vec::new() },
         preview: m.public && m.has_preview(),
         schema: m.schema.clone(),
@@ -103,9 +107,8 @@ pub async fn openapi(State(state): State<AppState>, headers: HeaderMap) -> Respo
 pub async fn list_models(State(state): State<AppState>, access: Access) -> Result<Json<ModelList>, ApiError> {
     access.require(Action::ReadModels)?;
     let items = state
-        .models()
+        .readable_models(&access)
         .iter()
-        .filter(|m| access.may_read(&m.name))
         .map(|m| model_info(m, state.locales()))
         .collect();
     Ok(Json(ModelList {
@@ -139,14 +142,40 @@ pub async fn get_model(
         .get(&name)
         .ok_or_else(|| ApiError::not_found(format!("no model `{name}`")))?;
     access.require(Action::Read { collection: &m.name })?;
+    let m = &state.bind(m, &access).ok_or_else(|| personal_needs_person(&name))?;
     Ok(Json(model_info(m, state.locales())))
 }
 
-pub(crate) fn collection_api<'a>(state: &'a AppState, name: &str) -> Result<&'a ModelApi, ApiError> {
-    state
+fn personal_needs_person(name: &str) -> ApiError {
+    ApiError::forbidden(
+        "personal",
+        format!("`{name}` is personal: only a signed-in person has entries there"),
+    )
+}
+
+/// A collection as `access` works on it. A personal one is bound to the caller, so everything
+/// done through its model reaches their own entries only.
+pub(crate) fn collection_api(state: &AppState, access: &Access, name: &str) -> Result<ModelApi, ApiError> {
+    let mut api = state
         .api(name)
         .filter(|a| !a.model.is_singleton())
-        .ok_or_else(|| ApiError::not_found(format!("no collection `{name}`")))
+        .cloned()
+        .ok_or_else(|| ApiError::not_found(format!("no collection `{name}`")))?;
+    api.model = state
+        .bind(&api.model, access)
+        .ok_or_else(|| personal_needs_person(name))?;
+    Ok(api)
+}
+
+/// Personal entries have no published copy: nothing of them can become public by accident.
+pub(crate) fn may_be_published(m: &Model) -> Result<(), ApiError> {
+    if m.personal {
+        return Err(ApiError::forbidden(
+            "personal",
+            format!("entries of `{}` are personal and are never published", m.name),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn singleton_api<'a>(state: &'a AppState, name: &str) -> Result<&'a ModelApi, ApiError> {
@@ -225,7 +254,7 @@ pub(crate) async fn check_reach(
     if !m.localized || (!whole && shared.values.is_empty()) {
         return Ok(());
     }
-    for v in state.store().entry_variants(&m.name, &current.id).await? {
+    for v in state.store().entry_variants(m.key(), &current.id).await? {
         if v.row_id == current.row_id || (!whole && shared.apply(&v.data) == v.data) {
             continue;
         }
@@ -318,7 +347,7 @@ pub async fn list_entries(
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Value>, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
     let mut parsed = listing::parse(m, query.as_deref(), true)?;
@@ -360,7 +389,7 @@ pub async fn create_entry(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Create { collection: &m.name })?;
     let locale = lp.resolve(&state, m)?;
@@ -387,7 +416,7 @@ pub async fn create_entry(
         .create_entry(NewEntry {
             id: id.clone(),
             locale: locale.clone(),
-            collection: m.name.clone(),
+            collection: m.key().to_owned(),
             slug,
             data,
             tree: m.is_tree(),
@@ -410,13 +439,13 @@ pub async fn create_entry(
 /// An entry's variant in `locale`. A localized entry that exists in other languages only is a
 /// 404 with the code `not_translated` and the languages it has.
 pub(crate) async fn load(state: &AppState, m: &Model, id: &str, locale: &str) -> Result<Entry, ApiError> {
-    if let Some(e) = state.store().get_entry(&m.name, locale, Lookup::Id(id)).await? {
+    if let Some(e) = state.store().get_entry(m.key(), locale, Lookup::Id(id)).await? {
         return Ok(e);
     }
     if m.localized {
         let have: Vec<String> = state
             .store()
-            .entry_variants(&m.name, id)
+            .entry_variants(m.key(), id)
             .await?
             .into_iter()
             .map(|e| e.locale)
@@ -441,7 +470,7 @@ pub async fn get_entry(
     Path((name, id)): Path<(String, String)>,
     lp: LocaleParams,
 ) -> Result<Response, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
@@ -470,7 +499,7 @@ pub async fn translate_entry(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Create { collection: &m.name })?;
     if !m.localized {
@@ -492,7 +521,7 @@ pub async fn translate_entry(
             ),
         ));
     }
-    let variants = state.store().entry_variants(&m.name, &id).await?;
+    let variants = state.store().entry_variants(m.key(), &id).await?;
     if variants.is_empty() {
         return Err(ApiError::not_found("no such entry"));
     }
@@ -531,7 +560,7 @@ pub async fn translate_entry(
         .create_entry(NewEntry {
             id: id.clone(),
             locale: body.locale.clone(),
-            collection: m.name.clone(),
+            collection: m.key().to_owned(),
             slug,
             data,
             tree: m.is_tree(),
@@ -577,7 +606,7 @@ pub async fn update_entry(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
     let expected = if_match(&headers)?;
@@ -638,7 +667,7 @@ pub async fn update_entry(
             locale,
             shared,
             retyped,
-            collection: m.name.clone(),
+            collection: m.key().to_owned(),
             id,
             // Without If-Match, still refuse to overwrite a save that landed since we loaded.
             expected_rev: Some(current.rev),
@@ -682,7 +711,7 @@ pub async fn delete_entry(
     lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
     let expected = if_match(&headers)?;
@@ -707,7 +736,7 @@ pub async fn delete_entry(
     }
     // Links fall back to the default language, so deleting another language's version breaks none.
     let last = !m.localized || locale == state.default_locale() || {
-        state.store().entry_variants(&m.name, &id).await?.len() <= 1
+        state.store().entry_variants(m.key(), &id).await?.len() <= 1
     };
     if !force && last {
         let backlinks = crate::wiki::admin_backlinks_of(&state, &access, &id, "").await?;
@@ -728,7 +757,7 @@ pub async fn delete_entry(
     }
     state
         .store()
-        .delete_entry(&m.name, &id, &locale, expected, &access.id, &sintera_core::time::now())
+        .delete_entry(m.key(), &id, &locale, expected, &access.id, &sintera_core::time::now())
         .await
         .map_err(|e| store_error(m, e))?;
     state
@@ -763,11 +792,12 @@ pub(crate) async fn publish_now(
     {
         return Err(ApiError::conflict(admin_entry(m, &e)));
     }
+    may_be_published(m)?;
     check(m, &e.data)?;
     let e = state
         .store()
         .publish(sintera_store::Publish {
-            collection: m.name.clone(),
+            collection: m.key().to_owned(),
             id: e.id.clone(),
             locale: e.locale.clone(),
             expected_rev: e.rev,
@@ -807,9 +837,10 @@ pub(crate) async fn unpublish_now(
     by: &str,
     scheduled: Option<&str>,
 ) -> Result<Entry, ApiError> {
+    may_be_published(m)?;
     let e = state
         .store()
-        .unpublish_entry(&m.name, id, locale, by, &sintera_core::time::now())
+        .unpublish_entry(m.key(), id, locale, by, &sintera_core::time::now())
         .await
         .map_err(|err| store_error(m, err))?;
     let details = scheduled.map(|at| json!({ "locale": locale, "scheduled": at }));
@@ -826,7 +857,7 @@ pub async fn publish_entry(
     lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     access.require(Action::Publish {
         collection: &api.model.name,
     })?;
@@ -842,7 +873,7 @@ pub async fn unpublish_entry(
     Path((name, id)): Path<(String, String)>,
     lp: LocaleParams,
 ) -> Result<Response, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     access.require(Action::Publish {
         collection: &api.model.name,
     })?;
@@ -853,7 +884,7 @@ pub async fn unpublish_entry(
 pub(crate) async fn load_singleton(state: &AppState, m: &Model, locale: &str) -> Result<Entry, ApiError> {
     state
         .store()
-        .get_entry(&m.name, locale, Lookup::Singleton)
+        .get_entry(m.key(), locale, Lookup::Singleton)
         .await?
         .ok_or_else(|| ApiError::not_found(format!("`{}` has not been saved yet", m.name)))
 }
@@ -901,7 +932,7 @@ pub async fn put_singleton(
     let (e, created) = state
         .store()
         .put_singleton(SingletonPut {
-            collection: m.name.clone(),
+            collection: m.key().to_owned(),
             locale,
             shared,
             expected_rev: expected,

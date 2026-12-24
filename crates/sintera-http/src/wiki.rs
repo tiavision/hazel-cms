@@ -2,6 +2,7 @@
 //! search text, parsed Markdown), links in public responses, backlinks, search and reindexing.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, RawQuery, State};
@@ -31,28 +32,21 @@ pub(crate) fn title_of(m: &Model, data: &Map<String, Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether a save by `reader` (`None`: the operator, on the command line) may look into a
-/// collection.
-fn may_see(reader: Option<&Access>, collection: &str) -> bool {
-    reader.is_none_or(|a| a.may_read(collection))
-}
-
-/// Collections a `[[Title]]` can point to: every collection with a title field, the saving
-/// model's own first, without those `reader` may not read.
-fn link_collections<'a>(state: &'a AppState, reader: Option<&Access>, own: &'a Model) -> Vec<(&'a str, &'a str)> {
-    let mut out: Vec<(&str, &str)> = Vec::new();
-    let mut push = |m: &'a Model| {
-        if let (false, Some(t)) = (m.is_singleton(), m.title_field.as_deref())
-            && !out.iter().any(|(c, _)| *c == m.name)
-            && may_see(reader, &m.name)
-        {
-            out.push((m.name.as_str(), t));
-        }
-    };
-    push(own);
-    for m in state.models().iter() {
-        push(m);
-    }
+/// The models a page of `own` may link to, `own` first: every shared one, and for a personal page
+/// also its owner's personal ones. A shared page never picks up anything of a personal page.
+/// Collections that `reader` may not read are left out (`None`: the operator, on the command line).
+fn linkable(state: &AppState, reader: Option<&Access>, own: &Model) -> Vec<Arc<Model>> {
+    let mut out: Vec<Arc<Model>> = state
+        .models()
+        .iter()
+        .filter(|m| reader.is_none_or(|a| a.may_read(&m.name)))
+        .filter_map(|m| match (m.personal, own.owner()) {
+            (false, _) => Some(m.clone()),
+            (true, Some(owner)) => Some(Arc::new(m.for_owner(owner))),
+            (true, None) => None,
+        })
+        .collect();
+    out.sort_by_key(|m| m.name != own.name);
     out
 }
 
@@ -69,8 +63,8 @@ pub(crate) fn target_locales(state: &AppState, target: &Model, locale: &str) -> 
 /// What a typed `[[target]]` resolves to: `Ok(None)` when nothing matches.
 async fn resolve_wiki_link(
     state: &AppState,
-    reader: Option<&Access>,
     m: &Model,
+    models: &[Arc<Model>],
     locale: &str,
     target: &str,
 ) -> Result<Option<Entry>, Vec<Entry>> {
@@ -82,27 +76,25 @@ async fn resolve_wiki_link(
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '/')
     {
-        let mut trees: Vec<&Model> = state
-            .models()
-            .iter()
-            .map(|m| m.as_ref())
-            .filter(|x| x.is_tree() && may_see(reader, &x.name))
-            .collect();
-        trees.sort_by_key(|x| x.name != m.name);
-        for t in trees {
+        for t in models.iter().filter(|x| x.is_tree()) {
             for l in target_locales(state, t, locale) {
-                if let Ok(Some(e)) = store.get_entry(&t.name, &l, Lookup::Path(path)).await {
+                if let Ok(Some(e)) = store.get_entry(t.key(), &l, Lookup::Path(path)).await {
                     return Ok(Some(e));
                 }
             }
         }
     }
+    let titled: Vec<(&str, &str)> = models
+        .iter()
+        .filter(|x| !x.is_singleton())
+        .filter_map(|x| Some((x.key(), x.title_field.as_deref()?)))
+        .collect();
     let found = store
-        .find_by_title(&link_collections(state, reader, m), target, &state.locale_chain(locale))
+        .find_by_title(&titled, target, &state.locale_chain(locale))
         .await
         .unwrap_or_default();
     // Matches in the saving model win over matches elsewhere.
-    let own: Vec<Entry> = found.iter().filter(|e| e.collection == m.name).cloned().collect();
+    let own: Vec<Entry> = found.iter().filter(|e| e.collection == m.key()).cloned().collect();
     let pick = if own.is_empty() { found } else { own };
     match pick.len() {
         0 => Ok(None),
@@ -122,6 +114,7 @@ pub(crate) async fn prepare_save(
     data: &mut Map<String, Value>,
 ) -> Result<(), ApiError> {
     let spots: Vec<String> = m.markdown_values(data).into_iter().map(|v| v.pointer).collect();
+    let models = linkable(state, reader, m);
     for pointer in spots {
         let Some(Value::String(source)) = data_at(data, &pointer) else {
             continue;
@@ -131,7 +124,7 @@ pub(crate) async fn prepare_save(
         let mut wiki = markdown::wiki_links(&source);
         wiki.reverse();
         for w in wiki {
-            match resolve_wiki_link(state, reader, m, locale, &w.target).await {
+            match resolve_wiki_link(state, m, &models, locale, &w.target).await {
                 Ok(Some(e)) => {
                     let label = markdown::escape_label(&w.label);
                     let href = markdown::entry_href(&e.id, e.slug.as_deref());
@@ -146,7 +139,10 @@ pub(crate) async fn prepare_save(
                             format!(
                                 "{} ({})",
                                 e.path.clone().or(e.slug.clone()).unwrap_or(e.id.clone()),
-                                e.collection
+                                models
+                                    .iter()
+                                    .find(|x| x.key() == e.collection)
+                                    .map_or("", |x| x.name.as_str())
                             )
                         })
                         .collect();
@@ -170,7 +166,8 @@ pub(crate) async fn prepare_save(
                 .get_entries(&ids, &state.locale_chain(locale))
                 .await?
                 .into_iter()
-                .filter(|e| may_see(reader, &e.collection))
+                // What the caller may not read gives nothing away, not even its slug.
+                .filter(|e| models.iter().any(|x| x.key() == e.collection))
                 .map(|e| (e.id.clone(), e))
                 .collect();
             source = markdown::rewrite_entry_refs(&source, |r| {
@@ -611,7 +608,7 @@ pub async fn public_backlinks(
     let locale = lp.resolve(&state, &m)?;
     state
         .store()
-        .get_entry(&m.name, &locale, Lookup::Id(&id))
+        .get_entry(m.key(), &locale, Lookup::Id(&id))
         .await?
         .filter(|e| e.published.is_some())
         .ok_or_else(|| ApiError::not_found("no such published entry"))?;
@@ -686,17 +683,15 @@ pub(crate) async fn admin_backlinks_of(
         .await?;
     let ids: Vec<String> = links.iter().map(|l| l.source_id.clone()).collect();
     let entries = backlink_sources(state, &ids, locale).await?;
+    let readable = state.readable_models(access);
     Ok(links
         .into_iter()
         .filter_map(|l| {
             let e = entries.get(&(l.source_id.clone(), l.locale.clone()))?;
-            if !access.may_read(&e.collection) {
-                return None;
-            }
-            let sm = state.models().get(&e.collection)?;
+            let sm = readable.iter().find(|m| m.key() == e.collection)?;
             Some(AdminBacklinkBody {
                 id: e.id.clone(),
-                collection: e.collection.clone(),
+                collection: sm.name.clone(),
                 title: title_of(sm, &e.data),
                 path: e.path.clone(),
                 locale: Some(e.locale.clone()).filter(|l| !l.is_empty()),
@@ -727,7 +722,7 @@ pub async fn admin_backlinks(
     Path((name, id)): Path<(String, String)>,
     lp: crate::locales::LocaleParams,
 ) -> Result<Json<AdminBacklinkList>, ApiError> {
-    let api = crate::admin::collection_api(&state, &name)?;
+    let api = crate::admin::collection_api(&state, &access, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
@@ -1038,25 +1033,27 @@ pub async fn admin_search(
 ) -> Result<Json<AdminSearchResults>, ApiError> {
     access.require(Action::ReadModels)?;
     let p = search_params(query.as_deref())?;
-    let all: Vec<String> = state
-        .models()
+    let mut readable = state.readable_models(&access);
+    readable.retain(|m| !m.is_singleton());
+    let names = chosen(readable.iter().map(|m| m.name.clone()).collect(), &p.collections)?;
+    let collections = readable
         .iter()
-        .filter(|m| !m.is_singleton() && access.may_read(&m.name))
-        .map(|m| m.name.clone())
+        .filter(|m| names.contains(&m.name))
+        .map(|m| m.key().to_owned())
         .collect();
-    let collections = chosen(all, &p.collections)?;
     let (hits, next, entries) = run_search(&state, &p, collections, false).await?;
     let mode = state.search_mode();
     let items = hits
         .into_iter()
         .filter_map(|h| {
             let e = entries.get(&h.entry_id)?;
+            let m = readable.iter().find(|m| m.key() == e.collection)?;
             Some(AdminSearchResultBody {
                 path: e.path.clone(),
                 status: e.status.as_str().to_owned(),
                 snippet: best_snippet(mode, &h, &p.q),
                 id: h.entry_id,
-                collection: h.collection,
+                collection: m.name.clone(),
                 title: h.title,
             })
         })
@@ -1066,18 +1063,35 @@ pub async fn admin_search(
 
 // Reindexing ----------------------------------------------------------------------------------
 
+/// Every model as its entries are stored: a personal one once for each person with entries in it.
+pub async fn stored_models(state: &AppState) -> Result<Vec<Arc<Model>>, sintera_store::StoreError> {
+    let mut out = Vec::new();
+    for m in state.models().iter() {
+        if m.personal {
+            let prefix = sintera_core::personal_key_prefix(&m.name);
+            for key in state.store().personal_keys(&prefix).await? {
+                out.push(Arc::new(m.for_owner(&key[prefix.len()..])));
+            }
+        } else {
+            out.push(m.clone());
+        }
+    }
+    Ok(out)
+}
+
 /// Rebuilds what every entry derives (links, search rows, parsed Markdown) from its data.
 /// Returns the number of entries.
 pub async fn reindex(state: &AppState) -> Result<usize, sintera_store::StoreError> {
     let mode = state.search_mode();
     let mut n = 0;
-    for m in state.models().iter() {
+    for m in stored_models(state).await? {
+        let m = m.as_ref();
         let mut after = None;
         loop {
             let page = state
                 .store()
                 .list_entries(&sintera_store::ListQuery {
-                    collection: m.name.clone(),
+                    collection: m.key().to_owned(),
                     locale: None,
                     fallback: None,
                     source: Source::Draft,
@@ -1102,7 +1116,7 @@ pub async fn reindex(state: &AppState) -> Result<usize, sintera_store::StoreErro
                 state
                     .store()
                     .set_derived(
-                        &m.name,
+                        m.key(),
                         &e.id,
                         &e.locale,
                         &draft,

@@ -356,12 +356,12 @@ fn check_fields(
         }
     }
     for (i, c) in collections.unwrap_or_default().iter().enumerate() {
-        if state.models().get(c).is_none() {
-            errors.push(FieldError::new(
-                format!("/collections/{i}"),
-                format!("there is no model `{c}`"),
-            ));
-        }
+        let problem = match state.models().get(c) {
+            None => format!("there is no model `{c}`"),
+            Some(m) if m.personal => format!("`{c}` is personal; webhooks never hear about it"),
+            Some(_) => continue,
+        };
+        errors.push(FieldError::new(format!("/collections/{i}"), problem));
     }
     for (i, op) in ops.unwrap_or_default().iter().enumerate() {
         if !OPS.contains(&op.as_str()) {

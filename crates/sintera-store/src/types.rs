@@ -455,6 +455,8 @@ pub struct Media {
     pub color: Option<String>,
     /// Images: whether any pixel is see-through. None until analysed.
     pub alpha: Option<bool>,
+    /// Only its uploader (`created_by`) sees it, and it is never public.
+    pub personal: bool,
 }
 
 /// What an image analysis found about a media file's bytes.
@@ -477,9 +479,20 @@ pub struct MediaQuery {
     pub mime_prefix: Option<String>,
     /// Only media uploaded by this caller id.
     pub created_by: Option<String>,
+    /// Whose personal media to list beside the shared ones; `None` lists only shared media.
+    pub viewer: Option<String>,
     pub limit: u32,
     /// The id of the last item of the previous page.
     pub before: Option<String>,
+}
+
+/// What [`crate::Store::delete_personal`] removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersonalData {
+    pub entries: u64,
+    pub media: u64,
+    /// Hashes of files no media item uses any more.
+    pub unused_hashes: Vec<String>,
 }
 
 /// An entry that refers to a media item, in its draft or its published copy.
@@ -520,7 +533,9 @@ pub struct Webhook {
 impl Webhook {
     /// Whether this webhook delivers `event`.
     pub fn wants(&self, event: &ContentEvent) -> bool {
-        (self.drafts || event.public)
+        // Nobody but its owner hears about a personal entry.
+        !sintera_core::is_personal_key(&event.collection)
+            && (self.drafts || event.public)
             && (self.collections.is_empty() || self.collections.contains(&event.collection))
             && (self.ops.is_empty() || self.ops.contains(&event.op))
     }

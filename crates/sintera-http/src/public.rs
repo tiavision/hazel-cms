@@ -142,7 +142,7 @@ async fn one(
     for locale in lp.chain(state, m)? {
         found = state
             .store()
-            .get_entry(&m.name, &locale, lookup)
+            .get_entry(m.key(), &locale, lookup)
             .await?
             .filter(|e| e.published.is_some());
         if found.is_some() {

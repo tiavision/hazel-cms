@@ -420,10 +420,10 @@ impl CmsBuilder {
         .map_err(Error::Config)?;
         // Stored versions follow the models: a model that became localized gets the default
         // language for its existing entries.
-        for m in state.models().iter() {
+        for m in sintera_http::stored_models(&state).await? {
             let n = state
                 .store()
-                .normalize_locales(&m.name, m.localized, state.default_locale())
+                .normalize_locales(m.key(), m.localized, state.default_locale())
                 .await?;
             if n > 0 {
                 tracing::info!(model = %m.name, entries = n, localized = m.localized, "updated entry languages");
@@ -486,6 +486,17 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
             limit: 500,
             after: None,
         };
+        if m.personal {
+            // Whether someone's personal entries are valid is not for the server log.
+            if store.list_entries(&query).await?.items.is_empty() {
+                continue;
+            }
+            tracing::warn!(
+                model = %m.name,
+                "this model is personal now, but has shared entries from before; nobody sees them until `personal` is removed"
+            );
+            continue;
+        }
         let mut invalid = Vec::new();
         loop {
             let page = store.list_entries(&query).await?;
@@ -635,6 +646,9 @@ impl Cms {
                 Ok(batch) => {
                     for e in batch {
                         *cursor = e.seq;
+                        if sintera_core::is_personal_key(&e.collection) {
+                            continue;
+                        }
                         // No receivers is fine.
                         let _ = self.inner.events.send(e);
                     }
@@ -704,6 +718,14 @@ impl Cms {
 
     pub fn models(&self) -> &Models {
         self.inner.state.models()
+    }
+
+    /// Deletes everything personal of one person: their entries in personal collections and their
+    /// personal media. `owner` is the CMS user id, or for a host's own [`Identity`](crate::Identity) the
+    /// principal's id. For hosts that decide roles themselves, whose people the CMS has no list
+    /// of; otherwise `DELETE /admin/api/users/{id}?force=true` does it.
+    pub async fn delete_personal(&self, owner: &str) -> Result<sintera_store::PersonalData, Error> {
+        Ok(sintera_http::delete_personal(&self.inner.state, owner).await?)
     }
 
     /// The storage backend, for tools such as export and reindex.

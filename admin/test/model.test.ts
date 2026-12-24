@@ -467,3 +467,14 @@ describe('scheduling', () => {
     expect(cms.scheduleForm(e).publishAt).toBe(cms.toLocalInput('2030-01-01T09:00:00.000Z'));
   });
 });
+
+describe('personal collections', () => {
+  const m = (name: string, personal: boolean, kind = 'tree') => ({ name, label: name, kind, personal, schema: {} });
+  const all = [m('pages', false), m('notes', true), m('settings', false, 'singleton')];
+
+  test('a shared page links to shared collections only', () => {
+    expect(cms.linkCollections(all[0], all)).toBe('pages');
+    expect(cms.linkCollections(all[1], all)).toBeNull();
+    expect(cms.linkCollections(all[0], [all[0]!])).toBeNull();
+  });
+});

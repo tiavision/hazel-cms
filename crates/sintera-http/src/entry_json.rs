@@ -7,7 +7,7 @@ use sintera_core::{Entry, Model};
 pub fn admin_entry(model: &Model, e: &Entry) -> Value {
     let mut o = Map::new();
     o.insert("id".into(), json!(e.id));
-    o.insert("collection".into(), json!(e.collection));
+    o.insert("collection".into(), json!(model.name));
     if model.localized {
         o.insert("locale".into(), json!(e.locale));
     }
@@ -50,7 +50,7 @@ pub fn public_entry(model: &Model, e: &Entry, fields: Option<&[String]>) -> Opti
     };
     let mut o = Map::new();
     o.insert("id".into(), json!(e.id));
-    o.insert("collection".into(), json!(e.collection));
+    o.insert("collection".into(), json!(model.name));
     if model.localized {
         o.insert("locale".into(), json!(e.locale));
     }

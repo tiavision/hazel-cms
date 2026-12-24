@@ -9,6 +9,7 @@ mod blobs;
 mod sqlite;
 mod sqlite_auth;
 mod sqlite_media;
+mod sqlite_personal;
 mod sqlite_search;
 mod sqlite_tree;
 mod sqlite_webhooks;
@@ -83,6 +84,17 @@ pub trait Store: Send + Sync + 'static {
     /// without a language get `default_locale`; a model that is no longer localized uses the
     /// default language's variants. Returns how many rows changed.
     async fn normalize_locales(&self, collection: &str, localized: bool, default_locale: &str) -> Result<u64>;
+
+    /// The stored collection keys that start with `prefix` (see `Model::key`): one per person
+    /// with entries in a personal model.
+    async fn personal_keys(&self, prefix: &str) -> Result<Vec<String>>;
+
+    /// How many personal entries and personal media `owner` has.
+    async fn count_personal(&self, owner: &str) -> Result<(u64, u64)>;
+
+    /// Deletes every personal entry (with its history, links and search text) and every personal
+    /// media item of `owner`. The files of media are the caller's to delete.
+    async fn delete_personal(&self, owner: &str) -> Result<PersonalData>;
 
     /// One page of a collection's entries.
     async fn list_entries(&self, query: &ListQuery) -> Result<Page>;

@@ -21,6 +21,7 @@ mod mcp;
 mod media;
 pub mod openapi;
 mod page_types;
+mod personal;
 mod public;
 mod revisions;
 mod schedule;
@@ -37,13 +38,14 @@ pub use export::{ExportError, ExportReport, export};
 pub use identity::{Identity, Principal};
 pub use import::{ImportError, ImportOptions, ImportProblem, ImportReport, import};
 pub use media::{DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings};
+pub use personal::delete_personal;
 pub use schedule::{CHECK_EVERY, PREVIEW_SECONDS, publish_due, run as run_schedules};
 pub use state::{AppState, StateConfig, server_url as state_server_url};
 pub use webhooks::{
     DeliveryBody, MAX_ATTEMPTS, SecretKey, WebhookBody, WebhookEvent, WebhookPayload, backoff, deliver_due,
     http_client, queue_webhook_events, run_webhooks, signature,
 };
-pub use wiki::reindex;
+pub use wiki::{reindex, stored_models};
 
 use axum::Router;
 use axum::routing::{get, post, put};

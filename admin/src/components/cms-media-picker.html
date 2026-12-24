@@ -1,10 +1,11 @@
 <!-- The media library as a dialog (one per page, id `cms-media-picker`): search, upload, and choose one
      item, which is emitted as `choose`. `accept` (an `x-cms-media` value such as `image/*`) narrows the list
-     and the upload. Open it with openDialog('cms-media-picker'). -->
-<template data-sn-props="{ accept?: string | null }" data-sn-emits="{ choose: CmsMedia }">
+     and the upload. `personal` is for a personal collection: uploads are kept to the user, whose other
+     personal files are listed too. Open it with openDialog('cms-media-picker'). -->
+<template data-sn-props="{ accept?: string | null; personal?: boolean }" data-sn-emits="{ choose: CmsMedia }">
   <dialog id="cms-media-picker" aria-labelledby="cms-media-picker-title" closedby="any" data-tm-layout="stack"
           data-sn-state="{ q: '', files: cms.noFiles(), error: '' }">
-    <sn-resource name="cmsPickList" src="/admin/api/media?q={q || null}&type={cms.mediaType(accept)}&limit=48" select="items" key="id"></sn-resource>
+    <sn-resource name="cmsPickList" src="/admin/api/media?q={q || null}&type={cms.mediaType(accept)}&personal={personal ? null : 'false'}&limit=48" select="items" key="id"></sn-resource>
     <header>
       <h2 id="cms-media-picker-title">Choose a file</h2>
       <button type="button" commandfor="cms-media-picker" command="close" aria-label="Close"></button>
@@ -19,7 +20,7 @@
         <input type="file" data-tm-sr-only data-sn-attr="{ accept: accept ?? null }"
                data-sn-on-change="files = cms.filesOf($el.files); error = ''; run('cms-pick-upload')">
       </label>
-      <span hidden id="cms-pick-upload" data-sn-call="cmsApi.uploadAll(files)" data-sn-when="files.length > 0"
+      <span hidden id="cms-pick-upload" data-sn-call="cmsApi.uploadAll(files, personal ?? false)" data-sn-when="files.length > 0"
             data-sn-then="files = cms.noFiles(); refresh(cmsPickList); $result.length == 1 && emit('choose', $result[0]); $result.length == 1 && closeDialog('cms-media-picker')"
             data-sn-catch="files = cms.noFiles(); error = $error.detail ?? $error.message"></span>
     </div>

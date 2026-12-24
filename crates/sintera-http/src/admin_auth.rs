@@ -289,30 +289,72 @@ pub async fn update_user(
 }
 
 /// Remove a user and end their sessions. They can sign in again, without a role.
+///
+/// Their entries in personal collections and their personal media go with them, which cannot be
+/// undone: while they have any, the request is refused with 409 `personal_entries` unless
+/// `force=true`.
 #[utoipa::path(
     delete,
     path = "/admin/api/users/{id}",
     operation_id = "deleteUser",
     tags = ["Access"],
-    params(("id" = String, Path)),
+    params(
+        ("id" = String, Path),
+        ("force" = Option<bool>, Query, description = "Also delete the user's personal entries and media."),
+    ),
     responses(
         (status = 204, description = "Deleted"),
+        (status = 400, description = "Bad query", body = ErrorBody),
         (status = 401, description = "Not signed in", body = UnauthenticatedBody),
         (status = 403, description = "Admins only", body = ErrorBody),
         (status = 404, description = "No such user", body = ErrorBody),
-        (status = 409, description = "It would leave the CMS without an admin", body = crate::error::ConflictBody),
+        (status = 409, description = "It would leave the CMS without an admin, or the user has personal entries or media", body = ErrorBody),
     )
 )]
 pub async fn delete_user(
     State(state): State<AppState>,
     access: Access,
     Path(id): Path<String>,
+    RawQuery(query): RawQuery,
 ) -> Result<StatusCode, ApiError> {
     access.require(Action::ManageUsers)?;
+    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query.as_deref().unwrap_or(""))
+        .map_err(|_| ApiError::bad_request("malformed query string"))?;
+    let force = match pairs.iter().find(|(k, _)| k == "force").map(|(_, v)| v.as_str()) {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(_) => return Err(ApiError::bad_request("`force` is `true` or `false`")),
+    };
+    let user = state
+        .store()
+        .get_user(&id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such user"))?;
+    // A host's people act under the host's id, everyone else under their user id.
+    let owner = if user.issuer == crate::auth::HOST_ISSUER {
+        &user.subject
+    } else {
+        &user.id
+    };
+    let (entries, media) = state.store().count_personal(owner).await?;
+    if entries + media > 0 && !force {
+        return Err(ApiError {
+            status: StatusCode::CONFLICT,
+            body: json!({
+                "code": "personal_entries",
+                "message": format!(
+                    "this user has personal content ({entries} entries, {media} files), which would be deleted with them; send `force=true` to delete it"
+                ),
+            }),
+        });
+    }
     state.store().delete_user(&id).await.map_err(|e| match e {
         sintera_store::StoreError::NotFound => ApiError::not_found("no such user"),
         other => other.into(),
     })?;
+    if entries + media > 0 {
+        crate::personal::delete_personal(&state, owner).await?;
+    }
     state.audit(&access.id, "user.delete", None, Some(&id), None).await;
     Ok(StatusCode::NO_CONTENT)
 }

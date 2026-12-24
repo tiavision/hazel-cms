@@ -202,6 +202,12 @@ impl Access {
         })
     }
 
+    /// Whose personal entries and media the caller has: a signed-in person's own, whatever their
+    /// role. `None` for an API key, which belongs to no person.
+    pub fn owner(&self) -> Option<&str> {
+        (self.via != Via::ApiKey).then_some(self.id.as_str())
+    }
+
     /// Whether the caller may read a collection at all (lists of models are filtered by it).
     pub fn may_read(&self, collection: &str) -> bool {
         self.check(Action::Read { collection }).is_ok()

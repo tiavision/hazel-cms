@@ -125,6 +125,9 @@ them; a save over someone else's newer revision offers "Load their version" or "
 it". Authors are not offered Publish. Under the form, the history lists each revision with its
 author, time and edit summary, shows an old one's fields, and restores it as the draft.
 
+[Personal collections](#content-models) have a section of their own in the rail, and no Publish,
+Schedule, Preview or status.
+
 Tree collections list their pages as a tree: open and close a page's children, add a page under
 one, and move pages: drag a page's handle to reorder it among its siblings (or Space, the arrow
 keys and Space again), drag its title onto another page to put it below that page (or onto "Top
@@ -230,6 +233,42 @@ OpenAPI specs have a schema per kind (`PagesStepsCommandBlock`) and a union with
 on `type` (`PagesStepsBlock`), so in a sinter site `item.type == 'command'` narrows the item.
 A `*.schema.json` model writes the same shape directly: an array whose `items` are a `oneOf` of
 objects, each with a `type` constant.
+
+**Personal collections.** `personal: true` gives every signed-in user a collection of their own,
+under one name:
+
+```yaml
+# models/notes.yaml: a private wiki for each person
+label: My wiki
+kind: tree
+personal: true
+title_field: title
+slug_field: slug
+fields:
+  title: { type: string, required: true }
+  slug: { type: string }
+  body: { type: string, x-cms-widget: markdown, x-cms-search: true }
+```
+
+- `/admin/api/collections/notes/...` (entries, tree, revisions, backlinks) always means the
+  caller's own entries. Slugs and paths are unique per person, so everyone can have a `home`.
+- Nobody else gets them, admins included: not by id, in lists, search, backlinks, live events, the
+  audit log, webhooks, `Cms::subscribe`, `sintera export` or MCP. An API key belongs to nobody, so
+  it gets 403 `personal`, and so does MCP called with a key. They are not encrypted: whoever can
+  read the database file can read them.
+- Any role can write in their own, authors included; a user limited to some collections needs the
+  model's name in that list.
+- They are never public, published, scheduled or previewed. A site that shows someone their
+  personal wiki reads the admin API with that person's session.
+- Personal pages may link to shared ones, and the shared page's backlinks show such a link to its
+  owner only. Shared pages cannot relate to personal ones.
+- Files uploaded from a personal page are [personal too](#media).
+- Deleting a user who has personal content is refused (409 `personal_entries`) unless
+  `?force=true`, which deletes that content for good. A host with its own users calls
+  `cms.delete_personal(user_id)`.
+- `kind: singleton` and `public: true` cannot be combined with `personal`. Making an existing
+  model personal hides its shared entries (a warning at startup says how many) until
+  `personal` is taken out again.
 
 ## APIs
 
@@ -377,7 +416,8 @@ off keeps the default language's versions (the others stay in the database, unus
 
 ## Wiki
 
-The `pages` model is a wiki: a tree with Markdown bodies that link to each other.
+The `pages` model is a wiki: a tree with Markdown bodies that link to each other. With
+`personal: true` it is a private wiki for each person ([Personal collections](#content-models)).
 
 - **Links.** In Markdown, a link to another entry is `[text](entry:<id>~slug)`. Only the id
   counts; the slug after `~` is a readable hint that the CMS refreshes on every save. Editors can
@@ -455,6 +495,10 @@ region = "eu-central-1"
   still uses, in its draft or its published copy, is refused with the list of those entries.
 - **Roles.** Admins and editors manage every file. Authors upload, and edit or delete only
   their own uploads. API keys need `write:media` (or `write:*`) to upload.
+- **Personal files.** An upload with the form field `personal=true` (what the admin sends from a
+  [personal collection](#content-models)) is seen, fetched and deleted by its uploader only, and
+  shared entries cannot use it. A shared file used in someone's personal page can still be
+  deleted by others, who are not told about that use.
 
 The admin has a media library page (upload by choosing or dropping files, alt text, usage,
 delete) and a picker that media fields and Markdown fields open.

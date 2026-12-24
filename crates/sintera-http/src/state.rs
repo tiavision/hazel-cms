@@ -46,11 +46,12 @@ pub fn valid_locale(s: &str) -> bool {
 }
 
 /// Request validators derived from one model, compiled once.
+#[derive(Clone)]
 pub(crate) struct ModelApi {
     pub model: Arc<Model>,
-    pub create: SchemaValidator,
-    pub patch: SchemaValidator,
-    pub put: SchemaValidator,
+    pub create: Arc<SchemaValidator>,
+    pub patch: Arc<SchemaValidator>,
+    pub put: Arc<SchemaValidator>,
 }
 
 pub(crate) struct Spec {
@@ -109,7 +110,9 @@ impl AppState {
         let mut apis = HashMap::new();
         for m in models.iter() {
             let compile = |schema: serde_json::Value| {
-                SchemaValidator::new(&schema).map_err(|e| format!("model `{}`: {e}", m.name))
+                SchemaValidator::new(&schema)
+                    .map(Arc::new)
+                    .map_err(|e| format!("model `{}`: {e}", m.name))
             };
             apis.insert(
                 m.name.clone(),
@@ -302,6 +305,25 @@ impl AppState {
         self.0.apis.get(name)
     }
 
+    /// A model as `access` sees it: a personal one bound to the caller's own entries. `None` when
+    /// the caller has none of their own (an API key).
+    pub(crate) fn bind(&self, m: &Arc<Model>, access: &crate::auth::Access) -> Option<Arc<Model>> {
+        if m.personal {
+            access.owner().map(|o| Arc::new(m.for_owner(o)))
+        } else {
+            Some(m.clone())
+        }
+    }
+
+    /// The models `access` may read, each as [`AppState::bind`] gives it.
+    pub(crate) fn readable_models(&self, access: &crate::auth::Access) -> Vec<Arc<Model>> {
+        self.models()
+            .iter()
+            .filter(|m| access.may_read(&m.name))
+            .filter_map(|m| self.bind(m, access))
+            .collect()
+    }
+
     pub(crate) fn public_spec(&self) -> &Spec {
         &self.0.public_spec
     }
@@ -315,7 +337,7 @@ impl AppState {
         format!("{}{}", self.0.config.base_path, path)
     }
 
-    /// Records an admin action. Failures are logged, never returned: the action already
+    /// Records an admin action, except in personal collections. Failures are logged, never returned: the action already
     /// happened.
     pub(crate) async fn audit(
         &self,
@@ -325,6 +347,11 @@ impl AppState {
         target: Option<&str>,
         detail: Option<serde_json::Value>,
     ) {
+        // Admins read the audit log; what people do in their personal collections is not theirs
+        // to see.
+        if collection.is_some_and(|c| self.models().get(c).is_some_and(|m| m.personal)) {
+            return;
+        }
         let entry = sintera_store::AuditEntry {
             seq: 0,
             at: sintera_core::time::now(),

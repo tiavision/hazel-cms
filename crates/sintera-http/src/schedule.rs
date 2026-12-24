@@ -73,6 +73,7 @@ async fn set_schedule(
     body: ScheduleBody,
     by: &str,
 ) -> Result<Response, ApiError> {
+    crate::admin::may_be_published(m)?;
     let publish_at = normalize("publish_at", body.publish_at)?;
     let unpublish_at = normalize("unpublish_at", body.unpublish_at)?;
     if let (Some(p), Some(u)) = (&publish_at, &unpublish_at)
@@ -83,7 +84,7 @@ async fn set_schedule(
     let e = state
         .store()
         .set_schedule(&Schedule {
-            collection: m.name.clone(),
+            collection: m.key().to_owned(),
             id: e.id.clone(),
             locale: e.locale.clone(),
             publish_at: publish_at.clone(),
@@ -121,7 +122,7 @@ pub async fn schedule_entry(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     access.require(Action::Publish {
         collection: &api.model.name,
     })?;
@@ -173,7 +174,7 @@ async fn preview(state: &AppState, m: &Model, e: Entry, by: &str) -> Result<Resp
         .create_preview(
             &token_hash(&token),
             &PreviewGrant {
-                collection: m.name.clone(),
+                collection: m.key().to_owned(),
                 entry_id: e.id.clone(),
                 locale: e.locale.clone(),
                 created_by: by.to_owned(),
@@ -193,7 +194,7 @@ pub async fn preview_entry(
     Path((name, id)): Path<(String, String)>,
     lp: LocaleParams,
 ) -> Result<Response, ApiError> {
-    let api = collection_api(&state, &name)?;
+    let api = collection_api(&state, &access, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
@@ -231,14 +232,14 @@ pub(crate) async fn preview_draft(
         .store()
         .get_preview(&token_hash(token), &sintera_core::time::now())
         .await?
-        .filter(|g| g.collection == m.name)
+        .filter(|g| g.collection == m.key())
         .ok_or_else(|| ApiError {
             status: StatusCode::FORBIDDEN,
             body: json!({ "code": "invalid_preview", "message": "this preview link is unknown or has expired" }),
         })?;
     let Some(e) = state
         .store()
-        .get_entry(&m.name, &grant.locale, Lookup::Id(&grant.entry_id))
+        .get_entry(m.key(), &grant.locale, Lookup::Id(&grant.entry_id))
         .await?
     else {
         return Ok(None);
@@ -294,7 +295,7 @@ pub async fn publish_due(state: &AppState) -> usize {
             let result = match d.op {
                 ScheduleOp::Publish => match state
                     .store()
-                    .get_entry(&m.name, &d.locale, Lookup::Id(&d.entry_id))
+                    .get_entry(m.key(), &d.locale, Lookup::Id(&d.entry_id))
                     .await
                 {
                     Ok(Some(e)) => crate::admin::publish_now(state, &m, e, None, &d.by, Some(&d.at))

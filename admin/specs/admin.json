@@ -505,6 +505,15 @@
             }
           },
           {
+            "name": "personal",
+            "in": "query",
+            "description": "`false` leaves out the caller's personal files, which shared entries cannot use",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -1238,6 +1247,7 @@
           "Access"
         ],
         "summary": "Remove a user and end their sessions. They can sign in again, without a role.",
+        "description": "Their entries in personal collections and their personal media go with them, which cannot be\nundone: while they have any, the request is refused with 409 `personal_entries` unless\n`force=true`.",
         "operationId": "deleteUser",
         "parameters": [
           {
@@ -1247,11 +1257,30 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "description": "Also delete the user's personal entries and media.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted"
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in",
@@ -1284,11 +1313,11 @@
             }
           },
           "409": {
-            "description": "It would leave the CMS without an admin",
+            "description": "It would leave the CMS without an admin, or the user has personal entries or media",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictBody"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -4552,6 +4581,13 @@
               "null"
             ]
           },
+          "personal": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only the uploader sees it (admin API only)."
+          },
           "created_at": {
             "type": "string"
           },
@@ -4645,6 +4681,14 @@
             ],
             "description": "Alt text for images.",
             "maxLength": 1000
+          },
+          "personal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`true` keeps the file to the uploader, for use in personal collections. It cannot be\nchanged later.",
+            "pattern": "^(true|false)$"
           }
         }
       },
@@ -4700,6 +4744,7 @@
           "public",
           "localized",
           "locales",
+          "personal",
           "preview",
           "schema"
         ],
@@ -4741,6 +4786,10 @@
               "type": "string"
             },
             "description": "The languages entries of this model can have, the default first; empty unless `localized`."
+          },
+          "personal": {
+            "type": "boolean",
+            "description": "Whether each person has entries of their own that nobody else sees. They are never\npublished."
           },
           "preview": {
             "type": "boolean",

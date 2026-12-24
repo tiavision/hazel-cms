@@ -699,12 +699,14 @@ async fn affected(conn: &mut SqliteConnection, ev: &NewEvent<'_>) -> Result<Opti
         None
     };
     // Pages below it in the same language, and entries (of any language) linking to any of them.
+    // Personal entries (`~` in the key) are named only in events of their own collection.
     let sql = format!(
         "WITH t(eid) AS (SELECT ?1 UNION SELECT entry_id FROM sintera_entries \
            WHERE ?2 IS NOT NULL AND collection = ?3 AND locale = ?5 AND substr({path_col}, 1, length(?2)) = ?2) \
          SELECT eid FROM t WHERE eid <> ?1 \
          UNION SELECT s.entry_id FROM sintera_links l JOIN sintera_entries s ON s.id = l.source_id \
            WHERE l.state = ?4 AND l.target_id IN (SELECT eid FROM t) AND s.entry_id <> ?1 \
+           AND (instr(s.collection, '~') = 0 OR s.collection = ?3) \
          LIMIT {}",
         MAX_AFFECTED + 1
     );
@@ -994,6 +996,24 @@ impl Store for SqliteStore {
         q.fetch_optional(&self.pool).await?.map(Entry::try_from).transpose()
     }
 
+    async fn personal_keys(&self, prefix: &str) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT collection FROM sintera_entries WHERE collection >= ?1 \
+             AND substr(collection, 1, length(?1)) = ?1 ORDER BY collection",
+        )
+        .bind(prefix)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    async fn count_personal(&self, owner: &str) -> Result<(u64, u64)> {
+        crate::sqlite_personal::count(&self.pool, owner).await
+    }
+
+    async fn delete_personal(&self, owner: &str) -> Result<PersonalData> {
+        crate::sqlite_personal::delete(&self.pool, owner).await
+    }
+
     async fn list_entries(&self, query: &ListQuery) -> Result<Page> {
         let data_col = match query.source {
             Source::Draft => "data",
@@ -1042,7 +1062,8 @@ impl Store for SqliteStore {
                 qb.push(
                     " AND NOT EXISTS (SELECT 1 FROM sintera_links l JOIN sintera_entries s ON s.id = l.source_id \
                      WHERE l.target_id = sintera_entries.entry_id AND l.state = 'draft' \
-                     AND s.entry_id <> sintera_entries.entry_id) \
+                     AND s.entry_id <> sintera_entries.entry_id \
+                     AND (instr(s.collection, '~') = 0 OR s.collection = sintera_entries.collection)) \
                      AND NOT (path IS NOT NULL AND parent_id IS NULL)",
                 );
             }

@@ -14,6 +14,8 @@ pub mod time;
 pub mod validate;
 
 pub use entry::{Entry, EntryStatus, merge_data, slugify};
-pub use model::{FieldKind, FieldValue, Model, ModelError, ModelKind, Models, PageType};
+pub use model::{
+    FieldKind, FieldValue, Model, ModelError, ModelKind, Models, PageType, is_personal_key, personal_key_prefix,
+};
 pub use role::Role;
 pub use validate::{FieldError, SchemaValidator};

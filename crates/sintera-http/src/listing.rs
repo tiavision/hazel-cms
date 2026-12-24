@@ -174,7 +174,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
             parent: None,
             links,
             page_types,
-            collection: model.name.clone(),
+            collection: model.key().to_owned(),
             source: if admin { Source::Draft } else { Source::Published },
             status,
             scheduled,

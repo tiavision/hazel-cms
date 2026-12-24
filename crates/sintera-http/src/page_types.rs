@@ -34,16 +34,16 @@ async fn parent_type(
     // The tree is shared by every language: the parent's version in this language, else in
     // the default one, else any. A missing parent is reported by the store as a field error.
     for l in state.locale_chain(locale) {
-        if let Some(e) = state.store().get_entry(&m.name, &l, Lookup::Id(p)).await? {
+        if let Some(e) = state.store().get_entry(m.key(), &l, Lookup::Id(p)).await? {
             return Ok(m.type_or_default(e.page_type.as_deref()));
         }
     }
-    if let Some(e) = state.store().get_entry(&m.name, locale, Lookup::Id(p)).await? {
+    if let Some(e) = state.store().get_entry(m.key(), locale, Lookup::Id(p)).await? {
         return Ok(m.type_or_default(e.page_type.as_deref()));
     }
     Ok(state
         .store()
-        .entry_variants(&m.name, p)
+        .entry_variants(m.key(), p)
         .await?
         .into_iter()
         .next()
@@ -87,7 +87,7 @@ pub(crate) async fn check_children(
     };
     let nodes = state
         .store()
-        .tree_nodes(&m.name, &state.locale_chain(locale), Source::Draft, None)
+        .tree_nodes(m.key(), &state.locale_chain(locale), Source::Draft, None)
         .await?;
     for n in nodes.iter().filter(|n| n.parent_id.as_deref() == Some(id)) {
         let child = m.type_or_default(n.page_type.as_deref()).unwrap_or_default();
@@ -125,7 +125,7 @@ pub(crate) async fn retype_others(
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
-    for v in state.store().entry_variants(&m.name, &e.id).await? {
+    for v in state.store().entry_variants(m.key(), &e.id).await? {
         if v.row_id == e.row_id {
             continue;
         }

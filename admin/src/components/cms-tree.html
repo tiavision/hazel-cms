@@ -3,7 +3,7 @@
      children, add a child page, and move a page: reorder a group by its handles (pointer or keyboard), drag a
      page's title onto another page or onto "Top level", or "Move…" (another parent and place, by keyboard).
      Each move is one request to the move endpoint; after it the tree emits `moved`. -->
-<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string }" data-sn-emits="{ moved: CmsSaved }">
+<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; personal?: boolean }" data-sn-emits="{ moved: CmsSaved }">
   <div data-tm-layout="stack" data-tm-gap="sm"
        data-sn-state="{ closed: cms.noIds(), plan: cms.noMove(), error: '', dragged: cms.noDrag(), op: cms.noPlan() }">
 
@@ -33,7 +33,7 @@
            data-sn-on-flip="closed = cms.flipped(closed, $event.detail)"
            data-sn-on-plan="plan = cms.movePlan(items, $event.detail); error = ''; openDialog('cms-move')"
            data-sn-on-reorder="op = $event.detail; error = ''; run('cms-tree-move')">
-        <cms-tree-group data-sn-with="{ collection, items, parent: '', closed, types, roots, locale, dragged }"></cms-tree-group>
+        <cms-tree-group data-sn-with="{ collection, items, parent: '', closed, types, roots, locale, dragged, personal }"></cms-tree-group>
       </div>
     </alloy-drop>
     <span hidden id="cms-tree-move" data-sn-when="op"
@@ -67,7 +67,7 @@
               </template>
             </select>
           </label>
-          <small data-tm-muted>A new parent changes the page's address. Links to it keep working; publish it to move the live page.</small>
+          <small data-tm-muted>A new parent changes the page's address. Links to it keep working<template data-sn-if="!personal">; publish it to move the live page</template>.</small>
           <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end">
             <button type="button" data-tm-variant="ghost" commandfor="cms-move" command="close">Cancel</button>
             <button>Move</button>

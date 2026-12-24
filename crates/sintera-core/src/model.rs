@@ -44,6 +44,20 @@ pub const RESERVED_NAMES: &[&str] = &[
     "singletons",
 ];
 
+/// Joins a personal model's name and its owner's id in [`Model::key`]. Not allowed in model names,
+/// so a personal key never collides with a model.
+const OWNER_SEPARATOR: char = '~';
+
+/// Whether a stored collection key (see [`Model::key`]) holds one person's entries.
+pub fn is_personal_key(key: &str) -> bool {
+    key.contains(OWNER_SEPARATOR)
+}
+
+/// What every stored collection key of the personal model `name` starts with.
+pub fn personal_key_prefix(name: &str) -> String {
+    format!("{name}{OWNER_SEPARATOR}")
+}
+
 /// System columns a list can be sorted by.
 pub const SYSTEM_SORT_KEYS: &[&str] = &["created_at", "updated_at", "published_at", "slug"];
 pub const TREE_SORT_KEYS: &[&str] = &["path", "position"];
@@ -147,7 +161,7 @@ impl Field {
 }
 
 /// A compiled model.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Model {
     pub name: String,
     pub label: String,
@@ -158,12 +172,16 @@ pub struct Model {
     pub public: bool,
     /// Whether each entry has a variant per configured language (`x-cms-localized`).
     pub localized: bool,
+    /// Whether each person has entries of their own that nobody else sees (`x-cms-personal`).
+    pub personal: bool,
+    /// Whose entries this is about (see [`Model::for_owner`]), with the key they are stored under.
+    owner: Option<(String, String)>,
     pub fields: Vec<Field>,
     /// The compiled JSON Schema of the entry data.
     pub schema: Value,
     /// Where the model came from, for error messages.
     pub source: Option<PathBuf>,
-    validator: SchemaValidator,
+    validator: Arc<SchemaValidator>,
     /// Page types (trees only): each has the shared fields plus its own. Empty: one implicit type.
     pub types: Vec<PageType>,
     /// The types allowed at the top level; `None` allows every type.
@@ -189,7 +207,7 @@ fn is_markdown(schema: &Value) -> bool {
 }
 
 /// One page type of a tree model: its own fields beside the shared ones, and what may go below it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PageType {
     pub name: String,
     pub label: String,
@@ -199,7 +217,7 @@ pub struct PageType {
     pub children: Option<Vec<String>>,
     /// The data schema of a page of this type: shared fields plus its own.
     pub schema: Value,
-    validator: SchemaValidator,
+    validator: Arc<SchemaValidator>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -254,6 +272,11 @@ impl Model {
             None => None,
             Some(Value::Bool(b)) => Some(b),
             Some(_) => return Err(err("`localized` must be true or false".into())),
+        };
+        let personal = match def.remove("personal") {
+            None => None,
+            Some(Value::Bool(b)) => Some(b),
+            Some(_) => return Err(err("`personal` must be true or false".into())),
         };
         let types_def = def.remove("types");
         let root_types = def.remove("root_types");
@@ -384,6 +407,9 @@ impl Model {
         if let Some(l) = localized {
             schema.insert("x-cms-localized".into(), json!(l));
         }
+        if let Some(p) = personal {
+            schema.insert("x-cms-personal".into(), json!(p));
+        }
         if let Some(l) = list {
             schema.insert("x-cms-list".into(), l);
         }
@@ -438,8 +464,19 @@ impl Model {
             .get("x-cms-slug-field")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let personal = match schema.get("x-cms-personal") {
+            None => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err(err("`x-cms-personal` must be true or false".into())),
+        };
+        if personal && kind == ModelKind::Singleton {
+            return Err(err("a singleton cannot be personal; use a collection or a tree".into()));
+        }
         let public = match schema.get("x-cms-public") {
-            None => true,
+            None => !personal,
+            Some(Value::Bool(true)) if personal => {
+                return Err(err("a personal model is never public; remove `public: true`".into()));
+            }
             Some(Value::Bool(b)) => *b,
             Some(_) => return Err(err("`x-cms-public` must be true or false".into())),
         };
@@ -549,6 +586,7 @@ impl Model {
         let (types, root_types, default_type) = compile_types(&schema, kind, &fields).map_err(err)?;
         let schema = Value::Object(schema);
         let validator = SchemaValidator::new(&crate::blocks::for_validation(&schema))
+            .map(Arc::new)
             .map_err(|e| err(format!("invalid JSON Schema: {e}")))?;
         Ok(Model {
             name: name.to_owned(),
@@ -558,6 +596,8 @@ impl Model {
             slug_field,
             public,
             localized,
+            personal,
+            owner: None,
             fields,
             schema,
             source: None,
@@ -566,6 +606,28 @@ impl Model {
             root_types,
             default_type,
         })
+    }
+
+    /// This model with `owner`'s entries, when it is personal. Reads and writes go through
+    /// [`Model::key`], so they reach that person's entries only.
+    pub fn for_owner(&self, owner: &str) -> Model {
+        let mut m = self.clone();
+        if self.personal {
+            m.owner = Some((owner.to_owned(), personal_key_prefix(&self.name) + owner));
+        }
+        m
+    }
+
+    /// Whose entries this is about, for a personal model bound by [`Model::for_owner`].
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_ref().map(|(o, _)| o.as_str())
+    }
+
+    /// The collection its entries are stored under: the name, or for a personal model
+    /// `<name>~<owner>`. A personal model bound to nobody has its bare name, under which nothing
+    /// is ever stored: code that forgets the owner finds no entries rather than everyone's.
+    pub fn key(&self) -> &str {
+        self.owner.as_ref().map_or(&self.name, |(_, k)| k)
     }
 
     /// Whether the model has page types.
@@ -1049,6 +1111,14 @@ impl Models {
                             ),
                         });
                     }
+                    Some(t) if t.personal && !m.personal => {
+                        return Err(ModelError::Invalid {
+                            model: m.name.clone(),
+                            message: format!(
+                                "field `{field}` relates to the personal model `{target}`, whose entries other people cannot see"
+                            ),
+                        });
+                    }
                     _ => {}
                 }
             }
@@ -1232,6 +1302,7 @@ fn compile_types(schema: &Map<String, Value>, kind: ModelKind, fields: &[Field])
         ts.insert("title".into(), json!(label));
         let ts = Value::Object(ts);
         let validator = SchemaValidator::new(&crate::blocks::for_validation(&ts))
+            .map(Arc::new)
             .map_err(|e| format!("type `{tname}`: invalid JSON Schema: {e}"))?;
         out.push(PageType {
             name: tname.clone(),

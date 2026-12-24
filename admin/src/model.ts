@@ -70,6 +70,8 @@ export interface ModelLike {
   locales?: string[];
   /** Whether the model has a preview page for drafts. */
   preview?: boolean;
+  /** Whether everyone has entries of their own here, which nobody else sees and which are never published. */
+  personal?: boolean;
   schema: { [k: string]: unknown };
 }
 
@@ -623,6 +625,13 @@ export function refTargets(model: ModelLike | null | undefined, models: readonly
   }));
 }
 
+/** The collections a page of `model` may link to, as the search's `collections`: null (any) for a
+ *  personal page; for a shared page only shared ones, as other people cannot open the rest. */
+export function linkCollections(model: ModelLike | null | undefined, models: readonly ModelLike[]): string | null {
+  if (!model || model.personal || !models.some((m) => m.personal)) return null;
+  return models.filter((m) => m.kind != 'singleton' && !m.personal).map((m) => m.name).join(',') || null;
+}
+
 /** The title field of a model by name. */
 export function titleFieldOf(models: readonly ModelLike[], name: string | null): string | null {
   return models.find((m) => m.name == name)?.title_field ?? null;
@@ -785,6 +794,8 @@ export interface MediaItem {
   alt: string;
   url: string;
   created_by?: string | null;
+  /** Only the uploader sees it; shared entries cannot use it. */
+  personal?: boolean | null;
   created_at: string;
 }
 

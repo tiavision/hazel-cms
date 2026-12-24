@@ -6,7 +6,7 @@
 //! reconnect with `Last-Event-ID` replays exactly the rows after that id and continues live,
 //! with no gap and no duplicate at the switch, and a slow client only slows its own reads.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -85,12 +85,12 @@ pub(crate) fn affected_schema() -> utoipa::openapi::schema::Schema {
 }
 
 impl ContentEventBody {
-    fn new(e: &ContentEvent, admin: bool) -> Self {
+    fn new(e: &ContentEvent, collection: &str, admin: bool) -> Self {
         Self {
             seq: e.seq,
             at: e.at.clone(),
             op: e.op.clone(),
-            collection: e.collection.clone(),
+            collection: collection.to_owned(),
             id: e.entry_id.clone(),
             rev: e.rev,
             path: e.path.clone(),
@@ -148,6 +148,7 @@ pub async fn public_events(
             .map(|m| m.name.clone())
             .collect(),
     };
+    let allowed = allowed.into_iter().map(|n| (n.clone(), n)).collect();
     stream(&state, allowed, false, q.after).await
 }
 
@@ -180,25 +181,28 @@ pub async fn admin_events(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     let q = EventsQuery::parse(query.as_deref(), &headers)?;
-    let allowed: HashSet<String> = match q.collections {
+    let readable = state.readable_models(&access);
+    let wanted = match q.collections {
         Some(names) => {
-            let mut set = HashSet::new();
+            let mut wanted = Vec::new();
             for n in names {
                 if state.models().get(&n).is_none() {
                     return Err(ApiError::not_found(format!("no collection `{n}`")));
                 }
                 access.require(Action::Read { collection: &n })?;
-                set.insert(n);
+                let m = readable.iter().find(|m| m.name == n).ok_or_else(|| {
+                    ApiError::forbidden(
+                        "personal",
+                        format!("`{n}` is personal: only a signed-in person has entries there"),
+                    )
+                })?;
+                wanted.push(m.clone());
             }
-            set
+            wanted
         }
-        None => state
-            .models()
-            .iter()
-            .filter(|m| access.require(Action::Read { collection: &m.name }).is_ok())
-            .map(|m| m.name.clone())
-            .collect(),
+        None => readable,
     };
+    let allowed: HashMap<String, String> = wanted.iter().map(|m| (m.key().to_owned(), m.name.clone())).collect();
     if allowed.is_empty() {
         access.require(Action::ReadModels)?;
     }
@@ -246,7 +250,7 @@ fn parse_seq(v: &str, what: &str) -> Result<i64, ApiError> {
 
 async fn stream(
     state: &AppState,
-    allowed: HashSet<String>,
+    allowed: HashMap<String, String>,
     admin: bool,
     after: Option<i64>,
 ) -> Result<impl IntoResponse + use<>, ApiError> {
@@ -298,7 +302,8 @@ async fn stream(
 
 struct Feed {
     store: Arc<dyn Store>,
-    allowed: HashSet<String>,
+    /// The collections to send, by the key they are stored under, with their names.
+    allowed: HashMap<String, String>,
     admin: bool,
     cursor: i64,
     changes: watch::Receiver<i64>,
@@ -329,8 +334,9 @@ impl Feed {
                     let full = batch.len() == BATCH as usize;
                     for e in &batch {
                         self.cursor = e.seq;
-                        if self.wants(e) {
-                            self.queue.push_back(content_event(e, self.admin));
+                        if let Some(name) = self.wanted(e) {
+                            let event = content_event(e, name, self.admin);
+                            self.queue.push_back(event);
                         }
                     }
                     if full || !self.queue.is_empty() {
@@ -357,8 +363,12 @@ impl Feed {
         }
     }
 
-    fn wants(&self, e: &ContentEvent) -> bool {
-        self.allowed.contains(&e.collection) && (self.admin || e.public)
+    /// The collection's name, if the stream sends this event.
+    fn wanted(&self, e: &ContentEvent) -> Option<&str> {
+        self.allowed
+            .get(&e.collection)
+            .filter(|_| self.admin || e.public)
+            .map(String::as_str)
     }
 
     /// Ends the stream, asking the client to reconnect soon (it resumes from its last id).
@@ -369,8 +379,8 @@ impl Feed {
     }
 }
 
-fn content_event(e: &ContentEvent, admin: bool) -> Event {
-    let body = ContentEventBody::new(e, admin);
+fn content_event(e: &ContentEvent, collection: &str, admin: bool) -> Event {
+    let body = ContentEventBody::new(e, collection, admin);
     Event::default()
         .event("content")
         .id(e.seq.to_string())
@@ -388,7 +398,7 @@ mod tests {
         let mut feed = Feed {
             changes: store.changes(),
             store,
-            allowed: HashSet::new(),
+            allowed: HashMap::new(),
             admin: true,
             cursor: 0,
             queue: VecDeque::new(),
