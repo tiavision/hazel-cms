@@ -15,8 +15,8 @@ oidc = ["sintera-http/oidc"]
 # Reserved so host Cargo.toml files stay stable; each gains its code in a later milestone.
 # S3 media backend (M6).
 s3 = []
-# Embedded admin UI assets (M3).
-admin-ui = []
+# The embedded admin UI, served under {base_path}/admin/.
+admin-ui = ["sintera-http/admin-ui"]
 
 [dependencies]
 axum.workspace = true

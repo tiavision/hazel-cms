@@ -1,0 +1,36 @@
+<!-- Sign-in: the configured OIDC providers, or the host app's own sign-in when the CMS is embedded. -->
+<!doctype html>
+<html lang="en" data-sn-path="/__sintera__/admin/login">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>Sign in · sintera</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+  <sn-resource name="providers" src="/auth/providers" select="items" key="id"></sn-resource>
+  <sn-resource name="cmsMe" src="/admin/api/me"></sn-resource>
+  <main data-tm-layout="center" data-tm-pad="xl" style="--tm-measure: 24rem">
+    <article data-tm-layout="stack" data-tm-gap="md" data-tm-pad="lg">
+      <h1>Sign in to sintera</h1>
+      <template data-sn-if="cmsMe">
+        <p>You are signed in<template data-sn-text="cmsMe.name ? ' as ' + cmsMe.name : ''"></template>.</p>
+        <a data-sn-href="/__sintera__/admin/" role="button" data-tm-variant="secondary">Continue</a>
+      </template>
+      <template data-sn-else>
+        <div data-tm-layout="stack" data-tm-gap="sm">
+          <template data-sn-for="p in providers">
+            <a role="button" data-tm-icon="log-in" data-sn-attr="{ href: p.login_url + '&return_to=' + encodeURIComponent($url.next ?? '/__sintera__/admin/') }">Sign in with <template data-sn-text="p.name"></template></a>
+          </template>
+          <template data-sn-else>
+            <p data-tm-muted data-sn-show="$meta.providers.loadedAt || $meta.providers.error">This CMS has no sign-in of its own. Sign in to the app it is part of.</p>
+          </template>
+        </div>
+      </template>
+    </article>
+  </main>
+</body>
+</html>

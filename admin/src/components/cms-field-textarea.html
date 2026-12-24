@@ -1,0 +1,9 @@
+<!-- Several lines of plain text. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+  <div>
+  <cms-label data-sn-with="{ field, error }">
+    <textarea rows="3" data-sn-attr="{ id: 'cms-' + field.name, required: field.required, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error), value: String(value ?? ''), minlength: field.minLength, maxlength: field.maxLength }"
+              data-sn-on-input="emit('edit', $el.value)"></textarea>
+  </cms-label>
+  </div>
+</template>

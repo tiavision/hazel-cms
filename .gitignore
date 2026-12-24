@@ -6,3 +6,6 @@
 __pycache__/
 .hypothesis/
 .schemathesis/
+node_modules/
+.sinter/
+admin/src/sinter.components.d.ts

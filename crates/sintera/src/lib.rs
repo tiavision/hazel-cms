@@ -55,11 +55,18 @@ pub mod openapi {
         openapi::admin_spec(models, &server(config), &config.auth)
     }
 
+    /// The generic admin spec the admin UI is type-checked against: entry operations with
+    /// `{collection}` and `{name}` parameters instead of one set per model.
+    pub fn admin_ui(config: &crate::Config) -> serde_json::Value {
+        openapi::admin_ui_spec(&server(config), &config.auth)
+    }
+
     fn server(config: &crate::Config) -> String {
         state_server_url(&StateConfig {
             base_path: crate::cms::normalize_base_path(&config.base_path),
             public_url: config.public_url.clone(),
             auth: config.auth.clone(),
+            admin_ui: false,
         })
     }
 }

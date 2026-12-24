@@ -95,9 +95,18 @@ pub struct ListQuery {
     pub source: Source,
     pub status: Option<EntryStatus>,
     pub filters: Vec<Filter>,
+    /// Only entries whose `field` contains `text`, ignoring ASCII case.
+    pub search: Option<Search>,
     pub sort: Sort,
     pub limit: u32,
     pub after: Option<Position>,
+}
+
+/// A substring search in one string field (the model's title field in the admin).
+#[derive(Debug, Clone)]
+pub struct Search {
+    pub field: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone)]

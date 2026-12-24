@@ -1,0 +1,28 @@
+{
+  "name": "sintera-admin",
+  "private": true,
+  "type": "module",
+  "description": "The sintera CMS admin: one generic sinter app styled with temper, built into crates/sintera-http/admin-dist",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "sinter check --strict && temper check .",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
+    "test": "vitest run",
+    "e2e": "vitest run --config e2e/vitest.config.ts"
+  },
+  "dependencies": {
+    "@tiaforge-ui/sinter": "0.24.0",
+    "@tiaforge-ui/sinter-markdown": "0.24.0",
+    "@tiaforge-ui/sinter-richtext": "file:../vendor/sinter-richtext",
+    "@tiaforge-ui/temper": "0.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "jsdom": "^30.1.3",
+    "playwright": "^1.63.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^5.1.0"
+  }
+}

@@ -76,6 +76,7 @@ pub struct CmsBuilder {
     media: Media,
     identity: Option<Arc<dyn Identity>>,
     auth: AuthConfig,
+    admin_ui: bool,
 }
 
 impl CmsBuilder {
@@ -127,6 +128,13 @@ impl CmsBuilder {
         self
     }
 
+    /// Serve the built-in admin UI under `<base_path>/admin/` (default: on, when the crate is
+    /// built with the `admin-ui` feature).
+    pub fn admin_ui(mut self, on: bool) -> Self {
+        self.admin_ui = on;
+        self
+    }
+
     /// Takes base path, public URL, models directory, database and media from a [`Config`].
     pub fn config(self, config: &Config) -> Self {
         let mut b = self
@@ -134,7 +142,8 @@ impl CmsBuilder {
             .models_dir(config.models_dir.clone())
             .database(Database::path(config.database_path()))
             .media(Media::fs(config.media_path()))
-            .auth(config.auth.clone());
+            .auth(config.auth.clone())
+            .admin_ui(config.admin_ui);
         b.public_url = config.public_url.clone();
         b
     }
@@ -165,6 +174,7 @@ impl CmsBuilder {
                 base_path: base_path.clone(),
                 public_url: self.public_url,
                 auth: self.auth,
+                admin_ui: self.admin_ui,
             },
         )
         .map_err(Error::Config)?;
@@ -196,6 +206,7 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
             source: Source::Draft,
             status: None,
             filters: vec![],
+            search: None,
             sort: Sort {
                 key: SortKey::Column("created_at".into()),
                 desc: false,
@@ -251,6 +262,7 @@ impl Cms {
             media: Media::None,
             identity: None,
             auth: AuthConfig::default(),
+            admin_ui: true,
         }
     }
 

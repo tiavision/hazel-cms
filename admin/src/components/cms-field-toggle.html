@@ -1,0 +1,17 @@
+<!-- Yes or no. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+  <div data-tm-layout="stack" data-tm-gap="xs">
+    <label>
+      <input type="checkbox" role="switch"
+             data-sn-attr="{ id: 'cms-' + field.name, checked: value === true, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }"
+             data-sn-on-change="emit('edit', $el.checked)">
+      <template data-sn-text="field.label"></template>
+    </label>
+    <template data-sn-if="field.help">
+      <small data-tm-muted data-sn-attr="{ id: 'cms-' + field.name + '-help' }" data-sn-text="field.help"></small>
+    </template>
+    <template data-sn-if="error">
+      <small data-tm-tone="danger" data-sn-attr="{ id: 'cms-' + field.name + '-error' }" data-sn-text="error"></small>
+    </template>
+  </div>
+</template>

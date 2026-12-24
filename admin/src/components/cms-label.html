@@ -1,0 +1,14 @@
+<!-- A field's label, help and error, around its control (the default slot). The control takes the ids
+     from cms.inputId(field.name): `<id>`, `<id>-help`, `<id>-error`. -->
+<template data-sn-props="{ field: CmsField; error: string | null }">
+  <div data-tm-layout="stack" data-tm-gap="xs">
+    <label data-sn-attr="{ for: cms.inputId(field.name) }" data-sn-text="field.label"></label>
+    <slot></slot>
+    <template data-sn-if="field.help">
+      <small data-tm-muted data-sn-attr="{ id: 'cms-' + field.name + '-help' }" data-sn-text="field.help"></small>
+    </template>
+    <template data-sn-if="error">
+      <small data-tm-tone="danger" data-sn-attr="{ id: 'cms-' + field.name + '-error' }" data-sn-text="error"></small>
+    </template>
+  </div>
+</template>

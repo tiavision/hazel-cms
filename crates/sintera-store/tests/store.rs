@@ -273,6 +273,7 @@ async fn lists(store: &dyn Store) {
         source: Source::Draft,
         status: None,
         filters: vec![],
+        search: None,
         sort: Sort {
             key: SortKey::Field {
                 name: "title".into(),

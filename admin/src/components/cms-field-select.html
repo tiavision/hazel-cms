@@ -1,0 +1,29 @@
+<!-- One of a list of values, or (an array of them) any number, as checkboxes. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+  <div>
+  <cms-label data-sn-with="{ field, error }">
+    <template data-sn-if="field.multiple">
+      <fieldset data-tm-layout="stack" data-tm-gap="xs"
+                data-sn-attr="{ id: 'cms-' + field.name, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }">
+        <legend data-tm-sr-only data-sn-text="field.label"></legend>
+        <template data-sn-for="c in field.choices">
+          <label>
+            <input type="checkbox" data-sn-attr="{ value: c.value, checked: cms.listOf(value).includes(c.value) }"
+                   data-sn-on-change="emit('edit', cms.toggled(value, c.value, $el.checked))">
+            <template data-sn-text="c.label"></template>
+          </label>
+        </template>
+      </fieldset>
+    </template>
+    <template data-sn-else>
+      <select data-sn-attr="{ id: 'cms-' + field.name, required: field.required, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }"
+              data-sn-on-change="emit('edit', $el.value)">
+        <option value="" data-sn-attr="{ selected: value == null || value === '' }">—</option>
+        <template data-sn-for="c in field.choices">
+          <option data-sn-attr="{ value: c.value, selected: String(value) == c.value }" data-sn-text="c.label"></option>
+        </template>
+      </select>
+    </template>
+  </cms-label>
+  </div>
+</template>

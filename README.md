@@ -5,9 +5,9 @@ A small, self-hosted headless CMS: one Rust binary on SQLite, a JSON API describ
 app can embed it and still ship one binary. Its first content models are a wiki: a `pages`
 tree and a `settings` singleton.
 
-Status: **milestone M2** (library shape, models, CRUD, OpenAPI, login, roles, API keys). The
-admin UI, revisions, live updates, media, webhooks and the wiki features follow in M3 to M8; see
-[Roadmap](#roadmap).
+Status: **milestone M3** (library shape, models, CRUD, OpenAPI, login, roles, API keys, and a
+first usable admin UI). Revisions, live updates, media, webhooks and the wiki features follow in
+M4 to M8; see [Roadmap](#roadmap).
 
 ## Quick start
 
@@ -26,6 +26,7 @@ The server reads an optional TOML config (`--config sintera.toml`, see
 |---|---|
 | `sintera serve` | Runs the server. |
 | `sintera openapi --public` / `--admin` | Prints a spec without starting the server, for sinter's template type checks. |
+| `sintera openapi --admin-ui` | Prints the generic admin spec the admin UI is checked against (`{collection}` instead of one set of paths per model). |
 | `sintera check-models` | Checks the model files and prints a summary. |
 | `sintera api-key create --name ci --scope write:pages` | Creates an API key and prints it once. |
 
@@ -93,6 +94,33 @@ a key with `read:public`.
 | `GET, POST /admin/api/api-keys`, `DELETE …/{id}` | API keys; POST returns the key once. |
 | `GET /admin/api/audit?limit=&before=` | Logins, writes, publishes, role and key changes. |
 
+## Admin UI
+
+The admin is served at `{base_path}/admin/` (open `http://127.0.0.1:8080/admin/` after
+`sintera serve`). It is one generic [sinter](https://github.com/tiaforge/sinter) app styled with
+temper that reads the models at runtime: a list per collection (search by title, status filter,
+sortable columns, "show more"), and a form per entry with a widget per field (text, textarea,
+number, toggle, date, date-time, select, tags, Markdown with preview, relation picker, JSON;
+media arrives in M6). Validation errors appear at their fields and in a summary that links to
+them; a save over someone else's newer revision offers "Load their version" or "Save mine over
+it". Authors are not offered Publish.
+
+- It is built once and embedded in the binary (`crates/sintera-http/admin-dist`, feature
+  `admin-ui`). The build writes every URL under the placeholder `/__sintera__`, which the server
+  replaces with its base path at startup, so one build serves any mount point.
+- Signed out, it sends you to its own sign-in page (the OIDC providers), or, when embedded, to
+  the `login_url` of the host's `Identity` with `?next=<path>` to come back to.
+- `admin_ui = false` in `[cms]` (or `.admin_ui(false)` on the builder) turns it off; the API stays.
+- Its pages only place components (`cms-shell`, `cms-collection`, `cms-editor`, `cms-field-*`),
+  its helpers are named `cms.*` and its types `Cms*`, so a later release can ship them as a
+  sinter component library for a host app that runs its own sinter app.
+
+Working on it: `cd admin && npm ci && npm run dev` (proxies the API to `sintera serve` on
+:8080), then `npm run check`, `npm run typecheck`, `npm test` and `npm run build`, and commit
+the build. `npm run e2e` drives it in Chromium against the host example
+(`cargo build -p sintera --example host` first). The Markdown editor,
+`@tiaforge-ui/sinter-richtext`, is vendored under `vendor/` until it is on npm.
+
 ## Content models
 
 One file per model in the models directory: YAML (`*.yaml`), or a ready JSON Schema
@@ -145,7 +173,7 @@ honour `If-None-Match`.
 
 | Route | |
 |---|---|
-| `GET, POST /admin/api/collections/{c}/entries` | List (also `status=draft\|published`), create. |
+| `GET, POST /admin/api/collections/{c}/entries` | List (also `status=draft\|published`, and `q=` to search the title field), create. |
 | `GET, PATCH, DELETE …/entries/{id}` | PATCH replaces the fields it names; `null` removes one. Trees also take `parent_id` to move. |
 | `POST …/entries/{id}/publish`, `…/unpublish` | Copy the draft to the published copy, or remove it. |
 | `GET, PUT /admin/api/singletons/{name}` and `…/publish`, `…/unpublish` | Singletons. |
@@ -185,9 +213,11 @@ tasks.await??;
   emits `tracing` events and never installs a subscriber.
 - **Config.** `sintera::Config` is a plain serde struct: read it from a `[cms]` section of your
   own config (`sintera::config::load`) or set it in code.
-- Cargo features (on by default): `oidc` for the built-in login; `s3` and `admin-ui` are
-  reserved and gain their code in M6 and M3, so host `Cargo.toml` files stay stable. A host
-  with its own login can use `default-features = false`.
+- Cargo features (on by default): `oidc` for the built-in login, `admin-ui` for the embedded
+  admin; `s3` is reserved and gains its code in M6, so host `Cargo.toml` files stay stable. A
+  host with its own login can use `default-features = false, features = ["admin-ui"]`.
+- [`crates/sintera/examples/host.rs`](crates/sintera/examples/host.rs) is a complete small host
+  (`cargo run -p sintera --example host`), the one the admin's browser tests run against.
 
 ## Crates
 
@@ -211,7 +241,10 @@ pip install "schemathesis>=4,<5" openapi-spec-validator
 scripts/contract-tests.sh            # validates both specs and runs Schemathesis against them
 ```
 
-CI runs formatting, clippy, all tests, docs and the Schemathesis contract tests.
+CI runs formatting, clippy, all tests, docs and the Schemathesis contract tests, and for the
+admin: `sinter check --strict`, `temper check`, type checks, unit tests, a check that the
+committed build matches the source, and the browser tests. See [Admin UI](#admin-ui) for its
+commands.
 
 ## Roadmap
 
@@ -219,7 +252,7 @@ CI runs formatting, clippy, all tests, docs and the Schemathesis contract tests.
 |---|---|
 | ✅ M1 | Library shape, models, CRUD, both OpenAPI specs, `sintera openapi`. |
 | ✅ M2 | OIDC login (tested against Pocket ID), sessions, roles admin/editor/author, API keys. |
-| M3 | Admin UI built with sinter and temper, first usable version. |
+| ✅ M3 | Admin UI built with sinter and temper, first usable version. |
 | M4 | Drafts and revisions: history, restore. |
 | M5 | Live updates over SSE with resume. |
 | M6 | Media on the filesystem or S3. |

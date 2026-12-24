@@ -1,10 +1,10 @@
-//! List query parameters: `limit`, `cursor`, `sort`, `fields`, `filter[field]`, `status`.
+//! List query parameters: `limit`, `cursor`, `sort`, `fields`, `filter[field]`, `status`, `q`.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sintera_core::{EntryStatus, FieldKind, Model};
-use sintera_store::{Filter, ListQuery, Position, SYSTEM_COLUMNS, Sort, SortKey, Source};
+use sintera_store::{Filter, ListQuery, Position, SYSTEM_COLUMNS, Search, Sort, SortKey, Source};
 
 use crate::error::ApiError;
 
@@ -27,6 +27,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
     let mut fields = None;
     let mut status = None;
     let mut filters = Vec::new();
+    let mut search = None;
     for (k, v) in pairs {
         match k.as_str() {
             "limit" => {
@@ -53,6 +54,17 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
                 }
                 fields = Some(list);
             }
+            "q" if admin && !v.trim().is_empty() => {
+                let field = model
+                    .title_field
+                    .clone()
+                    .ok_or_else(|| ApiError::bad_request(format!("{} has no title field to search", model.name)))?;
+                search = Some(Search {
+                    field,
+                    text: v.trim().to_owned(),
+                });
+            }
+            "q" if admin => {}
             "status" if admin => {
                 status = Some(match v.as_str() {
                     "draft" => EntryStatus::Draft,
@@ -109,6 +121,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
             source: if admin { Source::Draft } else { Source::Published },
             status,
             filters,
+            search,
             sort: Sort { key, desc },
             limit,
             after,

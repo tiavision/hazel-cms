@@ -1,0 +1,24 @@
+<!-- A list of short texts: type one and press Enter (or Add); × removes one. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+  <div>
+  <cms-label data-sn-with="{ field, error }">
+    <div data-tm-layout="stack" data-tm-gap="xs" data-sn-state="{ text: '' }">
+      <ul data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap" data-sn-attr="{ 'aria-label': field.label }">
+        <template data-sn-for="t in cms.listOf(value)">
+          <li data-tm-badge>
+            <template data-sn-text="t"></template>
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x"
+                    data-sn-attr="{ 'aria-label': 'Remove ' + t }" data-sn-on-click="emit('edit', cms.withoutTag(value, t))"></button>
+          </li>
+        </template>
+      </ul>
+      <div data-tm-layout="row" data-tm-gap="xs">
+        <input data-tm-grow data-sn-model="text"
+               data-sn-attr="{ id: 'cms-' + field.name, maxlength: field.maxLength, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }"
+               data-sn-on-keydown-enter="emit('edit', cms.withTag(value, text)); text = ''">
+        <button type="button" data-tm-variant="secondary" data-sn-on-click="emit('edit', cms.withTag(value, text)); text = ''">Add</button>
+      </div>
+    </div>
+  </cms-label>
+  </div>
+</template>

@@ -1,0 +1,9 @@
+<!-- A date and time, shown in the browser's time zone and stored in UTC. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+  <div>
+  <cms-label data-sn-with="{ field, error }">
+    <input type="datetime-local" data-sn-attr="{ id: 'cms-' + field.name, required: field.required, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error), value: cms.toLocalInput(value) }"
+           data-sn-on-input="emit('edit', cms.fromLocalInput($el.value))">
+  </cms-label>
+  </div>
+</template>

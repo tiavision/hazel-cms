@@ -210,6 +210,18 @@ fn public_entry_schema(m: &Model, data: Value) -> Value {
     json!({ "type": "object", "required": required, "properties": p, "additionalProperties": false })
 }
 
+/// An admin list item: the entry plus its own `cursor`.
+fn list_item(mut entry: Value) -> Value {
+    entry["properties"]["cursor"] = json!({
+        "type": "string",
+        "description": "The `cursor` for the page after this item.",
+    });
+    if let Some(r) = entry["required"].as_array_mut() {
+        r.push(json!("cursor"));
+    }
+    entry
+}
+
 fn list_schema(item: Value) -> Value {
     json!({
         "type": "object",
@@ -252,6 +264,14 @@ fn list_params(m: &Model, admin: bool) -> Vec<Value> {
             "in": "query",
             "schema": { "type": "string", "enum": ["draft", "published"] },
         }));
+        if let Some(t) = &m.title_field {
+            params.push(json!({
+                "name": "q",
+                "in": "query",
+                "description": format!("Only entries whose `{t}` contains this text, ignoring case."),
+                "schema": { "type": "string" },
+            }));
+        }
     }
     for f in m.fields.iter().filter(|f| f.filterable()) {
         let kind = match &f.kind {
@@ -529,7 +549,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
         schemas[format!("{t}Create")] = create_body_schema(m, data_ref.clone());
         schemas[format!("{t}Patch")] = patch_body_schema(m, patch_data(m));
         schemas[format!("{t}Fields")] = partial_data(m);
-        schemas[format!("{t}ListItem")] = admin_entry_schema(m, schema_ref(&format!("{t}Fields")));
+        schemas[format!("{t}ListItem")] = list_item(admin_entry_schema(m, schema_ref(&format!("{t}Fields"))));
         schemas[format!("{t}List")] = list_schema(schema_ref(&format!("{t}ListItem")));
         let base = format!("/admin/api/collections/{}/entries", m.name);
         let item = format!("{base}/{{id}}");
@@ -679,4 +699,166 @@ fn publish_ops(paths: &mut Value, base: &str, t: &str, label: &str, entry: &Valu
             "404": resp_ref("NotFound"),
         },
     });
+}
+
+/// The admin API as the admin UI sees it: the same fixed operations, and the entry operations
+/// once, with `{collection}` and `{name}` path parameters and an untyped `data` object. The UI
+/// is generic: it reads the models at run time, so its templates are checked against this
+/// shape rather than against any one model.
+pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
+    let empty = Models::new(Vec::new()).expect("no models is valid");
+    let mut spec = admin_spec(&empty, server, auth);
+    spec["info"]["title"] = json!("sintera CMS admin API (generic)");
+    spec["info"]["version"] = json!(env!("CARGO_PKG_VERSION"));
+    let schemas = &mut spec["components"]["schemas"];
+    schemas["EntryData"] = json!({
+        "type": "object",
+        "description": "The entry data; its shape is the model's schema (`GET /admin/api/models/{name}`).",
+        "additionalProperties": true,
+    });
+    let entry = json!({
+        "type": "object",
+        "required": ["id", "collection", "status", "changed", "rev", "data", "created_by", "updated_by", "created_at", "updated_at", "published_at"],
+        "properties": {
+            "id": { "type": "string" },
+            "collection": { "type": "string" },
+            "slug": { "type": ["string", "null"] },
+            "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+            "changed": { "type": "boolean", "description": "Whether the draft differs from the published copy." },
+            "rev": { "type": "integer", "description": "Revision of the draft. Send it as `If-Match` when saving." },
+            "parent_id": { "type": ["string", "null"], "description": "Trees only." },
+            "position": { "type": ["string", "null"], "description": "Trees only: sort key among siblings." },
+            "path": { "type": ["string", "null"], "description": "Trees only: slugs from the root, joined by `/`." },
+            "data": schema_ref("EntryData"),
+            "created_by": { "type": "string" },
+            "updated_by": { "type": "string" },
+            "created_at": timestamp(false),
+            "updated_at": timestamp(false),
+            "published_at": timestamp(true),
+        },
+    });
+    schemas["EntryListItem"] = list_item(entry.clone());
+    schemas["Entry"] = entry;
+    schemas["EntryList"] = list_schema(schema_ref("EntryListItem"));
+    schemas["EntryCreate"] = json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+            "data": schema_ref("EntryData"),
+            "parent_id": { "type": ["string", "null"], "description": "Trees only: the parent, or null for the top level." },
+        },
+    });
+    schemas["EntryPatch"] = json!({
+        "type": "object",
+        "properties": {
+            "data": { "type": "object", "additionalProperties": true, "description": "Each field replaces the stored one; `null` removes it." },
+            "parent_id": { "type": ["string", "null"], "description": "Trees only: moves the entry." },
+        },
+    });
+    schemas["SingletonPut"] = put_body_schema(schema_ref("EntryData"));
+
+    let coll = json!({ "name": "collection", "in": "path", "required": true, "schema": { "type": "string" } });
+    let name = json!({ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } });
+    let tags = json!(["Entries"]);
+    let body = |schema: Value| json!({ "required": true, "content": json_content(schema) });
+    let entry_ref = schema_ref("Entry");
+    let write = |ok: Value| {
+        json!({
+            "200": ok,
+            "400": resp_ref("BadRequest"),
+            "404": resp_ref("NotFound"),
+            "409": resp_ref("Conflict"),
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        })
+    };
+    let paths = &mut spec["paths"];
+    let list = "/admin/api/collections/{collection}/entries";
+    paths[list]["parameters"] = json!([coll]);
+    paths[list]["get"] = json!({
+        "operationId": "listEntries",
+        "summary": "List entries of a collection",
+        "tags": tags,
+        "parameters": [
+            param_ref("Limit"),
+            param_ref("Cursor"),
+            { "name": "sort", "in": "query", "description": "A field or `created_at`, `updated_at`, `published_at`, `slug`, `path`, `position`; prefix `-` for descending.", "schema": { "type": "string" } },
+            { "name": "fields", "in": "query", "description": "Comma-separated fields to include in `data`.", "schema": { "type": "string" } },
+            { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["draft", "published"] } },
+            { "name": "q", "in": "query", "description": "Only entries whose title field contains this text.", "schema": { "type": "string" } },
+            { "name": "direction", "in": "query", "description": "Sent by the admin UI's pager; lists only go forward, by `cursor`.", "schema": { "type": "string", "enum": ["first", "next"] } },
+        ],
+        "responses": { "200": ok_json("Entries", schema_ref("EntryList"), false), "400": resp_ref("BadRequest"), "404": resp_ref("NotFound") },
+    });
+    paths[list]["post"] = json!({
+        "operationId": "createEntry",
+        "summary": "Create a draft",
+        "tags": tags,
+        "requestBody": body(schema_ref("EntryCreate")),
+        "responses": {
+            "201": ok_json("Created", entry_ref.clone(), true),
+            "400": resp_ref("BadRequest"),
+            "404": resp_ref("NotFound"),
+            "409": resp_ref("Conflict"),
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
+    let item = "/admin/api/collections/{collection}/entries/{id}";
+    paths[item]["parameters"] = json!([coll, id_param()]);
+    paths[item]["get"] = json!({
+        "operationId": "getEntry", "summary": "Get an entry's draft", "tags": tags,
+        "responses": { "200": ok_json("The entry", entry_ref.clone(), true), "404": resp_ref("NotFound") },
+    });
+    paths[item]["patch"] = json!({
+        "operationId": "updateEntry", "summary": "Save changes to a draft", "tags": tags,
+        "parameters": [param_ref("IfMatch")],
+        "requestBody": body(schema_ref("EntryPatch")),
+        "responses": write(ok_json("Saved", entry_ref.clone(), true)),
+    });
+    paths[item]["delete"] = json!({
+        "operationId": "deleteEntry", "summary": "Delete an entry", "tags": tags,
+        "parameters": [param_ref("IfMatch")],
+        "responses": { "204": { "description": "Deleted" }, "400": resp_ref("BadRequest"), "404": resp_ref("NotFound"), "409": resp_ref("Conflict") },
+    });
+    for (suffix, op, summary) in [
+        ("publish", "publishEntry", "Publish the draft"),
+        ("unpublish", "unpublishEntry", "Unpublish"),
+    ] {
+        let p = format!("{item}/{suffix}");
+        paths[&p]["parameters"] = json!([coll, id_param()]);
+        paths[&p]["post"] = json!({
+            "operationId": op, "summary": summary, "tags": tags,
+            "parameters": if suffix == "publish" { json!([param_ref("IfMatch")]) } else { json!([]) },
+            "responses": write(ok_json(summary, entry_ref.clone(), false)),
+        });
+    }
+    let single = "/admin/api/singletons/{name}";
+    paths[single]["parameters"] = json!([name]);
+    paths[single]["get"] = json!({
+        "operationId": "getSingleton", "summary": "Get a singleton's draft", "tags": tags,
+        "responses": { "200": ok_json("The singleton", entry_ref.clone(), true), "404": resp_ref("NotFound") },
+    });
+    let mut put = write(ok_json("Saved", entry_ref.clone(), true));
+    put["201"] = ok_json("Created", entry_ref.clone(), true);
+    paths[single]["put"] = json!({
+        "operationId": "putSingleton", "summary": "Save a singleton's draft", "tags": tags,
+        "parameters": [param_ref("IfMatch")],
+        "requestBody": body(schema_ref("SingletonPut")),
+        "responses": put,
+    });
+    for (suffix, op, summary) in [
+        ("publish", "publishSingleton", "Publish the draft"),
+        ("unpublish", "unpublishSingleton", "Unpublish"),
+    ] {
+        let p = format!("{single}/{suffix}");
+        paths[&p]["parameters"] = json!([name]);
+        paths[&p]["post"] = json!({
+            "operationId": op, "summary": summary, "tags": tags,
+            "parameters": if suffix == "publish" { json!([param_ref("IfMatch")]) } else { json!([]) },
+            "responses": write(ok_json(summary, entry_ref.clone(), false)),
+        });
+    }
+    add_auth_responses(paths);
+    spec
 }

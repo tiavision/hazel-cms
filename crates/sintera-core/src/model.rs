@@ -494,6 +494,8 @@ fn default_widget(f: &Map<String, Value>) -> Option<&'static str> {
                 Some("relation")
             } else if items.get("enum").is_some() {
                 Some("select")
+            } else if items.get("type").and_then(Value::as_str) == Some("string") {
+                Some("tags")
             } else {
                 None
             }

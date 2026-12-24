@@ -1,0 +1,18 @@
+<!-- Asks before the page is left while `dirty`: a reload, a closed tab, a link. Renders nothing visible. -->
+<template data-sn-props="{ dirty: boolean }">
+  <span hidden></span>
+</template>
+
+<script lang="ts">
+  import { CmsUnsavedComponent } from './cms-unsaved.html';
+
+  export class CmsUnsaved extends CmsUnsavedComponent {
+    #ask = (e: BeforeUnloadEvent) => {
+      if (!this.props.dirty) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    connected() { window.addEventListener('beforeunload', this.#ask); }
+    disconnected() { window.removeEventListener('beforeunload', this.#ask); }
+  }
+</script>

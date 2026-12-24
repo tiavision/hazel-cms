@@ -1,0 +1,4 @@
+// Functions the markup calls, as namespaces (`cms.fieldsOf(model)`): the same names work when the admin's
+// components ship as a sinter library, whose helpers an app re-exports under a namespace.
+export * as md from '@tiaforge-ui/sinter-markdown';
+export * as cms from './model';

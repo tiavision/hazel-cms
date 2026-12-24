@@ -26,11 +26,14 @@ enum Command {
     /// Print an OpenAPI spec without starting the server.
     Openapi {
         /// The public read API (default).
-        #[arg(long, conflicts_with = "admin")]
+        #[arg(long, conflicts_with_all = ["admin", "admin_ui"])]
         public: bool,
         /// The admin API.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "admin_ui")]
         admin: bool,
+        /// The generic admin API the admin UI is checked against (needs no models).
+        #[arg(long)]
+        admin_ui: bool,
     },
     /// Check the model files and print a summary.
     CheckModels,
@@ -74,6 +77,13 @@ async fn main() -> anyhow::Result<()> {
     let config: ServerConfig = sintera::config::load(cli.config.as_deref(), "SINTERA_").context("reading config")?;
     match cli.command {
         Command::Serve => serve(config).await,
+        Command::Openapi { admin_ui: true, .. } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&sintera::openapi::admin_ui(&config.cms))?
+            );
+            Ok(())
+        }
         Command::Openapi { admin, .. } => {
             let models = sintera::Models::load_dir(&config.cms.models_dir)?;
             let spec = if admin {

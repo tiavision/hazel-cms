@@ -1,0 +1,19 @@
+<!-- Markdown, edited with sinter-richtext's <rt-editor>; the preview is drawn the way the site draws it.
+     The textarea's own native `change` (on blur) bubbles through the tag too and carries no detail: only
+     the editor's event, with the text, is passed on. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+  <div data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }">
+    <!-- rt-editor names its textarea itself (label); the label above it is only visible text. -->
+    <label data-sn-text="field.label"></label>
+    <rt-editor data-sn-with="{ label: field.label, value: String(value ?? ''), layout: 'tabs', rows: 12, maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error }"
+               data-sn-on-change="typeof $event.detail === 'string' && emit('edit', $event.detail)">
+      <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: md.parse(String(value ?? '')) }"></md-doc>
+    </rt-editor>
+    <template data-sn-if="field.help">
+      <small data-tm-muted data-sn-attr="{ id: 'cms-' + field.name + '-help' }" data-sn-text="field.help"></small>
+    </template>
+    <template data-sn-if="error">
+      <small data-tm-tone="danger" data-sn-attr="{ id: 'cms-' + field.name + '-error' }" data-sn-text="error"></small>
+    </template>
+  </div>
+</template>

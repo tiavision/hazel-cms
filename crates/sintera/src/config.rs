@@ -24,6 +24,9 @@ pub struct Config {
     pub media_dir: Option<PathBuf>,
     /// Login, sessions and API keys (`[cms.auth]`).
     pub auth: sintera_http::AuthConfig,
+    /// Serve the built-in admin UI under `<base_path>/admin/` (`admin_ui = false` turns it off,
+    /// e.g. when a host app renders the admin components itself).
+    pub admin_ui: bool,
 }
 
 impl Default for Config {
@@ -36,6 +39,7 @@ impl Default for Config {
             models_dir: PathBuf::from("models"),
             media_dir: None,
             auth: sintera_http::AuthConfig::default(),
+            admin_ui: true,
         }
     }
 }

@@ -1,0 +1,165 @@
+import { describe, expect, test } from 'vitest';
+import * as cms from '../src/model';
+
+const pages: cms.ModelLike = {
+  name: 'pages',
+  label: 'Pages',
+  kind: 'tree',
+  title_field: 'title',
+  schema: {
+    type: 'object',
+    required: ['title'],
+    properties: {
+      title: { type: 'string', minLength: 1, maxLength: 200, 'x-cms-label': 'Title' },
+      body: { type: 'string', 'x-cms-widget': 'markdown' },
+      tags: { type: 'array', items: { type: 'string', maxLength: 50 } },
+      kind: { type: 'string', enum: ['a', 'b'], 'x-cms-labels': { a: 'Article' } },
+      count: { type: 'integer', minimum: 0 },
+      due: { type: 'string', format: 'date' },
+      at: { type: 'string', format: 'date-time' },
+      on: { type: 'boolean' },
+      home: { type: 'string', 'x-cms-relation': 'pages' },
+      extra: { type: 'object' },
+    },
+  },
+};
+
+describe('fields', () => {
+  const fields = cms.fieldsOf(pages);
+  const byName = Object.fromEntries(fields.map((f) => [f.name, f]));
+
+  test('in model order, with a widget for each type', () => {
+    expect(fields.map((f) => [f.name, f.widget])).toEqual([
+      ['title', 'text'], ['body', 'markdown'], ['tags', 'tags'], ['kind', 'select'], ['count', 'number'],
+      ['due', 'date'], ['at', 'datetime'], ['on', 'toggle'], ['home', 'relation'], ['extra', 'json'],
+    ]);
+  });
+
+  test('labels, limits and choices from the schema', () => {
+    expect(byName.title).toMatchObject({ label: 'Title', required: true, minLength: 1, maxLength: 200 });
+    expect(byName.body!.label).toBe('Body');
+    expect(byName.tags).toMatchObject({ multiple: true, maxLength: 50 });
+    expect(byName.kind!.choices).toEqual([{ value: 'a', label: 'Article' }, { value: 'b', label: 'b' }]);
+    expect(byName.count).toMatchObject({ min: 0, step: 1 });
+    expect(byName.home!.relation).toBe('pages');
+  });
+
+  test('aria-describedby names the help and the error that are shown', () => {
+    const f = { ...byName.title!, help: 'Shown in lists' };
+    expect(cms.describedBy(f, null)).toBe('cms-title-help');
+    expect(cms.describedBy(f, 'Required')).toBe('cms-title-help cms-title-error');
+    expect(cms.describedBy(byName.body!, null)).toBeNull();
+  });
+});
+
+describe('drafts', () => {
+  const original = { title: 'A', tags: ['x'], body: 'text' };
+
+  test('empty values count as absent', () => {
+    expect(cms.isDirty({ title: 'A', tags: ['x'], body: 'text', summary: '' }, original)).toBe(false);
+    expect(cms.isDirty({ ...original, title: 'B' }, original)).toBe(true);
+  });
+
+  test('create sends the fields that have a value', () => {
+    expect(cms.createData({ title: 'A', summary: '', tags: [] })).toEqual({ title: 'A' });
+  });
+
+  test('a patch sends what changed, and null for what was emptied', () => {
+    expect(cms.patchData({ title: 'B', tags: ['x'], body: '' }, original)).toEqual({ title: 'B', body: null });
+    expect(cms.patchBody({ ...original }, original, 'p1', '')).toEqual({ data: {}, parent_id: 'p1' });
+    expect(cms.patchBody({ ...original }, original, '', 'p1')).toEqual({ data: {}, parent_id: null });
+  });
+
+  test('tags', () => {
+    expect(cms.withTag(['a'], ' b ')).toEqual(['a', 'b']);
+    expect(cms.withTag(['a'], 'a')).toEqual(['a']);
+    expect(cms.withTag(undefined, '  ')).toEqual([]);
+    expect(cms.withoutTag(['a', 'b'], 'a')).toEqual(['b']);
+    expect(cms.toggled(['a'], 'b', true)).toEqual(['a', 'b']);
+    expect(cms.toggled(['a', 'b'], 'a', false)).toEqual(['b']);
+  });
+
+  test('widget values', () => {
+    expect(cms.numberValue('', true)).toBe('');
+    expect(cms.numberValue('12', true)).toBe(12);
+    expect(cms.numberValue('1.5', false)).toBe(1.5);
+    expect(cms.parseJson('{"a":1}')).toEqual({ a: 1 });
+    expect(cms.parseJson('{oops')).toBe('{oops');
+    expect(cms.jsonText(null)).toBe('');
+    const local = cms.toLocalInput('2026-01-21T10:30:00Z');
+    expect(cms.fromLocalInput(local)).toBe('2026-01-21T10:30:00Z');
+    expect(cms.toLocalInput('not a date')).toBe('');
+  });
+});
+
+describe('sorting', () => {
+  test('a column sorts ascending first, then descending', () => {
+    expect(cms.nextSort('path', 'title')).toBe('title');
+    expect(cms.nextSort('title', 'title')).toBe('-title');
+    expect(cms.ariaSort('-title', 'title')).toBe('descending');
+    expect(cms.ariaSort('path', 'title')).toBe('none');
+  });
+});
+
+describe('errors', () => {
+  test('a 422 goes to its fields, a missing required field included', () => {
+    const errors = cms.formErrors({
+      status: 422,
+      message: 'Unprocessable',
+      body: {
+        errors: [
+          { path: '/data', message: '"title" is a required property' },
+          { path: '/data/tags/0', message: 'too long' },
+          { path: '/data/tags/1', message: 'too long' },
+          { path: '/data', message: 'something else' },
+          { path: '/parent_id', message: 'no such page' },
+        ],
+      },
+    });
+    expect(errors.fields).toEqual({ title: 'Required', tags: 'too long; too long' });
+    expect(errors.general).toEqual(['something else', '/parent_id: no such page']);
+    expect(cms.errorList(errors, cms.fieldsOf(pages)).map((e) => e.name)).toEqual(['title', 'tags']);
+    expect(cms.withoutError(errors, 'title').fields).toEqual({ tags: 'too long; too long' });
+  });
+
+  test('a 409 is a conflict, not a message', () => {
+    const current = { id: 'e1', rev: 3, status: 'draft', changed: false, data: { title: 'Theirs' } };
+    const error = { status: 409, message: 'Conflict', body: { code: 'conflict', current } };
+    expect(cms.formErrors(error)).toEqual({ fields: {}, general: [] });
+    expect(cms.conflictOf(error)).toEqual(current);
+    expect(cms.conflictOf({ status: 500, body: null })).toBeNull();
+  });
+
+  test('other failures show the server reason', () => {
+    expect(cms.formErrors({ status: 403, message: 'Forbidden', detail: 'authors may not publish', body: null }).general).toEqual([
+      'authors may not publish',
+    ]);
+  });
+});
+
+describe('the form', () => {
+  const saved = { id: 'e1', rev: 2, status: 'draft', changed: false, parent_id: null, data: { title: 'Mine' } };
+
+  test('a reload of the same entry keeps the edits', () => {
+    const form = cms.savedForm(saved);
+    form.draft.title = 'Edited';
+    expect(cms.formDirty(form)).toBe(true);
+    expect(cms.loadedForm(form, { ...saved, rev: 3 }).draft.title).toBe('Edited');
+    expect(cms.loadedForm(form, { ...saved, id: 'e2' }).draft.title).toBe('Mine');
+  });
+
+  test('saving over a conflict sends the edits against their version', () => {
+    const form = cms.savedForm(saved);
+    form.draft = { title: 'Mine, edited', summary: 'Ours' };
+    const current = { ...saved, rev: 5, data: { title: 'Theirs', summary: 'Ours' } };
+    const over = cms.oursOver(form, current);
+    expect(over.entry!.rev).toBe(5);
+    expect(cms.patchData(over.draft, over.base)).toEqual({ title: 'Mine, edited' });
+    expect(cms.theirs(current).draft).toEqual({ title: 'Theirs', summary: 'Ours' });
+  });
+
+  test('moving a page is a change', () => {
+    const form = { ...cms.savedForm(saved), parent: 'p1' };
+    expect(cms.formDirty(form)).toBe(true);
+  });
+});

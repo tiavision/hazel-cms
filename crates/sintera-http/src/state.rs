@@ -17,6 +17,8 @@ pub struct StateConfig {
     /// redirect URI is `<public_url><base_path>/auth/callback`.
     pub public_url: Option<String>,
     pub auth: AuthConfig,
+    /// Serve the admin UI under `/admin/` (with the `admin-ui` feature).
+    pub admin_ui: bool,
 }
 
 /// Request validators derived from one model, compiled once.
@@ -108,6 +110,11 @@ impl AppState {
 
     pub fn base_path(&self) -> &str {
         &self.0.config.base_path
+    }
+
+    /// Whether the built-in admin UI is served (see [`StateConfig::admin_ui`]).
+    pub fn admin_ui(&self) -> bool {
+        self.0.config.admin_ui
     }
 
     #[cfg_attr(not(feature = "oidc"), allow(dead_code))]

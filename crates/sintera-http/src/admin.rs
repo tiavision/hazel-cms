@@ -228,6 +228,12 @@ pub async fn list_entries(
         .iter()
         .map(|e| {
             let mut v = admin_entry(m, e);
+            // Each item's own cursor: the page after it. Lets a client page from any row.
+            let pos = sintera_store::Position {
+                value: sintera_store::sort_value(e, &parsed.query.sort.key, parsed.query.source),
+                id: e.id.clone(),
+            };
+            v["cursor"] = json!(listing::encode_cursor(&parsed.sort, &pos));
             if let Some(fields) = &parsed.fields {
                 v["data"] = Value::Object(
                     e.data

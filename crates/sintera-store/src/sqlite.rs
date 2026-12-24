@@ -322,6 +322,14 @@ impl Store for SqliteStore {
                 bind_value(&mut qb, &f.value);
             }
         }
+        if let Some(search) = &query.search {
+            check_identifier(&search.field)?;
+            qb.push(format!(
+                " AND instr(lower(json_extract({data_col}, '$.{}')), lower(",
+                search.field
+            ));
+            qb.push_bind(search.text.clone()).push(")) > 0");
+        }
         if let SortKey::Field { name, .. } = &query.sort.key {
             check_identifier(name)?;
         }

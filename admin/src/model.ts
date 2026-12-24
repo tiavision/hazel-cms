@@ -1,0 +1,515 @@
+// What the admin reads out of a model's compiled JSON Schema: the fields and how to edit them, the
+// list's columns, and the shapes the API's errors take. Pure functions, tested in test/model.test.ts.
+
+export type Widget =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'toggle'
+  | 'date'
+  | 'datetime'
+  | 'select'
+  | 'markdown'
+  | 'relation'
+  | 'tags'
+  | 'media'
+  | 'json';
+
+export const WIDGETS: readonly Widget[] = [
+  'text', 'textarea', 'number', 'toggle', 'date', 'datetime', 'select', 'markdown', 'relation', 'tags', 'media', 'json',
+];
+
+export interface Choice {
+  value: string;
+  label: string;
+}
+
+/** One field of a model, as a form shows it. */
+export interface Field {
+  name: string;
+  label: string;
+  help: string | null;
+  widget: Widget;
+  required: boolean;
+  /** The JSON type: `string`, `integer`, `number`, `boolean`, `array` or `object`. */
+  type: string;
+  /** An array of values: several choices, several relations, a list of tags. */
+  multiple: boolean;
+  minLength: number | null;
+  maxLength: number | null;
+  pattern: string | null;
+  min: number | null;
+  max: number | null;
+  step: number | null;
+  choices: Choice[];
+  /** The collection a relation points to. */
+  relation: string | null;
+}
+
+/** The parts of a model (`GET /admin/api/models`) the helpers read. */
+export interface ModelLike {
+  name: string;
+  label: string;
+  kind: string;
+  title_field?: string | null;
+  slug_field?: string | null;
+  schema: { [k: string]: unknown };
+}
+
+type Schema = { [k: string]: unknown };
+
+const str = (v: unknown): string | null => (typeof v == 'string' ? v : null);
+const num = (v: unknown): number | null => (typeof v == 'number' && Number.isFinite(v) ? v : null);
+
+function humanize(name: string): string {
+  const s = name.replace(/[_-]+/g, ' ').trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function widgetOf(p: Schema, items: Schema | null): Widget {
+  const w = str(p['x-cms-widget']);
+  if (w && (WIDGETS as readonly string[]).includes(w)) return w as Widget;
+  if (p['x-cms-relation'] || items?.['x-cms-relation']) return 'relation';
+  if (p['enum'] || items?.['enum']) return 'select';
+  switch (p['type']) {
+    case 'string':
+      return p['format'] == 'date' ? 'date' : p['format'] == 'date-time' ? 'datetime' : 'text';
+    case 'integer':
+    case 'number':
+      return 'number';
+    case 'boolean':
+      return 'toggle';
+    case 'array':
+      return items?.['type'] == 'string' ? 'tags' : 'json';
+    default:
+      return 'json';
+  }
+}
+
+/** The fields of a model in the order the model file lists them. */
+export function fieldsOf(model: ModelLike | null | undefined): Field[] {
+  const schema = model?.schema ?? {};
+  const props = (schema['properties'] ?? {}) as { [name: string]: Schema };
+  const required = Array.isArray(schema['required']) ? (schema['required'] as string[]) : [];
+  return Object.entries(props).map(([name, p]) => {
+    const items = p['type'] == 'array' && p['items'] && typeof p['items'] == 'object' ? (p['items'] as Schema) : null;
+    const src = items ?? p;
+    const values = Array.isArray(src['enum']) ? (src['enum'] as unknown[]) : [];
+    const labels = (src['x-cms-labels'] ?? {}) as { [v: string]: string };
+    const widget = widgetOf(p, items);
+    return {
+      name,
+      label: str(p['x-cms-label']) ?? humanize(name),
+      help: str(p['x-cms-help']),
+      widget,
+      required: required.includes(name),
+      type: str(p['type']) ?? 'string',
+      multiple: p['type'] == 'array',
+      minLength: num(src['minLength']),
+      maxLength: num(src['maxLength']),
+      pattern: str(src['pattern']),
+      min: num(p['minimum']) ?? num(p['exclusiveMinimum']),
+      max: num(p['maximum']) ?? num(p['exclusiveMaximum']),
+      step: num(p['multipleOf']) ?? (p['type'] == 'integer' ? 1 : null),
+      choices: values.map((v) => ({ value: String(v), label: labels[String(v)] ?? String(v) })),
+      relation: str(p['x-cms-relation']) ?? str(items?.['x-cms-relation']),
+    };
+  });
+}
+
+/** The fields a list shows, from the model's `x-cms-list.columns`. */
+export interface Column {
+  key: string;
+  label: string;
+  /** A field of the data, or one of the entry's own properties (`path`, `updated_at`, …). */
+  system: boolean;
+  /** Whether the list can be sorted by it. */
+  sortable: boolean;
+}
+
+const SYSTEM: { [k: string]: string } = {
+  slug: 'Slug',
+  path: 'Path',
+  status: 'Status',
+  created_at: 'Created',
+  updated_at: 'Updated',
+  published_at: 'Published',
+};
+
+export function columnsOf(model: ModelLike | null | undefined): Column[] {
+  if (!model) return [];
+  const list = (model.schema['x-cms-list'] ?? {}) as { columns?: string[] };
+  const fields = fieldsOf(model);
+  const names = list.columns?.length ? list.columns : [model.title_field ?? fields[0]?.name ?? 'slug', 'updated_at'];
+  const sortableTypes = ['string', 'integer', 'number'];
+  return names.map((key) => {
+    const f = fields.find((x) => x.name == key);
+    if (f) return { key, label: f.label, system: false, sortable: !f.multiple && sortableTypes.includes(f.type) };
+    const tree = model.kind == 'tree';
+    const sortable = key != 'status' && (key != 'path' || tree) && (key != 'slug' || !tree);
+    return { key, label: SYSTEM[key] ?? humanize(key), system: true, sortable };
+  });
+}
+
+/** An entry as the helpers read it. */
+export interface EntryLike {
+  id: string;
+  status: string;
+  changed: boolean;
+  data: { [k: string]: unknown };
+  path?: string | null;
+  slug?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  published_at?: string | null;
+}
+
+/** The text of one cell. */
+export function cellText(entry: EntryLike, column: Column, locale = 'en'): string {
+  const v = column.system ? (entry as unknown as { [k: string]: unknown })[column.key] : entry.data[column.key];
+  if (v == null || v === '') return '—';
+  if (column.system && column.key.endsWith('_at') && typeof v == 'string') return shortDate(v, locale);
+  if (Array.isArray(v)) return v.join(', ');
+  if (typeof v == 'boolean') return v ? 'Yes' : 'No';
+  if (typeof v == 'object') return JSON.stringify(v);
+  return String(v);
+}
+
+export function shortDate(iso: string, locale = 'en'): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** The title of an entry: its title field, else its slug or id. */
+export function titleOf(entry: EntryLike | null | undefined, model: ModelLike | null | undefined): string {
+  if (!entry) return '';
+  const t = model?.title_field ? entry.data[model.title_field] : null;
+  return typeof t == 'string' && t ? t : (entry.slug ?? entry.id);
+}
+
+export interface Status {
+  label: string;
+  tone: 'neutral' | 'success' | 'warning';
+}
+
+/** The badge of an entry: draft, published, or published with unpublished changes. */
+export function statusOf(entry: { status: string; changed: boolean }): Status {
+  if (entry.status != 'published') return { label: 'Draft', tone: 'neutral' };
+  return entry.changed ? { label: 'Changed', tone: 'warning' } : { label: 'Published', tone: 'success' };
+}
+
+/** The sort to send for a click on a column: ascending first, then descending. */
+export function nextSort(current: string | null | undefined, key: string): string {
+  return current == key ? `-${key}` : key;
+}
+
+/** `ascending`, `descending` or `none`, for `aria-sort`. */
+export function ariaSort(current: string | null | undefined, key: string): 'ascending' | 'descending' | 'none' {
+  return current == key ? 'ascending' : current == `-${key}` ? 'descending' : 'none';
+}
+
+/** The `fields` parameter of a list: only what its columns show. Null when a column needs more. */
+export function listFields(model: ModelLike | null | undefined): string | null {
+  const keys = columnsOf(model).filter((c) => !c.system).map((c) => c.key);
+  if (model?.title_field && !keys.includes(model.title_field)) keys.push(model.title_field);
+  return keys.length ? keys.join(',') : null;
+}
+
+// ---- Drafts ----
+
+export type Draft = { [k: string]: unknown };
+
+/** A copy of an entry's data to edit. */
+export function draftOf(entry: { data: Draft } | null | undefined): Draft {
+  return entry ? structuredClone(entry.data) : {};
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) == JSON.stringify(b ?? null);
+
+/** Whether the draft differs from what was loaded. Empty values count as absent. */
+export function isDirty(draft: Draft, original: Draft | null | undefined): boolean {
+  const keys = new Set([...Object.keys(draft), ...Object.keys(original ?? {})]);
+  for (const k of keys) if (!same(clean(draft[k]), clean(original?.[k]))) return true;
+  return false;
+}
+
+/** `''` and `[]` are no value: the field is left out. */
+function clean(v: unknown): unknown {
+  if (v === '' || v === undefined || (Array.isArray(v) && v.length == 0)) return null;
+  return v;
+}
+
+/** The data to create an entry with: the fields that have a value. */
+export function createData(draft: Draft): Draft {
+  const out: Draft = {};
+  for (const [k, v] of Object.entries(draft)) {
+    const c = clean(v);
+    if (c !== null) out[k] = c;
+  }
+  return out;
+}
+
+/** The PATCH data: the fields that changed, `null` for those emptied. */
+export function patchData(draft: Draft, original: Draft | null | undefined): Draft {
+  const out: Draft = {};
+  const keys = new Set([...Object.keys(draft), ...Object.keys(original ?? {})]);
+  for (const k of keys) {
+    const now = clean(draft[k]);
+    if (!same(now, clean(original?.[k]))) out[k] = now;
+  }
+  return out;
+}
+
+/** The whole data for a singleton's PUT: every field with a value. */
+export const putData = createData;
+
+// ---- Values of the widgets ----
+
+/** `2026-01-21T10:00:00Z` → `2026-01-21T11:00` in the browser's time zone, for `datetime-local`. */
+export function toLocalInput(iso: unknown): string {
+  if (typeof iso != 'string' || !iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** The reverse: a `datetime-local` value to RFC 3339 in UTC; `''` stays empty. */
+export function fromLocalInput(local: string): string {
+  if (!local) return '';
+  const d = new Date(local);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().replace(/\.000Z$/, 'Z');
+}
+
+/** A number input's value: a number, or `''` while empty or not a number yet. */
+export function numberValue(text: string, integer: boolean): number | '' {
+  if (text.trim() == '') return '';
+  const n = integer ? Number.parseInt(text, 10) : Number(text);
+  return Number.isFinite(n) ? n : '';
+}
+
+/** The values of a multiple field as a list of strings. */
+export function listOf(v: unknown): string[] {
+  return Array.isArray(v) ? v.map(String) : v == null || v === '' ? [] : [String(v)];
+}
+
+/** Toggles one value in a list. */
+export function toggled(list: unknown, value: string, on: boolean): string[] {
+  const l = listOf(list).filter((x) => x != value);
+  return on ? [...l, value] : l;
+}
+
+/** Adds a tag that is not there yet; ignores empty text. */
+export function withTag(list: unknown, text: string): string[] {
+  const t = text.trim();
+  const l = listOf(list);
+  return !t || l.includes(t) ? l : [...l, t];
+}
+
+export function withoutTag(list: unknown, tag: string): string[] {
+  return listOf(list).filter((x) => x != tag);
+}
+
+/** JSON text of a value for the fallback editor. */
+export function jsonText(v: unknown): string {
+  return v === undefined || v === null || v === '' ? '' : JSON.stringify(v, null, 2);
+}
+
+/** Parses the fallback editor's text; invalid JSON keeps the text, which the server then refuses. */
+export function parseJson(text: string): unknown {
+  if (!text.trim()) return '';
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+// ---- Errors ----
+
+/** The API's 422 body: `errors: [{ path: "/data/title", message }]`. */
+interface FieldErrorBody {
+  path?: string;
+  message?: string;
+}
+
+export interface FormErrors {
+  /** By field name. */
+  fields: { [name: string]: string };
+  /** Messages that belong to no field. */
+  general: string[];
+}
+
+export const NO_ERRORS: FormErrors = { fields: {}, general: [] };
+
+/** The messages of a failed save, by field, from `$error`. */
+export function formErrors(error: { status: number | null; body: unknown; detail?: string | null; message: string } | null): FormErrors {
+  if (!error) return { fields: {}, general: [] };
+  const body = (error.body ?? {}) as { errors?: FieldErrorBody[] };
+  const out: FormErrors = { fields: {}, general: [] };
+  if (error.status == 422 && Array.isArray(body.errors)) {
+    for (const e of body.errors) {
+      const m = /^\/data\/([^/]+)/.exec(e.path ?? '');
+      const msg = e.message ?? 'Not valid';
+      if (m) {
+        const name = m[1]!.replace(/~1/g, '/').replace(/~0/g, '~');
+        out.fields[name] = out.fields[name] ? `${out.fields[name]}; ${msg}` : msg;
+      } else if (e.path == '/data' || e.path == '' || !e.path) {
+        const req = /"([^"]+)" is a required property/.exec(msg);
+        if (req) out.fields[req[1]!] = 'Required';
+        else out.general.push(msg);
+      } else out.general.push(`${e.path}: ${msg}`);
+    }
+    return out;
+  }
+  if (error.status != 409) out.general.push(error.detail || error.message);
+  return out;
+}
+
+/** The entry as the server has it now, from a 409. */
+export function conflictOf(error: { status: number | null; body: unknown } | null): SavedLike | null {
+  if (!error || error.status != 409) return null;
+  const current = (error.body as { current?: SavedLike | null } | null)?.current;
+  return current ?? null;
+}
+
+/** Each field's message, for the field components. */
+export function errorFor(errors: FormErrors, name: string): string | null {
+  return errors.fields[name] ?? null;
+}
+
+/** The fields whose messages were shown, in form order, for the summary's links. */
+export function errorList(errors: FormErrors, fields: Field[]): { name: string; label: string; message: string }[] {
+  return fields.filter((f) => errors.fields[f.name]).map((f) => ({ name: f.name, label: f.label, message: errors.fields[f.name]! }));
+}
+
+/** A field's input id, for labels and error links (markup writes it as `'cms-' + name`). */
+export function inputId(name: string): string {
+  return `cms-${name}`;
+}
+
+/** The relation fields' target collections. */
+export function relationTargets(fields: Field[]): string[] {
+  return [...new Set(fields.filter((f) => f.relation).map((f) => f.relation!))];
+}
+
+/** `aria-describedby` of a field's control: its help and its error. */
+export function describedBy(field: Field, error: string | null): string | null {
+  const ids = [field.help ? `${inputId(field.name)}-help` : null, error ? `${inputId(field.name)}-error` : null].filter(Boolean);
+  return ids.length ? ids.join(' ') : null;
+}
+
+/** A tree's parent picker: a relation to the same collection. */
+export function parentField(model: ModelLike): Field {
+  return {
+    name: 'parent_id', label: 'Parent', help: 'The page this one sits under. Empty for the top level.', widget: 'relation',
+    required: false, type: 'string', multiple: false, minLength: null, maxLength: null, pattern: null, min: null, max: null,
+    step: null, choices: [], relation: model.name,
+  };
+}
+
+/** The body of a PATCH: changed data, and `parent_id` when it moved. Null when nothing changed. */
+export function patchBody(draft: Draft, base: Draft | null | undefined, parent: string, baseParent: string): { data: Draft; parent_id?: string | null } {
+  const body: { data: Draft; parent_id?: string | null } = { data: patchData(draft, base) };
+  if (parent != baseParent) body.parent_id = parent || null;
+  return body;
+}
+
+/** The relation values of an entry, per target collection, for their titles. */
+export function refTargets(model: ModelLike | null | undefined, models: readonly ModelLike[], data: Draft | null | undefined, parentId: string | null | undefined) {
+  if (!model) return [];
+  const byTarget = new Map<string, Set<string>>();
+  const add = (c: string, id: unknown) => {
+    if (typeof id != 'string' || !id) return;
+    if (!byTarget.has(c)) byTarget.set(c, new Set());
+    byTarget.get(c)!.add(id);
+  };
+  for (const f of fieldsOf(model)) if (f.relation) for (const id of listOf(data?.[f.name])) add(f.relation, id);
+  if (parentId) add(model.name, parentId);
+  return [...byTarget].map(([collection, ids]) => ({
+    collection,
+    titleField: models.find((m) => m.name == collection)?.title_field ?? null,
+    ids: [...ids],
+  }));
+}
+
+/** The title field of a model by name. */
+export function titleFieldOf(models: readonly ModelLike[], name: string | null): string | null {
+  return models.find((m) => m.name == name)?.title_field ?? null;
+}
+
+// ---- The form's state ----
+
+/** What an entry form holds: the draft being edited, what it was loaded as, and the revision. */
+export interface Form {
+  /** The entry as last loaded or saved; null for a new one. */
+  entry: SavedLike | null;
+  draft: Draft;
+  base: Draft;
+  /** A tree's parent: the id, or `''` for the top level. */
+  parent: string;
+  baseParent: string;
+}
+
+/** The parts of a saved entry the form reads. */
+export interface SavedLike extends EntryLike {
+  rev: number;
+  parent_id?: string | null;
+}
+
+export function newForm(): Form {
+  return { entry: null, draft: {}, base: {}, parent: '', baseParent: '' };
+}
+
+/** The form for an entry as saved. */
+export function savedForm(entry: SavedLike): Form {
+  const parent = entry.parent_id ?? '';
+  return { entry, draft: draftOf(entry), base: draftOf(entry), parent, baseParent: parent };
+}
+
+/**
+ * The form after the entry (re)loads: a fresh one, unless the form already holds this entry, whose
+ * edits stay (a reload after going back online must not throw them away).
+ */
+export function loadedForm(form: Form, entry: SavedLike): Form {
+  return form.entry?.id == entry.id ? form : savedForm(entry);
+}
+
+export function formDirty(form: Form): boolean {
+  return isDirty(form.draft, form.base) || form.parent != form.baseParent;
+}
+
+/** The form after the user chose the server's version in a conflict. */
+export const theirs = savedForm;
+
+/** The revision to save over after a conflict: the server's, keeping the edits. */
+export function oursOver(form: Form, current: SavedLike): Form {
+  return { ...form, entry: current, base: draftOf(current) };
+}
+
+/** The errors without one field's, once it is edited. */
+export function withoutError(errors: FormErrors, name: string): FormErrors {
+  if (!errors.fields[name]) return errors;
+  const fields = { ...errors.fields };
+  delete fields[name];
+  return { ...errors, fields };
+}
+
+export function hasErrors(errors: FormErrors): boolean {
+  return errors.general.length > 0 || Object.keys(errors.fields).length > 0;
+}
+
+/** One option of a relation picker. */
+export interface Ref {
+  id: string;
+  title: string;
+}
+
+/** Titles of entries by id. */
+export type Titles = { [id: string]: string };
+
+// Typed empty values for `data-sn-state`, which takes expressions, not type assertions.
+export const noConflict = (): SavedLike | null => null;
+export const noRefs = (): Ref[] => [];
+export const noTitles = (): Titles => ({});

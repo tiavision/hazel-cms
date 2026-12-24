@@ -40,3 +40,31 @@ jobs:
       - run: scripts/contract-tests.sh
         env:
           MAX_EXAMPLES: "200"
+
+  admin:
+    name: admin UI (check, tests, build, browser tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - run: npm run check
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: The committed build is the build of this source
+        run: |
+          git status --porcelain -- ../crates/sintera-http/admin-dist
+          test -z "$(git status --porcelain -- ../crates/sintera-http/admin-dist)"
+      - run: cargo build -p sintera --example host
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e

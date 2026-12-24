@@ -1,0 +1,17 @@
+<!-- The start page: every model, with a link to its list or form. -->
+<admin-layout data-sn-path="/__sintera__/admin/" data-sn-with="{ title: 'Content', current: null }">
+  <div data-tm-layout="row" data-tm-gap="sm">
+    <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+    <h1>Content</h1>
+  </div>
+  <p data-sn-show="$meta.cmsModels.loading && !cmsModels.length" aria-busy="true">Loading…</p>
+  <ul data-tm-list>
+    <template data-sn-for="m in cmsModels">
+      <li data-tm-layout="row" data-tm-justify="between">
+        <template data-sn-if="m.kind == 'singleton'"><a data-sn-href="/__sintera__/admin/s/{m.name}" data-sn-text="m.label"></a></template>
+        <template data-sn-else><a data-sn-href="/__sintera__/admin/c/{m.name}" data-sn-text="m.label"></a></template>
+        <span data-tm-badge data-sn-text="m.kind"></span>
+      </li>
+    </template>
+  </ul>
+</admin-layout>

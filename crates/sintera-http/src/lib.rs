@@ -4,6 +4,8 @@
 
 mod admin;
 mod admin_auth;
+#[cfg(feature = "admin-ui")]
+pub mod admin_ui;
 pub mod auth;
 mod body;
 mod entry_json;
@@ -38,7 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/callback", get(auth::oidc::callback))
         .route("/auth/logout", post(auth::oidc::logout))
         .route("/auth/providers", get(auth::oidc::providers));
-    router
+    let router = router
         // Public API
         .route("/api/v1/openapi.json", get(public::openapi))
         .route("/api/v1/{collection}", get(public::collection))
@@ -90,7 +92,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/admin/api/singletons/{name}/unpublish",
             post(admin::unpublish_singleton),
-        )
+        );
+    #[cfg(feature = "admin-ui")]
+    let router = if state.admin_ui() && admin_ui::AdminUi::available() {
+        router.merge(admin_ui::routes(&base))
+    } else {
+        router
+    };
+    router
         .fallback(error::fallback)
         .method_not_allowed_fallback(error::method_not_allowed)
         .layer(axum::middleware::map_response(

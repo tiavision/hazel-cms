@@ -1,0 +1,163 @@
+/**
+ * The M3 promise, in a browser: an editor signs in, creates, edits and saves entries of the sample
+ * models without touching JSON, sees validation errors, and resolves a conflict.
+ *
+ * Runs the admin as embedded in a host app at `/cms` (crates/sintera/examples/host.rs), so the
+ * base path is replaced and the host's sign-in is used. Build it first:
+ *   cargo build -p sintera --example host && npm run e2e
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { chromium, type Browser, type Page } from 'playwright';
+
+const BIN = join(import.meta.dirname, '../../target/debug/examples/host');
+const PORT = 18_000 + Math.floor(Math.random() * 1000);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+let host: ChildProcess;
+let browser: Browser;
+let dir: string;
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'sintera-e2e-'));
+  host = spawn(BIN, [`127.0.0.1:${PORT}`, dir], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise<void>((resolve, reject) => {
+    host.once('error', reject);
+    host.once('exit', (code) => reject(new Error(`host exited with ${code}`)));
+    host.stdout!.on('data', (d: Buffer) => d.toString().includes('listening') && resolve());
+  });
+  browser = await chromium.launch();
+});
+
+afterAll(async () => {
+  await browser?.close();
+  host?.kill();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** A tab signed in as `user`, failing the test on any script error. */
+async function signedIn(user: string): Promise<{ page: Page; done: () => void }> {
+  const page = await browser.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${ORIGIN}/login?as=${user}`);
+  await page.waitForURL(`${ORIGIN}/cms/admin/`);
+  return { page, done: () => expect(errors).toEqual([]) };
+}
+
+const save = (page: Page) => page.getByRole('button', { name: /^(Save|Create) draft$/ }).click();
+const api = (page: Page, path: string) => page.request.get(`${ORIGIN}/cms/admin/api${path}`).then((r) => r.json());
+
+test('signed out, the admin sends you to the host app\'s sign-in and back', async () => {
+  const page = await browser.newPage();
+  await page.goto(`${ORIGIN}/cms/admin/c/pages`);
+  await page.waitForURL(/\/login\?next=/);
+  expect(new URL(page.url()).searchParams.get('next')).toBe('/cms/admin/c/pages');
+  await page.getByRole('link', { name: 'Sign in as Eli Editor' }).click();
+  await page.waitForURL(`${ORIGIN}/cms/admin/c/pages`);
+  await expect.poll(() => page.getByRole('heading', { level: 1 }).textContent()).toBe('Pages');
+  await page.close();
+});
+
+test('an editor creates, edits and saves a page, with validation errors and a conflict', async () => {
+  const { page, done } = await signedIn('eli');
+  await page.getByRole('navigation').getByRole('link', { name: 'Pages' }).click();
+  await page.getByRole('button', { name: 'New' }).click();
+  await page.waitForURL(/\/cms\/admin\/c\/pages\/new$/);
+
+  // Nothing filled in: the required title is named, in the summary and at the field.
+  await save(page);
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Title: Required');
+  const title = page.getByLabel('Title');
+  expect(await title.getAttribute('aria-invalid')).toBe('true');
+  expect(await title.getAttribute('aria-describedby')).toBe('cms-title-error');
+  // The summary links to the field.
+  await page.getByRole('link', { name: 'Title: Required' }).click();
+  await expect.poll(() => title.evaluate((el) => el === document.activeElement)).toBe(true);
+
+  // Every widget of the page model, by keyboard and label only.
+  await title.fill('Getting started');
+  await page.getByLabel('Summary').fill('First steps.');
+  await page.getByRole('textbox', { name: 'Body' }).fill('Hello **world**');
+  await page.getByRole('textbox', { name: 'Tags' }).fill('intro');
+  await page.keyboard.press('Enter');
+  await save(page);
+  await page.waitForURL(/\/c\/pages\/(?!new)[A-Z0-9]+$/);
+  const id = page.url().split('/').pop()!;
+  let entry = await api(page, `/collections/pages/entries/${id}`);
+  expect(entry.data).toEqual({ title: 'Getting started', slug: 'getting-started', summary: 'First steps.', body: 'Hello **world**', tags: ['intro'] });
+  expect(entry.created_by).toBe('host|eli');
+
+  // An edit, saved.
+  await page.getByLabel('Summary').fill('First steps, edited.');
+  await save(page);
+  await expect.poll(async () => (await api(page, `/collections/pages/entries/${id}`)).data.summary).toBe('First steps, edited.');
+  entry = await api(page, `/collections/pages/entries/${id}`);
+
+  // Someone else saves meanwhile: 409, and a choice.
+  const other = await page.request.patch(`${ORIGIN}/cms/admin/api/collections/pages/entries/${id}`, {
+    headers: { 'If-Match': `"${entry.rev}"`, 'X-CMS-Request': '1' },
+    data: { data: { summary: 'Theirs.' } },
+  });
+  expect(other.status()).toBe(200);
+  await title.fill('Getting started, mine');
+  await save(page);
+  await page.getByRole('button', { name: 'Save mine over it' }).click();
+  await expect.poll(async () => (await api(page, `/collections/pages/entries/${id}`)).data.title).toBe('Getting started, mine');
+  entry = await api(page, `/collections/pages/entries/${id}`);
+  expect(entry.data.summary).toBe('First steps, edited.');
+
+  // And again, this time taking theirs.
+  await page.request.patch(`${ORIGIN}/cms/admin/api/collections/pages/entries/${id}`, {
+    headers: { 'If-Match': `"${entry.rev}"`, 'X-CMS-Request': '1' },
+    data: { data: { summary: 'Theirs again.' } },
+  });
+  await page.getByLabel('Summary').fill('Mine again.');
+  await save(page);
+  await page.getByRole('button', { name: 'Load their version' }).click();
+  await expect.poll(() => page.getByLabel('Summary').inputValue()).toBe('Theirs again.');
+
+  // Published, it is on the public API.
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await expect.poll(async () => (await page.request.get(`${ORIGIN}/cms/api/v1/pages/${id}`)).status()).toBe(200);
+
+  // A child page, its parent picked by keyboard.
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  await page.getByLabel('Title').fill('Install');
+  await page.getByRole('combobox', { name: 'Parent' }).fill('getting');
+  await page.getByRole('option', { name: 'Getting started, mine' }).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await save(page);
+  await page.waitForURL(/\/c\/pages\/(?!new)[A-Z0-9]+$/);
+  const child = await api(page, `/collections/pages/entries/${page.url().split('/').pop()}`);
+  expect([child.parent_id, child.path]).toEqual([id, 'getting-started/install']);
+
+  // The list: both, then the one a search finds.
+  await page.goto(`${ORIGIN}/cms/admin/c/pages`);
+  await expect.poll(() => page.locator('tbody tr').count()).toBe(2);
+  await page.getByRole('searchbox', { name: /search/i }).fill('inst');
+  await expect.poll(() => page.locator('tbody tr').allInnerTexts()).toEqual([expect.stringContaining('Install')]);
+
+  // The settings singleton, with a relation to a page.
+  await page.getByRole('navigation').getByRole('link', { name: 'Settings' }).click();
+  await page.getByLabel('Site title').fill('My wiki');
+  await page.getByRole('combobox', { name: 'Home page' }).fill('Getting');
+  await page.getByRole('option', { name: 'Getting started, mine' }).click();
+  await save(page);
+  await expect.poll(async () => (await api(page, '/singletons/settings')).data).toEqual({ site_title: 'My wiki', home_page: id });
+  done();
+});
+
+test('an author can save drafts but is not offered Publish', async () => {
+  const { page, done } = await signedIn('bo');
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  await page.getByLabel('Title').fill('Draft by Bo');
+  await save(page);
+  await page.waitForURL(/\/c\/pages\/(?!new)[A-Z0-9]+$/);
+  await page.getByRole('button', { name: 'Save draft' }).waitFor();
+  expect(await page.getByRole('button', { name: 'Publish' }).count()).toBe(0);
+  done();
+});

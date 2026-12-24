@@ -1,0 +1,77 @@
+<!-- A collection's cmsEntries: the model's list columns, a status badge, search on the title field, a status
+     filter, sorting by a column and "Show more". The search, filter and sort live in the URL. -->
+<template data-sn-props="{ collection: string }">
+  <div data-tm-layout="stack" data-tm-gap="lg">
+  <sn-resource name="cmsModel" src="/admin/api/models/{collection}"></sn-resource>
+    <sn-resource name="cmsEntries"
+                 src="/admin/api/collections/{collection}/entries?q={$url.q || null}&status={$url.status || null}&sort={$url.sort || null}&fields={cms.listFields(cmsModel)}"
+                 when="cmsModel" select="items" key="id"
+                 paginate="{ append: { cursor: $item.cursor }, size: 25, more: 'next' }"></sn-resource>
+
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <h1 data-tm-grow data-sn-text="cmsModel?.label ?? 'Loading…'"></h1>
+      <a data-sn-href="/__sintera__/admin/c/{collection}/new" data-tm-icon="plus" role="button">New</a>
+    </div>
+
+    <template data-sn-if="$meta.cmsModel.error">
+      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="$meta.cmsModel.error.status == 404 ? 'There is no collection with this name.' : $meta.cmsModel.error.message"></div>
+    </template>
+
+    <search data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <label data-tm-grow>
+        <span data-tm-sr-only>Search titles</span>
+        <input type="search" placeholder="Search titles" data-sn-model="$url.q" data-sn-model-debounce="250">
+      </label>
+      <label>
+        <span data-tm-sr-only>Status</span>
+        <select data-sn-model="$url.status">
+          <option value="">All</option>
+          <option value="draft">Drafts</option>
+          <option value="published">Published</option>
+        </select>
+      </label>
+    </search>
+
+    <table>
+      <thead>
+        <tr>
+          <template data-sn-for="c in cms.columnsOf(cmsModel)">
+            <th scope="col" data-sn-attr="{ 'aria-sort': c.sortable ? cms.ariaSort($url.sort, c.key) : null }">
+              <template data-sn-if="c.sortable">
+                <button type="button" data-tm-variant="link" data-sn-text="c.label"
+                        data-sn-on-click="$url.sort = cms.nextSort($url.sort, c.key)"></button>
+              </template>
+              <template data-sn-else><template data-sn-text="c.label"></template></template>
+            </th>
+          </template>
+          <th scope="col">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template data-sn-for="e in cmsEntries">
+          <tr>
+            <template data-sn-for="(c, i) in cms.columnsOf(cmsModel)">
+              <td>
+                <template data-sn-if="i == 0">
+                  <a data-sn-href="/__sintera__/admin/c/{collection}/{e.id}" data-sn-text="cms.cellText(e, c) == '—' ? cms.titleOf(e, cmsModel) : cms.cellText(e, c)"></a>
+                </template>
+                <template data-sn-else><template data-sn-text="cms.cellText(e, c)"></template></template>
+              </td>
+            </template>
+            <td><span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+    <div role="status">
+      <template data-sn-if="$meta.cmsEntries.loadedAt && !cmsEntries.length && !$meta.cmsEntries.loading">
+        <p data-tm-muted data-sn-text="$url.q || $url.status ? 'Nothing matches.' : 'Nothing here yet.'"></p>
+      </template>
+    </div>
+    <p data-sn-show="$meta.cmsEntries.loading" aria-busy="true">Loading…</p>
+    <template data-sn-if="$meta.cmsEntries.hasNext">
+      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsEntries, 'next')">Show more</button>
+    </template>
+  </div>
+</template>

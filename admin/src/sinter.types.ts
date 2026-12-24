@@ -1,0 +1,26 @@
+import type {} from '@tiaforge-ui/temper/sinter';
+
+export type {
+  Field as CmsField,
+  Widget as CmsWidget,
+  Column as CmsColumn,
+  FormErrors as CmsFormErrors,
+  Draft as CmsDraft,
+  Status as CmsStatus,
+  Choice as CmsChoice,
+  Form as CmsForm,
+  Ref as CmsRef,
+  Titles as CmsTitles,
+  SavedLike as CmsEntryLike,
+} from './model';
+export type { Saved as CmsSaved } from './api';
+
+/** `GET /auth/providers` */
+export interface Providers {
+  items: { id: string; name: string; login_url: string }[];
+}
+
+/** `POST /auth/logout` */
+export interface Logout {
+  redirect: string | null;
+}

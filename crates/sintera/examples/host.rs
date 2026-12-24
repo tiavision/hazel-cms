@@ -1,0 +1,126 @@
+//! A host app that embeds sintera CMS at `/cms`, with its own (toy) sign-in.
+//!
+//! The admin UI's end-to-end tests run against it (`admin/e2e`), so they need no OIDC provider.
+//! It is also the shortest example of embedding: nest the router, supply an `Identity`, run
+//! the background tasks.
+//!
+//! ```sh
+//! cargo run -p sintera --example host -- 127.0.0.1:8090 /tmp/host-data
+//! # then open http://127.0.0.1:8090/login?as=ana and go to /cms/admin/
+//! ```
+//!
+//! Do not copy the sign-in: anyone can be anyone here.
+
+use axum::Router;
+use axum::extract::Query;
+use axum::response::{IntoResponse, Redirect};
+use axum::routing::get;
+use tokio_util::sync::CancellationToken;
+
+/// The host's users and the CMS role each one has.
+const USERS: &[(&str, &str, sintera::Role)] = &[
+    ("ana", "Ana Admin", sintera::Role::Admin),
+    ("eli", "Eli Editor", sintera::Role::Editor),
+    ("bo", "Bo Author", sintera::Role::Author),
+];
+
+/// Signed in when the request carries the `host_user` cookie of a known user.
+struct HostIdentity;
+
+#[async_trait::async_trait]
+impl sintera::Identity for HostIdentity {
+    async fn principal(&self, parts: &http::request::Parts) -> Option<sintera::Principal> {
+        let cookies = parts.headers.get(http::header::COOKIE)?.to_str().ok()?;
+        let user = cookies
+            .split(';')
+            .filter_map(|c| c.trim().split_once('='))
+            .find_map(|(k, v)| (k == "host_user").then_some(v))?;
+        let (id, name, role) = USERS.iter().find(|(id, ..)| *id == user)?;
+        Some(sintera::Principal {
+            name: Some((*name).to_owned()),
+            roles: Some(vec![*role]),
+            ..sintera::Principal::new(format!("host|{id}"))
+        })
+    }
+
+    fn login_url(&self) -> Option<String> {
+        Some("/login".into())
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Login {
+    #[serde(rename = "as")]
+    user: Option<String>,
+    next: Option<String>,
+}
+
+/// `/login?as=ana&next=/cms/admin/` signs in and goes on; without `as`, lists the users.
+async fn login(Query(q): Query<Login>) -> axum::response::Response {
+    // Only back into the CMS, never elsewhere (an open redirect).
+    let next = q
+        .next
+        .filter(|n| n.starts_with("/cms/") && !n.contains("//"))
+        .unwrap_or_else(|| "/cms/admin/".into());
+    match q.user {
+        Some(user) if USERS.iter().any(|(id, ..)| *id == user) => {
+            let cookie = format!("host_user={user}; Path=/; HttpOnly; SameSite=Lax");
+            ([(http::header::SET_COOKIE, cookie)], Redirect::to(&next)).into_response()
+        }
+        _ => {
+            let next: String = url_encode(&next);
+            let links: String = USERS
+                .iter()
+                .map(|(id, name, _)| format!("<p><a href=\"/login?as={id}&amp;next={next}\">Sign in as {name}</a></p>"))
+                .collect();
+            axum::response::Html(format!(
+                "<!doctype html><html lang=\"en\"><title>Sign in</title><h1>Sign in</h1>{links}</html>"
+            ))
+            .into_response()
+        }
+    }
+}
+
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let addr = args.next().unwrap_or_else(|| "127.0.0.1:8090".into());
+    let data = std::path::PathBuf::from(args.next().unwrap_or_else(|| "host-data".into()));
+    std::fs::create_dir_all(&data)?;
+    let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models");
+
+    let cms = sintera::Cms::builder()
+        .base_path("/cms")
+        .models_dir(models)
+        .database(sintera::Database::path(data.join("cms.db")))
+        .identity(HostIdentity)
+        .build()
+        .await?;
+    let app = Router::new()
+        .route("/", get(|| async { Redirect::to("/cms/admin/") }))
+        .route("/login", get(login))
+        .nest("/cms", cms.router());
+    cms.verify_mount(&app).await?;
+
+    let shutdown = CancellationToken::new();
+    let tasks = tokio::spawn(cms.clone().run(shutdown.clone()));
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    println!("listening on http://{addr}");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    shutdown.cancel();
+    tasks.await??;
+    Ok(())
+}

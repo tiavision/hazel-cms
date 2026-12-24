@@ -1,0 +1,9 @@
+<!-- A number; integers step by 1. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+  <div>
+  <cms-label data-sn-with="{ field, error }">
+    <input type="number" inputmode="decimal" data-sn-attr="{ id: 'cms-' + field.name, required: field.required, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error), value: value == null ? '' : String(value), min: field.min, max: field.max, step: field.step ?? 'any' }"
+           data-sn-on-input="emit('edit', cms.numberValue($el.value, field.type == 'integer'))">
+  </cms-label>
+  </div>
+</template>

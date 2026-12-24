@@ -1,0 +1,9 @@
+<!-- Any other value, edited as JSON. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
+  <div>
+  <cms-label data-sn-with="{ field, error }">
+    <textarea rows="4" spellcheck="false" data-sn-attr="{ id: 'cms-' + field.name, required: field.required, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error), value: cms.jsonText(value) }"
+              data-sn-on-change="emit('edit', cms.parseJson($el.value))"></textarea>
+  </cms-label>
+  </div>
+</template>

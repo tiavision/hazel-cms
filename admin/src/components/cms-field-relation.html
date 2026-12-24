@@ -1,0 +1,33 @@
+<!-- A link to another entry (or several): search the target collection by title as you type. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; titles?: { [id: string]: string }; titleField?: string | null }"
+          data-sn-emits="{ edit: unknown }">
+  <div>
+  <cms-label data-sn-with="{ field, error }">
+    <div data-tm-layout="stack" data-tm-gap="xs" data-sn-state="{ q: '', results: cms.noRefs(), picked: cms.noTitles(), open: false }">
+      <ul data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap" data-sn-attr="{ 'aria-label': field.label }">
+        <template data-sn-for="id in cms.listOf(value)">
+          <li data-tm-badge>
+            <template data-sn-text="picked[id] ?? titles?.[id] ?? id"></template>
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x"
+                    data-sn-attr="{ 'aria-label': 'Remove ' + (picked[id] ?? titles?.[id] ?? id) }"
+                    data-sn-on-click="emit('edit', field.multiple ? cms.withoutTag(value, id) : '')"></button>
+          </li>
+        </template>
+      </ul>
+      <div data-tm-combo>
+        <input type="search" role="combobox" autocomplete="off" placeholder="Search…" data-sn-model="q"
+               data-sn-attr="{ id: 'cms-' + field.name, 'aria-expanded': open && results.length > 0, 'aria-controls': cms.inputId(field.name) + '-list', 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }"
+               data-sn-call="cmsApi.searchEntries(field.relation ?? '', titleField ?? null, q)" data-sn-trigger="input" data-sn-debounce="200"
+               data-sn-concurrency="latest" data-sn-then="results = $result; open = true"
+               data-sn-options data-sn-on-sn-dismiss="open = false">
+        <div data-tm-menu role="listbox" data-sn-attr="{ id: 'cms-' + field.name + '-list', 'aria-label': field.label }" data-sn-show="open && results.length > 0">
+          <template data-sn-for="r in results">
+            <button type="button" role="option" data-sn-text="r.title"
+                    data-sn-on-click="picked[r.id] = r.title; emit('edit', field.multiple ? cms.toggled(value, r.id, true) : r.id); open = false; q = ''"></button>
+          </template>
+        </div>
+      </div>
+    </div>
+  </cms-label>
+  </div>
+</template>

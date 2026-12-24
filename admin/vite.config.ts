@@ -1,0 +1,42 @@
+import { defineConfig } from 'vite';
+import sinter from '@tiaforge-ui/sinter/vite';
+import temper from '@tiaforge-ui/temper/vite';
+
+// Every URL of the admin starts with this placeholder. The server replaces it with its base path
+// (`""` or `/cms`) once at startup, in the HTML, the scripts and `_redirects`, so one build serves
+// any mount point.
+export const BASE = '/__sintera__';
+
+export default defineConfig({
+  base: `${BASE}/admin/`,
+  // Committed and embedded into the binary by `include_dir!` (feature `admin-ui`).
+  build: { outDir: '../crates/sintera-http/admin-dist', emptyOutDir: true },
+  plugins: [
+    sinter({
+      strict: true,
+      libraries: ['@tiaforge-ui/sinter-markdown', '@tiaforge-ui/sinter-richtext'],
+      apis: {
+        cms: {
+          base: BASE,
+          openapi: 'specs/admin.json',
+          // State-changing requests with the session cookie need this header (CSRF).
+          headers: { 'X-CMS-Request': '1' },
+          operations: {
+            'GET /auth/providers': { type: 'Providers' },
+            'POST /auth/logout': { type: 'Logout' },
+          },
+        },
+      },
+    }),
+    temper(),
+  ],
+  server: {
+    // `sintera serve` on :8080 with an empty base path.
+    proxy: Object.fromEntries(
+      ['/admin/api', '/auth'].map((p) => [
+        `${BASE}${p}`,
+        { target: 'http://127.0.0.1:8080', rewrite: (path: string) => path.slice(BASE.length) },
+      ]),
+    ),
+  },
+});

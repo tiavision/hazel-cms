@@ -1,0 +1,107 @@
+<!-- An entry's form: one widget per field of the model, then Save, Publish, Unpublish and Delete.
+     `id` is the entry's id, `'new'` for a new one; `singleton` edits the model's one record instead.
+     Shows the server's validation errors on their fields, offers a way out of a 409 (someone else
+     saved meanwhile), and asks before leaving with unsaved changes. -->
+<template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
+  <div data-tm-layout="stack" data-tm-gap="lg"
+       data-sn-state="{ form: cms.newForm(), errors: cms.NO_ERRORS, conflict: cms.noConflict() }">
+    <sn-resource name="cmsModel" src="/admin/api/models/{model}"></sn-resource>
+    <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}" when="!singleton && id && id != 'new'"
+                 then="form = cms.loadedForm(form, $result)"></sn-resource>
+    <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}" when="singleton"
+                 then="form = cms.loadedForm(form, $result)"></sn-resource>
+    <sn-resource name="cmsRefs" type="CmsTitles" call="cmsApi.refTitles(cms.refTargets(cmsModel, cmsModels, form.base, form.baseParent))" when="cmsModel"></sn-resource>
+    <cms-unsaved data-sn-with="{ dirty: cms.formDirty(form) }"></cms-unsaved>
+
+    <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <template data-sn-if="!singleton">
+        <a data-sn-href="/__sintera__/admin/c/{model}" data-tm-icon="arrow-left" data-sn-text="cmsModel?.label ?? 'Back'"></a>
+      </template>
+    </div>
+    <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+      <h1 data-tm-grow data-sn-text="form.entry ? (singleton ? cmsModel?.label ?? '' : cms.titleOf(form.entry, cmsModel)) : 'New entry'"></h1>
+      <template data-sn-if="form.entry">
+        <span data-tm-badge data-sn-let="{ s: cms.statusOf(form.entry) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
+      </template>
+    </div>
+
+    <template data-sn-if="$meta.cmsEntry.error || $meta.cmsModel.error">
+      <div data-tm-callout data-tm-tone="danger" role="alert"
+           data-sn-text="($meta.cmsEntry.error ?? $meta.cmsModel.error)?.status == 404 ? 'This entry does not exist, or was deleted.' : ($meta.cmsEntry.error ?? $meta.cmsModel.error)?.message"></div>
+    </template>
+
+    <div role="alert">
+      <template data-sn-if="conflict">
+        <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="sm">
+          <strong>Someone else saved this entry since you opened it.</strong>
+          <span>Load their version to see what changed (your edits here are lost), or save yours over it.</span>
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+            <button type="button" data-tm-variant="secondary" data-sn-on-click="form = cms.theirs(conflict); conflict = null; errors = cms.NO_ERRORS">Load their version</button>
+            <button type="button" data-tm-variant="outline" data-tm-tone="warning" data-sn-on-click="form = cms.oursOver(form, conflict); conflict = null; run('cms-save')">Save mine over it</button>
+          </div>
+        </div>
+      </template>
+      <template data-sn-if="cms.hasErrors(errors)">
+        <div data-tm-callout data-tm-tone="danger" data-tm-layout="stack" data-tm-gap="xs">
+          <strong>Not saved. Please check:</strong>
+          <ul>
+            <template data-sn-for="e in cms.errorList(errors, cms.fieldsOf(cmsModel))">
+              <li><a data-sn-href="#cms-{e.name}" data-sn-text="e.label + ': ' + e.message"></a></li>
+            </template>
+            <template data-sn-for="m in errors.general"><li data-sn-text="m"></li></template>
+          </ul>
+        </div>
+      </template>
+    </div>
+
+    <form id="cms-save" novalidate data-tm-layout="stack" data-tm-gap="md"
+          data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, form)"
+          data-sn-when="cmsModel && !conflict"
+          data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; id == 'new' && navigate('/__sintera__/admin/c/' + model + '/' + $result.id, { replace: true })"
+          data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">
+      <template data-sn-if="cmsModel?.kind == 'tree'">
+        <div data-sn-on-edit="form.parent = String($event.detail ?? '')">
+          <cms-field-relation data-sn-with="{ field: cms.parentField(cmsModel), value: form.parent, error: null, titles: cmsRefs ?? {}, titleField: cmsModel.title_field ?? null }"></cms-field-relation>
+        </div>
+      </template>
+      <template data-sn-for="f in cms.fieldsOf(cmsModel)">
+        <div data-sn-on-edit="form.draft[f.name] = $event.detail; errors = cms.withoutError(errors, f.name)">
+          <template data-sn-if="f.widget == 'relation'">
+            <cms-field-relation data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), titles: cmsRefs ?? {}, titleField: cms.titleFieldOf(cmsModels, f.relation) }"></cms-field-relation>
+          </template>
+          <template data-sn-else>
+            <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', markdown: 'cms-field-markdown', tags: 'cms-field-tags', media: 'cms-field-media', json: 'cms-field-json' }[f.widget]" data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name) }"></sn-component>
+          </template>
+        </div>
+      </template>
+
+      <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-sticky="bottom" data-tm-pad="sm">
+        <button data-sn-attr="{ disabled: !cmsModel || (!!form.entry && !cms.formDirty(form)) }" data-sn-text="form.entry ? 'Save draft' : 'Create draft'"></button>
+        <template data-sn-if="form.entry && cmsMe?.role != 'author'">
+          <button type="button" data-tm-variant="secondary"
+                  data-sn-attr="{ disabled: cms.formDirty(form), title: cms.formDirty(form) ? 'Save your changes first' : null }"
+                  data-sn-call="cmsApi.publish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.rev ?? 0)"
+                  data-sn-then="form = cms.savedForm($result)"
+                  data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Publish</button>
+        </template>
+        <template data-sn-if="form.entry?.status == 'published' && cmsMe?.role != 'author'">
+          <button type="button" data-tm-variant="ghost"
+                  data-sn-call="cmsApi.unpublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '')"
+                  data-sn-then="form = cms.loadedForm(form, $result)">Unpublish</button>
+        </template>
+        <span data-tm-grow></span>
+        <template data-sn-if="form.entry && !singleton">
+          <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
+                  data-sn-confirm="'Delete “' + cms.titleOf(form.entry, cmsModel) + '”? This cannot be undone.'"
+                  data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0)"
+                  data-sn-then="form = cms.newForm(); navigate('/__sintera__/admin/c/' + model)"
+                  data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Delete</button>
+        </template>
+      </div>
+      <template data-sn-if="form.entry">
+        <small data-tm-muted data-sn-text="'Last saved ' + cms.shortDate(form.entry.updated_at ?? '') + (form.entry.published_at ? ' · published ' + cms.shortDate(form.entry.published_at) : '')"></small>
+      </template>
+    </form>
+  </div>
+</template>

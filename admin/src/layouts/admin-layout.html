@@ -1,0 +1,16 @@
+<!-- The document of every signed-in page: the head, and the cms-shell around the page's content. -->
+<!doctype html>
+<html lang="en" data-sn-props="{ title: string; current?: string | null }">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title data-sn-text="title ? title + ' · sintera' : 'sintera'">sintera</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <cms-shell data-sn-with="{ current }"><slot></slot></cms-shell>
+</body>
+</html>
