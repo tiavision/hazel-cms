@@ -4,7 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call: # release.yml
+  workflow_call: # release.yml, on the commit it is about to release
+    inputs:
+      ref:
+        type: string
+        default: ""
 
 env:
   CARGO_TERM_COLOR: always
@@ -20,6 +24,8 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -36,6 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
@@ -60,6 +68,8 @@ jobs:
         working-directory: admin
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -88,6 +98,8 @@ jobs:
         working-directory: examples/site
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22

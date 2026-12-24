@@ -1,13 +1,30 @@
 name: Release
 
-# A tag `v*` runs CI, builds static Linux binaries (x86_64 and ARM64, musl), pushes a multi-arch
-# image to ghcr.io/<owner>/hazel-cms, and then publishes the binaries as a GitHub release with the
-# version's section of CHANGELOG.md. Run by hand (workflow_dispatch), it builds everything and
-# publishes nothing.
+# From GitHub's UI: Actions, Release, Run workflow (on main), and the version, such as 0.3.0. It sets the
+# version everywhere and names the changelog's "Unreleased" section after it (scripts/release.py), pushes that
+# commit to a branch of its own, release/v<version>, and on it runs CI, builds the static Linux binaries
+# (x86_64 and ARM64, musl) and tries the publish. Only then does it make the tag v<version> and publish: the
+# crates to crates.io, a multi-arch image to ghcr.io/<owner>/hazel-cms, and the GitHub release with the binaries
+# and the changelog's section. Last, main moves to the release commit and the branch goes.
+#
+# With "dry run" ticked, it does all of that up to the tag and publishes nothing.
+#
+# A run that fails before the tag leaves nothing behind: run it again with the same version. After the tag, use
+# "Re-run failed jobs": crates that are published already are skipped.
+#
+# No stored token: crates.io trusts this workflow through GitHub's OIDC token (trusted publishing), set up once
+# per crate, for the environment `release`. README, "Releasing".
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to release, such as 0.3.0 (0.3.0-rc.1 for a pre-release)"
+        required: true
+        type: string
+      dry_run:
+        description: "Dry run: build and check everything, publish nothing"
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -15,33 +32,80 @@ env:
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  version:
+  prepare:
     name: version and release notes
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      # The release commit, and the branch that holds it until it is tagged.
+      ref: ${{ steps.commit.outputs.ref }}
+      branch: ${{ steps.commit.outputs.branch }}
     steps:
-      - uses: actions/checkout@v4
-      - name: The tag, Cargo.toml and CHANGELOG.md name the same version
+      - if: github.ref != 'refs/heads/main'
         run: |
-          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME, Cargo.toml says $version"
+          echo "::error::Run the release on main, not ${GITHUB_REF#refs/heads/}"
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The version, everywhere it is named
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          scripts/release.py "$VERSION"
+          scripts/release.py --notes "$VERSION" | tee notes.md
+      - name: It is a new one
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::v$VERSION is tagged already. To finish that release, use \"Re-run failed jobs\" on its run"
             exit 1
           fi
-          awk -v heading="## $version" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
-          grep -q '[^[:space:]]' notes.md || { echo "::error::CHANGELOG.md has no section $version"; exit 1; }
-          cat notes.md
       - uses: actions/upload-artifact@v4
         with:
           name: notes
           path: notes.md
+      - name: The release commit
+        id: commit
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Nothing to commit when main is at the version already.
+          git diff --quiet || git commit -am "Release $VERSION"
+          # --force: the branch of an earlier run that stopped before `cleanup`.
+          git push --force origin "HEAD:refs/heads/release/v$VERSION"
+          { echo "ref=$(git rev-parse HEAD)"; echo "branch=release/v$VERSION"; } >> "$GITHUB_OUTPUT"
 
   ci:
     name: CI
+    needs: prepare
     uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+
+  crates-dry-run:
+    name: crates (dry run)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo publish --workspace --locked --dry-run
 
   binaries:
     name: binary (${{ matrix.arch }})
+    needs: prepare
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -52,6 +116,8 @@ jobs:
             arch: arm64
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -70,10 +136,10 @@ jobs:
           scripts/third-party-notices.py --target ${{ matrix.target }} > dist/${{ matrix.arch }}/licenses/THIRD-PARTY-NOTICES.txt
           cp LICENSE dist/${{ matrix.arch }}/licenses/
       - name: Package
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          [ "$GITHUB_REF_TYPE" = tag ] || version="dev"
-          name="hazel-cms-${version}-${{ matrix.target }}"
+          name="hazel-cms-$VERSION-${{ matrix.target }}"
           mkdir -p "pkg/$name/docs"
           cp target/${{ matrix.target }}/release/hazel-cms "dist/${{ matrix.arch }}/"
           cp target/${{ matrix.target }}/release/hazel-cms LICENSE README.md CHANGELOG.md hazel-cms.example.toml "pkg/$name/"
@@ -84,9 +150,11 @@ jobs:
           (cd pkg && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
       - name: The binary is static and runs
         if: matrix.arch == 'amd64'
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           file dist/amd64/hazel-cms | grep -q "statically linked"
-          dist/amd64/hazel-cms --version
+          dist/amd64/hazel-cms --version | grep -F "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.arch }}
@@ -96,37 +164,70 @@ jobs:
             dist/
           if-no-files-found: error
 
-  release:
-    name: GitHub release
-    needs: [version, ci, binaries, image]
-    if: github.ref_type == 'tag'
+  tag:
+    needs: [prepare, ci, crates-dry-run, binaries]
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          pattern: binary-*
-          merge-multiple: true
-      - uses: actions/download-artifact@v4
+          ref: ${{ needs.prepare.outputs.ref }}
+      - env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" -m "v$VERSION"
+          git push origin "refs/tags/v$VERSION"
+
+  crates:
+    name: crates.io
+    needs: [prepare, tag]
+    runs-on: ubuntu-latest
+    # What the trust on crates.io names.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: notes
-      - run: |
-          case "$GITHUB_REF_NAME" in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac
-          gh release create "$GITHUB_REF_NAME" pkg/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$GITHUB_REF_NAME" --notes-file notes.md $prerelease
+          ref: ${{ needs.prepare.outputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Publish the crates that are not there yet
         env:
-          GH_TOKEN: ${{ github.token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          missing=()
+          for crate in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | .name'); do
+            if curl -fsS -A "hazel-cms release workflow (github.com/$GITHUB_REPOSITORY)" \
+              "https://crates.io/api/v1/crates/$crate/$VERSION" >/dev/null 2>&1; then
+              echo "$crate $VERSION is published already"
+            else
+              missing+=(-p "$crate")
+            fi
+          done
+          # The dry run has built them. cargo puts them in the order they depend on each other.
+          [ ${#missing[@]} -eq 0 ] || cargo publish --locked --no-verify "${missing[@]}"
 
   image:
     name: container image
-    needs: [version, ci, binaries]
+    needs: [prepare, ci, binaries, tag]
+    # A dry run skips the tag, and builds the image without pushing it.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
       - uses: actions/download-artifact@v4
         with:
           pattern: binary-*
@@ -137,12 +238,15 @@ jobs:
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
+            type=semver,pattern={{version}},value=${{ inputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }}
+            type=raw,value=latest,enable=${{ !contains(inputs.version, '-') }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.ref }}
       - uses: docker/login-action@v3
-        if: github.ref_type == 'tag'
+        if: ${{ !inputs.dry_run }}
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -151,6 +255,65 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.ref_type == 'tag' }}
-          tags: ${{ steps.meta.outputs.tags || 'hazel-cms:dev' }}
+          push: ${{ !inputs.dry_run }}
+          tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  finish:
+    name: main and the GitHub release
+    needs: [prepare, tag, crates, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: main to the release commit
+        env:
+          REF: ${{ needs.prepare.outputs.ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if git merge-base --is-ancestor "$REF" HEAD; then
+            echo "main has it"
+          elif git merge-base --is-ancestor HEAD "$REF"; then
+            git push origin "$REF:refs/heads/main"
+          else
+            # main moved on while the release ran.
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git merge --no-ff -m "Merge release $VERSION" "$REF"
+            git push origin HEAD:refs/heads/main
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: notes
+          path: release
+      - name: The GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac
+          gh release view "v$VERSION" >/dev/null 2>&1 || gh release create "v$VERSION" release/pkg/* --verify-tag \
+            --title "v$VERSION" --notes-file release/notes.md $prerelease
+
+  # Whatever happened, the branch goes. The tag, once made, holds the commit.
+  cleanup:
+    needs: [prepare, finish, image]
+    if: ${{ always() && needs.prepare.outputs.branch != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+        run: |
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then git push origin --delete "$BRANCH"; fi

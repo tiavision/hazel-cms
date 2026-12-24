@@ -888,15 +888,20 @@ commands.
 
 ## Releasing
 
-1. Set the version in `Cargo.toml` (`[workspace.package]` and the `hazel-cms*` dependencies), run
-   `cargo build` so `Cargo.lock` follows, and give the version a section in `CHANGELOG.md`.
-2. Run the Release workflow by hand on `main`: it runs CI and builds everything, and publishes nothing.
-3. Push the tag, `v` and the version. The workflow stops if the tag, `Cargo.toml` and
-   `CHANGELOG.md` disagree or CI fails. Then it pushes the image, and publishes the GitHub release
-   with that section as its notes.
-4. Once the release is up, publish the library from the tag: `cargo publish --workspace` (add
-   `--dry-run` to try it first). It uploads the crates in the order they depend on each other. A
-   version on crates.io cannot be replaced or deleted. `hazel-cms-server` stays off crates.io.
+Write what changed under `## Unreleased` in `CHANGELOG.md` as you go. Then, on GitHub: Actions, Release, Run
+workflow on `main`, with a version such as `0.3.0` (`0.3.0-rc.1` for a pre-release). "Dry run" builds and checks
+everything and publishes nothing.
+
+The workflow (`.github/workflows/release.yml`) sets the version, runs CI and builds the binaries on that commit.
+When all of it passes, it tags the commit and publishes the crates, the container image and the GitHub release
+with the changelog's section as its notes. `main` then has the release commit: pull it. If a run fails after the
+tag, use "Re-run failed jobs". A version on crates.io cannot be replaced or deleted. `hazel-cms-server` stays off
+crates.io.
+
+crates.io lets the workflow publish without a stored token (trusted publishing). Each crate needs that set up
+once: on crates.io, the crate's Settings, Trusted Publishing, Add, GitHub, with owner `tiavision`, repository
+`hazel-cms`, workflow `release.yml` and environment `release`. A new crate has to be published by hand once
+before it has these settings.
 
 ## Roadmap
 
