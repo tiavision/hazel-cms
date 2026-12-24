@@ -1,6 +1,11 @@
 @import '@tiaforge-ui/temper/all.css';
 @import 'virtual:temper-icons.css';
 
+/* Links in the Markdown editor, as everywhere here. */
+:root {
+  --rt-link: var(--tm-accent);
+}
+
 /* A media preview: a fixed box, the image fitted inside it. */
 .cms-thumb {
   display: grid;

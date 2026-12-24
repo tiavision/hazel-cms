@@ -4,7 +4,7 @@ Copied from their repositories, because what the admin needs of them is not on n
 the folders (`file:../vendor/…`), and `admin/.npmrc` has npm install them as it would the published packages: after a
 change here, run `npm install` in `admin/` again.
 
-- `sinter-richtext/`: `@tiaforge-ui/sinter-richtext` (the admin's Markdown editor) at commit 87616cd of
+- `sinter-richtext/`: `@tiaforge-ui/sinter-richtext` (the admin's Markdown editor) at commit 44875c8 of
   [tiavision/sinter-richtext](https://github.com/tiavision/sinter-richtext), which is not on npm. Only the published
   files (`sinter/`, `README.md`, `LICENSE`) and a trimmed `package.json`. Once it is published, depend on the npm
   version in `admin/package.json` and delete this copy.

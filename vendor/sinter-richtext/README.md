@@ -74,6 +74,10 @@ The commands are `bold`, `italic`, `strikethrough`, `code`, `link`, `bulletList`
 in `<rt-editor>`. Typing `# `, `- `, `1. `, `[ ] `, `> ` or three backticks at the start of a line makes what it says, and Backspace
 at the start of the line takes it back. An address pasted over selected words links them.
 
+Its look follows the page's font and colors. `--rt-link`, set on the page or around the editor, is the color of links in the
+text (the browser's without it). The library's styles are in the layer `sinter-lib`: with a stylesheet that styles bare
+elements in a layer of its own (temper), put that layer first (`@layer tm, sinter-lib;` before any other CSS).
+
 ### What is saved
 
 - Each block of the text (a paragraph, a list, a table) keeps the markdown it came from. Only an edited one is written
