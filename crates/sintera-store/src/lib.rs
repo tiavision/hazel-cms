@@ -262,6 +262,10 @@ pub trait Store: Send + Sync + 'static {
         role: Option<sintera_core::Role>,
         collections: Option<Vec<String>>,
     ) -> Result<User>;
+    /// Sets or removes the role the login provider's claim gives, keeping the collection limit.
+    /// Marks the user's role as given by the claim until [`Store::set_user_role`] sets one.
+    /// Refuses to remove the last admin.
+    async fn set_claim_role(&self, id: &str, role: Option<sintera_core::Role>) -> Result<User>;
     /// Deletes a user and their sessions. Refuses to delete the last admin.
     async fn delete_user(&self, id: &str) -> Result<()>;
     async fn touch_user(&self, id: &str, at: &str) -> Result<()>;

@@ -442,3 +442,94 @@ async fn a_page_has_one_type_in_every_language() {
     let de = translate(&app, &other, "de").await;
     assert_eq!(de["type"], "runbook");
 }
+
+const AUTHOR: &[(&str, &str)] = &[("x-test-user", "bo"), ("x-test-role", "author")];
+
+/// An author's translation of someone else's page is theirs, but not what every language shares.
+#[tokio::test]
+async fn an_author_cannot_reach_other_peoples_versions() {
+    let (_cms, app, _dir) = open_cms().await;
+    let page = create(&app, "Home", None).await;
+    let other = create(&app, "Other", None).await;
+    let uri = format!("{DOCS}/{page}");
+    let r = send(
+        &app,
+        Method::POST,
+        &format!("{uri}/translations"),
+        Some(json!({ "locale": "de" })),
+        AUTHOR,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let first = r.body["rev"].as_i64().unwrap();
+    let de = format!("{uri}?locale=de");
+    let save = async |body: Value| send(&app, Method::PATCH, &de, Some(body), AUTHOR).await;
+
+    let r = save(json!({ "data": { "title": "Start" } })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    for body in [
+        json!({ "data": { "owner": "Bo" } }),
+        json!({ "data": {}, "parent_id": other }),
+    ] {
+        let r = save(body).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+        assert_eq!(r.body["code"], "shared_with_others");
+    }
+    let r = send(
+        &app,
+        Method::POST,
+        &format!("{uri}/move?locale=de"),
+        Some(json!({ "parent_id": other })),
+        AUTHOR,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+
+    // Nor by restoring a revision from before the shared field was set.
+    patch(&app, &page, "en", json!({ "owner": "Ana" })).await;
+    let restore = format!("{uri}/revisions/{first}/restore?locale=de");
+    let r = send(&app, Method::POST, &restore, Some(json!({})), AUTHOR).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert_eq!(get(&app, &uri).await.body["data"]["owner"], "Ana");
+    // An editor may.
+    let editor = &[("x-test-user", "ed"), ("x-test-role", "editor")];
+    let r = send(&app, Method::POST, &restore, Some(json!({})), editor).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// A shared field written into another language's draft is found there, and its links count.
+#[tokio::test]
+async fn shared_fields_update_the_other_languages_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = DOCS_MODEL.replace(
+        "  owner: { type: string, x-cms-localized: false }\n",
+        "  notes: { type: string, x-cms-widget: markdown, x-cms-search: true, x-cms-localized: false }\n",
+    );
+    let cms = sintera::Cms::builder()
+        .models(vec![sintera::Model::from_yaml("docs", &model).unwrap()])
+        .locales(["en", "de"])
+        .database(sintera::Database::path(dir.path().join("cms.db")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
+    let app = cms.router();
+    let home = create(&app, "Home", None).await;
+    let target = create(&app, "Target", None).await;
+    translate(&app, &home, "de").await;
+    translate(&app, &target, "de").await;
+    patch(&app, &home, "de", json!({ "title": "Startseite" })).await;
+    patch(
+        &app,
+        &home,
+        "en",
+        json!({ "notes": format!("Zeppelin [t](entry:{target})") }),
+    )
+    .await;
+    for (locale, title) in [("en", "Home"), ("de", "Startseite")] {
+        let r = get(&app, &format!("/admin/api/search?q=zeppelin&locale={locale}")).await;
+        assert_eq!(r.body["items"][0]["title"], title, "{}", r.body);
+        let r = get(&app, &format!("{DOCS}/{target}/backlinks?locale={locale}")).await;
+        assert_eq!(r.body["items"][0]["locale"], locale, "{}", r.body);
+    }
+}

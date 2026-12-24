@@ -3,6 +3,8 @@
 //! Every handler takes an [`Access`] (401 without a caller) and asks it for its [`Action`]
 //! (403 when the role or API key scope does not allow it).
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
@@ -11,7 +13,7 @@ use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sintera_core::{Entry, FieldError, Model, merge_data, slugify};
-use sintera_store::{EntryUpdate, Lookup, NewEntry, SingletonPut, StoreError};
+use sintera_store::{DeriveFn, EntryUpdate, Lookup, NewEntry, SharedFields, SingletonPut, StoreError};
 use utoipa::ToSchema;
 
 use crate::auth::{Access, Action};
@@ -182,11 +184,67 @@ pub(crate) async fn entry_response(
 
 /// Values of a localized model's shared fields in `data`, for the other variants (a shared
 /// field missing from `data` is removed there too).
-pub(crate) fn shared_values(m: &Model, data: &Map<String, Value>) -> Map<String, Value> {
-    m.shared_fields()
+pub(crate) fn shared_fields(state: &AppState, m: &Model, data: &Map<String, Value>) -> SharedFields {
+    let values: Map<String, Value> = m
+        .shared_fields()
         .into_iter()
         .map(|f| (f.to_owned(), data.get(f).cloned().unwrap_or(Value::Null)))
-        .collect()
+        .collect();
+    let mode = state.search_mode();
+    let derive = state
+        .models()
+        .get(&m.name)
+        .cloned()
+        .map(|m| -> DeriveFn { Arc::new(move |data: &Map<String, Value>| crate::wiki::derive(mode, &m, data)) });
+    SharedFields { values, derive }
+}
+
+/// Keeps a caller who may not publish (an author) within their own work. Refuses a change to
+/// - a version that is scheduled: the publish that is due would put it online unreviewed;
+/// - versions in other languages that belong to someone else, which shared fields, the type
+///   and the place in the tree (`whole`: one of the latter two changes) also write to.
+pub(crate) async fn check_reach(
+    state: &AppState,
+    access: &Access,
+    m: &Model,
+    current: &Entry,
+    shared: &SharedFields,
+    whole: bool,
+) -> Result<(), ApiError> {
+    if access.check(Action::Publish { collection: &m.name }).is_ok() {
+        return Ok(());
+    }
+    let not_scheduled = |e: &Entry| match &e.publish_at {
+        Some(at) => Err(ApiError::forbidden(
+            "scheduled",
+            format!("this entry is scheduled to be published at {at}; ask an editor to change it or to cancel that"),
+        )),
+        None => Ok(()),
+    };
+    not_scheduled(current)?;
+    if !m.localized || (!whole && shared.values.is_empty()) {
+        return Ok(());
+    }
+    for v in state.store().entry_variants(&m.name, &current.id).await? {
+        if v.row_id == current.row_id || (!whole && shared.apply(&v.data) == v.data) {
+            continue;
+        }
+        let update = Action::Update {
+            collection: &m.name,
+            owner: &v.created_by,
+        };
+        if access.check(update).is_err() {
+            return Err(ApiError::forbidden(
+                "shared_with_others",
+                format!(
+                    "this also changes the `{}` version, which belongs to someone else; ask an editor",
+                    v.locale
+                ),
+            ));
+        }
+        not_scheduled(&v)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn store_error(m: &Model, e: StoreError) -> ApiError {
@@ -321,7 +379,7 @@ pub async fn create_entry(
     let slug = ensure_slug(m, &mut data)?;
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
-    crate::wiki::prepare_save(&state, m, &locale, &mut data).await?;
+    crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let id = sintera_core::entry::new_id();
     let e = state
@@ -466,7 +524,7 @@ pub async fn translate_entry(
     )
     .await?;
     let slug = ensure_slug(m, &mut data)?;
-    crate::wiki::prepare_save(&state, m, &body.locale, &mut data).await?;
+    crate::wiki::prepare_save(&state, Some(&access), m, &body.locale, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let e = state
         .store()
@@ -567,9 +625,11 @@ pub async fn update_entry(
     let slug = ensure_slug(m, &mut data)?;
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
-    crate::wiki::prepare_save(&state, m, &locale, &mut data).await?;
+    crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
-    let shared = shared_values(m, &data);
+    let shared = shared_fields(&state, m, &data);
+    let moved = parent_id.as_ref().is_some_and(|p| *p != current.parent_id);
+    check_reach(&state, &access, m, &current, &shared, moved || page_type != old_type).await?;
     let retyped = crate::page_types::retype_others(&state, m, &current, page_type.as_deref(), &data).await?;
     let e = state
         .store()
@@ -835,9 +895,9 @@ pub async fn put_singleton(
     let message = take_message(&mut body);
     check(m, &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
-    crate::wiki::prepare_save(&state, m, &locale, &mut data).await?;
+    crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
-    let shared = shared_values(m, &data);
+    let shared = shared_fields(&state, m, &data);
     let (e, created) = state
         .store()
         .put_singleton(SingletonPut {

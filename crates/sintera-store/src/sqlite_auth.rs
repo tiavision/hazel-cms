@@ -10,7 +10,8 @@ use sqlx::SqlitePool;
 use crate::types::*;
 use crate::{Result, StoreError};
 
-const USER_COLUMNS: &str = "id, issuer, subject, email, name, role, collections, created_at, last_seen_at";
+const USER_COLUMNS: &str =
+    "id, issuer, subject, email, name, role, collections, role_from_claim, created_at, last_seen_at";
 
 #[derive(sqlx::FromRow)]
 struct UserRow {
@@ -21,6 +22,7 @@ struct UserRow {
     name: Option<String>,
     role: Option<String>,
     collections: Option<String>,
+    role_from_claim: bool,
     created_at: String,
     last_seen_at: Option<String>,
 }
@@ -41,6 +43,7 @@ impl TryFrom<UserRow> for User {
                 .map(serde_json::from_str::<Vec<String>>)
                 .transpose()
                 .map_err(|e| StoreError::Corrupt(e.to_string()))?,
+            role_from_claim: r.role_from_claim,
             id: r.id,
             issuer: r.issuer,
             subject: r.subject,
@@ -115,13 +118,8 @@ async fn other_admins(tx: &mut sqlx::SqliteConnection, id: &str) -> Result<i64> 
     )
 }
 
-pub async fn set_user_role(
-    pool: &SqlitePool,
-    id: &str,
-    role: Option<Role>,
-    collections: Option<Vec<String>>,
-) -> Result<User> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+/// Fails when the user does not exist or when `role` would leave the CMS without an admin.
+async fn check_role_change(tx: &mut sqlx::SqliteConnection, id: &str, role: Option<Role>) -> Result<()> {
     let current: Option<Option<String>> = sqlx::query_scalar("SELECT role FROM sintera_users WHERE id = ?")
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -129,13 +127,37 @@ pub async fn set_user_role(
     let Some(current) = current else {
         return Err(StoreError::NotFound);
     };
-    if current.as_deref() == Some("admin") && role != Some(Role::Admin) && other_admins(&mut tx, id).await? == 0 {
+    if current.as_deref() == Some("admin") && role != Some(Role::Admin) && other_admins(tx, id).await? == 0 {
         return Err(StoreError::LastAdmin);
     }
+    Ok(())
+}
+
+pub async fn set_user_role(
+    pool: &SqlitePool,
+    id: &str,
+    role: Option<Role>,
+    collections: Option<Vec<String>>,
+) -> Result<User> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    check_role_change(&mut tx, id, role).await?;
     let collections = collections.map(|c| serde_json::to_string(&c).expect("serializes"));
-    sqlx::query("UPDATE sintera_users SET role = ?, collections = ? WHERE id = ?")
+    sqlx::query("UPDATE sintera_users SET role = ?, collections = ?, role_from_claim = 0 WHERE id = ?")
         .bind(role.map(Role::as_str))
         .bind(collections)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    get_user(pool, id).await?.ok_or(StoreError::NotFound)
+}
+
+pub async fn set_claim_role(pool: &SqlitePool, id: &str, role: Option<Role>) -> Result<User> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    check_role_change(&mut tx, id, role).await?;
+    sqlx::query("UPDATE sintera_users SET role = ?, role_from_claim = ? WHERE id = ?")
+        .bind(role.map(Role::as_str))
+        .bind(role.is_some())
         .bind(id)
         .execute(&mut *tx)
         .await?;

@@ -31,13 +31,20 @@ pub(crate) fn title_of(m: &Model, data: &Map<String, Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether a save by `reader` (`None`: the operator, on the command line) may look into a
+/// collection.
+fn may_see(reader: Option<&Access>, collection: &str) -> bool {
+    reader.is_none_or(|a| a.may_read(collection))
+}
+
 /// Collections a `[[Title]]` can point to: every collection with a title field, the saving
-/// model's own first.
-fn link_collections<'a>(state: &'a AppState, own: &'a Model) -> Vec<(&'a str, &'a str)> {
+/// model's own first, without those `reader` may not read.
+fn link_collections<'a>(state: &'a AppState, reader: Option<&Access>, own: &'a Model) -> Vec<(&'a str, &'a str)> {
     let mut out: Vec<(&str, &str)> = Vec::new();
     let mut push = |m: &'a Model| {
         if let (false, Some(t)) = (m.is_singleton(), m.title_field.as_deref())
             && !out.iter().any(|(c, _)| *c == m.name)
+            && may_see(reader, &m.name)
         {
             out.push((m.name.as_str(), t));
         }
@@ -62,6 +69,7 @@ pub(crate) fn target_locales(state: &AppState, target: &Model, locale: &str) -> 
 /// What a typed `[[target]]` resolves to: `Ok(None)` when nothing matches.
 async fn resolve_wiki_link(
     state: &AppState,
+    reader: Option<&Access>,
     m: &Model,
     locale: &str,
     target: &str,
@@ -78,7 +86,7 @@ async fn resolve_wiki_link(
             .models()
             .iter()
             .map(|m| m.as_ref())
-            .filter(|x| x.is_tree())
+            .filter(|x| x.is_tree() && may_see(reader, &x.name))
             .collect();
         trees.sort_by_key(|x| x.name != m.name);
         for t in trees {
@@ -90,7 +98,7 @@ async fn resolve_wiki_link(
         }
     }
     let found = store
-        .find_by_title(&link_collections(state, m), target, &state.locale_chain(locale))
+        .find_by_title(&link_collections(state, reader, m), target, &state.locale_chain(locale))
         .await
         .unwrap_or_default();
     // Matches in the saving model win over matches elsewhere.
@@ -105,9 +113,10 @@ async fn resolve_wiki_link(
 
 /// Prepares Markdown fields for saving: `[[Page]]` links that match exactly one entry become
 /// `entry:` links, and the slug hints of `entry:` links are refreshed. An ambiguous `[[…]]`
-/// is a 422 that names the candidates.
+/// is a 422 that names the candidates. Only collections `reader` may read are looked at.
 pub(crate) async fn prepare_save(
     state: &AppState,
+    reader: Option<&Access>,
     m: &Model,
     locale: &str,
     data: &mut Map<String, Value>,
@@ -122,7 +131,7 @@ pub(crate) async fn prepare_save(
         let mut wiki = markdown::wiki_links(&source);
         wiki.reverse();
         for w in wiki {
-            match resolve_wiki_link(state, m, locale, &w.target).await {
+            match resolve_wiki_link(state, reader, m, locale, &w.target).await {
                 Ok(Some(e)) => {
                     let label = markdown::escape_label(&w.label);
                     let href = markdown::entry_href(&e.id, e.slug.as_deref());
@@ -161,6 +170,7 @@ pub(crate) async fn prepare_save(
                 .get_entries(&ids, &state.locale_chain(locale))
                 .await?
                 .into_iter()
+                .filter(|e| may_see(reader, &e.collection))
                 .map(|e| (e.id.clone(), e))
                 .collect();
             source = markdown::rewrite_entry_refs(&source, |r| {

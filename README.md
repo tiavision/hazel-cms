@@ -91,13 +91,14 @@ limit `session_max_hours`, default 7 days). Requests that change state with a se
 must send `X-CMS-Request: 1`, which a cross-site form cannot.
 
 **Roles.** A new user has no role (403 `no_access`) until an admin gives one, a bootstrap rule
-or `role_from_claim` applies.
+or `role_from_claim` applies. A role from the claim is checked at every sign-in and goes away when
+the claim no longer gives one; a role an admin gave stays.
 
 | Role | May |
 |---|---|
 | `admin` | Everything, including users, API keys and the audit log. |
 | `editor` | Create, edit, publish and delete any entry, edit singletons. Optionally limited to some collections. |
-| `author` | Create entries, edit their own, delete their own unpublished ones. No publishing, no singletons. |
+| `author` | Create entries, edit their own, delete their own unpublished ones. No publishing, no singletons. Cannot change an entry while it is scheduled to be published, nor what other people's language versions share with theirs (shared fields, type, place in the tree). |
 
 **API keys** (`Authorization: Bearer sintera_…`, only a hash is stored) carry scopes:
 `read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing).

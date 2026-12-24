@@ -1112,7 +1112,7 @@ async fn write_entry(
             .await
             .map_err(|e| describe(&e))?;
     }
-    crate::wiki::prepare_save(state, m, &p.locale, &mut data)
+    crate::wiki::prepare_save(state, None, m, &p.locale, &mut data)
         .await
         .map_err(|e| describe(&e))?;
     let slug = crate::admin::ensure_slug(m, &mut data).map_err(|e| describe(&e))?;
@@ -1146,7 +1146,7 @@ async fn write_entry(
                 .put_singleton(SingletonPut {
                     collection: m.name.clone(),
                     locale: p.locale.clone(),
-                    shared: crate::admin::shared_values(m, &data),
+                    shared: crate::admin::shared_fields(state, m, &data),
                     expected_rev: Some(e.rev),
                     data,
                     by: BY.into(),
@@ -1168,7 +1168,7 @@ async fn write_entry(
                     retyped,
                     page_type: p.page_type.clone(),
                     locale: p.locale.clone(),
-                    shared: crate::admin::shared_values(m, &data),
+                    shared: crate::admin::shared_fields(state, m, &data),
                     collection: m.name.clone(),
                     id: e.id.clone(),
                     expected_rev: Some(e.rev),
@@ -1191,7 +1191,7 @@ async fn write_entry(
                 .put_singleton(SingletonPut {
                     collection: m.name.clone(),
                     locale: p.locale.clone(),
-                    shared: crate::admin::shared_values(m, &data),
+                    shared: crate::admin::shared_fields(state, m, &data),
                     expected_rev: None,
                     data,
                     by: BY.into(),

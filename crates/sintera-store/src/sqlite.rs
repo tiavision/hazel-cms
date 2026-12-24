@@ -3,7 +3,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sintera_core::{Entry, EntryStatus, fractional};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
@@ -371,14 +371,14 @@ async fn write_derived(conn: &mut SqliteConnection, e: &Entry, state: &str, deri
 
 /// Writes shared field values into the drafts of an entry's other language variants. Each variant
 /// whose draft changes gets a new revision (so a published one shows as changed) and an `update`
-/// event; its links and search rows stay as they were.
+/// event, and its draft's links and search rows follow.
 async fn write_shared(
     conn: &mut SqliteConnection,
     e: &Entry,
-    shared: &Map<String, Value>,
+    shared: &SharedFields,
     meta: &RevisionMeta,
 ) -> Result<()> {
-    if shared.is_empty() || e.locale.is_empty() {
+    if shared.values.is_empty() || e.locale.is_empty() {
         return Ok(());
     }
     let others: Vec<String> =
@@ -395,15 +395,7 @@ async fn write_shared(
         let Some(other) = fetch_one_entry(conn, &e.collection, &row).await? else {
             continue;
         };
-        let mut data = other.data.clone();
-        for (k, v) in shared {
-            // A merge patch: `null` removes the field.
-            if v.is_null() {
-                data.remove(k);
-            } else {
-                data.insert(k.clone(), v.clone());
-            }
-        }
+        let data = shared.apply(&other.data);
         if data == other.data {
             continue;
         }
@@ -418,6 +410,9 @@ async fn write_shared(
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(conn, &other, &meta).await?;
+        if let Some(derive) = &shared.derive {
+            write_derived(conn, &other, "draft", &derive(&other.data)).await?;
+        }
         record_event(
             conn,
             NewEvent {
@@ -2092,6 +2087,10 @@ impl Store for SqliteStore {
         collections: Option<Vec<String>>,
     ) -> Result<User> {
         crate::sqlite_auth::set_user_role(&self.pool, id, role, collections).await
+    }
+
+    async fn set_claim_role(&self, id: &str, role: Option<sintera_core::Role>) -> Result<User> {
+        crate::sqlite_auth::set_claim_role(&self.pool, id, role).await
     }
 
     async fn delete_user(&self, id: &str) -> Result<()> {

@@ -425,6 +425,7 @@ pub async fn move_entry(
         collection: &m.name,
         owner: &current.created_by,
     })?;
+    crate::admin::check_reach(&state, &access, m, &current, &Default::default(), true).await?;
     if mv.parent_id != current.parent_id {
         let ty = m.type_or_default(current.page_type.as_deref());
         crate::page_types::check_place(&state, m, mv.parent_id.as_deref(), &locale, ty.as_deref(), "/parent_id")

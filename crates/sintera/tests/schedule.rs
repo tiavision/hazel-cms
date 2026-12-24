@@ -209,3 +209,29 @@ async fn scheduled_publish_and_unpublish_run_when_due() {
     assert_eq!(cms.publish_due().await, 0);
     assert_eq!(cms.publish_due().await, 0);
 }
+
+/// Otherwise an author's later edit would go online without anyone looking at it.
+#[tokio::test]
+async fn an_author_cannot_change_what_is_scheduled() {
+    let (_cms, app, _dir) = open_cms().await;
+    let author = &[("x-test-user", "bo"), ("x-test-role", "author")];
+    let body = json!({ "data": { "title": "Draft" } });
+    let r = send(&app, Method::POST, PAGES, Some(body), author).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let url = format!("{PAGES}/{}", r.body["id"].as_str().unwrap());
+    let schedule_url = format!("{url}/schedule");
+    let r = schedule(&app, &schedule_url, json!({ "publish_at": "2999-01-01T00:00:00Z" })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let edit = json!({ "data": { "title": "Changed" } });
+    let r = send(&app, Method::PATCH, &url, Some(edit.clone()), author).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert_eq!(r.body["code"], "scheduled");
+    // An editor may, and the author again once it is cancelled.
+    let r = send(&app, Method::PATCH, &url, Some(edit.clone()), &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = schedule(&app, &schedule_url, json!({ "publish_at": null })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = send(&app, Method::PATCH, &url, Some(edit), author).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}

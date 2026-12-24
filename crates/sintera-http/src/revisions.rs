@@ -189,7 +189,9 @@ pub async fn restore_entry_revision(
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
-    let shared = crate::admin::shared_values(m, &data);
+    let shared = crate::admin::shared_fields(&state, m, &data);
+    let whole = page_type != m.type_or_default(current.page_type.as_deref());
+    crate::admin::check_reach(&state, &access, m, &current, &shared, whole).await?;
     let retyped = crate::page_types::retype_others(&state, m, &current, page_type.as_deref(), &data).await?;
     let e = state
         .store()
@@ -275,8 +277,9 @@ pub async fn restore_singleton_revision(
     }
     let r = one(&state, m, &current, rev).await?;
     check(m, &r.data)?;
+    crate::media::check_media_fields(&state, m, &r.data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &r.data);
-    let shared = crate::admin::shared_values(m, &r.data);
+    let shared = crate::admin::shared_fields(&state, m, &r.data);
     let (e, _) = state
         .store()
         .put_singleton(SingletonPut {

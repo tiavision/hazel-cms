@@ -241,6 +241,13 @@ async fn cms(fake: &Fake) -> (sintera::Cms, Router, tempfile::TempDir) {
 
 /// Runs a whole login: CMS → provider → CMS. Returns the callback's response.
 async fn login(app: &Router, fake: &Fake, who: NextLogin, return_to: Option<&str>) -> Res {
+    let (path, cookie) = start_login(app, fake, who, return_to).await;
+    as_cookie(app, Method::GET, &path, None, &cookie).await
+}
+
+/// A login up to the provider's redirect back: the callback's path, and the cookie the browser
+/// that started the login holds.
+async fn start_login(app: &Router, fake: &Fake, who: NextLogin, return_to: Option<&str>) -> (String, String) {
     *fake.next.lock().unwrap() = who;
     let mut uri = "/auth/login?provider=pocketid".to_owned();
     if let Some(r) = return_to {
@@ -248,6 +255,9 @@ async fn login(app: &Router, fake: &Fake, who: NextLogin, return_to: Option<&str
     }
     let r = get(app, &uri).await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let set = r.headers["set-cookie"].to_str().unwrap();
+    assert!(set.contains("HttpOnly") && set.contains("SameSite=Lax"), "{set}");
+    let cookie = set.split(';').next().unwrap().to_owned();
     let authorize = r.headers["location"].to_str().unwrap().to_owned();
     assert!(
         authorize.starts_with(&format!("{}/authorize?", fake.issuer)),
@@ -265,7 +275,7 @@ async fn login(app: &Router, fake: &Fake, who: NextLogin, return_to: Option<&str
         .strip_prefix("http://cms.test")
         .expect("redirect URI under public_url");
     assert!(path.starts_with("/auth/callback?"), "{path}");
-    get(app, path).await
+    (path.to_owned(), cookie)
 }
 
 fn session_cookie(r: &Res) -> String {
@@ -473,6 +483,68 @@ async fn bad_logins_are_refused() {
     )
     .await;
     assert_eq!(r.headers["location"], "/admin/");
+    // Browsers drop the tab, which would leave `//evil.example`.
+    for to in ["//evil.example", "/%09/evil.example", "/%5Cevil.example"] {
+        let r = login(&app, &fake, NextLogin::new("ana-sub", "ana@example.com"), Some(to)).await;
+        assert_eq!(r.headers["location"], "/admin/", "{to}");
+    }
+}
+
+/// Otherwise a callback link would sign someone else in to the sender's account.
+#[tokio::test]
+async fn a_login_ends_in_the_browser_that_started_it() {
+    let fake = fake_provider().await;
+    let (_cms, app, _dir) = cms(&fake).await;
+    let who = || NextLogin::new("mallory", "mallory@example.com");
+    let (path, cookie) = start_login(&app, &fake, who(), None).await;
+    let r = get(&app, &path).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(r.headers.get("set-cookie").is_none());
+    // The cookie of another login does not help.
+    let (_, other) = start_login(&app, &fake, who(), None).await;
+    let r = as_cookie(&app, Method::GET, &path, None, &other).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // The right browser can still finish, and its login cookie is removed.
+    let r = as_cookie(&app, Method::GET, &path, None, &cookie).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let set: Vec<_> = r.headers.get_all("set-cookie").iter().collect();
+    assert_eq!(set.len(), 2);
+    assert!(set[1].to_str().unwrap().contains("Max-Age=0"));
+}
+
+#[tokio::test]
+async fn a_role_from_the_claim_ends_with_it() {
+    let fake = fake_provider().await;
+    let (_cms, app, _dir) = cms(&fake).await;
+    let bo = |groups: &[&str]| {
+        let mut l = NextLogin::new("bo-sub", "bo@example.com");
+        l.groups = groups.iter().map(|g| g.to_string()).collect();
+        l
+    };
+    let role = async |c: &str| {
+        let me = as_cookie(&app, Method::GET, "/admin/api/me", None, c).await;
+        me.body["role"].clone()
+    };
+    let first = session_cookie(&login(&app, &fake, bo(&["writers"]), None).await);
+    assert_eq!(role(&first).await, "author");
+    let second = session_cookie(&login(&app, &fake, bo(&[]), None).await);
+    assert_eq!(role(&second).await, Value::Null);
+    assert_eq!(role(&first).await, Value::Null, "older sessions too");
+
+    // A role an admin gave does not depend on the claim.
+    let ana = session_cookie(&login(&app, &fake, NextLogin::new("ana-sub", "ana@example.com"), None).await);
+    let id = me_id(&app, &first).await;
+    let r = as_cookie(
+        &app,
+        Method::PATCH,
+        &format!("/admin/api/users/{id}"),
+        Some(json!({ "role": "editor" })),
+        &ana,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let third = session_cookie(&login(&app, &fake, bo(&[]), None).await);
+    assert_eq!(role(&third).await, "editor");
 }
 
 #[tokio::test]
@@ -482,6 +554,8 @@ async fn replayed_callback_is_refused() {
     *fake.next.lock().unwrap() = NextLogin::new("ana-sub", "ana@example.com");
     let r = get(&app, "/auth/login").await; // the only provider is the default
     let authorize = r.headers["location"].to_str().unwrap().to_owned();
+    let set = r.headers["set-cookie"].to_str().unwrap();
+    let cookie = set.split(';').next().unwrap();
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -493,8 +567,9 @@ async fn replayed_callback_is_refused() {
         .strip_prefix("http://cms.test")
         .unwrap()
         .to_owned();
-    assert_eq!(get(&app, &callback).await.status, StatusCode::SEE_OTHER);
-    let again = get(&app, &callback).await;
+    let first = as_cookie(&app, Method::GET, &callback, None, cookie).await;
+    assert_eq!(first.status, StatusCode::SEE_OTHER);
+    let again = as_cookie(&app, Method::GET, &callback, None, cookie).await;
     assert_eq!(again.status, StatusCode::BAD_REQUEST);
     assert!(again.body["message"].as_str().unwrap().contains("already used"));
 }

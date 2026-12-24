@@ -146,10 +146,13 @@ fn provider<'a>(state: &'a AppState, id: Option<&str>) -> Result<&'a Provider, A
     .ok_or_else(|| ApiError::not_found("no such login provider"))
 }
 
-/// Only same-site paths; never `//host` or a full URL.
+/// Only same-site paths; never `//host` or a full URL. Browsers drop tabs and newlines from a
+/// URL, so `/<tab>/host` would be `//host` too.
 fn safe_return_to(state: &AppState, r: Option<&str>) -> String {
     match r {
-        Some(r) if r.starts_with('/') && !r.starts_with("//") && !r.contains('\\') => r.to_owned(),
+        Some(r) if r.starts_with('/') && !r.starts_with("//") && !r.contains(|c: char| c == '\\' || c.is_control()) => {
+            r.to_owned()
+        }
         _ => state.url("/admin/"),
     }
 }
@@ -165,6 +168,17 @@ fn redirect(to: &str) -> Response {
 }
 
 fn session_cookie(state: &AppState, value: &str, max_age: i64) -> HeaderValue {
+    http_only_cookie(state, &state.auth().config.cookie_name, value, max_age)
+}
+
+/// Marks the browser that started a login, so that nobody can sign another person in to their own
+/// account by sending them a callback link. One cookie per login: two tabs can sign in at once.
+fn login_cookie_name(state: &AppState, login_state: &str) -> String {
+    let hash = keys::sha256_hex(login_state);
+    format!("{}_login_{}", state.auth().config.cookie_name, &hash[..32])
+}
+
+fn http_only_cookie(state: &AppState, name: &str, value: &str, max_age: i64) -> HeaderValue {
     let auth = state.auth();
     let path = if state.base_path().is_empty() {
         "/"
@@ -173,8 +187,7 @@ fn session_cookie(state: &AppState, value: &str, max_age: i64) -> HeaderValue {
     };
     let secure = if auth.secure_cookies { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}",
-        auth.config.cookie_name
+        "{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
     ))
     .expect("cookie is ASCII")
 }
@@ -209,7 +222,12 @@ pub async fn login(State(state): State<AppState>, RawQuery(query): RawQuery) -> 
             created_at: sintera_core::time::now(),
         })
         .await?;
-    Ok(redirect(url.as_str()))
+    let mut res = redirect(url.as_str());
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        http_only_cookie(&state, &login_cookie_name(&state, csrf.secret()), "1", LOGIN_TTL_SECS),
+    );
+    Ok(res)
 }
 
 /// The ID token's claims as JSON. Only called after the token was verified.
@@ -247,7 +265,11 @@ fn is_bootstrap_admin(state: &AppState, issuer: &str, subject: &str, claims: &Va
 }
 
 /// `GET /auth/callback`: finishes a login, starts a session and returns to the admin.
-pub async fn callback(State(state): State<AppState>, RawQuery(query): RawQuery) -> Result<Response, ApiError> {
+pub async fn callback(
+    State(state): State<AppState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let pairs = query_pairs(query.as_deref());
     if let Some(err) = param(&pairs, "error") {
         let desc = param(&pairs, "error_description").unwrap_or("");
@@ -258,6 +280,12 @@ pub async fn callback(State(state): State<AppState>, RawQuery(query): RawQuery) 
     let (Some(code), Some(state_param)) = (param(&pairs, "code"), param(&pairs, "state")) else {
         return Err(ApiError::bad_request("missing `code` or `state`"));
     };
+    let login_cookie = login_cookie_name(&state, state_param);
+    if cookie(&headers, &login_cookie).is_none() {
+        return Err(ApiError::bad_request(
+            "this login was not started in this browser, or it expired; start again",
+        ));
+    }
     let expired = || ApiError::bad_request("this login expired or was already used; start again");
     let login = state.store().take_login_state(state_param).await?.ok_or_else(expired)?;
     if login.created_at < sintera_core::time::from_now(-LOGIN_TTL_SECS) {
@@ -315,17 +343,23 @@ pub async fn callback(State(state): State<AppState>, RawQuery(query): RawQuery) 
     let mut user = store
         .upsert_user(&issuer, &subject, email.as_deref(), name.as_deref(), &now)
         .await?;
-    if user.role.is_none() && is_bootstrap_admin(&state, &issuer, &subject, &raw) {
+    let bootstrap = is_bootstrap_admin(&state, &issuer, &subject, &raw);
+    if user.role.is_none() && bootstrap {
         user = store.set_user_role(&user.id, Some(Role::Admin), None).await?;
         tracing::info!(user = %user.id, "bootstrap admin signed in");
     }
-    if let Some(role) = claim_role(&state, &raw)
-        && user.role != Some(role)
-    {
-        match store
-            .set_user_role(&user.id, Some(role), user.collections.clone())
-            .await
-        {
+    if state.auth().config.role_from_claim.is_some() {
+        let applied = match claim_role(&state, &raw) {
+            Some(role) if user.role != Some(role) || !user.role_from_claim => {
+                store.set_claim_role(&user.id, Some(role)).await
+            }
+            // Without a role in the claim, a role the claim gave earlier goes away; one from an
+            // admin stays.
+            None if user.role_from_claim && bootstrap => store.set_user_role(&user.id, Some(Role::Admin), None).await,
+            None if user.role_from_claim => store.set_claim_role(&user.id, None).await,
+            _ => Ok(user.clone()),
+        };
+        match applied {
             Ok(u) => user = u,
             Err(e) => tracing::warn!(user = %user.id, error = %e, "could not apply the role from the claim"),
         }
@@ -355,7 +389,9 @@ pub async fn callback(State(state): State<AppState>, RawQuery(query): RawQuery) 
 
     let mut res = redirect(login.return_to.as_deref().unwrap_or(&state.url("/admin/")));
     res.headers_mut()
-        .insert(header::SET_COOKIE, session_cookie(&state, &session_token, max_age));
+        .append(header::SET_COOKIE, session_cookie(&state, &session_token, max_age));
+    res.headers_mut()
+        .append(header::SET_COOKIE, http_only_cookie(&state, &login_cookie, "", 0));
     Ok(res)
 }
 

@@ -70,9 +70,9 @@ pub struct EntryUpdate {
     pub parent_id: Option<Option<String>>,
     /// Trees with page types: the type after the save (the current one when unchanged).
     pub page_type: Option<String>,
-    /// Localized models: values of shared fields (`x-cms-localized: false`) to write into the
-    /// entry's other language variants' drafts in the same transaction (`null` removes one).
-    pub shared: Map<String, Value>,
+    /// Localized models: shared fields to write into the entry's other language variants' drafts
+    /// in the same transaction.
+    pub shared: SharedFields,
     /// Localized trees with page types: a page has one type in every language, so a type
     /// change rewrites the other language versions' drafts in the same transaction.
     pub retyped: Vec<Retyped>,
@@ -94,12 +94,48 @@ pub struct Retyped {
     pub derived: Derived,
 }
 
+/// Values of a localized model's shared fields (`x-cms-localized: false`) after a save.
+#[derive(Clone, Default)]
+pub struct SharedFields {
+    /// `null` removes a field.
+    pub values: Map<String, Value>,
+    /// What a variant's draft derives once it holds the values; without it the variant's links
+    /// and search rows stay as they were.
+    pub derive: Option<DeriveFn>,
+}
+
+pub type DeriveFn = std::sync::Arc<dyn Fn(&Map<String, Value>) -> Derived + Send + Sync>;
+
+impl std::fmt::Debug for SharedFields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedFields")
+            .field("values", &self.values)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SharedFields {
+    /// `data` with the shared values in it.
+    pub fn apply(&self, data: &Map<String, Value>) -> Map<String, Value> {
+        let mut data = data.clone();
+        for (k, v) in &self.values {
+            // A merge patch: `null` removes the field.
+            if v.is_null() {
+                data.remove(k);
+            } else {
+                data.insert(k.clone(), v.clone());
+            }
+        }
+        data
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SingletonPut {
     pub collection: String,
-    /// Localized models: values of shared fields (`x-cms-localized: false`) to write into the
-    /// entry's other language variants' drafts in the same transaction (`null` removes one).
-    pub shared: Map<String, Value>,
+    /// Localized models: shared fields to write into the entry's other language variants' drafts
+    /// in the same transaction.
+    pub shared: SharedFields,
     /// The variant's language; empty for models that are not localized.
     pub locale: String,
     pub expected_rev: Option<i64>,
@@ -260,6 +296,8 @@ pub struct User {
     pub role: Option<sintera_core::Role>,
     /// Limits an editor or author to these collections; `None` means all.
     pub collections: Option<Vec<String>>,
+    /// The role came from the login provider's claim, not from an admin.
+    pub role_from_claim: bool,
     pub created_at: String,
     pub last_seen_at: Option<String>,
 }

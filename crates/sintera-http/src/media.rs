@@ -595,10 +595,16 @@ pub async fn update_media(
     Ok(Json(MediaBody::new(&state, &m, true)))
 }
 
-async fn uses_with_titles(state: &AppState, uses: Vec<MediaUse>) -> Result<Vec<MediaUseBody>, ApiError> {
+/// Titles are left out for collections the caller may not read.
+async fn uses_with_titles(
+    state: &AppState,
+    access: &Access,
+    uses: Vec<MediaUse>,
+) -> Result<Vec<MediaUseBody>, ApiError> {
     let mut out = Vec::with_capacity(uses.len());
     for u in uses {
-        let title = match state.models().get(&u.collection) {
+        let model = state.models().get(&u.collection).filter(|m| access.may_read(&m.name));
+        let title = match model {
             Some(model) => {
                 let lookup = if model.is_singleton() {
                     sintera_store::Lookup::Singleton
@@ -651,7 +657,7 @@ pub async fn media_usage(
     let m = load(&state, &id).await?;
     let uses = state.store().media_uses(&m.id).await?;
     Ok(Json(MediaUsage {
-        items: uses_with_titles(&state, uses).await?,
+        items: uses_with_titles(&state, &access, uses).await?,
     }))
 }
 
@@ -680,7 +686,7 @@ pub async fn delete_media(
     access.require(Action::DeleteMedia { owner: &m.created_by })?;
     let uses = state.store().media_uses(&m.id).await?;
     if !uses.is_empty() {
-        let uses = uses_with_titles(&state, uses).await?;
+        let uses = uses_with_titles(&state, &access, uses).await?;
         let n = uses.len();
         return Err(ApiError {
             status: StatusCode::CONFLICT,
