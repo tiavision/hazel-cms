@@ -11,7 +11,7 @@ use sintera_core::{FieldError, Models, Role};
 use sintera_store::{ApiKey, AuditEntry, Store, User};
 use utoipa::ToSchema;
 
-use crate::auth::{Access, Action, keys, me_json};
+use crate::auth::{Access, Action, Via, keys, me_json};
 use crate::body::json_body;
 use crate::error::{ApiError, ErrorBody, UnauthenticatedBody};
 use crate::state::AppState;
@@ -35,6 +35,10 @@ pub struct MeBody {
     pub collections: Option<Vec<String>>,
     /// Scopes of an API key; empty otherwise.
     pub scopes: Vec<String>,
+    /// For a host's sign-in: where the Sign out button posts a form (`Identity::logout_url`).
+    /// Null for OIDC sessions (they sign out at `/auth/logout`), API keys, and hosts without one.
+    #[schema(nullable)]
+    pub sign_out_url: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -201,8 +205,14 @@ fn parse_body<T: serde::de::DeserializeOwned>(headers: &HeaderMap, bytes: &Bytes
         (status = 401, description = "Not signed in", body = UnauthenticatedBody),
     )
 )]
-pub async fn me(access: Access) -> Json<Value> {
-    Json(me_json(&access))
+pub async fn me(State(state): State<AppState>, access: Access) -> Json<Value> {
+    let mut body = me_json(&access);
+    let sign_out = match access.via {
+        Via::Host => state.identity().and_then(|i| i.logout_url()),
+        Via::Session | Via::ApiKey => None,
+    };
+    body["sign_out_url"] = json!(sign_out);
+    Json(body)
 }
 
 /// Everyone who has signed in.

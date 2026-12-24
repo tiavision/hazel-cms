@@ -478,3 +478,23 @@ describe('personal collections', () => {
     expect(cms.linkCollections(all[0], [all[0]!])).toBeNull();
   });
 });
+
+describe('users', () => {
+  const u = (id: string, name: string | null, role: string | null, email: string | null = null) => ({ id, subject: `s-${id}`, name, email, role });
+
+  test('people without a role come first, then by name', () => {
+    const list = [u('1', 'Zoe', 'admin'), u('2', 'bea', 'editor'), u('3', 'Max', null), u('4', null, null, 'al@example.com')];
+    expect(cms.usersInOrder(list).map((x) => x.id)).toEqual(['4', '3', '2', '1']);
+    expect(cms.usersInOrder(null)).toEqual([]);
+  });
+
+  test('names, roles and the select', () => {
+    expect(cms.userName(u('1', null, null, 'al@example.com'))).toBe('al@example.com');
+    expect(cms.userName(u('1', null, null))).toBe('s-1');
+    expect(cms.roleLabel('editor')).toBe('an editor');
+    expect(cms.roleLabel(null)).toBe('without a role');
+    expect(cms.roleOrNull('')).toBeNull();
+    expect(cms.roleOrNull('author')).toBe('author');
+    expect(cms.roleOrNull('owner')).toBeNull();
+  });
+});

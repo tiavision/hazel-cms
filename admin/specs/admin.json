@@ -4719,6 +4719,13 @@
               "type": "string"
             },
             "description": "Scopes of an API key; empty otherwise."
+          },
+          "sign_out_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a host's sign-in: where the Sign out button posts a form (`Identity::logout_url`).\nNull for OIDC sessions (they sign out at `/auth/logout`), API keys, and hosts without one."
           }
         }
       },

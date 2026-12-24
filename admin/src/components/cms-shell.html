@@ -37,6 +37,8 @@
       </template>
       <template data-sn-if="cmsMe?.role == 'admin'">
         <span data-tm-caption data-tm-rail-label>Admin</span>
+        <a href="/__sintera__/admin/users" data-tm-icon="users"
+           data-sn-attr="{ 'aria-current': current == '$users' ? 'page' : null }"><span>Users</span></a>
         <a href="/__sintera__/admin/webhooks" data-tm-icon="send"
            data-sn-attr="{ 'aria-current': current == '$webhooks' ? 'page' : null }"><span>Webhooks</span></a>
       </template>
@@ -45,6 +47,12 @@
         <template data-sn-if="cmsMe?.via == 'session'">
           <button type="button" data-tm-variant="ghost" data-tm-icon="log-out"
                   data-sn-post="/auth/logout" data-sn-then="navigate($result.redirect ?? '/__sintera__/admin/login')"><span>Sign out</span></button>
+        </template>
+        <!-- A host's own sign-in (Identity::logout_url): a plain form, so the host ends its session and redirects. -->
+        <template data-sn-if="cmsMe?.via == 'host' && cmsMe?.sign_out_url">
+          <form method="post" data-sn-attr="{ action: cmsMe?.sign_out_url }">
+            <button data-tm-variant="ghost" data-tm-icon="log-out"><span>Sign out</span></button>
+          </form>
         </template>
       </footer>
     </nav>

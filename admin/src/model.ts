@@ -1525,4 +1525,49 @@ export function isSingleton(c: Change, models: readonly ModelLike[]): boolean {
   return models.some((m) => m.name == c.collection && m.kind == 'singleton');
 }
 
+// --- Users ---------------------------------------------------------------------------------------
+
+export interface UserLike {
+  id: string;
+  subject: string;
+  name?: string | null;
+  email?: string | null;
+  role?: string | null;
+  collections?: string[] | null;
+  last_seen_at?: string | null;
+}
+
+/** The roles an admin can give, and "no role", in the order the Users page offers them. */
+export const ROLES: readonly { value: '' | 'admin' | 'editor' | 'author'; label: string }[] = [
+  { value: '', label: 'No role yet' },
+  { value: 'admin', label: 'Admin' },
+  { value: 'editor', label: 'Editor' },
+  { value: 'author', label: 'Author' },
+];
+
+export function noUser(): UserLike | null {
+  return null;
+}
+
+/** The role a select's value stands for: `''` is no role. */
+export function roleOrNull(value: string): 'admin' | 'editor' | 'author' | null {
+  return value == 'admin' || value == 'editor' || value == 'author' ? value : null;
+}
+
+/** A role in words, for a sentence: "an editor", or "without a role". */
+export function roleLabel(role: string | null | undefined): string {
+  return role ? 'an ' + role : 'without a role';
+}
+
+/** What to call someone: their name, else their email, else the id their sign-in knows them by. */
+export function userName(u: UserLike | null | undefined): string {
+  return u ? (u.name || u.email || u.subject) : '';
+}
+
+/** People without a role first (they are waiting for one), then by name. */
+export function usersInOrder<T extends UserLike>(users: readonly T[] | null | undefined): T[] {
+  const key = (u: T) => userName(u).toLowerCase();
+  return [...(users ?? [])].sort((a, b) => Number(a.role != null) - Number(b.role != null) || key(a).localeCompare(key(b)));
+}
+
 export * from './diff';

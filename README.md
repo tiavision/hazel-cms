@@ -152,6 +152,8 @@ all content.
   replaces with its base path at startup, so one build serves any mount point.
 - Signed out, it sends you to its own sign-in page (the OIDC providers), or, when embedded, to
   the `login_url` of the host's `Identity` with `?next=<path>` to come back to.
+- Admins see everyone who has signed in under Admin, Users: they give each person a role or
+  remove them. Someone new has no role until then.
 - `admin_ui = false` in `[cms]` (or `.admin_ui(false)` on the builder) turns it off; the API stays.
 - Its pages only place components (`cms-shell`, `cms-collection`, `cms-editor`, `cms-field-*`),
   its helpers are named `cms.*` and its types `Cms*`, so a later release can ship them as a
@@ -674,7 +676,9 @@ tasks.await??;
 
 - **Identity.** Implement `sintera::Identity` (given the request parts, return a `Principal`
   or `None`). Without a principal the admin API answers 401 with the host's `login_url`. A
-  principal with `roles: None` takes its role from the CMS's users table, which admins edit.
+  principal with `roles: None` takes its role from the CMS's users table, which admins edit
+  (Admin, Users). With a `logout_url`, the admin shows a Sign out button that posts a plain
+  form there, so the host ends its own session and redirects.
   API keys work alongside the host identity; the built-in OIDC login is optional.
 - **Database.** A separate SQLite file is recommended (SQLite has one writer at a time). A
   shared file works too: every CMS table is prefixed `sintera_`, and the CMS records its

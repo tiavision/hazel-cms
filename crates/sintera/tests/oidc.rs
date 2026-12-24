@@ -322,6 +322,8 @@ async fn login_session_and_logout() {
     assert_eq!(me.status, StatusCode::OK);
     assert_eq!(me.body["role"], "admin");
     assert_eq!(me.body["via"], "session");
+    // OIDC sessions sign out at /auth/logout, which the admin knows.
+    assert!(me.body["sign_out_url"].is_null());
     assert_eq!(me.body["email"], "ana@example.com");
     assert_eq!(me.body["name"], "User ana-sub");
 

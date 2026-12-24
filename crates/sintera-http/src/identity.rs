@@ -38,4 +38,11 @@ pub trait Identity: Send + Sync + 'static {
     fn login_url(&self) -> Option<String> {
         None
     }
+
+    /// Where someone signs out. The admin's Sign out button submits a plain form there with
+    /// `POST`, so the host can end its session, clear its cookie and redirect. `None` (the
+    /// default) shows no button: signing out is up to the host.
+    fn logout_url(&self) -> Option<String> {
+        None
+    }
 }

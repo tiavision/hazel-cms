@@ -1,0 +1,84 @@
+<!-- Users (admins only): everyone who has signed in, their role, and Remove. Signing in itself (OIDC, or a
+     host's own accounts and invitations) is managed elsewhere; this page only decides what each person may do. -->
+<template>
+  <div data-tm-layout="stack" data-tm-gap="lg" data-sn-state="{ error: '', saved: '', personal: cms.noUser() }">
+    <sn-resource name="cmsUsers" src="/admin/api/users" select="items" key="id"></sn-resource>
+
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <h1 data-tm-grow>Users</h1>
+    </div>
+    <p data-tm-muted>Everyone who has signed in to the admin. Someone new can't do anything until you give them a
+      role: an admin can change everything, an editor any entry, an author only their own.</p>
+
+    <div role="alert">
+      <template data-sn-if="error">
+        <div data-tm-callout data-tm-tone="danger" data-sn-text="error"></div>
+      </template>
+      <template data-sn-if="personal">
+        <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="xs">
+          <strong data-sn-text="cms.userName(personal) + ' has personal content'"></strong>
+          <span>Their entries in personal collections and their personal files are deleted with them. This can't be undone.</span>
+          <div data-tm-layout="row" data-tm-gap="sm">
+            <button type="button" data-tm-tone="danger"
+                    data-sn-delete="/admin/api/users/{personal?.id}?force=true" data-sn-when="personal"
+                    data-sn-then="personal = null; refresh(cmsUsers)"
+                    data-sn-catch="personal = null; error = $error.detail ?? $error.message">Remove with their content</button>
+            <button type="button" data-tm-variant="secondary" data-sn-on-click="personal = null">Keep them</button>
+          </div>
+        </div>
+      </template>
+    </div>
+    <div role="status" data-tm-muted data-sn-text="saved"></div>
+
+    <table>
+      <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Last seen</th><th scope="col"><span data-tm-sr-only>Actions</span></th></tr></thead>
+      <tbody>
+        <template data-sn-for="u in cms.usersInOrder(cmsUsers)">
+          <tr>
+            <td>
+              <div data-tm-layout="stack" data-tm-gap="xs">
+                <strong data-sn-text="cms.userName(u)"></strong>
+                <template data-sn-if="u.name && u.email">
+                  <small data-tm-muted data-sn-text="u.email"></small>
+                </template>
+              </div>
+            </td>
+            <td>
+              <div data-tm-layout="stack" data-tm-gap="xs">
+                <label>
+                  <span data-tm-sr-only data-sn-text="'Role of ' + cms.userName(u)"></span>
+                  <select data-sn-patch="/admin/api/users/{u.id}" data-sn-trigger="change"
+                          data-sn-body="{ role: cms.roleOrNull($el.value) }"
+                          data-sn-then="error = ''; saved = cms.userName($result) + ' is now ' + cms.roleLabel($result.role) + '.'"
+                          data-sn-catch="error = $error.detail ?? $error.message; saved = ''; refresh(cmsUsers)">
+                    <template data-sn-for="r in cms.ROLES">
+                      <option data-sn-attr="{ value: r.value, selected: (u.role ?? '') == r.value }" data-sn-text="r.label"></option>
+                    </template>
+                  </select>
+                </label>
+                <template data-sn-if="u.collections">
+                  <small data-tm-muted data-sn-text="'Only in ' + (u.collections ?? []).join(', ')"></small>
+                </template>
+              </div>
+            </td>
+            <td data-sn-text="u.last_seen_at ? cms.shortDate(u.last_seen_at) : '—'"></td>
+            <td>
+              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2"
+                      data-sn-attr="{ 'aria-label': 'Remove ' + cms.userName(u) }"
+                      data-sn-confirm="'Remove ' + cms.userName(u) + '? They are signed out and lose their role. If they sign in again, they start without one.'"
+                      data-sn-delete="/admin/api/users/{u.id}"
+                      data-sn-then="error = ''; saved = cms.userName(u) + ' was removed.'; refresh(cmsUsers)"
+                      data-sn-catch="$error.body?.code == 'personal_entries' ? (personal = u) : (error = $error.detail ?? $error.message)"><span>Remove</span></button>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+    <div role="status">
+      <template data-sn-if="$meta.cmsUsers.loadedAt && !cmsUsers.length && !$meta.cmsUsers.loading">
+        <p data-tm-muted>Nobody has signed in yet.</p>
+      </template>
+    </div>
+  </div>
+</template>

@@ -18,11 +18,13 @@ use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use tokio_util::sync::CancellationToken;
 
-/// The host's users and the CMS role each one has.
-const USERS: &[(&str, &str, sintera::Role)] = &[
-    ("ana", "Ana Admin", sintera::Role::Admin),
-    ("eli", "Eli Editor", sintera::Role::Editor),
-    ("bo", "Bo Author", sintera::Role::Author),
+/// The host's users and the CMS role each one has. `None`: the CMS's own role table decides, so
+/// an admin gives them a role on the admin's Users page.
+const USERS: &[(&str, &str, Option<sintera::Role>)] = &[
+    ("ana", "Ana Admin", Some(sintera::Role::Admin)),
+    ("eli", "Eli Editor", Some(sintera::Role::Editor)),
+    ("bo", "Bo Author", Some(sintera::Role::Author)),
+    ("cy", "Cy Newcomer", None),
 ];
 
 /// Signed in when the request carries the `host_user` cookie of a known user.
@@ -39,7 +41,7 @@ impl sintera::Identity for HostIdentity {
         let (id, name, role) = USERS.iter().find(|(id, ..)| *id == user)?;
         Some(sintera::Principal {
             name: Some((*name).to_owned()),
-            roles: Some(vec![*role]),
+            roles: role.map(|r| vec![r]),
             ..sintera::Principal::new(format!("host|{id}"))
         })
     }
@@ -47,6 +49,16 @@ impl sintera::Identity for HostIdentity {
     fn login_url(&self) -> Option<String> {
         Some("/login".into())
     }
+
+    fn logout_url(&self) -> Option<String> {
+        Some("/logout".into())
+    }
+}
+
+/// `POST /logout` (the admin's Sign out button) forgets who you are and goes back to `/login`.
+async fn logout() -> axum::response::Response {
+    let cookie = "host_user=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0";
+    ([(http::header::SET_COOKIE, cookie)], Redirect::to("/login")).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -119,6 +131,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/", get(|| async { Redirect::to("/cms/admin/") }))
         .route("/login", get(login))
+        .route("/logout", axum::routing::post(logout))
         .nest("/cms", cms.router());
     cms.verify_mount(&app).await?;
 
