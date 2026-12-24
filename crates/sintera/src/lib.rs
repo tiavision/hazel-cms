@@ -76,6 +76,7 @@ pub mod openapi {
             secret_key: None,
             search_mode: Default::default(),
             webhook_debounce: Default::default(),
+            mcp: false,
         })
     }
 }

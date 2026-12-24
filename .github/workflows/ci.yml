@@ -26,7 +26,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   contract:
-    name: OpenAPI contract tests (Schemathesis)
+    name: Contract tests (Schemathesis, MCP client)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +36,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install "schemathesis>=4,<5" openapi-spec-validator
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: scripts/mcp-client
       - run: cargo build -p sintera-server
       - run: scripts/contract-tests.sh
         env:

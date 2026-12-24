@@ -349,6 +349,30 @@ region = "eu-central-1"
 The admin has a media library page (upload by choosing or dropping files, alt text, usage,
 delete) and a picker that media fields and Markdown fields open.
 
+## MCP for AI agents
+
+With `[cms.mcp] enabled = true` the CMS also serves a read-only
+[MCP](https://modelcontextprotocol.io) server at `{base_path}/mcp` (Streamable HTTP; embedded
+CMSs get it too: `Cms::builder().mcp(true)`). Point an agent at it to let it read a wiki:
+
+```json
+{ "mcpServers": { "wiki": { "type": "http", "url": "https://cms.example.com/mcp",
+  "headers": { "Authorization": "Bearer <API key>" } } } }
+```
+
+- **Tools**, none of which write: `search` (the wiki's full-text search), `get_page` (by `id` or
+  `path`; fields, then the Markdown body with `entry:<id>` links and a list of what they point
+  to), `tree` and `list_children`, `backlinks`, `list_models` and `describe_model`.
+- **Resources**: every published page as `sintera://pages/<path>` (Markdown).
+- **Who reads what**: each tool is answered by the public or admin API with the caller's own
+  credentials, so MCP shows nothing the caller could not read there. Without credentials (or
+  with a `read:public` key) it reads published content; a signed-in role or a `read:drafts`
+  key may pass `drafts: true`. `public_api_key_required` applies here too.
+- **Protocol**: stateless. Both the current revision (2026-07-28, per-request `_meta`, with the
+  `Mcp-Method`/`Mcp-Name` header checks) and the `initialize`-based revisions 2025-03-26 to
+  2025-11-25 are served on the same endpoint. No sessions, no GET stream, no server-to-client
+  requests. CI runs the official TypeScript SDK client against it (`scripts/mcp-client`).
+
 ## Live updates
 
 Every change is written to an event log in the same transaction as the change itself, and two
@@ -512,7 +536,7 @@ commands.
 | ✅ M7 | Signed webhooks with retries and a delivery log, static binaries, container image, example site. |
 | ✅ M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events, export. |
 | ✅ M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter. `sintera import` (the other half of export). |
-| M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
+| ✅ M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
 | M11 | Localization: a variant per locale, each with its own draft and publish. |
 | M12 | Admin list widget for arrays of typed objects (no page builder). |
 | M13 | Image sizes and formats on request, shaped for sinter's `images.remote`. |

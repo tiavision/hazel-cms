@@ -141,6 +141,14 @@ tree and links.
 - **Tests.** The permission matrix covers every tool, and a contract test runs an MCP client
   against it.
 
+**Built**. Differences from the plan above: MCP moved to a stateless revision
+(2026-07-28) in the meantime, so the endpoint serves it and the `initialize`-based revisions
+before it, without sessions. Tools answer through in-process GET requests to the public or admin
+API with the caller's headers, which is what keeps permissions identical. `get_page` keeps links
+as `entry:<id>~slug` (an id an agent can pass back to `get_page`) and lists what each points to,
+instead of rewriting them to site paths; drafts are read only when a tool is called with
+`drafts: true`. Resources cover published tree pages only.
+
 ## M11: Localization
 
 Content in several languages per entry. Locales are configured (`[cms] locales = ["en", "de"]`, the

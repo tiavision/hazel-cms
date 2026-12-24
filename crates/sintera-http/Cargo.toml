@@ -34,10 +34,10 @@ sintera-core.workspace = true
 sintera-store.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
+tower.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
-tower.workspace = true
 
 [features]
 default = ["oidc", "admin-ui"]

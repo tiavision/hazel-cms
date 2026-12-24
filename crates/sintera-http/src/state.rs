@@ -29,6 +29,8 @@ pub struct StateConfig {
     pub search_mode: sintera_core::search::SearchMode,
     /// Webhook events closer together than this go out as one delivery.
     pub webhook_debounce: std::time::Duration,
+    /// Serve the read-only MCP endpoint at `/mcp`.
+    pub mcp: bool,
 }
 
 /// Request validators derived from one model, compiled once.
@@ -190,6 +192,10 @@ impl AppState {
 
     pub fn search_mode(&self) -> sintera_core::search::SearchMode {
         self.0.config.search_mode
+    }
+
+    pub fn mcp_enabled(&self) -> bool {
+        self.0.config.mcp
     }
 
     pub fn webhook_debounce(&self) -> std::time::Duration {

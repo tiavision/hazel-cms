@@ -15,6 +15,7 @@ mod export;
 mod identity;
 mod import;
 mod listing;
+mod mcp;
 mod media;
 pub mod openapi;
 mod page_types;
@@ -189,6 +190,11 @@ pub fn router(state: AppState) -> Router {
             "/admin/api/singletons/{name}/unpublish",
             post(admin::unpublish_singleton),
         );
+    let router = if state.mcp_enabled() {
+        router.route("/mcp", post(mcp::post).get(mcp::not_allowed).delete(mcp::not_allowed))
+    } else {
+        router
+    };
     #[cfg(feature = "admin-ui")]
     let router = if state.admin_ui() && admin_ui::AdminUi::available() {
         router.merge(admin_ui::routes(&base))

@@ -203,6 +203,7 @@ pub struct CmsBuilder {
     secret_key: Option<SecretKeySource>,
     search_mode: Result<sintera_core::search::SearchMode, String>,
     webhook_debounce: std::time::Duration,
+    mcp: bool,
 }
 
 impl CmsBuilder {
@@ -318,6 +319,12 @@ impl CmsBuilder {
         self
     }
 
+    /// Serves the read-only MCP endpoint at `{base_path}/mcp`, for AI agents (default off).
+    pub fn mcp(mut self, enabled: bool) -> Self {
+        self.mcp = enabled;
+        self
+    }
+
     /// Takes base path, public URL, models directory, database and media from a [`Config`].
     pub fn config(self, config: &Config) -> Self {
         let mut b = self
@@ -334,7 +341,8 @@ impl CmsBuilder {
             .admin_ui(config.admin_ui)
             .keep_revisions(config.keep_revisions)
             .event_retention_days(config.event_retention_days)
-            .webhook_debounce(std::time::Duration::from_millis(config.webhooks.debounce_ms));
+            .webhook_debounce(std::time::Duration::from_millis(config.webhooks.debounce_ms))
+            .mcp(config.mcp.enabled);
         b.public_url = config.public_url.clone();
         b.search_mode = config.search.mode.parse().map_err(|e| format!("search.mode: {e}"));
         b.secret_key = Some(match &config.secret_key {
@@ -392,6 +400,7 @@ impl CmsBuilder {
                 secret_key,
                 search_mode,
                 webhook_debounce: self.webhook_debounce,
+                mcp: self.mcp,
             },
         )
         .map_err(Error::Config)?;
@@ -512,6 +521,7 @@ impl Cms {
             secret_key: None,
             search_mode: Ok(Default::default()),
             webhook_debounce: std::time::Duration::from_secs(2),
+            mcp: false,
         }
     }
 

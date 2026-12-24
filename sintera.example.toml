@@ -74,3 +74,7 @@ models_dir = "models"
 [cms.webhooks]
 # Changes closer together than this go out as one delivery.
 # debounce_ms = 2000
+
+[cms.mcp]
+# A read-only MCP server at <base_path>/mcp, so AI agents can search and read the content.
+# enabled = false

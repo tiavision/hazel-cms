@@ -46,6 +46,16 @@ pub struct Config {
     pub search: SearchConfig,
     /// Webhooks (`[cms.webhooks]`).
     pub webhooks: WebhooksConfig,
+    /// The read-only MCP endpoint for AI agents (`[cms.mcp]`).
+    pub mcp: McpConfig,
+}
+
+/// `[cms.mcp]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpConfig {
+    /// Serve `{base_path}/mcp`. Callers read what they could read through the APIs.
+    pub enabled: bool,
 }
 
 /// `[cms.search]`.
@@ -96,6 +106,7 @@ impl Default for Config {
             secret_key_file: None,
             search: SearchConfig::default(),
             webhooks: WebhooksConfig::default(),
+            mcp: McpConfig::default(),
         }
     }
 }

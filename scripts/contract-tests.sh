@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs Schemathesis against both OpenAPI specs of a freshly started standalone server, and
-# validates both specs with openapi-spec-validator.
+# Runs Schemathesis against both OpenAPI specs of a freshly started standalone server, validates
+# both specs with openapi-spec-validator, and runs the official MCP client against /mcp
+# (scripts/mcp-client; skipped when its node_modules are missing: `npm ci` there first).
 #
 #   scripts/contract-tests.sh            # uses `st` and `openapi-spec-validator` from PATH
 #   MAX_EXAMPLES=200 scripts/contract-tests.sh
@@ -16,7 +17,7 @@ if [[ ! -x "$bin" ]]; then
   cargo build --manifest-path "$root/Cargo.toml" -p sintera-server
 fi
 
-export SINTERA_CMS__DATA_DIR="$work/data" SINTERA_CMS__MODELS_DIR="$root/models"
+export SINTERA_CMS__DATA_DIR="$work/data" SINTERA_CMS__MODELS_DIR="$root/models" SINTERA_CMS__MCP__ENABLED=true
 # The admin API needs a key (or a session); this one may do everything a key can.
 key=$("$bin" api-key create --name contract-tests \
   --scope read:public --scope read:drafts --scope 'write:*' 2>/dev/null)
@@ -51,6 +52,13 @@ openapi-spec-validator "$work/public.json" "$work/admin.json"
 
 cd "$root"
 status=0
+# Before Schemathesis, which changes and deletes the seeded pages.
+if [[ -d "$root/scripts/mcp-client/node_modules" ]]; then
+  echo "== MCP client (TypeScript SDK)"
+  node "$root/scripts/mcp-client/check.mjs" "$base" "$key" || status=1
+else
+  echo "== MCP client skipped (run npm ci in scripts/mcp-client)"
+fi
 for spec in api/v1 admin/api; do
   echo "== Schemathesis: /$spec/openapi.json"
   # The event streams never end, so they have tests of their own (crates/sintera/tests/events.rs).
