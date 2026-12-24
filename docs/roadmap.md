@@ -1,9 +1,36 @@
-# Milestones after the wiki (M9 to M12)
+# Milestones after the wiki (M9 to M13)
 
-Added after M6 and trimmed since (see M10 and the note at the end). Order: M9 localization, M10 content blocks, M11 image sizes, M12 preview
+Added after M6 and trimmed since (see M11 and the note at the end). Order: M9 read-only MCP endpoint, M10 localization, M11 list widget, M12 image sizes, M13 preview
 and scheduling. Each ends, like the earlier ones, in something that runs and is tested.
 
-## M9: Localization
+## M9: Read-only MCP endpoint
+
+Added at Tia's request. Internal wikis on sintera need no crawler SEO, but AI agents
+should be able to read the content. It comes right after M8 because it is built on M8's search,
+tree and links.
+
+- **Transport.** An MCP server in the CMS router at `{base_path}/mcp`, over streamable HTTP, so an
+  embedded CMS gets it too. Read-only: it has no tool that writes.
+- **Who may read what.** The same callers and rules as the APIs: an API key (`read:public` sees
+  published content, `read:drafts` also drafts), the built-in session, or the host's `Identity`.
+  Roles and collection limits apply; nothing is visible through MCP that the caller could not read
+  through the admin or public API. Off by default (`[cms.mcp] enabled = true`).
+- **Tools.**
+  - `search(query, collections?, limit?)`: M8's full-text search (language-aware, see M8), with
+    snippets.
+  - `get_page(path | id, collection?)`: one entry, its fields as data and Markdown bodies as
+    Markdown, with `entry:` links written as site paths.
+  - `list_children(path | id)` and `tree(collection, depth?)`: the page hierarchy.
+  - `backlinks(path | id)`: the pages that link to a page.
+  - `list_models()` and `describe_model(name)`: what collections exist and their fields.
+- **Resources.** Each published page also as an MCP resource (`sintera://pages/guides/setup`),
+  so clients that browse resources see the tree.
+- **Output.** Markdown for content (the stored Markdown, not HTML), JSON for structured results;
+  large results are paged with a cursor.
+- **Tests.** The permission matrix covers every tool, and a contract test runs an MCP client
+  against it.
+
+## M10: Localization
 
 Content in several languages per entry. Locales are configured (`[cms] locales = ["en", "de"]`, the
 first is the default); a model opts in with `localized: true`, and a field can opt out with
@@ -23,20 +50,20 @@ written to every variant in the same transaction.
 - Events, webhooks and `entry:` links carry the locale; a link resolves to the same locale, then
   to the default.
 
-**What M7 and M8 leave room for now:** webhook payloads, the links table and the search index get a
-`locale` field or column from the start (always the default until M9), so M9 changes no public
+**What M7, M8 and M9 leave room for now:** webhook payloads, the links table and the search index get a
+`locale` field or column from the start (always the default until M10), so M10 changes no public
 shape and needs no table rebuild beyond the entries' unique indexes.
 
-## M10: List widget for typed objects
+## M11: List widget for typed objects
 
 Scope trimmed by Tia: no page builder. JSON Schema already allows arrays of typed
 objects (`type: array` whose items are `oneOf` objects told apart by a `type` const), and Markdown
-covers most prose layouts. M10 adds only an admin widget for such arrays: add an item of a chosen
+covers most prose layouts. M11 adds only an admin widget for such arrays: add an item of a chosen
 type, edit its fields with the usual widgets, reorder by drag and keyboard, collapse, remove.
 Media usage and `entry:` links already read the whole entry JSON, so they work inside items. The
 public API serves the array as data; a site maps each `type` to a component.
 
-## M11: Image sizes and formats
+## M12: Image sizes and formats
 
 Resized, responsive images on request, cached by hash.
 
@@ -52,11 +79,11 @@ Resized, responsive images on request, cached by hash.
   is over twice its AVIF is a photo), the encoder settings (AVIF quality 60 for photos with 4:2:0,
   70 with 4:4:4 for graphics; JPEG 82), the dominant color as a placeholder, and alpha detection.
   The CMS also stores dominant color and kind on upload, and the media API returns them.
-- Encoder choice is part of M11: pure Rust (`image`, `fast_image_resize`, `ravif`) keeps the static
+- Encoder choice is part of M12: pure Rust (`image`, `fast_image_resize`, `ravif`) keeps the static
   musl build; libvips is faster but adds a C dependency. Variants are encoded once and kept in the
   blob store under the original's hash plus the settings.
 
-## M12: Preview and scheduling
+## M13: Preview and scheduling
 
 - Preview: a model sets `x-cms-preview-url: https://site.example.com/{path}?preview={token}`; the
   editor's Preview button opens it with a short-lived signed token that lets the public API serve
@@ -74,4 +101,4 @@ Trimmed by Tia as not core CMS features:
   sites render the stored Markdown tree themselves. Add it only if someone asks.
 - Revision diffs and a recent-changes feed in M8. Keeping revisions is enough for the core; a wiki
   site or a small add-on can build both on the revisions API.
-- Page building (block layouts, sections). See M10.
+- Page building (block layouts, sections). See M11.

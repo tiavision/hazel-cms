@@ -320,7 +320,7 @@ X-CMS-Signature: sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b9
   `'sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex')`; in Rust,
   `sintera::webhook_signature(secret, body)`.
 - **Batching.** Changes made close together arrive in one delivery (up to 100 events), oldest
-  first. `locale` is always null until content localization (M9).
+  first. `locale` is always null until content localization (M10).
 - **Retries.** A delivery succeeds on any 2xx answer within 10 seconds. Otherwise it is tried
   again after 10 s, 1 min, 5 min and 25 min, then marked failed. Retries keep the delivery id,
   so a receiver can skip one it has seen. Redirects are not followed.
@@ -417,12 +417,13 @@ commands.
 | ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
 | ✅ M7 | Signed webhooks with retries and a delivery log, static binaries, container image, example site. |
 | M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events. |
-| M9 | Localization: a variant per locale, each with its own draft and publish. |
-| M10 | Admin list widget for arrays of typed objects (no page builder). |
-| M11 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
-| M12 | Preview links for drafts, scheduled publish and unpublish. |
+| M9 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
+| M10 | Localization: a variant per locale, each with its own draft and publish. |
+| M11 | Admin list widget for arrays of typed objects (no page builder). |
+| M12 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
+| M13 | Preview links for drafts, scheduled publish and unpublish. |
 
-M9 to M12 are planned in [docs/roadmap-m9-m12.md](docs/roadmap-m9-m12.md).
+M9 to M13 are planned in [docs/roadmap.md](docs/roadmap.md).
 
 ## License
 
