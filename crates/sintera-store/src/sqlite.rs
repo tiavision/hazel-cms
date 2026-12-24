@@ -1108,6 +1108,72 @@ impl Store for SqliteStore {
         crate::sqlite_media::is_published(&self.pool, id).await
     }
 
+    async fn create_webhook(&self, webhook: Webhook) -> Result<()> {
+        crate::sqlite_webhooks::create(&self.pool, webhook).await
+    }
+
+    async fn get_webhook(&self, id: &str) -> Result<Option<Webhook>> {
+        crate::sqlite_webhooks::get(&self.pool, id).await
+    }
+
+    async fn list_webhooks(&self) -> Result<Vec<Webhook>> {
+        crate::sqlite_webhooks::list(&self.pool).await
+    }
+
+    async fn update_webhook(&self, webhook: Webhook) -> Result<Webhook> {
+        crate::sqlite_webhooks::update(&self.pool, webhook).await
+    }
+
+    async fn delete_webhook(&self, id: &str) -> Result<()> {
+        crate::sqlite_webhooks::delete(&self.pool, id).await
+    }
+
+    async fn queue_webhook_events(
+        &self,
+        webhook_id: &str,
+        last_seq: i64,
+        delivery: Option<WebhookDelivery>,
+    ) -> Result<()> {
+        crate::sqlite_webhooks::queue(&self.pool, webhook_id, last_seq, delivery).await
+    }
+
+    async fn add_webhook_delivery(&self, delivery: WebhookDelivery) -> Result<()> {
+        crate::sqlite_webhooks::add_delivery(&self.pool, delivery).await
+    }
+
+    async fn list_webhook_deliveries(
+        &self,
+        webhook_id: &str,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<WebhookDelivery>> {
+        crate::sqlite_webhooks::list_deliveries(&self.pool, webhook_id, before, limit).await
+    }
+
+    async fn get_webhook_delivery(&self, id: &str) -> Result<Option<WebhookDelivery>> {
+        crate::sqlite_webhooks::get_delivery(&self.pool, id).await
+    }
+
+    async fn due_webhook_deliveries(&self, now: &str, limit: u32) -> Result<Vec<WebhookDelivery>> {
+        crate::sqlite_webhooks::due(&self.pool, now, limit).await
+    }
+
+    async fn next_webhook_attempt(&self) -> Result<Option<String>> {
+        crate::sqlite_webhooks::next_due(&self.pool).await
+    }
+
+    async fn record_webhook_attempt(&self, id: &str, attempt: DeliveryAttempt) -> Result<()> {
+        crate::sqlite_webhooks::record_attempt(&self.pool, id, attempt).await
+    }
+
+    async fn retry_webhook_delivery(&self, id: &str, at: &str) -> Result<WebhookDelivery> {
+        crate::sqlite_webhooks::retry(&self.pool, id, at).await
+    }
+
+    async fn prune_webhook_deliveries(&self, before: &str) -> Result<u64> {
+        crate::sqlite_webhooks::prune(&self.pool, before).await
+    }
+
     async fn create_api_key(&self, key: ApiKey) -> Result<()> {
         crate::sqlite_auth::create_api_key(&self.pool, key).await
     }

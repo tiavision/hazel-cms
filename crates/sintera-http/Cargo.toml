@@ -16,7 +16,9 @@ tokio.workspace = true
 tokio-util.workspace = true
 getrandom.workspace = true
 openidconnect = { workspace = true, optional = true }
-reqwest = { workspace = true, optional = true }
+reqwest.workspace = true
+chacha20poly1305 = "0.10"
+hmac = "0.12"
 include_dir = { version = "0.7", optional = true }
 bytes = "1"
 serde_urlencoded = "0.7"
@@ -37,6 +39,6 @@ tower.workspace = true
 
 [features]
 default = ["oidc", "admin-ui"]
-oidc = ["dep:openidconnect", "dep:reqwest"]
+oidc = ["dep:openidconnect"]
 # The admin UI (admin-dist/, built from admin/), embedded and served under /admin/.
 admin-ui = ["dep:include_dir"]

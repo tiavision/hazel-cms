@@ -91,6 +91,10 @@ impl ApiError {
     pub fn bad_gateway(message: impl Into<String>) -> Self {
         Self::plain(StatusCode::BAD_GATEWAY, "provider_unavailable", message)
     }
+    /// 503: a feature that needs configuration the CMS does not have.
+    pub fn unavailable(code: &str, message: impl Into<String>) -> Self {
+        Self::plain(StatusCode::SERVICE_UNAVAILABLE, code, message)
+    }
     pub fn internal(message: impl Into<String>) -> Self {
         Self::plain(StatusCode::INTERNAL_SERVER_ERROR, "internal", message)
     }

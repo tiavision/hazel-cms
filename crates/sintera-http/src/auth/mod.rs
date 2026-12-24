@@ -103,6 +103,8 @@ pub enum Action<'a> {
     DeleteMedia {
         owner: &'a str,
     },
+    /// Webhooks and their delivery log (admins only).
+    ManageWebhooks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +155,7 @@ impl Access {
                 | Delete { collection, .. }
                 | Publish { collection }
                 | EditSingleton { collection } => self.can_write_with_key(collection),
-                ManageUsers | ManageKeys | ReadAudit => false,
+                ManageUsers | ManageKeys | ReadAudit | ManageWebhooks => false,
                 ReadMedia => self.has_scope("read:drafts") || self.scopes.iter().any(|s| s.starts_with("write:")),
                 UploadMedia | EditMedia { .. } | DeleteMedia { .. } => {
                     self.has_scope("write:*") || self.has_scope("write:media")
@@ -169,7 +171,7 @@ impl Access {
         }
         let ok = match action {
             ReadModels => true,
-            ManageUsers | ManageKeys | ReadAudit => false,
+            ManageUsers | ManageKeys | ReadAudit | ManageWebhooks => false,
             // Media are shared by every collection: a collection limit does not narrow them.
             ReadMedia | UploadMedia => true,
             EditMedia { .. } | DeleteMedia { .. } if role == Role::Editor => true,

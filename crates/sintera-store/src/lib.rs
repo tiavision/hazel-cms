@@ -9,6 +9,7 @@ mod blobs;
 mod sqlite;
 mod sqlite_auth;
 mod sqlite_media;
+mod sqlite_webhooks;
 mod types;
 
 pub use blobs::{BlobStore, FsBlobStore, blob_key};
@@ -185,6 +186,46 @@ pub trait Store: Send + Sync + 'static {
     async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>>;
     /// Whether a published copy of any entry mentions the media id (what makes it public).
     async fn media_is_published(&self, id: &str) -> Result<bool>;
+
+    // --- Webhooks (M7) ---
+
+    async fn create_webhook(&self, webhook: Webhook) -> Result<()>;
+    async fn get_webhook(&self, id: &str) -> Result<Option<Webhook>>;
+    /// Oldest first.
+    async fn list_webhooks(&self) -> Result<Vec<Webhook>>;
+    /// Saves every field but `id`, `created_*` and `last_seq` (which only moves forward).
+    async fn update_webhook(&self, webhook: Webhook) -> Result<Webhook>;
+    /// Deletes a webhook and its delivery log.
+    async fn delete_webhook(&self, id: &str) -> Result<()>;
+    /// Moves a webhook's `last_seq` forward and, in the same transaction, queues a delivery of
+    /// the events it covered (none when no event matched). So each event is queued once, even
+    /// across restarts.
+    async fn queue_webhook_events(
+        &self,
+        webhook_id: &str,
+        last_seq: i64,
+        delivery: Option<WebhookDelivery>,
+    ) -> Result<()>;
+    /// Queues a delivery outside the event log (a test ping).
+    async fn add_webhook_delivery(&self, delivery: WebhookDelivery) -> Result<()>;
+    /// A webhook's deliveries, newest first, older than the delivery id `before`.
+    async fn list_webhook_deliveries(
+        &self,
+        webhook_id: &str,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<WebhookDelivery>>;
+    async fn get_webhook_delivery(&self, id: &str) -> Result<Option<WebhookDelivery>>;
+    /// Pending deliveries of active webhooks whose next attempt is due at `now`, oldest first.
+    async fn due_webhook_deliveries(&self, now: &str, limit: u32) -> Result<Vec<WebhookDelivery>>;
+    /// When the next pending delivery of an active webhook is due.
+    async fn next_webhook_attempt(&self) -> Result<Option<String>>;
+    /// Records one attempt (adds 1 to `attempts`).
+    async fn record_webhook_attempt(&self, id: &str, attempt: DeliveryAttempt) -> Result<()>;
+    /// Sends a delivery again from its first attempt.
+    async fn retry_webhook_delivery(&self, id: &str, at: &str) -> Result<WebhookDelivery>;
+    /// Deletes finished deliveries created before `before`.
+    async fn prune_webhook_deliveries(&self, before: &str) -> Result<u64>;
 }
 
 pub(crate) fn json_object(text: &str) -> Result<Map<String, Value>> {

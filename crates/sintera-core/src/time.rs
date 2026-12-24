@@ -22,6 +22,11 @@ pub fn from_now(seconds: i64) -> String {
     format(OffsetDateTime::now_utc() + time::Duration::seconds(seconds))
 }
 
+/// Whole seconds from now until `s` (negative when it has passed; 0 when it does not parse).
+pub fn seconds_until(s: &str) -> i64 {
+    parse(s).map_or(0, |t| (t - OffsetDateTime::now_utc()).whole_seconds())
+}
+
 /// Parses a timestamp written by [`now`] or [`from_now`].
 pub fn parse(s: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use sintera_core::{Model, Models};
-use sintera_http::{AppState, AuthConfig, BASE_PATH_HEADER, Identity, StateConfig};
+use sintera_http::{AppState, AuthConfig, BASE_PATH_HEADER, Identity, SecretKey, StateConfig};
 use sintera_store::{ContentEvent, ListQuery, Sort, SortKey, Source, SqliteStore, Store};
 use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
@@ -114,6 +114,58 @@ impl Media {
     }
 }
 
+/// Where the key that encrypts webhook signing secrets comes from.
+#[derive(Debug, Clone)]
+enum SecretKeySource {
+    Key(SecretKey),
+    /// A file holding the key in base64, created with a new random key when missing.
+    File(PathBuf),
+    /// A configured key that does not parse.
+    Invalid(String),
+}
+
+impl SecretKeySource {
+    fn load(self) -> Result<SecretKey, Error> {
+        match self {
+            SecretKeySource::Key(k) => Ok(k),
+            SecretKeySource::Invalid(e) => Err(Error::Config(e)),
+            SecretKeySource::File(path) => match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    SecretKey::from_base64(&text).map_err(|e| Error::Config(format!("{}: {e}", path.display())))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let key = SecretKey::generate();
+                    write_private(&path, &key.to_base64()).map_err(|e| {
+                        Error::Config(format!("could not write the secret key to {}: {e}", path.display()))
+                    })?;
+                    tracing::info!(path = %path.display(), "created the key that encrypts webhook secrets; back it up with the database");
+                    Ok(key)
+                }
+                Err(e) => Err(Error::Config(format!(
+                    "could not read the secret key {}: {e}",
+                    path.display()
+                ))),
+            },
+        }
+    }
+}
+
+/// Writes a new file readable by its owner only.
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options.open(path)?;
+    f.write_all(text.as_bytes())?;
+    f.write_all(b"\n")?;
+    f.sync_all()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -144,6 +196,7 @@ pub struct CmsBuilder {
     keep_revisions: u32,
     event_retention_days: u32,
     media_settings: sintera_http::MediaSettings,
+    secret_key: Option<SecretKeySource>,
 }
 
 impl CmsBuilder {
@@ -230,6 +283,20 @@ impl CmsBuilder {
         self
     }
 
+    /// The key that encrypts webhook signing secrets in the database. Default: a file next to
+    /// the database (`<name>.key`, created on first start) with [`Database::Path`]; with
+    /// another database, webhooks are unavailable until a key is set.
+    pub fn secret_key(mut self, key: SecretKey) -> Self {
+        self.secret_key = Some(SecretKeySource::Key(key));
+        self
+    }
+
+    /// Keeps the webhook secret key in this file (created with a new key when missing).
+    pub fn secret_key_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.secret_key = Some(SecretKeySource::File(path.into()));
+        self
+    }
+
     /// Takes base path, public URL, models directory, database and media from a [`Config`].
     pub fn config(self, config: &Config) -> Self {
         let mut b = self
@@ -247,6 +314,14 @@ impl CmsBuilder {
             .keep_revisions(config.keep_revisions)
             .event_retention_days(config.event_retention_days);
         b.public_url = config.public_url.clone();
+        b.secret_key = Some(match &config.secret_key {
+            Some(k) => match SecretKey::from_base64(k) {
+                Ok(k) => SecretKeySource::Key(k),
+                // Reported by build().
+                Err(e) => SecretKeySource::Invalid(format!("secret_key: {e}")),
+            },
+            None => SecretKeySource::File(config.secret_key_path()),
+        });
         b
     }
 
@@ -256,6 +331,13 @@ impl CmsBuilder {
             Some(ModelSource::Dir(dir)) => Models::load_dir(&dir)?,
             Some(ModelSource::Models(list)) => Models::new(list)?,
             None => return Err(Error::Config("no models: call models_dir() or models()".into())),
+        };
+        let secret_key = match self.secret_key {
+            Some(source) => Some(source.load()?),
+            None => match &self.database {
+                Some(Database::Path(p)) => Some(SecretKeySource::File(p.with_extension("key")).load()?),
+                _ => None,
+            },
         };
         let store: Arc<dyn Store> = match self.database {
             Some(Database::Path(p)) => Arc::new(SqliteStore::open(&p).await?),
@@ -283,6 +365,7 @@ impl CmsBuilder {
                 admin_ui: self.admin_ui,
                 keep_revisions: (self.keep_revisions > 0).then_some(self.keep_revisions),
                 media: self.media_settings,
+                secret_key,
             },
         )
         .map_err(Error::Config)?;
@@ -358,6 +441,9 @@ struct Inner {
     events: tokio::sync::broadcast::Sender<ContentEvent>,
 }
 
+/// Days finished webhook deliveries stay in the log.
+const WEBHOOK_LOG_DAYS: i64 = 30;
+
 /// Events a [`Cms::subscribe`] receiver can fall behind by before it sees `Lagged`.
 const EVENT_CAPACITY: usize = 1024;
 
@@ -381,6 +467,7 @@ impl Cms {
             keep_revisions: 50,
             event_retention_days: 7,
             media_settings: sintera_http::MediaSettings::default(),
+            secret_key: None,
         }
     }
 
@@ -392,10 +479,17 @@ impl Cms {
 
     /// Runs the CMS's background work until `shutdown` is cancelled. Spawn it once.
     ///
-    /// It prunes expired sessions, abandoned logins and old events every 15 minutes, feeds
+    /// It sends webhook deliveries (retrying failed ones), prunes expired sessions, abandoned
+    /// logins, old events and old webhook deliveries every 15 minutes, feeds
     /// [`Cms::subscribe`], and on shutdown ends the open event streams (with a hint to reconnect)
     /// so that graceful shutdown does not wait for them.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), Error> {
+        let webhooks = sintera_http::run_webhooks(self.inner.state.clone(), shutdown.clone());
+        let ((), result) = tokio::join!(webhooks, self.clone().run_main(shutdown));
+        result
+    }
+
+    async fn run_main(self, shutdown: CancellationToken) -> Result<(), Error> {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(15 * 60));
         let mut changes = self.store().changes();
         let mut cursor = self.inner.events_from;
@@ -466,6 +560,10 @@ impl Cms {
             if let Err(e) = store.prune_events(&before).await {
                 tracing::warn!(error = %e, "could not prune the event log");
             }
+        }
+        let before = sintera_core::time::from_now(-(WEBHOOK_LOG_DAYS * 86_400));
+        if let Err(e) = store.prune_webhook_deliveries(&before).await {
+            tracing::warn!(error = %e, "could not prune the webhook delivery log");
         }
     }
 

@@ -23,6 +23,8 @@ pub struct StateConfig {
     pub keep_revisions: Option<u32>,
     /// Upload limits.
     pub media: crate::media::MediaSettings,
+    /// Encrypts webhook signing secrets in the database. Without it, webhooks cannot be created.
+    pub secret_key: Option<crate::webhooks::SecretKey>,
 }
 
 /// Request validators derived from one model, compiled once.
@@ -58,6 +60,7 @@ struct Inner {
     public_spec: Spec,
     admin_spec: Spec,
     closing: tokio_util::sync::CancellationToken,
+    webhook_wake: crate::webhooks::Wake,
 }
 
 /// Shared state of the CMS router. Cheap to clone.
@@ -106,6 +109,7 @@ impl AppState {
             public_spec,
             admin_spec,
             closing: tokio_util::sync::CancellationToken::new(),
+            webhook_wake: Default::default(),
         })))
     }
 
@@ -135,6 +139,19 @@ impl AppState {
     /// does it for you.
     pub fn close_streams(&self) {
         self.0.closing.cancel();
+    }
+
+    pub(crate) fn secret_key(&self) -> Option<&crate::webhooks::SecretKey> {
+        self.0.config.secret_key.as_ref()
+    }
+
+    /// Makes the webhook worker look for due deliveries now.
+    pub(crate) fn wake_webhooks(&self) {
+        self.0.webhook_wake.notify_one();
+    }
+
+    pub(crate) fn webhook_wake(&self) -> crate::webhooks::Wake {
+        self.0.webhook_wake.clone()
     }
 
     pub(crate) fn closing(&self) -> &tokio_util::sync::CancellationToken {

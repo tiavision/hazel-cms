@@ -34,6 +34,14 @@ pub struct Config {
     /// Days the event log keeps changes for clients that reconnect (the SSE streams resume
     /// from it). 0 keeps all.
     pub event_retention_days: u32,
+    /// The key that encrypts webhook signing secrets, 32 bytes in base64 (e.g. from
+    /// `openssl rand -base64 32`). Best set from the environment (`SINTERA_CMS__SECRET_KEY`).
+    /// Without it, the key is kept in `secret_key_file`.
+    pub secret_key: Option<String>,
+    /// Where the key is kept when `secret_key` is not set; created on first start. Default:
+    /// `<data_dir>/sintera.key`. Back it up with the database, but keep it out of copies of the
+    /// database you hand to others.
+    pub secret_key_file: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -50,6 +58,8 @@ impl Default for Config {
             admin_ui: true,
             keep_revisions: 50,
             event_retention_days: 7,
+            secret_key: None,
+            secret_key_file: None,
         }
     }
 }
@@ -84,6 +94,12 @@ impl Config {
         self.database
             .clone()
             .unwrap_or_else(|| self.data_dir.join("sintera.db"))
+    }
+
+    pub fn secret_key_path(&self) -> PathBuf {
+        self.secret_key_file
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("sintera.key"))
     }
 
     pub fn media_path(&self) -> PathBuf {

@@ -47,6 +47,15 @@ struct PublicFixed;
         crate::media::update_media,
         crate::media::delete_media,
         crate::media::media_usage,
+        crate::webhooks::list_webhooks,
+        crate::webhooks::create_webhook,
+        crate::webhooks::get_webhook,
+        crate::webhooks::update_webhook,
+        crate::webhooks::delete_webhook,
+        crate::webhooks::rotate_secret,
+        crate::webhooks::list_deliveries,
+        crate::webhooks::test_webhook,
+        crate::webhooks::retry_delivery,
     ),
     components(schemas(
         ErrorBody,
@@ -75,6 +84,15 @@ struct PublicFixed;
         MediaInUseBody,
         MediaUpload,
         MediaUpdate,
+        crate::webhooks::WebhookBody,
+        crate::webhooks::WebhookList,
+        crate::webhooks::WebhookCreate,
+        crate::webhooks::WebhookUpdate,
+        crate::webhooks::WebhookCreated,
+        crate::webhooks::DeliveryBody,
+        crate::webhooks::DeliveryList,
+        crate::webhooks::WebhookPayload,
+        crate::webhooks::WebhookEvent,
     ))
 )]
 struct AdminFixed;

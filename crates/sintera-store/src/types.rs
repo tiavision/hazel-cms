@@ -334,3 +334,94 @@ pub struct MediaUse {
     /// Whether the published copy refers to it (else only the draft does).
     pub published: bool,
 }
+
+/// A webhook: where to POST content changes, and which ones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Webhook {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    /// The signing secret, encrypted by the caller (the store never sees it in the clear).
+    pub secret: String,
+    /// Collections whose changes it hears; empty for all.
+    pub collections: Vec<String>,
+    /// Ops it hears (`create`, `update`, `move`, `publish`, `unpublish`, `delete`); empty for all.
+    pub ops: Vec<String>,
+    /// Also changes the public site does not see (drafts). When false, only events with
+    /// `public` set are delivered.
+    pub drafts: bool,
+    pub active: bool,
+    /// The newest event this webhook has looked at.
+    pub last_seq: i64,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Webhook {
+    /// Whether this webhook delivers `event`.
+    pub fn wants(&self, event: &ContentEvent) -> bool {
+        (self.drafts || event.public)
+            && (self.collections.is_empty() || self.collections.contains(&event.collection))
+            && (self.ops.is_empty() || self.ops.contains(&event.op))
+    }
+}
+
+/// `pending` (waiting for its next attempt), `delivered` (a 2xx answer) or `failed` (out of
+/// attempts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryStatus {
+    Pending,
+    Delivered,
+    Failed,
+}
+
+impl DeliveryStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeliveryStatus::Pending => "pending",
+            DeliveryStatus::Delivered => "delivered",
+            DeliveryStatus::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(DeliveryStatus::Pending),
+            "delivered" => Some(DeliveryStatus::Delivered),
+            "failed" => Some(DeliveryStatus::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// One POST to a webhook, with its retries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WebhookDelivery {
+    pub id: String,
+    pub webhook_id: String,
+    /// The JSON body, exactly as sent.
+    pub payload: String,
+    pub event_count: i64,
+    pub status: DeliveryStatus,
+    pub attempts: i64,
+    /// When a pending delivery is next tried.
+    pub next_attempt_at: Option<String>,
+    pub last_attempt_at: Option<String>,
+    /// The HTTP status of the last answer.
+    pub response_status: Option<i64>,
+    /// Why the last attempt failed.
+    pub error: Option<String>,
+    pub created_at: String,
+}
+
+/// The outcome of one attempt to deliver.
+#[derive(Debug, Clone)]
+pub struct DeliveryAttempt {
+    pub at: String,
+    pub status: DeliveryStatus,
+    /// For `pending`: when to try again.
+    pub next_attempt_at: Option<String>,
+    pub response_status: Option<i64>,
+    pub error: Option<String>,
+}

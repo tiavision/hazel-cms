@@ -46,6 +46,8 @@ struct Fixture {
     victim_user: String,
     victim_key: String,
     media: String,
+    hook: String,
+    delivery: String,
     keys: Vec<(Who, String)>,
     _dir: tempfile::TempDir,
 }
@@ -132,6 +134,24 @@ async fn fixture() -> Fixture {
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
     let media = r.body["id"].as_str().unwrap().to_owned();
 
+    let hook = as_admin(
+        &app,
+        Method::POST,
+        "/admin/api/webhooks",
+        Some(json!({ "name": "h", "url": "https://example.invalid/hook" })),
+    )
+    .await
+    .body["webhook"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let delivery = as_admin(&app, Method::POST, &format!("/admin/api/webhooks/{hook}/test"), None)
+        .await
+        .body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
     let mut keys = vec![];
     for (who, scopes) in [
         (KeyReadDrafts, json!(["read:drafts"])),
@@ -165,6 +185,8 @@ async fn fixture() -> Fixture {
         victim_user,
         victim_key,
         media,
+        hook,
+        delivery,
         keys,
         _dir: dir,
     }
@@ -394,6 +416,30 @@ fn cases() -> Vec<Case> {
         ),
         c(Method::DELETE, "/admin/api/api-keys/{key}", None, &[Admin]),
         c(Method::GET, "/admin/api/audit", None, &[Admin]),
+        c(Method::GET, "/admin/api/webhooks", None, &[Admin]),
+        c(
+            Method::POST,
+            "/admin/api/webhooks",
+            Some(json!({ "name": "n", "url": "https://example.invalid/x" })),
+            &[Admin],
+        ),
+        c(Method::GET, "/admin/api/webhooks/{hook}", None, &[Admin]),
+        c(
+            Method::PATCH,
+            "/admin/api/webhooks/{hook}",
+            Some(json!({ "active": false })),
+            &[Admin],
+        ),
+        c(Method::DELETE, "/admin/api/webhooks/{hook}", None, &[Admin]),
+        c(Method::POST, "/admin/api/webhooks/{hook}/secret", None, &[Admin]),
+        c(Method::POST, "/admin/api/webhooks/{hook}/test", None, &[Admin]),
+        c(Method::GET, "/admin/api/webhooks/{hook}/deliveries", None, &[Admin]),
+        c(
+            Method::POST,
+            "/admin/api/webhooks/{hook}/deliveries/{delivery}/retry",
+            None,
+            &[Admin],
+        ),
     ]
 }
 
@@ -410,6 +456,8 @@ async fn permission_matrix() {
                 .replace("{user}", &f.victim_user)
                 .replace("{key}", &f.victim_key)
                 .replace("{media}", &f.media)
+                .replace("{hook}", &f.hook)
+                .replace("{delivery}", &f.delivery)
                 .replace("{name}", "pages");
             let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
             let allowed = case.allowed.contains(&who);
@@ -457,6 +505,7 @@ async fn matrix_covers_every_admin_operation() {
                 .replace("{user}", "{id}")
                 .replace("{key}", "{id}")
                 .replace("{media}", "{id}")
+                .replace("{hook}", "{id}")
                 .replace("/revisions/1", "/revisions/{rev}");
             let p = p.split('?').next().unwrap();
             format!("{} {}", c.method, p)

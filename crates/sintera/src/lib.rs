@@ -36,6 +36,7 @@ pub mod config;
 
 pub use cms::{Cms, CmsBuilder, Database, Error, Media, S3Media};
 pub use config::Config;
+pub use sintera_http::{SecretKey, WebhookEvent, WebhookPayload, signature as webhook_signature};
 
 pub use sintera_store::ContentEvent;
 
@@ -71,6 +72,7 @@ pub mod openapi {
             admin_ui: false,
             keep_revisions: None,
             media: Default::default(),
+            secret_key: None,
         })
     }
 }

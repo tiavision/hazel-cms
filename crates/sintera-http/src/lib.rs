@@ -18,6 +18,7 @@ pub mod openapi;
 mod public;
 mod revisions;
 mod state;
+mod webhooks;
 
 pub use admin_auth::issue_api_key;
 pub use auth::{AuthConfig, OidcProviderConfig, RoleFromClaim};
@@ -26,6 +27,10 @@ pub use events::{ContentEventBody, HEARTBEAT};
 pub use identity::{Identity, Principal};
 pub use media::{DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings};
 pub use state::{AppState, StateConfig, server_url as state_server_url};
+pub use webhooks::{
+    DeliveryBody, MAX_ATTEMPTS, SecretKey, WebhookBody, WebhookEvent, WebhookPayload, backoff, deliver_due,
+    http_client, queue_webhook_events, run_webhooks, signature,
+};
 
 use axum::Router;
 use axum::routing::{get, post};
@@ -74,6 +79,23 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/admin/api/audit", get(admin_auth::list_audit))
         .route("/admin/api/events", get(events::admin_events))
+        .route(
+            "/admin/api/webhooks",
+            get(webhooks::list_webhooks).post(webhooks::create_webhook),
+        )
+        .route(
+            "/admin/api/webhooks/{id}",
+            get(webhooks::get_webhook)
+                .patch(webhooks::update_webhook)
+                .delete(webhooks::delete_webhook),
+        )
+        .route("/admin/api/webhooks/{id}/secret", post(webhooks::rotate_secret))
+        .route("/admin/api/webhooks/{id}/test", post(webhooks::test_webhook))
+        .route("/admin/api/webhooks/{id}/deliveries", get(webhooks::list_deliveries))
+        .route(
+            "/admin/api/webhooks/{id}/deliveries/{delivery}/retry",
+            post(webhooks::retry_delivery),
+        )
         .route(
             "/admin/api/media",
             get(media::list_media)
