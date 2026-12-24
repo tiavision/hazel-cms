@@ -259,6 +259,75 @@
         }
       }
     },
+    "/admin/api/collections/{collection}/entries/{id}/backlinks": {
+      "get": {
+        "tags": [
+          "Links"
+        ],
+        "summary": "`GET /admin/api/collections/{collection}/entries/{id}/backlinks`",
+        "operationId": "listEntryBacklinks",
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entries whose drafts link here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminBacklinkList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/api/events": {
       "get": {
         "tags": [
@@ -1007,6 +1076,97 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/search": {
+      "get": {
+        "tags": [
+          "Links"
+        ],
+        "summary": "Search drafts in the collections the caller may read.",
+        "operationId": "searchEntries",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words to find; each matches as a prefix (or a stem, or a substring, as configured).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "collections",
+            "in": "query",
+            "description": "Comma-separated collections; all readable ones when left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Drafts that match, best first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSearchResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No query, or a bad parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1931,6 +2091,18 @@
             }
           },
           {
+            "name": "links",
+            "in": "query",
+            "description": "`broken` or `orphans`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "broken",
+                "orphans"
+              ]
+            }
+          },
+          {
             "name": "direction",
             "in": "query",
             "description": "Sent by the admin UI's pager; lists only go forward, by `cursor`.",
@@ -2145,6 +2317,18 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "description": "`true` deletes even when other entries link here.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
           }
         ],
         "responses": {
@@ -2158,7 +2342,21 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "Stale `If-Match` revision, or other entries link here (`entry_linked`, with `backlinks`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConflictBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/EntryLinkedBody"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -3039,6 +3237,114 @@
   },
   "components": {
     "schemas": {
+      "AdminBacklinkBody": {
+        "type": "object",
+        "description": "An entry that links to another, as the admin sees it (drafts included).",
+        "required": [
+          "id",
+          "collection",
+          "fields",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "description": "`draft` or `published`."
+          }
+        }
+      },
+      "AdminBacklinkList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminBacklinkBody"
+            }
+          }
+        }
+      },
+      "AdminSearchResultBody": {
+        "type": "object",
+        "description": "A search result in the admin: drafts, with their status.",
+        "required": [
+          "id",
+          "collection",
+          "title",
+          "status",
+          "snippet"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "snippet": {
+            "$ref": "#/components/schemas/SnippetBody"
+          }
+        }
+      },
+      "AdminSearchResults": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminSearchResultBody"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "AdminTreeBody": {
         "type": "object",
         "required": [
@@ -3450,6 +3756,30 @@
           }
         }
       },
+      "EntryLinkedBody": {
+        "type": "object",
+        "description": "409 on delete: other entries link to this one. Send `?force=true` to delete anyway.",
+        "required": [
+          "code",
+          "message",
+          "backlinks"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Always `entry_linked`."
+          },
+          "message": {
+            "type": "string"
+          },
+          "backlinks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminBacklinkBody"
+            }
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "The body of every error response except 401, 409 and 422.",
@@ -3805,6 +4135,55 @@
           "editor",
           "author"
         ]
+      },
+      "SnippetBody": {
+        "type": "object",
+        "required": [
+          "text",
+          "highlights",
+          "parts"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Plain text, never HTML."
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            },
+            "description": "`[start, end]` of each match in `text`, in UTF-16 code units (JavaScript string\nindices)."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnippetPartBody"
+            },
+            "description": "`text` cut at the matches, for templates."
+          }
+        }
+      },
+      "SnippetPartBody": {
+        "type": "object",
+        "required": [
+          "text",
+          "hit"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "hit": {
+            "type": "boolean",
+            "description": "Whether this part matched the query."
+          }
+        }
       },
       "UnauthenticatedBody": {
         "type": "object",
@@ -4571,6 +4950,11 @@
               "null"
             ],
             "description": "Trees only: the parent, or null for the top level."
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "An edit summary, kept with the revision."
           }
         }
       },
@@ -4588,6 +4972,11 @@
               "null"
             ],
             "description": "Trees only: moves the entry."
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "An edit summary, kept with the revision."
           }
         }
       },
@@ -4599,6 +4988,11 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/EntryData"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "An edit summary, kept with the revision."
           }
         },
         "additionalProperties": false

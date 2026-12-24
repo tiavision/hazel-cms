@@ -60,6 +60,8 @@ pub struct Entry {
     pub published_slug: Option<String>,
     pub published_parent_id: Option<String>,
     pub published_path: Option<String>,
+    /// The published copy's Markdown fields as parsed trees, JSON (`{"parser": 1, "fields": …}`).
+    pub published_md: Option<String>,
 }
 
 impl Entry {

@@ -169,6 +169,7 @@ pub async fn restore_entry_revision(
     // The model may have changed since: the old data must still be valid.
     check(m, &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
+    let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let e = state
         .store()
         .update_entry(EntryUpdate {
@@ -181,7 +182,8 @@ pub async fn restore_entry_revision(
             parent_id: None,
             by: access.id.clone(),
             at: sintera_core::time::now(),
-            revision: state.revision_meta(&access),
+            revision: state.revision_meta(m, &access, Some(format!("Restored revision {rev}"))),
+            derived,
         })
         .await
         .map_err(|e| store_error(m, e))?;
@@ -245,6 +247,7 @@ pub async fn restore_singleton_revision(
     }
     let r = one(&state, m, &current, rev).await?;
     check(m, &r.data)?;
+    let derived = crate::wiki::derive(state.search_mode(), m, &r.data);
     let (e, _) = state
         .store()
         .put_singleton(SingletonPut {
@@ -253,7 +256,8 @@ pub async fn restore_singleton_revision(
             data: r.data,
             by: access.id.clone(),
             at: sintera_core::time::now(),
-            revision: state.revision_meta(&access),
+            revision: state.revision_meta(m, &access, Some(format!("Restored revision {rev}"))),
+            derived,
         })
         .await
         .map_err(|e| store_error(m, e))?;

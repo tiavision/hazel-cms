@@ -25,6 +25,8 @@ pub struct StateConfig {
     pub media: crate::media::MediaSettings,
     /// Encrypts webhook signing secrets in the database. Without it, webhooks cannot be created.
     pub secret_key: Option<crate::webhooks::SecretKey>,
+    /// How the search index is built and queried.
+    pub search_mode: sintera_core::search::SearchMode,
 }
 
 /// Request validators derived from one model, compiled once.
@@ -164,12 +166,23 @@ impl AppState {
     }
 
     /// What a save by `access` records in the entry's history.
-    pub(crate) fn revision_meta(&self, access: &crate::auth::Access) -> sintera_store::RevisionMeta {
+    /// What a save records with its revision: the author's name, the edit summary, and how
+    /// many revisions the model keeps (`x-cms-revisions`, else the configured default).
+    pub(crate) fn revision_meta(
+        &self,
+        m: &sintera_core::Model,
+        access: &crate::auth::Access,
+        message: Option<String>,
+    ) -> sintera_store::RevisionMeta {
         sintera_store::RevisionMeta {
             by_name: access.name.clone(),
-            message: None,
-            keep: self.0.config.keep_revisions,
+            message,
+            keep: m.revisions_kept().unwrap_or(self.0.config.keep_revisions),
         }
+    }
+
+    pub fn search_mode(&self) -> sintera_core::search::SearchMode {
+        self.0.config.search_mode
     }
 
     #[cfg_attr(not(feature = "oidc"), allow(dead_code))]

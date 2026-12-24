@@ -272,13 +272,15 @@ pub async fn public_children(
         .filter(|e| e.published.is_some())
         .ok_or_else(|| ApiError::not_found("no such published entry"))?;
     parsed.query.parent = Some(parent.id);
+    let opts = crate::wiki::ViewOptions::parse(Some(&raw))?;
     let page = state.store().list_entries(&parsed.query).await?;
-    let items: Vec<Value> = page
-        .items
+    let sources: Vec<&sintera_core::Entry> = page.items.iter().filter(|e| e.published.is_some()).collect();
+    let items: Vec<Value> = sources
         .iter()
         .filter_map(|e| public_entry(&m, e, parsed.fields.as_deref()))
         .collect();
-    let items = crate::public::with_published_relations(&state, &m, items).await?;
+    let mut items = crate::public::with_published_relations(&state, &m, items).await?;
+    crate::wiki::decorate(&state, &m, &sources, &mut items, opts).await?;
     let next = page.next.map(|p| listing::encode_cursor(&parsed.sort, &p));
     Ok(json_with_etag(&headers, &json!({ "items": items, "next": next })))
 }
@@ -375,7 +377,7 @@ pub async fn move_entry(
             after: mv.after.clone(),
             by: access.id.clone(),
             at: sintera_core::time::now(),
-            revision: state.revision_meta(&access),
+            revision: state.revision_meta(m, &access, None),
         })
         .await
         .map_err(|err| match err {

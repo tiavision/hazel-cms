@@ -28,6 +28,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
     let mut status = None;
     let mut filters = Vec::new();
     let mut search = None;
+    let mut links = None;
     for (k, v) in pairs {
         match k.as_str() {
             "limit" => {
@@ -65,6 +66,14 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
                 });
             }
             "q" if admin => {}
+            "links" if admin => {
+                links = match v.as_str() {
+                    "broken" => Some(sintera_store::LinkFilter::Broken),
+                    "orphans" => Some(sintera_store::LinkFilter::Orphans),
+                    "" => None,
+                    _ => return Err(ApiError::bad_request("`links` must be `broken` or `orphans`")),
+                };
+            }
             "status" if admin => {
                 status = Some(match v.as_str() {
                     "draft" => EntryStatus::Draft,
@@ -118,6 +127,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
     Ok(ParsedList {
         query: ListQuery {
             parent: None,
+            links,
             collection: model.name.clone(),
             source: if admin { Source::Draft } else { Source::Published },
             status,

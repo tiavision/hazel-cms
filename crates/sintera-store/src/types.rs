@@ -43,6 +43,7 @@ pub struct NewEntry {
     pub by: String,
     pub at: String,
     pub revision: RevisionMeta,
+    pub derived: Derived,
 }
 
 /// A save of an existing entry.
@@ -61,6 +62,7 @@ pub struct EntryUpdate {
     pub by: String,
     pub at: String,
     pub revision: RevisionMeta,
+    pub derived: Derived,
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +73,7 @@ pub struct SingletonPut {
     pub by: String,
     pub at: String,
     pub revision: RevisionMeta,
+    pub derived: Derived,
 }
 
 /// How to find one entry.
@@ -133,6 +136,8 @@ pub struct ListQuery {
     pub filters: Vec<Filter>,
     /// Only entries whose `field` contains `text`, ignoring ASCII case.
     pub search: Option<Search>,
+    /// Only entries with broken links, or orphans (admin list filters).
+    pub links: Option<LinkFilter>,
     /// Trees: only the children of this entry (its published children for `Published`).
     pub parent: Option<String>,
     pub sort: Sort,
@@ -457,4 +462,88 @@ pub struct EntryMove {
     pub by: String,
     pub at: String,
     pub revision: RevisionMeta,
+}
+
+/// What a save or publish derives from the data, written in the same transaction.
+#[derive(Debug, Clone, Default)]
+pub struct Derived {
+    /// The entry's outgoing links (Markdown `entry:` links and relation fields).
+    pub links: Vec<LinkRow>,
+    /// The search document; `None` keeps the entry out of the index.
+    pub search: Option<SearchDoc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LinkRow {
+    pub target_id: String,
+    /// The Markdown or relation field the link is in.
+    pub field: String,
+}
+
+/// An entry's text for the search index: the original text for snippets and the indexed text
+/// (the same, or stems in a language mode).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SearchDoc {
+    pub title: String,
+    pub lead: String,
+    pub body: String,
+    pub title_idx: String,
+    pub lead_idx: String,
+    pub body_idx: String,
+}
+
+/// A publish: the draft at `expected_rev` becomes the published copy.
+#[derive(Debug, Clone)]
+pub struct Publish {
+    pub collection: String,
+    pub id: String,
+    pub expected_rev: i64,
+    pub by: String,
+    pub at: String,
+    pub derived: Derived,
+    /// The published Markdown fields as parsed trees (JSON), or `None`.
+    pub md: Option<String>,
+}
+
+/// A search request.
+#[derive(Debug, Clone)]
+pub struct SearchQuery {
+    /// The FTS5 `MATCH` expression (quoted words only).
+    pub expr: String,
+    /// Only these collections; empty for all.
+    pub collections: Vec<String>,
+    /// `published` or `draft`.
+    pub state: &'static str,
+    pub limit: u32,
+    /// Skip this many results (the cursor).
+    pub offset: u32,
+}
+
+/// One search result, best first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHit {
+    pub entry_id: String,
+    pub collection: String,
+    pub title: String,
+    pub lead: String,
+    pub body: String,
+    pub rank: f64,
+}
+
+/// An entry that links to another.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backlink {
+    pub source_id: String,
+    pub collection: String,
+    /// Fields the links are in.
+    pub fields: Vec<String>,
+}
+
+/// Admin list filters over the links table (drafts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkFilter {
+    /// Entries linking to an entry that no longer exists.
+    Broken,
+    /// Entries nothing links to that are not the top of a tree.
+    Orphans,
 }

@@ -281,6 +281,13 @@ fn cases() -> Vec<Case> {
         c(Method::GET, "/admin/api/collections/pages/entries", None, readers),
         c(Method::GET, "/admin/api/collections/pages/tree", None, readers),
         c(
+            Method::GET,
+            "/admin/api/collections/pages/entries/{admin_page}/backlinks",
+            None,
+            readers,
+        ),
+        c(Method::GET, "/admin/api/search?q=page", None, media_readers),
+        c(
             Method::POST,
             "/admin/api/collections/pages/entries/{admin_page}/move",
             Some(json!({ "parent_id": null })),
@@ -521,6 +528,12 @@ async fn matrix_covers_every_admin_operation() {
                 .replace("{hook}", "{id}")
                 .replace("/revisions/1", "/revisions/{rev}");
             let p = p.split('?').next().unwrap();
+            // Backlinks are one generic operation, not one per model.
+            let p = if p.ends_with("/backlinks") {
+                p.replace("/pages/", "/{collection}/")
+            } else {
+                p.to_string()
+            };
             format!("{} {}", c.method, p)
         })
         .collect();

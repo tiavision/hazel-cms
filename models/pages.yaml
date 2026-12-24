@@ -7,6 +7,11 @@ slug_field: slug
 list:
   columns: [title, path, updated_at]
   sort: path
+# Site URLs for links between pages, and for links to pages that are missing or unpublished.
+x-cms-url: /wiki/{path}
+x-cms-missing-url: "#missing"
+# A wiki keeps its whole history.
+x-cms-revisions: all
 fields:
   title:
     type: string
@@ -24,6 +29,7 @@ fields:
     x-cms-widget: textarea
     x-cms-label: Summary
     x-cms-help: One or two sentences shown in lists and search results.
+    x-cms-search: 2
   cover:
     type: string
     x-cms-media: image/*
@@ -33,6 +39,7 @@ fields:
     type: string
     x-cms-widget: markdown
     x-cms-label: Body
+    x-cms-search: true
   tags:
     type: array
     items:
@@ -41,3 +48,4 @@ fields:
       maxLength: 50
     uniqueItems: true
     x-cms-label: Tags
+    x-cms-search: true

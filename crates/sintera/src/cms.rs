@@ -197,6 +197,8 @@ pub struct CmsBuilder {
     event_retention_days: u32,
     media_settings: sintera_http::MediaSettings,
     secret_key: Option<SecretKeySource>,
+    search_mode: Result<sintera_core::search::SearchMode, String>,
+    webhook_debounce: std::time::Duration,
 }
 
 impl CmsBuilder {
@@ -297,6 +299,21 @@ impl CmsBuilder {
         self
     }
 
+    /// How full-text search treats words (default [`SearchMode::Default`]); a language mode
+    /// stems words, e.g. `"german".parse()`. A change rebuilds the index at the next build.
+    ///
+    /// [`SearchMode::Default`]: sintera_core::search::SearchMode::Default
+    pub fn search_mode(mut self, mode: sintera_core::search::SearchMode) -> Self {
+        self.search_mode = Ok(mode);
+        self
+    }
+
+    /// Changes within this window go out to a webhook as one delivery (default 2 s).
+    pub fn webhook_debounce(mut self, window: std::time::Duration) -> Self {
+        self.webhook_debounce = window;
+        self
+    }
+
     /// Takes base path, public URL, models directory, database and media from a [`Config`].
     pub fn config(self, config: &Config) -> Self {
         let mut b = self
@@ -312,8 +329,10 @@ impl CmsBuilder {
             .auth(config.auth.clone())
             .admin_ui(config.admin_ui)
             .keep_revisions(config.keep_revisions)
-            .event_retention_days(config.event_retention_days);
+            .event_retention_days(config.event_retention_days)
+            .webhook_debounce(std::time::Duration::from_millis(config.webhooks.debounce_ms));
         b.public_url = config.public_url.clone();
+        b.search_mode = config.search.mode.parse().map_err(|e| format!("search.mode: {e}"));
         b.secret_key = Some(match &config.secret_key {
             Some(k) => match SecretKey::from_base64(k) {
                 Ok(k) => SecretKeySource::Key(k),
@@ -327,6 +346,7 @@ impl CmsBuilder {
 
     /// Loads and checks the models, opens the database and runs the CMS's own migrations.
     pub async fn build(self) -> Result<Cms, Error> {
+        let search_mode = self.search_mode.map_err(Error::Config)?;
         let models = match self.models {
             Some(ModelSource::Dir(dir)) => Models::load_dir(&dir)?,
             Some(ModelSource::Models(list)) => Models::new(list)?,
@@ -366,9 +386,23 @@ impl CmsBuilder {
                 keep_revisions: (self.keep_revisions > 0).then_some(self.keep_revisions),
                 media: self.media_settings,
                 secret_key,
+                search_mode,
             },
         )
         .map_err(Error::Config)?;
+        // A new search mode (or the first start since M8) rebuilds the index.
+        if state
+            .store()
+            .configure_search(search_mode.name(), search_mode.tokenizer())
+            .await?
+        {
+            let n = sintera_http::reindex(&state).await?;
+            tracing::info!(
+                mode = search_mode.name(),
+                entries = n,
+                "rebuilt the search index and links"
+            );
+        }
         Ok(Cms {
             inner: Arc::new(Inner {
                 state,
@@ -396,6 +430,7 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
     for m in models.iter() {
         let mut query = ListQuery {
             parent: None,
+            links: None,
             collection: m.name.clone(),
             source: Source::Draft,
             status: None,
@@ -469,7 +504,15 @@ impl Cms {
             event_retention_days: 7,
             media_settings: sintera_http::MediaSettings::default(),
             secret_key: None,
+            search_mode: Ok(Default::default()),
+            webhook_debounce: std::time::Duration::from_secs(2),
         }
+    }
+
+    /// Rebuilds the search index, the links table and the published pages' parsed Markdown
+    /// from the entries (`sintera reindex`). Returns the number of entries.
+    pub async fn reindex(&self) -> Result<usize, Error> {
+        Ok(sintera_http::reindex(&self.inner.state).await?)
     }
 
     /// The CMS router with its state applied: public API, admin API, event streams and the

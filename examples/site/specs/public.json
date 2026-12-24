@@ -3,7 +3,7 @@
   "info": {
     "title": "sintera CMS public API",
     "description": "Published content. Lists use cursor pagination; responses carry an ETag.",
-    "version": "2fe73abd2f6f83a3",
+    "version": "b5c15f8ec10641c5",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -252,6 +252,28 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "description": "`raw` keeps `entry:` links in Markdown as stored.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "raw"
+              ]
+            }
+          },
+          {
+            "name": "md",
+            "in": "query",
+            "description": "`tree` adds `md`: the Markdown fields as parsed trees.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tree"
+              ]
+            }
           }
         ],
         "responses": {
@@ -300,6 +322,28 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "description": "`raw` keeps `entry:` links in Markdown as stored.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "raw"
+              ]
+            }
+          },
+          {
+            "name": "md",
+            "in": "query",
+            "description": "`tree` adds `md`: the Markdown fields as parsed trees.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tree"
+              ]
+            }
           }
         ],
         "responses": {
@@ -496,6 +540,28 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "description": "`raw` keeps `entry:` links in Markdown as stored.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "raw"
+              ]
+            }
+          },
+          {
+            "name": "md",
+            "in": "query",
+            "description": "`tree` adds `md`: the Markdown fields as parsed trees.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tree"
+              ]
+            }
           }
         ],
         "responses": {
@@ -545,6 +611,28 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "description": "`raw` keeps `entry:` links in Markdown as stored.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "raw"
+              ]
+            }
+          },
+          {
+            "name": "md",
+            "in": "query",
+            "description": "`tree` adds `md`: the Markdown fields as parsed trees.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tree"
+              ]
+            }
           }
         ],
         "responses": {
@@ -571,6 +659,51 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/pages/{id}/backlinks": {
+      "get": {
+        "operationId": "listPagesBacklinks",
+        "summary": "Published entries that link to one of Pages",
+        "tags": [
+          "Pages"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entries linking here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacklinkList"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -611,10 +744,137 @@
           }
         }
       }
+    },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "search",
+        "summary": "Full-text search over published entries",
+        "tags": [
+          "Search"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "Words to find; all must match.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "collections",
+            "in": "query",
+            "description": "Comma-separated, from: pages. All when left out.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published entries that match, best first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResults"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "BacklinkBody": {
+        "type": "object",
+        "description": "An entry that links to another.",
+        "required": [
+          "id",
+          "collection",
+          "fields"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page's path."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The site URL (`x-cms-url` of its model), if it has one."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fields the links are in."
+          }
+        }
+      },
+      "BacklinkList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BacklinkBody"
+            }
+          }
+        }
+      },
       "Breadcrumb": {
         "type": "object",
         "description": "An ancestor of a page, for breadcrumbs.",
@@ -716,6 +976,33 @@
           }
         }
       },
+      "LinkInfo": {
+        "type": "object",
+        "description": "Where a link points, as public responses describe it.",
+        "required": [
+          "exists"
+        ],
+        "properties": {
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The site URL (from the target model's `x-cms-url`), or for a missing or unpublished\ntarget the source model's `x-cms-missing-url`; null when the model sets none."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The published title; null when the target is missing or unpublished."
+          },
+          "exists": {
+            "type": "boolean",
+            "description": "Whether the target is published."
+          }
+        }
+      },
       "MediaBody": {
         "type": "object",
         "description": "A media item, as both APIs show it.",
@@ -785,6 +1072,113 @@
           },
           "updated_at": {
             "type": "string"
+          }
+        }
+      },
+      "SearchResultBody": {
+        "type": "object",
+        "description": "One search result.",
+        "required": [
+          "id",
+          "collection",
+          "title",
+          "snippet"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The site URL (`x-cms-url`), if the model has one."
+          },
+          "snippet": {
+            "$ref": "#/components/schemas/SnippetBody"
+          }
+        }
+      },
+      "SearchResults": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResultBody"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for more results; null on the last page."
+          }
+        }
+      },
+      "SnippetBody": {
+        "type": "object",
+        "required": [
+          "text",
+          "highlights",
+          "parts"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Plain text, never HTML."
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            },
+            "description": "`[start, end]` of each match in `text`, in UTF-16 code units (JavaScript string\nindices)."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnippetPartBody"
+            },
+            "description": "`text` cut at the matches, for templates."
+          }
+        }
+      },
+      "SnippetPartBody": {
+        "type": "object",
+        "required": [
+          "text",
+          "hit"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "hit": {
+            "type": "boolean",
+            "description": "Whether this part matched the query."
           }
         }
       },
@@ -882,7 +1276,8 @@
             "maxLength": 500,
             "x-cms-widget": "textarea",
             "x-cms-label": "Summary",
-            "x-cms-help": "One or two sentences shown in lists and search results."
+            "x-cms-help": "One or two sentences shown in lists and search results.",
+            "x-cms-search": 2
           },
           "cover": {
             "type": "string",
@@ -894,7 +1289,8 @@
           "body": {
             "type": "string",
             "x-cms-widget": "markdown",
-            "x-cms-label": "Body"
+            "x-cms-label": "Body",
+            "x-cms-search": true
           },
           "tags": {
             "type": "array",
@@ -905,6 +1301,7 @@
             },
             "uniqueItems": true,
             "x-cms-label": "Tags",
+            "x-cms-search": true,
             "x-cms-widget": "tags"
           }
         },
@@ -922,7 +1319,10 @@
             "updated_at"
           ],
           "sort": "path"
-        }
+        },
+        "x-cms-url": "/wiki/{path}",
+        "x-cms-revisions": "all",
+        "x-cms-missing-url": "#missing"
       },
       "Pages": {
         "type": "object",
@@ -935,7 +1335,8 @@
           "parent_id",
           "path",
           "breadcrumbs",
-          "data"
+          "data",
+          "links"
         ],
         "properties": {
           "id": {
@@ -977,6 +1378,23 @@
           },
           "data": {
             "$ref": "#/components/schemas/PagesData"
+          },
+          "links": {
+            "type": "object",
+            "description": "Every entry its Markdown fields link to, by id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LinkInfo"
+            }
+          },
+          "md": {
+            "type": "object",
+            "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+            "properties": {
+              "body": {
+                "$ref": "#/components/schemas/MdRoot"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -1007,7 +1425,8 @@
             "maxLength": 500,
             "x-cms-widget": "textarea",
             "x-cms-label": "Summary",
-            "x-cms-help": "One or two sentences shown in lists and search results."
+            "x-cms-help": "One or two sentences shown in lists and search results.",
+            "x-cms-search": 2
           },
           "cover": {
             "type": "string",
@@ -1019,7 +1438,8 @@
           "body": {
             "type": "string",
             "x-cms-widget": "markdown",
-            "x-cms-label": "Body"
+            "x-cms-label": "Body",
+            "x-cms-search": true
           },
           "tags": {
             "type": "array",
@@ -1030,9 +1450,15 @@
             },
             "uniqueItems": true,
             "x-cms-label": "Tags",
+            "x-cms-search": true,
             "x-cms-widget": "tags"
           }
         },
+        "x-cms-missing-url": "#missing",
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "title",
+        "x-cms-slug-field": "slug",
         "x-cms-list": {
           "columns": [
             "title",
@@ -1041,10 +1467,8 @@
           ],
           "sort": "path"
         },
-        "additionalProperties": false,
-        "x-cms-kind": "tree",
-        "x-cms-title-field": "title",
-        "x-cms-slug-field": "slug"
+        "x-cms-url": "/wiki/{path}",
+        "x-cms-revisions": "all"
       },
       "PagesListItem": {
         "type": "object",
@@ -1056,7 +1480,8 @@
           "published_at",
           "parent_id",
           "path",
-          "data"
+          "data",
+          "links"
         ],
         "properties": {
           "id": {
@@ -1091,6 +1516,23 @@
           },
           "data": {
             "$ref": "#/components/schemas/PagesFields"
+          },
+          "links": {
+            "type": "object",
+            "description": "Every entry its Markdown fields link to, by id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LinkInfo"
+            }
+          },
+          "md": {
+            "type": "object",
+            "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+            "properties": {
+              "body": {
+                "$ref": "#/components/schemas/MdRoot"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -1175,6 +1617,429 @@
           }
         },
         "additionalProperties": false
+      },
+      "MdRoot": {
+        "type": "object",
+        "required": [
+          "type",
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdBlock"
+            }
+          },
+          "type": {
+            "const": "root"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MdBlock": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "paragraph"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "depth",
+              "slug",
+              "children"
+            ],
+            "properties": {
+              "depth": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6
+              },
+              "slug": {
+                "type": "string"
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "heading"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "thematicBreak"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdBlock"
+                }
+              },
+              "type": {
+                "const": "blockquote"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "ordered",
+              "start",
+              "spread",
+              "children"
+            ],
+            "properties": {
+              "ordered": {
+                "type": "boolean"
+              },
+              "start": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "spread": {
+                "type": "boolean"
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdListItem"
+                }
+              },
+              "type": {
+                "const": "list"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "lang",
+              "meta",
+              "value"
+            ],
+            "properties": {
+              "lang": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "meta": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "value": {
+                "type": "string"
+              },
+              "type": {
+                "const": "code"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "align",
+              "children"
+            ],
+            "properties": {
+              "align": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "left",
+                    "right",
+                    "center",
+                    null
+                  ]
+                }
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdTableRow"
+                }
+              },
+              "type": {
+                "const": "table"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "MdListItem": {
+        "type": "object",
+        "required": [
+          "type",
+          "checked",
+          "children"
+        ],
+        "properties": {
+          "checked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdBlock"
+            }
+          },
+          "type": {
+            "const": "listItem"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MdTableRow": {
+        "type": "object",
+        "required": [
+          "type",
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdTableCell"
+            }
+          },
+          "type": {
+            "const": "tableRow"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MdTableCell": {
+        "type": "object",
+        "required": [
+          "type",
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdInline"
+            }
+          },
+          "type": {
+            "const": "tableCell"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MdInline": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "type": {
+                "const": "text"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "emphasis"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "strong"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "delete"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "type": {
+                "const": "inlineCode"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "break"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "url",
+              "title",
+              "children"
+            ],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "link"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "url",
+              "title",
+              "alt"
+            ],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "alt": {
+                "type": "string"
+              },
+              "type": {
+                "const": "image"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
       }
     },
     "headers": {

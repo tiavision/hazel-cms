@@ -205,6 +205,14 @@ pub(crate) fn check(m: &Model, data: &Map<String, Value>) -> Result<(), ApiError
     }
 }
 
+/// The edit summary of a save (`message`), trimmed; empty is none.
+pub(crate) fn take_message(body: &mut Value) -> Option<String> {
+    body.get_mut("message")
+        .map(Value::take)
+        .and_then(|v| v.as_str().map(|s| s.trim().to_owned()))
+        .filter(|s| !s.is_empty())
+}
+
 fn take_object(body: &mut Value, key: &str) -> Map<String, Value> {
     match body.get_mut(key).map(Value::take) {
         Some(Value::Object(o)) => o,
@@ -266,10 +274,13 @@ pub async fn create_entry(
         return Err(ApiError::validation(errors));
     }
     let mut data = take_object(&mut body, "data");
+    let message = take_message(&mut body);
     let parent_id = body.get("parent_id").and_then(Value::as_str).map(str::to_owned);
     let slug = ensure_slug(m, &mut data)?;
     check(m, &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
+    crate::wiki::prepare_save(&state, m, &mut data).await?;
+    let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let id = sintera_core::entry::new_id();
     let e = state
         .store()
@@ -282,7 +293,8 @@ pub async fn create_entry(
             parent_id,
             by: access.id.clone(),
             at: sintera_core::time::now(),
-            revision: state.revision_meta(&access),
+            revision: state.revision_meta(m, &access, message),
+            derived,
         })
         .await
         .map_err(|e| store_error(m, e))?;
@@ -342,6 +354,7 @@ pub async fn update_entry(
     }
     let mut data = current.data.clone();
     merge_data(&mut data, take_object(&mut body, "data"));
+    let message = take_message(&mut body);
     let parent_id = if m.is_tree() {
         body.as_object()
             .and_then(|o| o.get("parent_id"))
@@ -352,6 +365,8 @@ pub async fn update_entry(
     let slug = ensure_slug(m, &mut data)?;
     check(m, &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
+    crate::wiki::prepare_save(&state, m, &mut data).await?;
+    let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let e = state
         .store()
         .update_entry(EntryUpdate {
@@ -365,7 +380,8 @@ pub async fn update_entry(
             parent_id,
             by: access.id.clone(),
             at: sintera_core::time::now(),
-            revision: state.revision_meta(&access),
+            revision: state.revision_meta(m, &access, message),
+            derived,
         })
         .await
         .map_err(|e| store_error(m, e))?;
@@ -381,10 +397,20 @@ pub async fn update_entry(
     Ok(entry_response(StatusCode::OK, m, &e, None))
 }
 
+/// 409 on delete: other entries link to this one. Send `?force=true` to delete anyway.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EntryLinkedBody {
+    /// Always `entry_linked`.
+    pub code: String,
+    pub message: String,
+    pub backlinks: Vec<crate::wiki::AdminBacklinkBody>,
+}
+
 pub async fn delete_entry(
     State(state): State<AppState>,
     access: Access,
     Path((name, id)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let api = collection_api(&state, &name)?;
@@ -397,6 +423,26 @@ pub async fn delete_entry(
         owner: &current.created_by,
         published: current.published.is_some(),
     })?;
+    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query.as_deref().unwrap_or(""))
+        .map_err(|_| ApiError::bad_request("malformed query string"))?;
+    let force = pairs.iter().any(|(k, v)| k == "force" && v == "true");
+    if !force {
+        let backlinks = crate::wiki::admin_backlinks_of(&state, &access, &id).await?;
+        if !backlinks.is_empty() {
+            let n = backlinks.len();
+            return Err(ApiError {
+                status: StatusCode::CONFLICT,
+                body: json!(EntryLinkedBody {
+                    code: "entry_linked".into(),
+                    message: format!(
+                        "{n} {} to this entry; their links will break. Send `force=true` to delete anyway",
+                        if n == 1 { "entry links" } else { "entries link" }
+                    ),
+                    backlinks,
+                }),
+            });
+        }
+    }
     state
         .store()
         .delete_entry(&m.name, &id, expected, &access.id, &sintera_core::time::now())
@@ -417,7 +463,15 @@ async fn publish(state: &AppState, m: &Model, e: Entry, expected: Option<i64>, b
     check(m, &e.data)?;
     let e = state
         .store()
-        .publish_entry(&m.name, &e.id, e.rev, by, &sintera_core::time::now())
+        .publish(sintera_store::Publish {
+            collection: m.name.clone(),
+            id: e.id.clone(),
+            expected_rev: e.rev,
+            by: by.to_owned(),
+            at: sintera_core::time::now(),
+            derived: crate::wiki::derive(state.search_mode(), m, &e.data),
+            md: crate::wiki::md_trees(m, &e.data),
+        })
         .await
         .map_err(|err| store_error(m, err))?;
     state
@@ -506,9 +560,12 @@ pub async fn put_singleton(
     if !errors.is_empty() {
         return Err(ApiError::validation(errors));
     }
-    let data = take_object(&mut body, "data");
+    let mut data = take_object(&mut body, "data");
+    let message = take_message(&mut body);
     check(m, &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
+    crate::wiki::prepare_save(&state, m, &mut data).await?;
+    let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let (e, created) = state
         .store()
         .put_singleton(SingletonPut {
@@ -517,7 +574,8 @@ pub async fn put_singleton(
             data,
             by: access.id.clone(),
             at: sintera_core::time::now(),
-            revision: state.revision_meta(&access),
+            revision: state.revision_meta(m, &access, message),
+            derived,
         })
         .await
         .map_err(|e| store_error(m, e))?;

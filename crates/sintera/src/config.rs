@@ -42,6 +42,40 @@ pub struct Config {
     /// `<data_dir>/sintera.key`. Back it up with the database, but keep it out of copies of the
     /// database you hand to others.
     pub secret_key_file: Option<PathBuf>,
+    /// Full-text search (`[cms.search]`).
+    pub search: SearchConfig,
+    /// Webhooks (`[cms.webhooks]`).
+    pub webhooks: WebhooksConfig,
+}
+
+/// `[cms.search]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchConfig {
+    /// `default` (words match as prefixes, diacritics ignored), `trigram` (substrings, any
+    /// language) or a language for stemming: `german`, `english`, `french`, … Changing it
+    /// rebuilds the index at the next start.
+    pub mode: String,
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        Self { mode: "default".into() }
+    }
+}
+
+/// `[cms.webhooks]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebhooksConfig {
+    /// Changes within this many milliseconds of each other go out as one delivery.
+    pub debounce_ms: u64,
+}
+
+impl Default for WebhooksConfig {
+    fn default() -> Self {
+        Self { debounce_ms: 2000 }
+    }
 }
 
 impl Default for Config {
@@ -60,6 +94,8 @@ impl Default for Config {
             event_retention_days: 7,
             secret_key: None,
             secret_key_file: None,
+            search: SearchConfig::default(),
+            webhooks: WebhooksConfig::default(),
         }
     }
 }

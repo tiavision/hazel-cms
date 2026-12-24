@@ -73,6 +73,7 @@ pub mod openapi {
             keep_revisions: None,
             media: Default::default(),
             secret_key: None,
+            search_mode: Default::default(),
         })
     }
 }

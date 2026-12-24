@@ -28,7 +28,14 @@ use crate::media::{MediaBody, MediaInUseBody, MediaList, MediaUpdate, MediaUploa
         MediaBody,
         crate::tree::TreeNodeBody,
         crate::tree::TreeBody,
-        crate::tree::Breadcrumb
+        crate::tree::Breadcrumb,
+        crate::wiki::LinkInfo,
+        crate::wiki::BacklinkBody,
+        crate::wiki::BacklinkList,
+        crate::wiki::SearchResultBody,
+        crate::wiki::SearchResults,
+        crate::wiki::SnippetBody,
+        crate::wiki::SnippetPartBody
     ))
 )]
 struct PublicFixed;
@@ -63,6 +70,8 @@ struct PublicFixed;
         crate::webhooks::list_deliveries,
         crate::webhooks::test_webhook,
         crate::webhooks::retry_delivery,
+        crate::wiki::admin_backlinks,
+        crate::wiki::admin_search,
     ),
     components(schemas(
         ErrorBody,
@@ -102,6 +111,13 @@ struct PublicFixed;
         crate::webhooks::WebhookEvent,
         crate::tree::AdminTreeNodeBody,
         crate::tree::AdminTreeBody,
+        crate::wiki::AdminBacklinkBody,
+        crate::wiki::AdminBacklinkList,
+        crate::wiki::AdminSearchResultBody,
+        crate::wiki::AdminSearchResults,
+        crate::wiki::SnippetBody,
+        crate::wiki::SnippetPartBody,
+        crate::admin::EntryLinkedBody,
     ))
 )]
 struct AdminFixed;
@@ -161,9 +177,14 @@ pub fn patch_data(m: &Model) -> Value {
     s
 }
 
+fn message_schema() -> Value {
+    json!({ "type": "string", "maxLength": 500, "description": "An edit summary, kept with the revision." })
+}
+
 pub fn create_body_schema(m: &Model, data: Value) -> Value {
     let mut props = Map::new();
     props.insert("data".into(), data);
+    props.insert("message".into(), message_schema());
     if m.is_tree() {
         props.insert(
             "parent_id".into(),
@@ -181,6 +202,7 @@ pub fn create_body_schema(m: &Model, data: Value) -> Value {
 pub fn patch_body_schema(m: &Model, data: Value) -> Value {
     let mut props = Map::new();
     props.insert("data".into(), data);
+    props.insert("message".into(), message_schema());
     if m.is_tree() {
         props.insert(
             "parent_id".into(),
@@ -194,7 +216,7 @@ pub fn put_body_schema(data: Value) -> Value {
     json!({
         "type": "object",
         "required": ["data"],
-        "properties": { "data": data },
+        "properties": { "data": data, "message": message_schema() },
         "additionalProperties": false,
     })
 }
@@ -248,6 +270,33 @@ fn admin_entry_schema(m: &Model, data: Value) -> Value {
 }
 
 fn public_entry_schema(m: &Model, data: Value, single: bool) -> Value {
+    let mut s = public_entry_schema_base(m, data, single);
+    if !m.markdown_fields().is_empty() {
+        let p = &mut s["properties"];
+        p["links"] = json!({
+            "type": "object",
+            "description": "Every entry its Markdown fields link to, by id.",
+            "additionalProperties": schema_ref("LinkInfo"),
+        });
+        let fields: Map<String, Value> = m
+            .markdown_fields()
+            .into_iter()
+            .map(|f| (f.to_owned(), schema_ref("MdRoot")))
+            .collect();
+        p["md"] = json!({
+            "type": "object",
+            "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+            "properties": fields,
+            "additionalProperties": false,
+        });
+        if let Some(r) = s["required"].as_array_mut() {
+            r.push(json!("links"));
+        }
+    }
+    s
+}
+
+fn public_entry_schema_base(m: &Model, data: Value, single: bool) -> Value {
     let mut p = Map::new();
     p.insert("id".into(), json!({ "type": "string" }));
     p.insert("collection".into(), json!({ "type": "string", "const": m.name }));
@@ -302,6 +351,29 @@ fn list_schema(item: Value) -> Value {
     })
 }
 
+/// `links=raw` and `md=tree` for a model with Markdown fields.
+fn view_params(m: &Model) -> Vec<Value> {
+    if m.markdown_fields().is_empty() {
+        return vec![];
+    }
+    vec![
+        json!({ "name": "links", "in": "query", "description": "`raw` keeps `entry:` links in Markdown as stored.", "schema": { "type": "string", "enum": ["raw"] } }),
+        json!({ "name": "md", "in": "query", "description": "`tree` adds `md`: the Markdown fields as parsed trees.", "schema": { "type": "string", "enum": ["tree"] } }),
+    ]
+}
+
+fn force_param() -> Value {
+    json!({ "name": "force", "in": "query", "description": "`true` deletes even when other entries link here.", "schema": { "type": "string", "enum": ["true", "false"] } })
+}
+
+/// 409 on delete: a stale `If-Match`, or entries that link here.
+fn linked_conflict() -> Value {
+    json!({
+        "description": "Stale `If-Match` revision, or other entries link here (`entry_linked`, with `backlinks`).",
+        "content": json_content(json!({ "oneOf": [schema_ref("ConflictBody"), schema_ref("EntryLinkedBody")] })),
+    })
+}
+
 fn param_ref(name: &str) -> Value {
     json!({ "$ref": format!("#/components/parameters/{name}") })
 }
@@ -327,6 +399,12 @@ fn list_params(m: &Model, admin: bool) -> Vec<Value> {
         "schema": { "type": "string", "pattern": format!("^({alt})(,({alt}))*$") },
     }));
     if admin {
+        params.push(json!({
+            "name": "links",
+            "in": "query",
+            "description": "`broken`: entries linking to an entry that no longer exists. `orphans`: entries nothing links to (tree roots left out).",
+            "schema": { "type": "string", "enum": ["broken", "orphans"] },
+        }));
         params.push(json!({
             "name": "status",
             "in": "query",
@@ -561,10 +639,110 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
                 "responses": get_responses(ok_json("The entry", schema_ref(&t), true)),
             });
         }
+        paths[format!("{base}/{{id}}/backlinks")]["get"] = json!({
+            "operationId": format!("list{t}Backlinks"),
+            "summary": format!("Published entries that link to one of {}", m.label),
+            "tags": [m.label],
+            "parameters": [id_param(), param_ref("IfNoneMatch")],
+            "responses": get_responses(ok_json("Entries linking here", schema_ref("BacklinkList"), true)),
+        });
     }
+    // `links=raw` and `md=tree` wherever entries come back.
+    for m in models.iter().filter(|m| m.public) {
+        let base = format!("/api/v1/{}", m.name);
+        for p in [
+            base.clone(),
+            format!("{base}/{{id}}"),
+            format!("{base}/{{id}}/children"),
+            format!("{base}/by-path"),
+            format!("{base}/by-slug/{{slug}}"),
+        ] {
+            if let Some(params) = paths
+                .get_mut(&p)
+                .and_then(|x| x.get_mut("get"))
+                .and_then(|g| g.get_mut("parameters"))
+                .and_then(Value::as_array_mut)
+            {
+                params.extend(view_params(m));
+            }
+        }
+    }
+    let mut r = get_responses(ok_json(
+        "Published entries that match, best first",
+        schema_ref("SearchResults"),
+        true,
+    ));
+    r["400"] = resp_ref("BadRequest");
+    r.as_object_mut().map(|o| o.remove("404"));
+    let searchable: Vec<&str> = models
+        .iter()
+        .filter(|m| m.public && !m.is_singleton())
+        .map(|m| m.name.as_str())
+        .collect();
+    paths["/api/v1/search"]["get"] = json!({
+        "operationId": "search",
+        "summary": "Full-text search over published entries",
+        "tags": ["Search"],
+        "parameters": [
+            { "name": "q", "in": "query", "required": true, "description": "Words to find; all must match.",
+              "schema": { "type": "string", "minLength": 1, "maxLength": 200 } },
+            { "name": "collections", "in": "query", "description": format!("Comma-separated, from: {}. All when left out.", searchable.join(", ")),
+              "schema": { "type": "string" } },
+            { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": crate::wiki::MAX_SEARCH_LIMIT, "default": 20 } },
+            param_ref("Cursor"),
+            param_ref("IfNoneMatch"),
+        ],
+        "responses": r,
+    });
+    md_schemas(&mut schemas);
     spec["components"]["schemas"] = schemas;
     spec["paths"] = paths;
     spec
+}
+
+/// sinter-markdown's tree (`Root` and its nodes) as JSON Schema, for `md=tree`.
+fn md_schemas(schemas: &mut Value) {
+    let node = |ty: &str, props: Value, required: &[&str]| {
+        let mut p = props;
+        p["type"] = json!({ "const": ty });
+        let mut req = vec!["type"];
+        req.extend_from_slice(required);
+        json!({ "type": "object", "required": req, "properties": p, "additionalProperties": false })
+    };
+    let inlines = json!({ "type": "array", "items": schema_ref("MdInline") });
+    let blocks = json!({ "type": "array", "items": schema_ref("MdBlock") });
+    let nullable = |t: &str| json!({ "type": [t, "null"] });
+    schemas["MdRoot"] = node("root", json!({ "children": blocks }), &["children"]);
+    schemas["MdBlock"] = json!({ "oneOf": [
+        node("paragraph", json!({ "children": inlines }), &["children"]),
+        node("heading", json!({ "depth": { "type": "integer", "minimum": 1, "maximum": 6 }, "slug": { "type": "string" }, "children": inlines }), &["depth", "slug", "children"]),
+        node("thematicBreak", json!({}), &[]),
+        node("blockquote", json!({ "children": blocks }), &["children"]),
+        node("list", json!({ "ordered": { "type": "boolean" }, "start": nullable("integer"), "spread": { "type": "boolean" }, "children": { "type": "array", "items": schema_ref("MdListItem") } }), &["ordered", "start", "spread", "children"]),
+        node("code", json!({ "lang": nullable("string"), "meta": nullable("string"), "value": { "type": "string" } }), &["lang", "meta", "value"]),
+        node("table", json!({ "align": { "type": "array", "items": { "enum": ["left", "right", "center", null] } }, "children": { "type": "array", "items": schema_ref("MdTableRow") } }), &["align", "children"]),
+    ] });
+    schemas["MdListItem"] = node(
+        "listItem",
+        json!({ "checked": nullable("boolean"), "children": blocks }),
+        &["checked", "children"],
+    );
+    schemas["MdTableRow"] = node(
+        "tableRow",
+        json!({ "children": { "type": "array", "items": schema_ref("MdTableCell") } }),
+        &["children"],
+    );
+    schemas["MdTableCell"] = node("tableCell", json!({ "children": inlines }), &["children"]);
+    schemas["MdInline"] = json!({ "oneOf": [
+        node("text", json!({ "value": { "type": "string" } }), &["value"]),
+        node("emphasis", json!({ "children": inlines }), &["children"]),
+        node("strong", json!({ "children": inlines }), &["children"]),
+        node("delete", json!({ "children": inlines }), &["children"]),
+        node("inlineCode", json!({ "value": { "type": "string" } }), &["value"]),
+        node("break", json!({}), &[]),
+        node("link", json!({ "url": { "type": "string" }, "title": nullable("string"), "children": inlines }), &["url", "title", "children"]),
+        node("image", json!({ "url": { "type": "string" }, "title": nullable("string"), "alt": { "type": "string" } }), &["url", "title", "alt"]),
+    ] });
 }
 
 /// The admin API: drafts, publishing and models, for the backoffice and machine clients.
@@ -732,14 +910,15 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
         paths[&item]["delete"] = json!({
             "operationId": format!("delete{t}"),
             "summary": format!("Delete one of {}", m.label),
+            "description": "Refused with 409 `entry_linked` while other entries link here, unless `force=true`.",
             "tags": tags,
-            "parameters": [param_ref("IfMatch")],
+            "parameters": [param_ref("IfMatch"), force_param()],
             "responses": {
                 "204": { "description": "Deleted" },
                 "400": resp_ref("BadRequest"),
                 "401": resp_ref("Unauthenticated"),
                 "404": resp_ref("NotFound"),
-                "409": resp_ref("Conflict"),
+                "409": linked_conflict(),
             },
         });
         publish_ops(paths, &item, &t, &m.label, &entry, &tags, true);
@@ -997,6 +1176,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         "properties": {
             "data": schema_ref("EntryData"),
             "parent_id": { "type": ["string", "null"], "description": "Trees only: the parent, or null for the top level." },
+            "message": message_schema(),
         },
     });
     schemas["EntryPatch"] = json!({
@@ -1004,6 +1184,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         "properties": {
             "data": { "type": "object", "additionalProperties": true, "description": "Each field replaces the stored one; `null` removes it." },
             "parent_id": { "type": ["string", "null"], "description": "Trees only: moves the entry." },
+            "message": message_schema(),
         },
     });
     schemas["SingletonPut"] = put_body_schema(schema_ref("EntryData"));
@@ -1044,6 +1225,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
             { "name": "fields", "in": "query", "description": "Comma-separated fields to include in `data`.", "schema": { "type": "string" } },
             { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["draft", "published"] } },
             { "name": "q", "in": "query", "description": "Only entries whose title field contains this text.", "schema": { "type": "string" } },
+            { "name": "links", "in": "query", "description": "`broken` or `orphans`.", "schema": { "type": "string", "enum": ["broken", "orphans"] } },
             { "name": "direction", "in": "query", "description": "Sent by the admin UI's pager; lists only go forward, by `cursor`.", "schema": { "type": "string", "enum": ["first", "next"] } },
         ],
         "responses": { "200": ok_json("Entries", schema_ref("EntryList"), false), "400": resp_ref("BadRequest"), "404": resp_ref("NotFound") },
@@ -1076,8 +1258,8 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
     });
     paths[item]["delete"] = json!({
         "operationId": "deleteEntry", "summary": "Delete an entry", "tags": tags,
-        "parameters": [param_ref("IfMatch")],
-        "responses": { "204": { "description": "Deleted" }, "400": resp_ref("BadRequest"), "404": resp_ref("NotFound"), "409": resp_ref("Conflict") },
+        "parameters": [param_ref("IfMatch"), force_param()],
+        "responses": { "204": { "description": "Deleted" }, "400": resp_ref("BadRequest"), "404": resp_ref("NotFound"), "409": linked_conflict() },
     });
     for (suffix, op, summary) in [
         ("publish", "publishEntry", "Publish the draft"),

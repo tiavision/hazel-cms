@@ -192,3 +192,239 @@ async fn move_and_reorder() {
     let r = get(&app, "/admin/api/collections/pages/tree?root=c").await;
     assert_eq!(paths(&r.body), ["1:c/a", "2:c/a/a1"]);
 }
+
+async fn patch(app: &Router, id: &str, body: Value) -> Value {
+    let r = send(app, Method::PATCH, &format!("{PAGES}/{id}"), Some(body), &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body
+}
+
+#[tokio::test]
+async fn wiki_links_resolve_and_survive_a_rename() {
+    let (_cms, app, _dir) = open_cms().await;
+    let guides = page(&app, "Guides", None, json!({})).await;
+    let setup = page(&app, "Setup", Some(&guides), json!({})).await;
+    // `[[Title]]` and `[[path|label]]` become id links on save.
+    let home = page(
+        &app,
+        "Home",
+        None,
+        json!({ "body": "See [[Setup]] and [[guides|the guides]], or [[Nowhere]]." }),
+    )
+    .await;
+    let r = get(&app, &format!("{PAGES}/{home}")).await;
+    let body = r.body["data"]["body"].as_str().unwrap().to_owned();
+    assert!(body.contains(&format!("[Setup](entry:{setup}~setup)")), "{body}");
+    assert!(body.contains(&format!("[the guides](entry:{guides}~guides)")), "{body}");
+    // An unknown title stays as typed.
+    assert!(body.contains("[[Nowhere]]"), "{body}");
+
+    // Two pages with the same title: the link is ambiguous.
+    page(&app, "Twin", None, json!({})).await;
+    page(&app, "Twin", Some(&guides), json!({})).await;
+    let r = post(&app, PAGES, json!({ "data": { "title": "X", "body": "[[Twin]]" } })).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+    assert!(r.body.to_string().contains("/data/body"), "{}", r.body);
+
+    for id in [&guides, &setup, &home] {
+        publish(&app, id).await;
+    }
+    // Public responses rewrite the links to site URLs and describe each target.
+    let r = get(&app, &format!("/api/v1/pages/{home}")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let body = r.body["data"]["body"].as_str().unwrap();
+    assert!(body.contains("[Setup](/wiki/guides/setup)"), "{body}");
+    assert_eq!(r.body["links"][&setup]["url"], "/wiki/guides/setup");
+    assert_eq!(r.body["links"][&setup]["title"], "Setup");
+    assert_eq!(r.body["links"][&setup]["exists"], true);
+
+    // Rename and move the target: the link follows it.
+    patch(
+        &app,
+        &setup,
+        json!({ "data": { "title": "Install", "slug": "install" }, "parent_id": null }),
+    )
+    .await;
+    publish(&app, &setup).await;
+    let r = get(&app, &format!("/api/v1/pages/{home}")).await;
+    let body = r.body["data"]["body"].as_str().unwrap();
+    assert!(body.contains("[Setup](/wiki/install)"), "{body}");
+    assert_eq!(r.body["links"][&setup]["title"], "Install");
+
+    // `?links=raw` keeps the id links; the slug hint refreshes on the next save.
+    let r = get(&app, &format!("/api/v1/pages/{home}?links=raw")).await;
+    let body = r.body["data"]["body"].as_str().unwrap();
+    assert!(body.contains(&format!("entry:{setup}~setup")), "{body}");
+    let saved = patch(&app, &home, json!({ "data": { "summary": "Start here" } })).await;
+    let body = saved["data"]["body"].as_str().unwrap();
+    assert!(body.contains(&format!("entry:{setup}~install")), "{body}");
+
+    // An unpublished target points at the missing URL.
+    let r = post(&app, &format!("{PAGES}/{guides}/unpublish"), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = get(&app, &format!("/api/v1/pages/{home}")).await;
+    let body = r.body["data"]["body"].as_str().unwrap();
+    assert!(body.contains("[the guides](#missing)"), "{body}");
+    assert_eq!(r.body["links"][&guides]["exists"], false);
+
+    // `?md=tree` adds the parsed Markdown, with links rewritten too.
+    let r = get(&app, &format!("/api/v1/pages/{home}?md=tree")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let tree = r.body["md"]["body"].to_string();
+    assert!(tree.contains("\"/wiki/install\""), "{tree}");
+    assert!(!tree.contains("entry:"), "{tree}");
+    let r = get(&app, &format!("/api/v1/pages/{home}?md=html")).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn backlinks_and_linked_delete() {
+    let (_cms, app, _dir) = open_cms().await;
+    let target = page(&app, "Target", None, json!({})).await;
+    let a = page(&app, "A", None, json!({ "body": "[[Target]]" })).await;
+    let b = page(
+        &app,
+        "B",
+        None,
+        json!({ "body": format!("[t](entry:{target}) and [[Target]]") }),
+    )
+    .await;
+    let docs = page(&app, "Docs", None, json!({})).await;
+    let lonely = page(&app, "Lonely", Some(&docs), json!({ "body": "[[Gone]]" })).await;
+
+    let r = get(&app, &format!("{PAGES}/{target}/backlinks")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let mut ids: Vec<_> = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    let mut want = vec![a.clone(), b.clone()];
+    want.sort();
+    assert_eq!(ids, want);
+
+    // The public sees only published links between published pages.
+    publish(&app, &target).await;
+    publish(&app, &a).await;
+    let r = get(&app, &format!("/api/v1/pages/{target}/backlinks")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let items = r.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", r.body);
+    assert_eq!(items[0]["id"], a.as_str());
+    assert_eq!(items[0]["url"], "/wiki/a");
+
+    // Filters: orphans have no incoming links (top-level pages never count).
+    let r = get(&app, &format!("{PAGES}?links=orphans")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let orphans: Vec<_> = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["data"]["title"].clone())
+        .collect();
+    assert_eq!(orphans, [json!("Lonely")]);
+    // Broken: a link to an entry that is gone.
+    let r = get(&app, &format!("{PAGES}?links=broken")).await;
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 0, "{}", r.body);
+
+    // Deleting a linked page asks first.
+    let r = send(&app, Method::DELETE, &format!("{PAGES}/{target}"), None, &[]).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(r.body["code"], "entry_linked");
+    assert_eq!(r.body["backlinks"].as_array().unwrap().len(), 2);
+    let r = send(&app, Method::DELETE, &format!("{PAGES}/{target}?force=true"), None, &[]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let r = get(&app, &format!("{PAGES}?links=broken")).await;
+    let broken: Vec<_> = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].clone())
+        .collect();
+    assert!(broken.contains(&json!(a)) && broken.contains(&json!(b)), "{broken:?}");
+    assert!(!broken.contains(&json!(lonely)));
+    let r = get(&app, &format!("/api/v1/pages/{a}")).await;
+    assert!(
+        r.body["data"]["body"].as_str().unwrap().contains("(#missing)"),
+        "{}",
+        r.body
+    );
+}
+
+#[tokio::test]
+async fn search_finds_words_in_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let cms = sintera::Cms::builder()
+        .models_dir(models_dir())
+        .database(sintera::Database::path(dir.path().join("cms.db")))
+        .identity(TestIdentity)
+        .search_mode("german".parse().unwrap())
+        .build()
+        .await
+        .unwrap();
+    let app = cms.router();
+    let haus = page(
+        &app,
+        "Umzug",
+        None,
+        json!({ "body": "Wir ziehen in ein neues **Häuser**-Viertel. Die Küche ist groß.", "tags": ["wohnen"] }),
+    )
+    .await;
+    let other = page(&app, "Garten", None, json!({ "summary": "Blumen und Bäume" })).await;
+
+    // Stemmed: "Haus" finds "Häuser"; diacritics fold ("kuche" finds "Küche").
+    for q in ["Haus", "kuche", "wohnen"] {
+        let r = get(&app, &format!("/admin/api/search?q={q}")).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let items = r.body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{q}: {}", r.body);
+        assert_eq!(items[0]["id"], haus.as_str());
+        assert_eq!(items[0]["status"], "draft");
+    }
+    let r = get(&app, "/admin/api/search?q=Haus").await;
+    let snippet = &r.body["items"][0]["snippet"];
+    assert!(
+        snippet["parts"].as_array().unwrap().iter().any(|p| p["hit"] == true),
+        "{snippet}"
+    );
+    assert!(!snippet["text"].as_str().unwrap().contains("**"), "{snippet}");
+
+    // The public sees only published pages.
+    let r = get(&app, "/api/v1/search?q=Blumen").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 0);
+    publish(&app, &other).await;
+    let r = get(&app, "/api/v1/search?q=Blumen").await;
+    assert_eq!(r.body["items"][0]["id"], other.as_str());
+    assert_eq!(r.body["items"][0]["url"], "/wiki/garten");
+
+    // A title match ranks above a body match.
+    page(&app, "Küche", None, json!({})).await;
+    let r = get(&app, "/admin/api/search?q=Küche").await;
+    assert_eq!(r.body["items"][0]["title"], "Küche", "{}", r.body);
+
+    let r = get(&app, "/admin/api/search?q=").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn edit_summaries_and_full_history() {
+    let (_cms, app, _dir) = open_cms().await;
+    let id = page(&app, "Log", None, json!({})).await;
+    // `x-cms-revisions: all`: more saves than the default retention, none pruned.
+    for i in 0..55 {
+        patch(
+            &app,
+            &id,
+            json!({ "data": { "summary": format!("v{i}") }, "message": format!("edit {i}") }),
+        )
+        .await;
+    }
+    let r = get(&app, &format!("{PAGES}/{id}/revisions?limit=100")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let items = r.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 56, "{}", items.len());
+    assert!(items.iter().any(|i| i["message"] == "edit 54"), "{}", r.body);
+}

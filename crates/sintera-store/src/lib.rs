@@ -9,6 +9,7 @@ mod blobs;
 mod sqlite;
 mod sqlite_auth;
 mod sqlite_media;
+mod sqlite_search;
 mod sqlite_tree;
 mod sqlite_webhooks;
 mod types;
@@ -93,7 +94,48 @@ pub trait Store: Send + Sync + 'static {
     /// Copies the draft to the published copy, if the draft is still at `expected_rev`, and
     /// with it the slug, parent and path the public API serves. In a tree, published
     /// descendants' public paths follow a renamed or moved page.
-    async fn publish_entry(&self, collection: &str, id: &str, expected_rev: i64, by: &str, at: &str) -> Result<Entry>;
+    async fn publish_entry(&self, collection: &str, id: &str, expected_rev: i64, by: &str, at: &str) -> Result<Entry> {
+        self.publish(Publish {
+            collection: collection.to_owned(),
+            id: id.to_owned(),
+            expected_rev,
+            by: by.to_owned(),
+            at: at.to_owned(),
+            derived: Derived::default(),
+            md: None,
+        })
+        .await
+    }
+
+    /// Publishes the draft, with what it derives (links, search text, parsed Markdown).
+    async fn publish(&self, p: Publish) -> Result<Entry>;
+
+    /// Rewrites what an entry derives, for a reindex: the draft's, and the published copy's
+    /// when it has one (`None` leaves the published rows as they are).
+    async fn set_derived(
+        &self,
+        collection: &str,
+        id: &str,
+        draft: &Derived,
+        published: Option<(&Derived, Option<&str>)>,
+    ) -> Result<()>;
+
+    /// Makes the search index use `tokenizer`, recreating it (empty) when the stored mode is
+    /// not `mode`. Returns whether it did: the caller then reindexes every entry.
+    async fn configure_search(&self, mode: &str, tokenizer: &str) -> Result<bool>;
+
+    /// Full-text search, best first. SQLite: FTS5 with bm25.
+    async fn search(&self, q: &SearchQuery) -> Result<Vec<SearchHit>>;
+
+    /// The entries that link to `target_id` in their `state` copy (`draft` or `published`).
+    async fn backlinks(&self, target_id: &str, state: &str) -> Result<Vec<Backlink>>;
+
+    /// Entries by id, in any collection; missing ids are left out.
+    async fn get_entries(&self, ids: &[String]) -> Result<Vec<Entry>>;
+
+    /// Entries of `collections` whose draft title field (`title_field` per collection) equals
+    /// `title`, ignoring case. For resolving `[[Title]]` links.
+    async fn find_by_title(&self, collections: &[(&str, &str)], title: &str) -> Result<Vec<Entry>>;
 
     /// An entry's revisions, newest first, older than `before` when given.
     async fn list_revisions(

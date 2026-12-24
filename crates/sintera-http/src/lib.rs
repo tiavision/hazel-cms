@@ -20,6 +20,7 @@ mod revisions;
 mod state;
 mod tree;
 mod webhooks;
+mod wiki;
 
 pub use admin_auth::issue_api_key;
 pub use auth::{AuthConfig, OidcProviderConfig, RoleFromClaim};
@@ -32,6 +33,7 @@ pub use webhooks::{
     DeliveryBody, MAX_ATTEMPTS, SecretKey, WebhookBody, WebhookEvent, WebhookPayload, backoff, deliver_due,
     http_client, queue_webhook_events, run_webhooks, signature,
 };
+pub use wiki::reindex;
 
 use axum::Router;
 use axum::routing::{get, post};
@@ -61,9 +63,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/{collection}", get(public::collection))
         .route("/api/v1/{collection}/by-slug/{slug}", get(public::by_slug))
         .route("/api/v1/{collection}/by-path", get(public::by_path))
+        .route("/api/v1/search", get(wiki::public_search))
         .route("/api/v1/{collection}/tree", get(tree::public_tree))
         .route("/api/v1/{collection}/{id}", get(public::by_id))
         .route("/api/v1/{collection}/{id}/children", get(tree::public_children))
+        .route("/api/v1/{collection}/{id}/backlinks", get(wiki::public_backlinks))
         // Admin API
         .route("/admin/api/openapi.json", get(admin::openapi))
         .route("/admin/api/me", get(admin_auth::me))
@@ -129,7 +133,12 @@ pub fn router(state: AppState) -> Router {
                 .patch(admin::update_entry)
                 .delete(admin::delete_entry),
         )
+        .route("/admin/api/search", get(wiki::admin_search))
         .route("/admin/api/collections/{collection}/tree", get(tree::admin_tree))
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/backlinks",
+            get(wiki::admin_backlinks),
+        )
         .route(
             "/admin/api/collections/{collection}/entries/{id}/move",
             post(tree::move_entry),

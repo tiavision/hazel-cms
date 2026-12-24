@@ -315,6 +315,19 @@ impl Model {
             Some(Value::Bool(b)) => *b,
             Some(_) => return Err(err("`x-cms-public` must be true or false".into())),
         };
+        match schema.get("x-cms-revisions") {
+            None => {}
+            Some(Value::String(s)) if s == "all" => {}
+            Some(Value::Number(n)) if n.as_u64().is_some_and(|n| n > 0) => {}
+            Some(_) => return Err(err("`x-cms-revisions` must be `all` or a number of revisions".into())),
+        }
+        for key in ["x-cms-url", "x-cms-missing-url"] {
+            if let Some(v) = schema.get(key)
+                && !v.is_string()
+            {
+                return Err(err(format!("`{key}` must be a URL pattern such as `/wiki/{{path}}`")));
+            }
+        }
 
         let required: BTreeSet<String> = match schema.get("required") {
             None => BTreeSet::new(),
@@ -445,6 +458,52 @@ impl Model {
         out
     }
 
+    /// Markdown fields (`x-cms-widget: markdown`): their `entry:` links are tracked, and the
+    /// public API serves them with links rewritten and, on request, as parsed trees.
+    pub fn markdown_fields(&self) -> Vec<&str> {
+        self.fields
+            .iter()
+            .filter(|f| f.schema.get("x-cms-widget").and_then(Value::as_str) == Some("markdown"))
+            .map(|f| f.name.as_str())
+            .collect()
+    }
+
+    /// Fields in the search index besides the title: `(field, weight, is_markdown)`.
+    pub fn search_fields(&self) -> Vec<(&str, u32, bool)> {
+        self.fields
+            .iter()
+            .filter(|f| Some(&f.name) != self.title_field.as_ref())
+            .filter_map(|f| {
+                let w = crate::search::field_weight(&f.schema)?;
+                let md = f.schema.get("x-cms-widget").and_then(Value::as_str) == Some("markdown");
+                Some((f.name.as_str(), w, md))
+            })
+            .collect()
+    }
+
+    /// The site URL of an entry (`x-cms-url`, e.g. `/wiki/{path}`), with `{id}`, `{slug}`
+    /// and `{path}` filled in.
+    pub fn entry_url(&self, id: &str, slug: Option<&str>, path: Option<&str>) -> Option<String> {
+        let pattern = self.schema.get("x-cms-url").and_then(Value::as_str)?;
+        Some(fill_url(pattern, id, slug, path))
+    }
+
+    /// Where links to a missing or unpublished entry point (`x-cms-missing-url`), with `{id}`.
+    pub fn missing_url(&self, id: &str) -> Option<String> {
+        let pattern = self.schema.get("x-cms-missing-url").and_then(Value::as_str)?;
+        Some(fill_url(pattern, id, None, None))
+    }
+
+    /// Revisions kept per entry: `x-cms-revisions: all` keeps every one (`Some(None)`), a
+    /// number keeps that many; `None` uses the CMS default.
+    pub fn revisions_kept(&self) -> Option<Option<u32>> {
+        match self.schema.get("x-cms-revisions")? {
+            Value::String(s) if s == "all" => Some(None),
+            Value::Number(n) => n.as_u64().map(|n| Some(n.clamp(1, u32::MAX as u64) as u32)),
+            _ => None,
+        }
+    }
+
     /// Media fields: the field, the types it accepts (`x-cms-media`, e.g. `image/*`) and whether it
     /// holds several (an array whose items carry `x-cms-media`).
     pub fn media_fields(&self) -> Vec<(&str, &str, bool)> {
@@ -550,6 +609,13 @@ fn pascal_case(name: &str) -> String {
             }
         })
         .collect()
+}
+
+fn fill_url(pattern: &str, id: &str, slug: Option<&str>, path: Option<&str>) -> String {
+    pattern
+        .replace("{id}", id)
+        .replace("{slug}", slug.unwrap_or(id))
+        .replace("{path}", path.or(slug).unwrap_or(id))
 }
 
 /// The set of models a CMS serves, with a revision hash over all of them.

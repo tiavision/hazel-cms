@@ -8,6 +8,7 @@ pub mod fractional;
 pub mod markdown;
 pub mod model;
 pub mod role;
+pub mod search;
 pub mod time;
 pub mod validate;
 

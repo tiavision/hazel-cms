@@ -17,7 +17,7 @@ pub const MIGRATIONS_TABLE: &str = "sintera_migrations";
 
 const COLUMNS: &str = "id, collection, slug, status, data, published, rev, published_rev, parent_id, position, path, \
                        created_by, updated_by, created_at, updated_at, published_at, published_slug, \
-                       published_parent_id, published_path";
+                       published_parent_id, published_path, published_md";
 
 /// The SQLite implementation of [`Store`].
 #[derive(Debug, Clone)]
@@ -51,6 +51,7 @@ struct Row {
     published_slug: Option<String>,
     published_parent_id: Option<String>,
     published_path: Option<String>,
+    published_md: Option<String>,
 }
 
 impl TryFrom<Row> for Entry {
@@ -76,6 +77,7 @@ impl TryFrom<Row> for Entry {
             published_slug: r.published_slug,
             published_parent_id: r.published_parent_id,
             published_path: r.published_path,
+            published_md: r.published_md,
         })
     }
 }
@@ -271,6 +273,69 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
     Ok(())
 }
 
+/// Rewrites the links and search rows of one copy (`draft` or `published`) of an entry.
+async fn write_derived(
+    conn: &mut SqliteConnection,
+    entry_id: &str,
+    collection: &str,
+    state: &str,
+    derived: &Derived,
+) -> Result<()> {
+    sqlx::query("DELETE FROM sintera_links WHERE source_id = ? AND state = ?")
+        .bind(entry_id)
+        .bind(state)
+        .execute(&mut *conn)
+        .await?;
+    let mut links = derived.links.clone();
+    links.sort();
+    links.dedup();
+    for l in &links {
+        sqlx::query("INSERT INTO sintera_links (source_id, target_id, field, state) VALUES (?, ?, ?, ?)")
+            .bind(entry_id)
+            .bind(&l.target_id)
+            .bind(&l.field)
+            .bind(state)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("DELETE FROM sintera_search WHERE entry_id = ? AND state = ?")
+        .bind(entry_id)
+        .bind(state)
+        .execute(&mut *conn)
+        .await?;
+    if let Some(d) = &derived.search {
+        sqlx::query(
+            "INSERT INTO sintera_search (entry_id, collection, state, locale, title, lead, body, title_idx, \
+             lead_idx, body_idx) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(entry_id)
+        .bind(collection)
+        .bind(state)
+        .bind(&d.title)
+        .bind(&d.lead)
+        .bind(&d.body)
+        .bind(&d.title_idx)
+        .bind(&d.lead_idx)
+        .bind(&d.body_idx)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Removes what the published copy derived (on unpublish).
+async fn clear_published(conn: &mut SqliteConnection, entry_id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM sintera_links WHERE source_id = ? AND state = 'published'")
+        .bind(entry_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM sintera_search WHERE entry_id = ? AND state = 'published'")
+        .bind(entry_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// Appends an event to the log inside the write's transaction; returns its `seq`.
 async fn record_event(conn: &mut SqliteConnection, ev: NewEvent<'_>) -> Result<i64> {
     let seq: i64 = sqlx::query_scalar(
@@ -430,6 +495,7 @@ impl Store for SqliteStore {
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &new.revision).await?;
+        write_derived(&mut tx, &entry.id, &entry.collection, "draft", &new.derived).await?;
         let seq = record_event(
             &mut tx,
             NewEvent {
@@ -485,6 +551,22 @@ impl Store for SqliteStore {
         }
         if let Some(status) = query.status {
             qb.push(" AND status = ").push_bind(status.as_str());
+        }
+        match query.links {
+            Some(LinkFilter::Broken) => {
+                qb.push(
+                    " AND EXISTS (SELECT 1 FROM sintera_links l WHERE l.source_id = sintera_entries.id \
+                     AND l.state = 'draft' AND NOT EXISTS (SELECT 1 FROM sintera_entries t WHERE t.id = l.target_id))",
+                );
+            }
+            Some(LinkFilter::Orphans) => {
+                qb.push(
+                    " AND NOT EXISTS (SELECT 1 FROM sintera_links l WHERE l.target_id = sintera_entries.id \
+                     AND l.state = 'draft' AND l.source_id <> sintera_entries.id) \
+                     AND NOT (path IS NOT NULL AND parent_id IS NULL)",
+                );
+            }
+            None => {}
         }
         if let Some(parent) = &query.parent {
             qb.push(match query.source {
@@ -635,6 +717,7 @@ impl Store for SqliteStore {
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &u.revision).await?;
+        write_derived(&mut tx, &entry.id, &entry.collection, "draft", &u.derived).await?;
         let moved = entry.path != current.path;
         let seq = record_event(
             &mut tx,
@@ -712,6 +795,7 @@ impl Store for SqliteStore {
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &put.revision).await?;
+        write_derived(&mut tx, &entry.id, &entry.collection, "draft", &put.derived).await?;
         let seq = record_event(
             &mut tx,
             NewEvent {
@@ -790,7 +874,14 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn publish_entry(&self, collection: &str, id: &str, expected_rev: i64, by: &str, at: &str) -> Result<Entry> {
+    async fn publish(&self, p: Publish) -> Result<Entry> {
+        let (collection, id, expected_rev, by, at) = (
+            p.collection.as_str(),
+            p.id.as_str(),
+            p.expected_rev,
+            p.by.as_str(),
+            p.at.as_str(),
+        );
         let mut tx = self.begin_write().await?;
         let current = fetch_one_entry(&mut tx, collection, id)
             .await?
@@ -827,11 +918,12 @@ impl Store for SqliteStore {
         sqlx::query(
             "UPDATE sintera_entries SET published = data, published_rev = rev, status = 'published', \
              published_at = ?, updated_by = ?, published_slug = slug, published_parent_id = parent_id, \
-             published_path = ? WHERE id = ?",
+             published_path = ?, published_md = ? WHERE id = ?",
         )
         .bind(at)
         .bind(by)
         .bind(&published_path)
+        .bind(&p.md)
         .bind(id)
         .execute(&mut *tx)
         .await
@@ -857,6 +949,7 @@ impl Store for SqliteStore {
             .bind(current.rev)
             .execute(&mut *tx)
             .await?;
+        write_derived(&mut tx, id, collection, "published", &p.derived).await?;
         let entry = fetch_one_entry(&mut tx, collection, id)
             .await?
             .ok_or(StoreError::NotFound)?;
@@ -928,6 +1021,76 @@ impl Store for SqliteStore {
             qb.push(")");
             let found: Vec<String> = qb.build_query_scalar().fetch_all(&self.pool).await?;
             out.extend(found);
+        }
+        Ok(out)
+    }
+
+    async fn set_derived(
+        &self,
+        collection: &str,
+        id: &str,
+        draft: &Derived,
+        published: Option<(&Derived, Option<&str>)>,
+    ) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        write_derived(&mut tx, id, collection, "draft", draft).await?;
+        if let Some((d, md)) = published {
+            write_derived(&mut tx, id, collection, "published", d).await?;
+            sqlx::query("UPDATE sintera_entries SET published_md = ? WHERE id = ? AND published IS NOT NULL")
+                .bind(md)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn configure_search(&self, mode: &str, tokenizer: &str) -> Result<bool> {
+        crate::sqlite_search::configure(&self.pool, mode, tokenizer).await
+    }
+
+    async fn search(&self, q: &SearchQuery) -> Result<Vec<SearchHit>> {
+        crate::sqlite_search::search(&self.pool, q).await
+    }
+
+    async fn backlinks(&self, target_id: &str, state: &str) -> Result<Vec<Backlink>> {
+        crate::sqlite_search::backlinks(&self.pool, target_id, state).await
+    }
+
+    async fn get_entries(&self, ids: &[String]) -> Result<Vec<Entry>> {
+        let mut out = Vec::new();
+        for chunk in ids.chunks(500) {
+            let mut qb: QueryBuilder<Sqlite> =
+                QueryBuilder::new(format!("SELECT {COLUMNS} FROM sintera_entries WHERE id IN ("));
+            let mut sep = qb.separated(", ");
+            for id in chunk {
+                sep.push_bind(id.clone());
+            }
+            qb.push(")");
+            let rows: Vec<Row> = qb.build_query_as().fetch_all(&self.pool).await?;
+            for r in rows {
+                out.push(Entry::try_from(r)?);
+            }
+        }
+        Ok(out)
+    }
+
+    async fn find_by_title(&self, collections: &[(&str, &str)], title: &str) -> Result<Vec<Entry>> {
+        let mut out = Vec::new();
+        for (collection, field) in collections {
+            check_identifier(field)?;
+            let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT {COLUMNS} FROM sintera_entries WHERE collection = ? \
+                 AND lower(json_extract(data, '$.{field}')) = lower(?) LIMIT 10"
+            )))
+            .bind(collection)
+            .bind(title)
+            .fetch_all(&self.pool)
+            .await?;
+            for r in rows {
+                out.push(Entry::try_from(r)?);
+            }
         }
         Ok(out)
     }
@@ -1072,13 +1235,14 @@ impl Store for SqliteStore {
         sqlx::query(
             "UPDATE sintera_entries SET published = NULL, published_rev = NULL, status = 'draft', \
              published_at = NULL, published_slug = NULL, published_parent_id = NULL, published_path = NULL, \
-             updated_by = ? WHERE collection = ? AND id = ?",
+             published_md = NULL, updated_by = ? WHERE collection = ? AND id = ?",
         )
         .bind(by)
         .bind(collection)
         .bind(id)
         .execute(&mut *tx)
         .await?;
+        clear_published(&mut tx, id).await?;
         let entry = fetch_one_entry(&mut tx, collection, id)
             .await?
             .ok_or(StoreError::NotFound)?;

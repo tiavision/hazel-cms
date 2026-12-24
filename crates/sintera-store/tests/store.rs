@@ -20,6 +20,7 @@ fn new_entry(collection: &str, slug: &str, data: Value, tree: bool, parent: Opti
         by: "tester".into(),
         at: sintera_core::time::now(),
         revision: RevisionMeta::default(),
+        derived: Default::default(),
     }
 }
 
@@ -35,6 +36,7 @@ fn update(e: &sintera_core::Entry, data: Value, slug: &str, parent: Option<Optio
         by: "tester".into(),
         at: sintera_core::time::now(),
         revision: RevisionMeta::default(),
+        derived: Default::default(),
     }
 }
 
@@ -281,6 +283,7 @@ async fn lists(store: &dyn Store) {
     }
     let base = ListQuery {
         parent: None,
+        links: None,
         collection: "items".into(),
         source: Source::Draft,
         status: None,
@@ -312,6 +315,7 @@ async fn lists(store: &dyn Store) {
     // Descending by a number field.
     let q = ListQuery {
         parent: None,
+        links: None,
         sort: Sort {
             key: SortKey::Field {
                 name: "n".into(),
@@ -328,6 +332,7 @@ async fn lists(store: &dyn Store) {
     let page2 = store
         .list_entries(&ListQuery {
             parent: None,
+            links: None,
             after: page.next,
             ..q.clone()
         })
@@ -340,6 +345,7 @@ async fn lists(store: &dyn Store) {
     // Published only, newest first.
     let q = ListQuery {
         parent: None,
+        links: None,
         source: Source::Published,
         sort: Sort {
             key: SortKey::Column("published_at".into()),
@@ -361,6 +367,7 @@ async fn lists(store: &dyn Store) {
     // Filters: equality and array membership.
     let q = ListQuery {
         parent: None,
+        links: None,
         filters: vec![Filter {
             field: "tags".into(),
             value: json!("b"),
@@ -380,6 +387,7 @@ async fn lists(store: &dyn Store) {
     assert_eq!(titles, ["Bravo", "Delta"]);
     let q = ListQuery {
         parent: None,
+        links: None,
         filters: vec![Filter {
             field: "n".into(),
             value: json!(3),
@@ -391,6 +399,7 @@ async fn lists(store: &dyn Store) {
     assert_eq!(store.list_entries(&q).await.unwrap().items.len(), 1);
     let q = ListQuery {
         parent: None,
+        links: None,
         status: Some(EntryStatus::Published),
         limit: 10,
         ..base.clone()
@@ -407,6 +416,7 @@ async fn singletons(store: &dyn Store) {
         by: "t".into(),
         at: sintera_core::time::now(),
         revision: RevisionMeta::default(),
+        derived: Default::default(),
     };
     let (e, created) = store
         .put_singleton(put(json!({"site_title": "A"}), None))
@@ -579,6 +589,7 @@ async fn published_places(store: &dyn Store) {
     // The published list sorts by the published path.
     let mut q = ListQuery {
         parent: None,
+        links: None,
         collection: "pages".into(),
         source: Source::Published,
         status: None,
