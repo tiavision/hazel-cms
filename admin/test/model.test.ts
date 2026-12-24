@@ -233,3 +233,27 @@ describe('media', () => {
     expect(cms.usesOf({ code: 'media_in_use', uses: [{ collection: 'posts', id: 'E', published: true }] })).toHaveLength(1);
   });
 });
+
+describe('webhooks', () => {
+  test('a new webhook hears what a static site rebuilds on', () => {
+    const f = cms.webhookForm(null);
+    expect(f.ops).toEqual(['publish', 'unpublish', 'delete']);
+    expect(f.collections).toEqual([]);
+    expect(cms.webhookBody(f)).toEqual({ name: '', url: '', collections: [], ops: ['publish', 'unpublish', 'delete'], drafts: false, active: true });
+  });
+
+  test('ticking keeps the listed order', () => {
+    expect(cms.toggledIn(['delete'], 'publish', true, cms.WEBHOOK_OP_NAMES)).toEqual(['publish', 'delete']);
+    expect(cms.toggledIn(['publish', 'delete'], 'publish', false, cms.WEBHOOK_OP_NAMES)).toEqual(['delete']);
+  });
+
+  test('summary and delivery status', () => {
+    const w = { name: 'n', url: 'u', collections: ['pages'], ops: ['unpublish', 'publish'], drafts: true, active: true };
+    expect(cms.webhookSummary(w, { pages: 'Pages' })).toBe('Publish, unpublish · Pages · drafts too');
+    expect(cms.webhookSummary({ ...w, ops: [], collections: [], drafts: false })).toBe('Every change · all collections');
+    expect(cms.deliveryStatus({ status: 'pending', attempts: 2 })).toEqual({ label: 'Retrying (2 of 5 failed)', tone: 'warning' });
+    expect(cms.deliveryStatus({ status: 'failed', attempts: 5 }).tone).toBe('danger');
+    expect(cms.deliveryWhat({ event_count: 0, payload: { test: true } })).toBe('Test');
+    expect(cms.deliveryWhat({ event_count: 3, payload: {} })).toBe('3 events');
+  });
+});

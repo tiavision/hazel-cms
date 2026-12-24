@@ -24,6 +24,11 @@
         <a data-sn-href="/__sintera__/admin/s/{m.name}" data-tm-icon="file"
            data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
       </template>
+      <template data-sn-if="cmsMe?.role == 'admin'">
+        <span data-tm-caption data-tm-rail-label>Admin</span>
+        <a href="/__sintera__/admin/webhooks" data-tm-icon="send"
+           data-sn-attr="{ 'aria-current': current == '$webhooks' ? 'page' : null }"><span>Webhooks</span></a>
+      </template>
       <footer>
         <span data-tm-caption data-tm-rail-label data-sn-text="cmsMe ? (cmsMe.name ?? cmsMe.email ?? cmsMe.id) + (cmsMe.role ? ' · ' + cmsMe.role : '') : ''"></span>
         <template data-sn-if="cmsMe?.via == 'session'">

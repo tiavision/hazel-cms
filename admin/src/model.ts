@@ -706,3 +706,112 @@ export interface MediaEdit {
 export function mediaEdit(m: MediaItem | null): MediaEdit {
   return { alt: m?.alt ?? '', filename: m?.filename ?? '', saved: false };
 }
+
+// --- Webhooks ---
+
+/** The ops a webhook can hear, with how the admin names them. */
+export const WEBHOOK_OPS: { op: string; label: string }[] = [
+  { op: 'publish', label: 'Publish' },
+  { op: 'unpublish', label: 'Unpublish' },
+  { op: 'delete', label: 'Delete' },
+  { op: 'create', label: 'Create' },
+  { op: 'update', label: 'Save draft' },
+  { op: 'move', label: 'Move' },
+];
+
+export const WEBHOOK_OP_NAMES: string[] = WEBHOOK_OPS.map((o) => o.op);
+
+/** A webhook's settings, as the admin shows them. */
+export interface WebhookLike {
+  name: string;
+  url: string;
+  collections: string[];
+  ops: string[];
+  drafts: boolean;
+  active: boolean;
+}
+
+/** The webhook form. A new webhook hears publish, unpublish and delete of every collection. */
+export interface WebhookForm extends WebhookLike {
+  saved: boolean;
+}
+
+export function webhookForm(w: WebhookLike | null): WebhookForm {
+  return w
+    ? { name: w.name, url: w.url, collections: [...w.collections], ops: [...w.ops], drafts: w.drafts, active: w.active, saved: false }
+    : { name: '', url: '', collections: [], ops: ['publish', 'unpublish', 'delete'], drafts: false, active: true, saved: false };
+}
+
+/** The body of a create or update: the form without its own flags. */
+export function webhookBody(f: WebhookForm): WebhookLike {
+  return { name: f.name, url: f.url, collections: f.collections, ops: f.ops, drafts: f.drafts, active: f.active };
+}
+
+/** `list` with `item` in it (`on`) or out of it, in the order of `order`. */
+export function toggledIn(list: string[], item: string, on: boolean, order: string[]): string[] {
+  const next = toggled(list, item, on);
+  return order.filter((x) => next.includes(x));
+}
+
+/** "Publish, unpublish, delete · all collections". */
+export function webhookSummary(w: WebhookLike, labels: Titles = {}): string {
+  const ops = w.ops.length
+    ? WEBHOOK_OPS.filter((o) => w.ops.includes(o.op))
+        .map((o, i) => (i == 0 ? o.label : o.label.toLowerCase()))
+        .join(', ')
+    : 'Every change';
+  const where = w.collections.length ? w.collections.map((c) => labels[c] ?? c).join(', ') : 'all collections';
+  return `${ops} · ${where}${w.drafts ? ' · drafts too' : ''}`;
+}
+
+/** A delivery's status as a badge. */
+export function deliveryStatus(d: { status: string; attempts: number }): { label: string; tone: string } {
+  if (d.status == 'delivered') return { label: 'Delivered', tone: 'success' };
+  if (d.status == 'failed') return { label: 'Failed', tone: 'danger' };
+  return d.attempts ? { label: `Retrying (${d.attempts} of 5 failed)`, tone: 'warning' } : { label: 'Waiting', tone: 'neutral' };
+}
+
+/** "12 events", "1 event", or "Test". */
+export function deliveryWhat(d: { event_count: number; payload: unknown }): string {
+  const test = d.payload && typeof d.payload == 'object' && (d.payload as { test?: unknown }).test === true;
+  if (test) return 'Test';
+  return d.event_count == 1 ? '1 event' : `${d.event_count} events`;
+}
+
+export function prettyJson(v: unknown): string {
+  return JSON.stringify(v, null, 2);
+}
+
+/** A webhook as the admin API returns it. */
+export interface Webhook extends WebhookLike {
+  id: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** No webhook selected (typed for state). */
+export function noWebhook(): Webhook | null {
+  return null;
+}
+
+/** The form with some fields changed (and not saved yet). */
+export function webhookWith(f: WebhookForm, change: Partial<WebhookLike>): WebhookForm {
+  return { ...f, ...change, saved: false };
+}
+
+/** Models by name, for showing a collection's label. */
+export function modelLabels(models: { name: string; label: string }[] | null): Titles {
+  return Object.fromEntries((models ?? []).map((m) => [m.name, m.label]));
+}
+
+/** The names of all models, in the order the rail shows them. */
+export function modelNames(models: { name: string }[] | null): string[] {
+  return (models ?? []).map((m) => m.name);
+}
+
+/** A model as a choice in a list of checkboxes. */
+export interface ModelChoice {
+  name: string;
+  label: string;
+}

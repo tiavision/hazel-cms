@@ -1,0 +1,1 @@
+var e={name:`debounce`,install(e){let t=new WeakMap;e.ext.debounce=(n,r,i)=>{let a=t.get(n);if(a&&(e.env.clearTimeout(a),e.busy--),r<=0)return t.delete(n),i();e.busy++,t.set(n,e.env.setTimeout(()=>{t.delete(n),e.busy--,i()},r,`debounce`))}}};export{e as t};

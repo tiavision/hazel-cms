@@ -16,6 +16,8 @@ export type {
   RevisionFull as CmsRevisionFull,
   MediaItem as CmsMedia,
   Pick as CmsPick,
+  WebhookForm as CmsWebhookForm,
+  ModelChoice as CmsModelChoice,
 } from './model';
 export type { Saved as CmsSaved } from './api';
 

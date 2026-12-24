@@ -1,0 +1,51 @@
+<!-- The fields of a webhook: name, URL, which collections and changes it hears, drafts, and whether it is
+     active. Emits `edit` with the whole changed form. -->
+<template data-sn-props="{ form: CmsWebhookForm; models: CmsModelChoice[] }" data-sn-emits="{ edit: CmsWebhookForm }">
+  <div data-tm-layout="stack" data-tm-gap="sm">
+    <label>Name
+      <input required maxlength="100" data-sn-attr="{ value: form.name }"
+             data-sn-on-input="emit('edit', cms.webhookWith(form, { name: $el.value }))">
+    </label>
+    <label>URL
+      <input type="url" required maxlength="2000" placeholder="https://example.com/rebuild" data-sn-attr="{ value: form.url }"
+             data-sn-on-input="emit('edit', cms.webhookWith(form, { url: $el.value }))">
+    </label>
+    <fieldset>
+      <legend>Changes</legend>
+      <div data-tm-layout="row" data-tm-gap="md" data-tm-wrap="wrap">
+        <template data-sn-for="o in cms.WEBHOOK_OPS" data-sn-key="o.op">
+          <label>
+            <input type="checkbox" data-sn-attr="{ checked: form.ops.includes(o.op) }"
+                   data-sn-on-change="emit('edit', cms.webhookWith(form, { ops: cms.toggledIn(form.ops, o.op, $el.checked, cms.WEBHOOK_OP_NAMES) }))">
+            <template data-sn-text="o.label"></template>
+          </label>
+        </template>
+      </div>
+      <small data-tm-muted>None ticked: every change.</small>
+    </fieldset>
+    <fieldset>
+      <legend>Collections</legend>
+      <div data-tm-layout="row" data-tm-gap="md" data-tm-wrap="wrap">
+        <template data-sn-for="m in models" data-sn-key="m.name">
+          <label>
+            <input type="checkbox" data-sn-attr="{ checked: form.collections.includes(m.name) }"
+                   data-sn-on-change="emit('edit', cms.webhookWith(form, { collections: cms.toggledIn(form.collections, m.name, $el.checked, cms.modelNames(models)) }))">
+            <template data-sn-text="m.label"></template>
+          </label>
+        </template>
+      </div>
+      <small data-tm-muted>None ticked: all collections.</small>
+    </fieldset>
+    <label>
+      <input type="checkbox" data-sn-attr="{ checked: form.drafts }"
+             data-sn-on-change="emit('edit', cms.webhookWith(form, { drafts: $el.checked }))">
+      Also changes to drafts
+    </label>
+    <small data-tm-muted>Off: only changes the public site sees (publishing, unpublishing, deleting published entries).</small>
+    <label>
+      <input type="checkbox" role="switch" data-sn-attr="{ checked: form.active }"
+             data-sn-on-change="emit('edit', cms.webhookWith(form, { active: $el.checked }))">
+      Active
+    </label>
+  </div>
+</template>
