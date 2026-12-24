@@ -282,6 +282,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -324,6 +332,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           }
         }
       }
@@ -2122,6 +2133,26 @@
                 "next"
               ]
             }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fallback",
+            "in": "query",
+            "description": "Localized models: `true` lists the default language's version of entries missing in `locale`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
           }
         ],
         "responses": {
@@ -2202,7 +2233,17 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/admin/api/collections/{collection}/entries/{id}": {
@@ -2249,13 +2290,26 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       },
       "patch": {
         "operationId": "updateEntry",
@@ -2266,6 +2320,14 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2338,6 +2400,14 @@
                 "false"
               ]
             }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2404,6 +2474,14 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2466,7 +2544,16 @@
         "tags": [
           "Entries"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Unpublish",
@@ -2538,6 +2625,14 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2598,6 +2693,14 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2613,6 +2716,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -2659,6 +2765,14 @@
           },
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2732,6 +2846,14 @@
               "minimum": 1,
               "maximum": 64
             }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2789,6 +2911,14 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2877,13 +3007,26 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       },
       "put": {
         "operationId": "putSingleton",
@@ -2894,6 +3037,14 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2981,6 +3132,14 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3035,7 +3194,16 @@
         "tags": [
           "Entries"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Unpublish",
@@ -3099,6 +3267,14 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3151,6 +3327,14 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3166,6 +3350,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -3204,6 +3391,14 @@
           },
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3230,6 +3425,79 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/{collection}/entries/{id}/translations": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "translateEntry",
+        "summary": "Start another language version of an entry",
+        "description": "Localized models only: copies an existing version's draft into a new language.",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -4147,6 +4415,8 @@
           "label",
           "kind",
           "public",
+          "localized",
+          "locales",
           "schema"
         ],
         "properties": {
@@ -4177,6 +4447,17 @@
             "type": "boolean",
             "description": "Whether the public API serves this model."
           },
+          "localized": {
+            "type": "boolean",
+            "description": "Whether entries have a version per language."
+          },
+          "locales": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The languages entries of this model can have, the default first; empty unless `localized`."
+          },
           "schema": {
             "type": "object",
             "description": "The compiled JSON Schema (draft 2020-12) of the entry data, with `x-cms-*` keywords."
@@ -4186,7 +4467,8 @@
       "ModelList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "locales"
         ],
         "properties": {
           "items": {
@@ -4194,6 +4476,13 @@
             "items": {
               "$ref": "#/components/schemas/ModelInfo"
             }
+          },
+          "locales": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content languages, the default first; empty when none are configured."
           }
         }
       },
@@ -4887,6 +5176,17 @@
             "type": "string",
             "description": "Trees with page types only: the page type."
           },
+          "locale": {
+            "type": "string",
+            "description": "Localized models only: the language of this version."
+          },
+          "locales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariantStatus"
+            },
+            "description": "Localized models only: every language the entry has."
+          },
           "data": {
             "$ref": "#/components/schemas/EntryData"
           },
@@ -4985,6 +5285,17 @@
           "type": {
             "type": "string",
             "description": "Trees with page types only: the page type."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Localized models only: the language of this version."
+          },
+          "locales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariantStatus"
+            },
+            "description": "Localized models only: every language the entry has."
           },
           "data": {
             "$ref": "#/components/schemas/EntryData"
@@ -5101,6 +5412,48 @@
             "type": "string",
             "maxLength": 500,
             "description": "An edit summary, kept with the revision."
+          }
+        },
+        "additionalProperties": false
+      },
+      "VariantStatus": {
+        "type": "object",
+        "required": [
+          "locale",
+          "status",
+          "changed"
+        ],
+        "properties": {
+          "locale": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Published, with draft changes since."
+          }
+        },
+        "additionalProperties": false
+      },
+      "TranslateBody": {
+        "type": "object",
+        "required": [
+          "locale"
+        ],
+        "properties": {
+          "locale": {
+            "type": "string",
+            "description": "The language of the new version."
+          },
+          "from": {
+            "type": "string",
+            "description": "The language to copy; the default language when left out."
           }
         },
         "additionalProperties": false

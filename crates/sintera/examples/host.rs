@@ -7,6 +7,7 @@
 //! ```sh
 //! cargo run -p sintera --example host -- 127.0.0.1:8090 /tmp/host-data
 //! # then open http://127.0.0.1:8090/login?as=ana and go to /cms/admin/
+//! # optional third and fourth arguments: a models folder, and content languages (`en,de`)
 //! ```
 //!
 //! Do not copy the sign-in: anyone can be anyone here.
@@ -96,11 +97,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = args.next().unwrap_or_else(|| "127.0.0.1:8090".into());
     let data = std::path::PathBuf::from(args.next().unwrap_or_else(|| "host-data".into()));
     std::fs::create_dir_all(&data)?;
-    let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models");
+    // Optional: another models folder, and content languages (`en,de`), as the browser tests use.
+    let models = args
+        .next()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models"));
+    let locales: Vec<String> = args
+        .next()
+        .map(|l| l.split(',').map(str::to_owned).collect())
+        .unwrap_or_default();
 
     let cms = sintera::Cms::builder()
         .base_path("/cms")
         .models_dir(models)
+        .locales(locales)
         .database(sintera::Database::path(data.join("cms.db")))
         .media(sintera::Media::fs(data.join("media")))
         .identity(HostIdentity)

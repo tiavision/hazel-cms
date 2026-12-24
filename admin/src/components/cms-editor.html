@@ -1,18 +1,20 @@
 <!-- An entry's form: one widget per field of the model, then Save, Publish, Unpublish and Delete.
      `id` is the entry's id, `'new'` for a new one; `singleton` edits the model's one record instead.
      Shows the server's validation errors on their fields, offers a way out of a 409 (someone else
-     saved meanwhile), and asks before leaving with unsaved changes. -->
+     saved meanwhile), and asks before leaving with unsaved changes. A localized model edits the version in
+     the URL's `locale` (the default language without one), switches between languages, and starts a
+     missing language as a copy of another. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
        data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef() }">
     <sn-resource name="cmsModel" src="/admin/api/models/{model}"
                  then="form = form.entry || form.type ? form : cms.newForm(form.parent, cms.newType($result, $url.type))"></sn-resource>
-    <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}" when="!singleton && id && id != 'new'"
+    <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}?locale={$url.locale || null}" when="!singleton && id && id != 'new'"
                  then="form = cms.loadedForm(form, $result)"></sn-resource>
-    <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}" when="singleton"
+    <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}?locale={$url.locale || null}" when="singleton"
                  then="form = cms.loadedForm(form, $result)"></sn-resource>
     <sn-resource name="cmsRefs" type="CmsTitles" call="cmsApi.refTitles(cms.refTargets(cmsModel, cmsModels, form.base, form.baseParent))" when="cmsModel"></sn-resource>
-    <sn-resource name="cmsBacklinks" src="/admin/api/collections/{model}/entries/{id}/backlinks" select="items" key="id"
+    <sn-resource name="cmsBacklinks" src="/admin/api/collections/{model}/entries/{id}/backlinks?locale={$url.locale || null}" select="items" key="id"
                  when="!singleton && id && id != 'new' && cms.hasMarkdown(cmsModel)"></sn-resource>
     <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft))" when="cmsModel"></sn-resource>
     <cms-unsaved data-sn-with="{ dirty: cms.formDirty(form) }"></cms-unsaved>
@@ -38,8 +40,37 @@
         <span data-tm-badge data-sn-let="{ s: cms.statusOf(form.entry) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
       </template>
     </div>
+    <template data-sn-if="cms.localesOf(cmsModel).length && (form.entry || singleton)">
+      <nav aria-label="Languages" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
+        <template data-sn-for="c in cms.localeChips(cmsModel, form.entry?.locales ?? [], cms.localeOf(cmsModel, $url.locale))" data-sn-key="c.locale">
+          <template data-sn-if="singleton">
+            <a data-tm-badge data-sn-href="/__sintera__/admin/s/{model}?locale={c.locale}"
+               data-sn-attr="{ 'data-tm-tone': c.tone, 'aria-current': c.current ? 'page' : null, title: cms.localeName(c.locale) }" data-sn-text="c.label"></a>
+          </template>
+          <template data-sn-else>
+            <a data-tm-badge data-sn-href="/__sintera__/admin/c/{model}/{id ?? ''}?locale={c.locale}"
+               data-sn-attr="{ 'data-tm-tone': c.tone, 'aria-current': c.current ? 'page' : null, title: cms.localeName(c.locale) }" data-sn-text="c.label"></a>
+          </template>
+        </template>
+      </nav>
+    </template>
 
-    <template data-sn-if="$meta.cmsEntry.error || $meta.cmsModel.error">
+    <template data-sn-if="cms.notTranslated($meta.cmsEntry.error)">
+      <div data-tm-callout data-tm-layout="stack" data-tm-gap="sm">
+        <strong data-sn-text="'There is no ' + cms.localeName(cms.localeOf(cmsModel, $url.locale)) + ' version yet.'"></strong>
+        <span>Start it as a copy of another language, then translate the copy. It stays a draft until you publish it.</span>
+        <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+          <template data-sn-for="l in cms.notTranslated($meta.cmsEntry.error) ?? []">
+            <button type="button" data-tm-variant="secondary"
+                    data-sn-call="cmsApi.translate(model, id ?? '', cms.localeOf(cmsModel, $url.locale), l)"
+                    data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; refresh(cmsEntry)"
+                    data-sn-catch="errors = cms.formErrors($error)"
+                    data-sn-text="'Copy from ' + cms.localeName(l)"></button>
+          </template>
+        </div>
+      </div>
+    </template>
+    <template data-sn-else data-sn-if="$meta.cmsEntry.error || $meta.cmsModel.error">
       <div data-tm-callout data-tm-tone="danger" role="alert"
            data-sn-text="($meta.cmsEntry.error ?? $meta.cmsModel.error)?.status == 404 ? 'This entry does not exist, or was deleted.' : ($meta.cmsEntry.error ?? $meta.cmsModel.error)?.message"></div>
     </template>
@@ -67,8 +98,8 @@
           <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
             <button type="button" data-tm-variant="secondary" data-sn-on-click="linked = null">Keep it</button>
             <button type="button" data-tm-variant="outline" data-tm-tone="danger"
-                    data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, true)"
-                    data-sn-then="linked = null; form = cms.newForm(); navigate('/__sintera__/admin/c/' + model)"
+                    data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, true, form.entry?.locale ?? '')"
+                    data-sn-then="linked = null; form = cms.newForm(); navigate('/__sintera__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
                     data-sn-catch="linked = null; errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Delete anyway</button>
           </div>
         </div>
@@ -87,10 +118,11 @@
     </div>
 
     <form id="cms-save" novalidate data-tm-layout="stack" data-tm-gap="md"
-          data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, cms.typedForm(form, cmsModel), message)"
+          data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
           data-sn-when="cmsModel && !conflict"
-          data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' && navigate('/__sintera__/admin/c/' + model + '/' + $result.id, { replace: true })"
-          data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">
+          data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' && navigate('/__sintera__/admin/c/' + model + '/' + $result.id + cms.localeQuery(cmsModel, $url.locale), { replace: true })"
+          data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)"
+          data-sn-attr="{ hidden: !!cms.notTranslated($meta.cmsEntry.error) }">
       <template data-sn-if="cmsModel?.kind == 'tree'">
         <div data-sn-on-edit="form.parent = String($event.detail ?? '')">
           <cms-field-relation data-sn-with="{ field: cms.parentField(cmsModel), value: form.parent, error: cms.errorFor(errors, 'parent_id'), titles: cmsRefs ?? {}, titleField: cmsModel.title_field ?? null }"></cms-field-relation>
@@ -128,21 +160,21 @@
         <template data-sn-if="form.entry && cmsMe?.role != 'author'">
           <button type="button" data-tm-variant="secondary"
                   data-sn-attr="{ disabled: cms.formDirty(form), title: cms.formDirty(form) ? 'Save your changes first' : null }"
-                  data-sn-call="cmsApi.publish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.rev ?? 0)"
+                  data-sn-call="cmsApi.publish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.rev ?? 0, form.entry?.locale ?? '')"
                   data-sn-then="form = cms.rebased(form, $result)"
                   data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Publish</button>
         </template>
         <template data-sn-if="form.entry?.status == 'published' && cmsMe?.role != 'author'">
           <button type="button" data-tm-variant="ghost"
-                  data-sn-call="cmsApi.unpublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '')"
+                  data-sn-call="cmsApi.unpublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.locale ?? '')"
                   data-sn-then="form = cms.rebased(form, $result)">Unpublish</button>
         </template>
         <span data-tm-grow></span>
         <template data-sn-if="form.entry && !singleton">
           <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
-                  data-sn-confirm="'Delete “' + cms.titleOf(form.entry, cmsModel) + '”? This cannot be undone.'"
-                  data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, false)"
-                  data-sn-then="form = cms.newForm(); navigate('/__sintera__/admin/c/' + model)"
+                  data-sn-confirm="'Delete ' + (form.entry?.locale ? 'the ' + cms.localeName(form.entry.locale) + ' version of ' : '') + '“' + cms.titleOf(form.entry, cmsModel) + '”? This cannot be undone.'"
+                  data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, false, form.entry?.locale ?? '')"
+                  data-sn-then="form = cms.newForm(); navigate('/__sintera__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
                   data-sn-catch="linked = cms.linkedOf($error); errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Delete</button>
         </template>
       </div>
@@ -151,10 +183,10 @@
       </template>
     </form>
 
-    <template data-sn-if="form.entry && !singleton && cms.hasMarkdown(cmsModel)">
+    <template data-sn-if="form.entry && !singleton && cms.hasMarkdown(cmsModel) && !cms.notTranslated($meta.cmsEntry.error)">
       <cms-backlinks data-sn-with="{ items: cmsBacklinks, loaded: !!$meta.cmsBacklinks.loadedAt }"></cms-backlinks>
     </template>
-    <cms-history data-sn-with="{ model, id: form.entry?.id ?? '', singleton: singleton ?? false, rev: form.entry?.rev ?? 0, publishedAt: form.entry?.published_at ?? null, dirty: cms.formDirty(form), fields: cms.fieldsOf(cmsModel), titles: cmsRefs ?? {} }"
+    <cms-history data-sn-with="{ model, id: cms.notTranslated($meta.cmsEntry.error) ? '' : form.entry?.id ?? '', locale: form.entry?.locale ?? '', singleton: singleton ?? false, rev: form.entry?.rev ?? 0, publishedAt: form.entry?.published_at ?? null, dirty: cms.formDirty(form), fields: cms.fieldsOf(cmsModel), titles: cmsRefs ?? {} }"
                  data-sn-on-restored="form = cms.savedForm($event.detail); errors = cms.NO_ERRORS; conflict = null"></cms-history>
   </div>
 </template>

@@ -1,7 +1,7 @@
 <!-- A tree collection's pages (`items`, from `GET …/tree`) as an indented tree: open and close a page's
      children, add a child page, and move a page under another parent or among its siblings ("Move…"),
      after which it emits `moved`. -->
-<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[] }" data-sn-emits="{ moved: CmsSaved }">
+<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; locale?: string }" data-sn-emits="{ moved: CmsSaved }">
   <div data-tm-layout="stack" data-tm-gap="sm"
        data-sn-state="{ closed: cms.noIds(), plan: cms.noMove(), error: '' }">
 
@@ -26,13 +26,13 @@
           </template>
           <template data-sn-else><span class="cms-tree-leaf" aria-hidden="true"></span></template>
           <span class="cms-tree-title" data-tm-layout="stack" data-tm-gap="none">
-            <a data-sn-href="/__sintera__/admin/c/{collection}/{r.node.id}" data-sn-text="r.label"></a>
+            <a data-sn-href="/__sintera__/admin/c/{collection}/{r.node.id}?locale={locale || null}" data-sn-text="r.label"></a>
             <small data-tm-muted data-tm-truncate data-sn-text="(r.node.type && types?.length ? cms.typeLabel(types, r.node.type) + ' · ' : '') + '/' + r.node.path"></small>
           </span>
           <span data-tm-badge data-sn-let="{ s: cms.statusOf({ status: r.node.status, changed: false }) }"
                 data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
           <a role="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
-             data-sn-href="/__sintera__/admin/c/{collection}/new?parent={r.node.id}&type={cms.childType(types ?? [], r.node.type) || null}"
+             data-sn-href="/__sintera__/admin/c/{collection}/new?parent={r.node.id}&type={cms.childType(types ?? [], r.node.type) || null}&locale={locale || null}"
              data-sn-attr="{ 'aria-label': 'Add a page under ' + r.label, title: 'Add a page under ' + r.label }"></a>
           <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="arrow-right"
                   data-sn-attr="{ 'aria-label': 'Move ' + r.label, title: 'Move ' + r.label }"
@@ -48,7 +48,7 @@
       </header>
       <template data-sn-if="plan">
         <form data-tm-layout="stack" data-tm-gap="md"
-              data-sn-call="cmsApi.move(collection, plan?.id ?? '', plan?.parent ?? '', plan?.after ?? '')"
+              data-sn-call="cmsApi.move(collection, plan?.id ?? '', plan?.parent ?? '', plan?.after ?? '', locale ?? '')"
               data-sn-then="closeDialog('cms-move'); plan = null; emit('moved', $result)"
               data-sn-catch="error = cms.errorText($error); closeDialog('cms-move')">
           <label>

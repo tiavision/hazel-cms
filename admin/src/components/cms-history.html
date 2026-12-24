@@ -3,11 +3,11 @@
      `rev` and `publishedAt` are the entry's: a save, publish or unpublish reloads the list. Restoring needs a saved form (`dirty`
      false), so no edits are lost; it emits `restored` with the entry as saved. Hidden while `id` is
      empty (an entry not saved yet). -->
-<template data-sn-props="{ model: string; id: string; singleton: boolean; rev: number; publishedAt: string | null; dirty: boolean; fields: CmsField[]; titles: CmsTitles }"
+<template data-sn-props="{ model: string; id: string; locale: string; singleton: boolean; rev: number; publishedAt: string | null; dirty: boolean; fields: CmsField[]; titles: CmsTitles }"
           data-sn-emits="{ restored: CmsSaved }">
   <section aria-labelledby="cms-history-title" data-tm-layout="stack" data-tm-gap="sm"
            data-sn-attr="{ hidden: !id }" data-sn-state="{ shown: cms.noRevision(), error: '' }">
-    <sn-resource name="cmsRevisions" type="CmsRevision[]" call="cmsApi.revisions(model, id, singleton, rev, publishedAt)" when="id"></sn-resource>
+    <sn-resource name="cmsRevisions" type="CmsRevision[]" call="cmsApi.revisions(model, id, singleton, rev, publishedAt, locale)" when="id"></sn-resource>
     <h2 id="cms-history-title">History</h2>
 
     <div role="status">
@@ -37,7 +37,7 @@
             <template data-sn-else>
               <button type="button" data-tm-variant="ghost" aria-expanded="false"
                       data-sn-attr="{ 'aria-label': 'Show revision ' + r.rev }"
-                      data-sn-call="cmsApi.revision(model, id, singleton, r.rev)"
+                      data-sn-call="cmsApi.revision(model, id, singleton, r.rev, locale)"
                       data-sn-then="shown = $result; error = ''"
                       data-sn-catch="error = $error.detail ?? $error.message">Show</button>
             </template>
@@ -45,7 +45,7 @@
               <button type="button" data-tm-variant="secondary"
                       data-sn-attr="{ disabled: dirty, title: dirty ? 'Save or undo your changes first' : null, 'aria-label': 'Restore revision ' + r.rev }"
                       data-sn-confirm="'Make revision ' + r.rev + ' the draft? The current draft stays in the history.'"
-                      data-sn-call="cmsApi.restore(model, id, singleton, r.rev, rev)"
+                      data-sn-call="cmsApi.restore(model, id, singleton, r.rev, rev, locale)"
                       data-sn-then="shown = null; error = ''; emit('restored', $result)"
                       data-sn-catch="error = $error.status == 409 ? 'Someone else saved meanwhile. Reload the page to see their version.' : ($error.detail ?? $error.message)">Restore</button>
             </template>

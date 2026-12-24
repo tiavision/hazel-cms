@@ -55,6 +55,9 @@ export interface ModelLike {
   kind: string;
   title_field?: string | null;
   slug_field?: string | null;
+  /** Whether entries have a version per language, and which languages (the default first). */
+  localized?: boolean;
+  locales?: string[];
   schema: { [k: string]: unknown };
 }
 
@@ -94,7 +97,12 @@ export function fieldsOf(model: ModelLike | null | undefined): Field[] {
   const schema = model?.schema ?? {};
   const props = (schema['properties'] ?? {}) as { [name: string]: Schema };
   const required = Array.isArray(schema['required']) ? (schema['required'] as string[]) : [];
-  return Object.entries(props).map(([name, p]) => fieldOf(name, p, required.includes(name)));
+  return Object.entries(props).map(([name, p]) => {
+    const f = fieldOf(name, p, required.includes(name));
+    // A field shared by every language of a localized model says so, as a save changes them all.
+    if (!model?.localized || p['x-cms-localized'] !== false) return f;
+    return { ...f, help: [f.help, 'The same in every language: a change here changes all of them.'].filter(Boolean).join(' ') };
+  });
 }
 
 /** One field from its schema. */
@@ -252,6 +260,10 @@ export interface EntryLike {
   created_at?: string;
   updated_at?: string;
   published_at?: string | null;
+  /** The language of this version; `''` for models that are not localized. */
+  locale?: string;
+  /** Localized models: every language the entry has. */
+  locales?: Variant[];
 }
 
 /** The text of one cell. */
@@ -589,7 +601,7 @@ export function savedForm(entry: SavedLike): Form {
  * edits stay (a reload after going back online must not throw them away).
  */
 export function loadedForm(form: Form, entry: SavedLike): Form {
-  return form.entry?.id == entry.id ? form : savedForm(entry);
+  return form.entry?.id == entry.id && (form.entry.locale ?? '') == (entry.locale ?? '') ? form : savedForm(entry);
 }
 
 export function formDirty(form: Form): boolean {
@@ -1077,3 +1089,73 @@ export function showTree(model: { kind: string } | null | undefined, url: { q?: 
   return model?.kind == 'tree' && !url.q && !url.status && !url.links;
 }
 export const noRef = (): Ref | null => null;
+
+// ---- Languages ----
+
+/** One language version of an entry (the spec's `VariantStatus`). */
+export interface Variant {
+  locale: string;
+  status: string;
+  changed: boolean;
+}
+
+/** The languages of a localized model, the default first; none for other models. */
+export function localesOf(model: ModelLike | null | undefined): string[] {
+  return model?.localized ? (model.locales ?? []) : [];
+}
+
+/** The language a page works in: `wanted` when the model has it, else the default (`''` when not localized). */
+export function localeOf(model: ModelLike | null | undefined, wanted: string | null | undefined): string {
+  const all = localesOf(model);
+  return wanted && all.includes(wanted) ? wanted : (all[0] ?? '');
+}
+
+/** The name of a language in English, e.g. `German (de)`; the code alone when the browser does not know it. */
+export function localeName(code: string): string {
+  try {
+    const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(code);
+    return name && name != code ? `${name} (${code})` : code;
+  } catch {
+    return code;
+  }
+}
+
+/** One language in a language switcher: its badge, and whether it is the one shown. */
+export interface LocaleChip {
+  locale: string;
+  label: string;
+  tone: 'neutral' | 'success' | 'warning' | 'danger';
+  /** No version in this language yet. */
+  missing: boolean;
+  current: boolean;
+}
+
+/** Every language of the model with the status of the entry's version in it. */
+export function localeChips(model: ModelLike | null | undefined, variants: readonly Variant[] | null | undefined, current: string): LocaleChip[] {
+  return localesOf(model).map((locale) => {
+    const v = variants?.find((x) => x.locale == locale);
+    const s = v ? statusOf(v) : null;
+    return {
+      locale,
+      label: s ? `${locale.toUpperCase()} · ${s.label}` : `${locale.toUpperCase()} · Missing`,
+      tone: s?.tone ?? 'danger',
+      missing: !v,
+      current: locale == current,
+    };
+  });
+}
+
+/** The languages an entry has when a load failed with 404 `not_translated`, else null. */
+export function notTranslated(error: { status: number | null; body: unknown } | null | undefined): string[] | null {
+  if (error?.status != 404 || !error.body || typeof error.body != 'object') return null;
+  const b = error.body as { code?: unknown; locales?: unknown };
+  return b.code == 'not_translated' && Array.isArray(b.locales) ? b.locales.filter((l): l is string => typeof l == 'string') : null;
+}
+
+/** `?locale=…` for links that keep the page's language, or `''` for the default one. */
+export function localeQuery(model: ModelLike | null | undefined, locale: string | null | undefined): string {
+  const all = localesOf(model);
+  return locale && all.length && locale != all[0] ? `?locale=${encodeURIComponent(locale)}` : '';
+}
+
+export const noLocales = (): string[] => [];

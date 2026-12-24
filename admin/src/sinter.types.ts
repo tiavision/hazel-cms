@@ -21,6 +21,8 @@ export type {
   TreeNode as CmsTreeNode,
   Backlink as CmsBacklink,
   PageType as CmsPageType,
+  Variant as CmsVariant,
+  LocaleChip as CmsLocaleChip,
 } from './model';
 export type { Saved as CmsSaved } from './api';
 

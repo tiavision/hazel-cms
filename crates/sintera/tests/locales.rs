@@ -118,12 +118,24 @@ async fn each_language_has_its_own_draft_slug_and_publish() {
     let en = get(&app, &format!("{DOCS}/{home}")).await;
     assert_eq!(en.body["data"]["title"], "Home");
     assert_eq!(en.body["path"], "home");
+    let before = en.body["rev"].as_i64().unwrap();
     patch(&app, &home, "de", json!({ "owner": "Docs team" })).await;
     let en = get(&app, &format!("{DOCS}/{home}?locale=en")).await;
     assert_eq!(
         en.body["data"]["owner"], "Docs team",
         "owner is shared: x-cms-localized: false"
     );
+    // The other language gets a revision of its own, which says where the change came from.
+    assert_eq!(en.body["rev"].as_i64().unwrap(), before + 1);
+    let revs = get(&app, &format!("{DOCS}/{home}/revisions?locale=en")).await;
+    assert_eq!(
+        revs.body["items"][0]["message"],
+        "Shared fields changed in the `de` version"
+    );
+    // A save that leaves the shared fields alone leaves the other language alone.
+    patch(&app, &home, "de", json!({ "body": "Willkommen!" })).await;
+    let en2 = get(&app, &format!("{DOCS}/{home}?locale=en")).await;
+    assert_eq!(en2.body["rev"], en.body["rev"]);
 
     // German publishes alone.
     publish(&app, &home, "de").await;

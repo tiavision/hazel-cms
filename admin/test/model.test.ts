@@ -330,3 +330,39 @@ describe('page types', () => {
     expect(cms.errorText({ body: { errors: [{ message: 'a' }, { message: 'b' }] }, message: 'x' })).toBe('a; b');
   });
 });
+
+describe('languages', () => {
+  const docs = { name: 'docs', label: 'Docs', kind: 'tree', localized: true, locales: ['en', 'de'], schema: {} };
+  const notes = { name: 'notes', label: 'Notes', kind: 'collection', locales: [], schema: {} };
+
+  test('a page works in the wanted language when the model has it, else the default', () => {
+    expect(cms.localeOf(docs, 'de')).toBe('de');
+    expect(cms.localeOf(docs, 'fr')).toBe('en');
+    expect(cms.localeOf(docs, null)).toBe('en');
+    expect(cms.localeOf(notes, 'de')).toBe('');
+    expect(cms.localeQuery(docs, 'de')).toBe('?locale=de');
+    expect(cms.localeQuery(docs, 'en')).toBe('');
+  });
+
+  test('a badge per language, missing ones too', () => {
+    const chips = cms.localeChips(docs, [{ locale: 'en', status: 'published', changed: true }], 'de');
+    expect(chips.map((c) => [c.label, c.tone, c.missing, c.current])).toEqual([
+      ['EN · Changed', 'warning', false, false],
+      ['DE · Missing', 'danger', true, true],
+    ]);
+  });
+
+  test('a 404 not_translated names the languages the entry has', () => {
+    expect(cms.notTranslated({ status: 404, body: { code: 'not_translated', locales: ['en'] } })).toEqual(['en']);
+    expect(cms.notTranslated({ status: 404, body: { code: 'not_found' } })).toBeNull();
+    expect(cms.notTranslated(null)).toBeNull();
+  });
+
+  test('a shared field says that it is the same in every language', () => {
+    const schema = { type: 'object', properties: { title: { type: 'string' }, owner: { type: 'string', 'x-cms-localized': false } } };
+    const [title, owner] = cms.fieldsOf({ ...docs, schema });
+    expect(title.help).toBeNull();
+    expect(owner.help).toMatch(/same in every language/);
+    expect(cms.fieldsOf({ ...notes, schema })[1].help).toBeNull();
+  });
+});

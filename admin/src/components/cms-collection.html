@@ -1,15 +1,17 @@
 <!-- A collection's cmsEntries: the model's list columns, a status badge, search on the title field, a status
      filter, link filters (broken links, orphans), sorting by a column and "Show more". The search, filters
      and sort live in the URL. A tree collection shows its pages as a tree until a search or filter is set;
-     then it lists the matches flat, with their paths. -->
+     then it lists the matches flat, with their paths. A localized model works in the URL's `locale` (its
+     default language without one): the list shows each entry's version in it, or the default language's
+     where it has none, with a badge per language; the tree shows that language's pages. -->
 <template data-sn-props="{ collection: string }">
   <div data-tm-layout="stack" data-tm-gap="lg">
   <sn-resource name="cmsModel" src="/admin/api/models/{collection}"></sn-resource>
     <sn-resource name="cmsEntries"
-                 src="/admin/api/collections/{collection}/entries?q={$url.q || null}&status={$url.status || null}&links={$url.links || null}&sort={$url.sort || null}&fields={cms.listFields(cmsModel)}"
+                 src="/admin/api/collections/{collection}/entries?q={$url.q || null}&status={$url.status || null}&links={$url.links || null}&sort={$url.sort || null}&locale={$url.locale || null}&fallback={cms.localesOf(cmsModel).length ? 'true' : null}&fields={cms.listFields(cmsModel)}"
                  when="cmsModel && !cms.showTree(cmsModel, $url)" select="items" key="id"
                  paginate="{ append: { cursor: $item.cursor }, size: 25, more: 'next' }"></sn-resource>
-    <sn-resource name="cmsTree" src="/admin/api/collections/{collection}/tree" select="items" key="id"
+    <sn-resource name="cmsTree" src="/admin/api/collections/{collection}/tree?locale={$url.locale || null}" select="items" key="id"
                  when="cms.showTree(cmsModel, $url)"></sn-resource>
     <!-- Live: any change in this collection, by anyone, reloads the list; so does a reset (missed events). -->
     <sn-sync src="/admin/api/events?collections={collection}" heartbeat="30s">
@@ -22,7 +24,7 @@
     <div data-tm-layout="row" data-tm-gap="sm">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
       <h1 data-tm-grow data-sn-text="cmsModel?.label ?? 'Loading…'"></h1>
-      <a data-sn-href="/__sintera__/admin/c/{collection}/new" data-tm-icon="plus" role="button">New</a>
+      <a data-sn-href="/__sintera__/admin/c/{collection}/new?locale={$url.locale || null}" data-tm-icon="plus" role="button">New</a>
     </div>
 
     <template data-sn-if="$meta.cmsModel.error">
@@ -30,6 +32,16 @@
     </template>
 
     <search data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <template data-sn-if="cms.localesOf(cmsModel).length">
+        <label>
+          <span data-tm-sr-only>Language</span>
+          <select data-sn-model="$url.locale">
+            <template data-sn-for="(l, i) in cms.localesOf(cmsModel)">
+              <option data-sn-attr="{ value: i == 0 ? '' : l }" data-sn-text="cms.localeName(l)"></option>
+            </template>
+          </select>
+        </label>
+      </template>
       <label data-tm-grow>
         <span data-tm-sr-only>Search titles</span>
         <input type="search" placeholder="Search titles" data-sn-model="$url.q" data-sn-model-debounce="250">
@@ -55,7 +67,7 @@
     </search>
 
     <template data-sn-if="cms.showTree(cmsModel, $url)">
-      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel) }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
+      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel), locale: $url.locale ?? '' }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
     </template>
     <template data-sn-else>
     <div data-tm-scroll>
@@ -71,6 +83,7 @@
               <template data-sn-else><template data-sn-text="c.label"></template></template>
             </th>
           </template>
+          <template data-sn-if="cms.localesOf(cmsModel).length"><th scope="col">Languages</th></template>
           <th scope="col">Status</th>
         </tr>
       </thead>
@@ -80,9 +93,19 @@
             <template data-sn-for="(c, i) in cms.columnsOf(cmsModel)">
               <td>
                 <template data-sn-if="i == 0">
-                  <a data-sn-href="/__sintera__/admin/c/{collection}/{e.id}" data-sn-text="cms.cellText(e, c) == '—' ? cms.titleOf(e, cmsModel) : cms.cellText(e, c)"></a>
+                  <a data-sn-href="/__sintera__/admin/c/{collection}/{e.id}?locale={$url.locale || null}" data-sn-text="cms.cellText(e, c) == '—' ? cms.titleOf(e, cmsModel) : cms.cellText(e, c)"></a>
                 </template>
                 <template data-sn-else><template data-sn-text="cms.cellText(e, c)"></template></template>
+              </td>
+            </template>
+            <template data-sn-if="cms.localesOf(cmsModel).length">
+              <td>
+                <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
+                  <template data-sn-for="c in cms.localeChips(cmsModel, e.locales ?? [], e.locale ?? '')" data-sn-key="c.locale">
+                    <span data-tm-badge data-sn-attr="{ 'data-tm-tone': c.tone, title: cms.localeName(c.locale) + ': ' + c.label.split(' · ')[1] }"
+                          data-sn-text="c.locale.toUpperCase()"></span>
+                  </template>
+                </span>
               </td>
             </template>
             <td><span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span></td>

@@ -1,7 +1,7 @@
 // Requests that need more than an action attribute gives: an `If-Match` header with the revision the
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
-import { createData, patchBody, putData, type Form, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
+import { createData, patchBody, putData, type Form, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -22,21 +22,27 @@ export interface Saved {
   created_at: string;
   updated_at: string;
   published_at: string | null;
+  /** The language of this version; `''` for models that are not localized. */
+  locale?: string;
+  /** Localized models: every language the entry has. */
+  locales?: Variant[];
 }
 
 const enc = encodeURIComponent;
 const csrf = { 'X-CMS-Request': '1' };
+/** `?locale=…` (or `&locale=…` after `sep`), or nothing for the default language. */
+const lq = (locale: string, sep = '?') => (locale ? `${sep}locale=${enc(locale)}` : '');
 const ifMatch = (rev: number | null) => (rev == null ? csrf : { ...csrf, 'If-Match': `"${rev}"` });
 
 /** Creates a draft. */
-export async function createEntry(collection: string, data: object, parentId: string | null, message: string, ctx: Ctx, type = ''): Promise<Saved> {
+export async function createEntry(collection: string, data: object, parentId: string | null, message: string, type: string, locale: string, ctx: Ctx): Promise<Saved> {
   const body = { data, ...(parentId ? { parent_id: parentId } : {}), ...(type ? { type } : {}), ...withMessage(message) };
-  return (await ctx.request(`${API}/collections/${enc(collection)}/entries`, { method: 'POST', body, headers: csrf })) as Saved;
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries${lq(locale)}`, { method: 'POST', body, headers: csrf })) as Saved;
 }
 
 /** Saves the changed fields of a draft (`{ data, parent_id? }`); 409 when someone saved since `rev`. */
-export async function updateEntry(collection: string, id: string, rev: number, body: object, ctx: Ctx): Promise<Saved> {
-  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}`, {
+export async function updateEntry(collection: string, id: string, rev: number, body: object, locale: string, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}${lq(locale)}`, {
     method: 'PATCH',
     body,
     headers: ifMatch(rev),
@@ -44,35 +50,38 @@ export async function updateEntry(collection: string, id: string, rev: number, b
 }
 
 /** Saves a singleton's whole draft. */
-export async function putSingleton(name: string, rev: number | null, data: object, message: string, ctx: Ctx): Promise<Saved> {
+export async function putSingleton(name: string, rev: number | null, data: object, message: string, locale: string, ctx: Ctx): Promise<Saved> {
   const body = { data, ...withMessage(message) };
-  return (await ctx.request(`${API}/singletons/${enc(name)}`, { method: 'PUT', body, headers: ifMatch(rev) })) as Saved;
+  return (await ctx.request(`${API}/singletons/${enc(name)}${lq(locale)}`, { method: 'PUT', body, headers: ifMatch(rev) })) as Saved;
 }
 
 /** An edit summary, when one was typed. */
 const withMessage = (message: string) => (message.trim() ? { message: message.trim() } : {});
 
 /** Publishes the draft as it was at `rev`. `collection` is null for a singleton. */
-export async function publish(collection: string | null, id: string, rev: number, ctx: Ctx): Promise<Saved> {
+export async function publish(collection: string | null, id: string, rev: number, locale: string, ctx: Ctx): Promise<Saved> {
   const url = collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/publish` : `${API}/singletons/${enc(id)}/publish`;
-  return (await ctx.request(url, { method: 'POST', headers: ifMatch(rev) })) as Saved;
+  return (await ctx.request(url + lq(locale), { method: 'POST', headers: ifMatch(rev) })) as Saved;
 }
 
-export async function unpublish(collection: string | null, id: string, ctx: Ctx): Promise<Saved> {
+export async function unpublish(collection: string | null, id: string, locale: string, ctx: Ctx): Promise<Saved> {
   const url = collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/unpublish` : `${API}/singletons/${enc(id)}/unpublish`;
-  return (await ctx.request(url, { method: 'POST', headers: csrf })) as Saved;
+  return (await ctx.request(url + lq(locale), { method: 'POST', headers: csrf })) as Saved;
 }
 
-/** Deletes an entry; 409 `entry_linked` while other entries link to it, unless `force`. */
-export async function deleteEntry(collection: string, id: string, rev: number, force: boolean, ctx: Ctx): Promise<null> {
-  const q = force ? '?force=true' : '';
+/**
+ * Deletes an entry's version in `locale` (the whole entry when it is not localized); 409
+ * `entry_linked` while other entries link to it, unless `force`.
+ */
+export async function deleteEntry(collection: string, id: string, rev: number, force: boolean, locale: string, ctx: Ctx): Promise<null> {
+  const q = (force ? '?force=true' : '') + lq(locale, force ? '&' : '?');
   await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}${q}`, { method: 'DELETE', headers: ifMatch(rev) });
   return null;
 }
 
 /** Moves a tree page under `parent` (`''` for the top level), after the sibling `after` (`''` for first). */
-export async function move(collection: string, id: string, parent: string, after: string, ctx: Ctx): Promise<Saved> {
-  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/move`, {
+export async function move(collection: string, id: string, parent: string, after: string, locale: string, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/move${lq(locale)}`, {
     method: 'POST',
     body: { parent_id: parent || null, after: after || null },
     headers: csrf,
@@ -93,22 +102,23 @@ export async function revisions(
   singleton: boolean,
   rev: number,
   publishedAt: string | null,
+  locale: string,
   ctx: Ctx,
 ): Promise<RevisionInfo[]> {
   void rev;
   void publishedAt;
-  const body = (await ctx.request(`${historyUrl(model, id, singleton)}?limit=100`)) as { items: RevisionInfo[] };
+  const body = (await ctx.request(`${historyUrl(model, id, singleton)}?limit=100${lq(locale, '&')}`)) as { items: RevisionInfo[] };
   return body.items;
 }
 
 /** One revision, with its data. */
-export async function revision(model: string, id: string, singleton: boolean, rev: number, ctx: Ctx): Promise<RevisionFull> {
-  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}`)) as RevisionFull;
+export async function revision(model: string, id: string, singleton: boolean, rev: number, locale: string, ctx: Ctx): Promise<RevisionFull> {
+  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}${lq(locale)}`)) as RevisionFull;
 }
 
 /** Saves revision `rev` as the new draft; 409 when the draft is no longer at `current`. */
-export async function restore(model: string, id: string, singleton: boolean, rev: number, current: number, ctx: Ctx): Promise<Saved> {
-  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}/restore`, { method: 'POST', headers: ifMatch(current) })) as Saved;
+export async function restore(model: string, id: string, singleton: boolean, rev: number, current: number, locale: string, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}/restore${lq(locale)}`, { method: 'POST', headers: ifMatch(current) })) as Saved;
 }
 
 interface ListBody {
@@ -154,11 +164,16 @@ export async function refTitles(
  * Saves an entry form: creates a new entry (`id` null), saves a draft's changes with the revision it
  * was loaded at, or (`singleton`) puts a singleton's whole data.
  */
-export async function save(model: string, id: string | null, singleton: boolean, form: Form, message: string, ctx: Ctx): Promise<Saved> {
-  if (singleton) return putSingleton(model, form.entry?.rev ?? null, putData(form.draft), message, ctx);
-  if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, message, ctx, form.type);
+export async function save(model: string, id: string | null, singleton: boolean, form: Form, message: string, locale: string, ctx: Ctx): Promise<Saved> {
+  if (singleton) return putSingleton(model, form.entry?.rev ?? null, putData(form.draft), message, locale, ctx);
+  if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, message, form.type, locale, ctx);
   const body = { ...patchBody(form.draft, form.base, form.parent, form.baseParent, form.type, form.baseType), ...withMessage(message) };
-  return updateEntry(model, id, form.entry.rev, body, ctx);
+  return updateEntry(model, id, form.entry.rev, body, locale, ctx);
+}
+
+/** Starts the `locale` version of an entry as a copy of its `from` version (or the default language's). */
+export async function translate(collection: string, id: string, locale: string, from: string, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/translations`, { method: 'POST', body: { locale, ...(from ? { from } : {}) }, headers: csrf })) as Saved;
 }
 
 /** Uploads a file into the media library. */

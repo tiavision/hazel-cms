@@ -37,6 +37,10 @@ pub struct ModelInfo {
     pub slug_field: Option<String>,
     /// Whether the public API serves this model.
     pub public: bool,
+    /// Whether entries have a version per language.
+    pub localized: bool,
+    /// The languages entries of this model can have, the default first; empty unless `localized`.
+    pub locales: Vec<String>,
     /// The compiled JSON Schema (draft 2020-12) of the entry data, with `x-cms-*` keywords.
     #[schema(value_type = Object)]
     pub schema: Value,
@@ -45,9 +49,11 @@ pub struct ModelInfo {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ModelList {
     pub items: Vec<ModelInfo>,
+    /// The content languages, the default first; empty when none are configured.
+    pub locales: Vec<String>,
 }
 
-fn model_info(m: &Model) -> ModelInfo {
+fn model_info(m: &Model, locales: &[String]) -> ModelInfo {
     ModelInfo {
         name: m.name.clone(),
         label: m.label.clone(),
@@ -55,6 +61,8 @@ fn model_info(m: &Model) -> ModelInfo {
         title_field: m.title_field.clone(),
         slug_field: m.slug_field.clone(),
         public: m.public,
+        localized: m.localized,
+        locales: if m.localized { locales.to_vec() } else { Vec::new() },
         schema: m.schema.clone(),
     }
 }
@@ -93,9 +101,12 @@ pub async fn list_models(State(state): State<AppState>, access: Access) -> Resul
         .models()
         .iter()
         .filter(|m| access.may_read(&m.name))
-        .map(|m| model_info(m))
+        .map(|m| model_info(m, state.locales()))
         .collect();
-    Ok(Json(ModelList { items }))
+    Ok(Json(ModelList {
+        items,
+        locales: state.locales().to_vec(),
+    }))
 }
 
 /// One model.
@@ -123,7 +134,7 @@ pub async fn get_model(
         .get(&name)
         .ok_or_else(|| ApiError::not_found(format!("no model `{name}`")))?;
     access.require(Action::Read { collection: &m.name })?;
-    Ok(Json(model_info(m)))
+    Ok(Json(model_info(m, state.locales())))
 }
 
 pub(crate) fn collection_api<'a>(state: &'a AppState, name: &str) -> Result<&'a ModelApi, ApiError> {

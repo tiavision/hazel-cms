@@ -396,18 +396,73 @@ async fn write_derived(conn: &mut SqliteConnection, e: &Entry, state: &str, deri
     Ok(())
 }
 
-/// Writes shared field values into the drafts of an entry's other language variants.
-async fn write_shared(conn: &mut SqliteConnection, e: &Entry, shared: &Map<String, Value>) -> Result<()> {
+/// Writes shared field values into the drafts of an entry's other language variants. Each variant
+/// whose draft changes gets a new revision (so a published one shows as changed) and an `update`
+/// event; its links and search rows stay as they were.
+async fn write_shared(
+    conn: &mut SqliteConnection,
+    e: &Entry,
+    shared: &Map<String, Value>,
+    meta: &RevisionMeta,
+) -> Result<()> {
     if shared.is_empty() || e.locale.is_empty() {
         return Ok(());
     }
-    // SQLite's json_patch is RFC 7396 merge: `null` removes a key.
-    sqlx::query("UPDATE sintera_entries SET data = json_patch(data, ?) WHERE entry_id = ? AND id <> ?")
-        .bind(serde_json::to_string(shared).expect("JSON serializes"))
-        .bind(&e.id)
-        .bind(&e.row_id)
-        .execute(&mut *conn)
+    let others: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM sintera_entries WHERE entry_id = ? AND id <> ? ORDER BY locale")
+            .bind(&e.id)
+            .bind(&e.row_id)
+            .fetch_all(&mut *conn)
+            .await?;
+    let meta = RevisionMeta {
+        message: Some(format!("Shared fields changed in the `{}` version", e.locale)),
+        ..meta.clone()
+    };
+    for row in others {
+        let Some(other) = fetch_one_entry(conn, &e.collection, &row).await? else {
+            continue;
+        };
+        let mut data = other.data.clone();
+        for (k, v) in shared {
+            // A merge patch: `null` removes the field.
+            if v.is_null() {
+                data.remove(k);
+            } else {
+                data.insert(k.clone(), v.clone());
+            }
+        }
+        if data == other.data {
+            continue;
+        }
+        sqlx::query("UPDATE sintera_entries SET data = ?, rev = rev + 1, updated_by = ?, updated_at = ? WHERE id = ?")
+            .bind(serde_json::to_string(&data).expect("JSON serializes"))
+            .bind(&e.updated_by)
+            .bind(&e.updated_at)
+            .bind(&row)
+            .execute(&mut *conn)
+            .await?;
+        let other = fetch_one_entry(conn, &e.collection, &row)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        record_revision(conn, &other, &meta).await?;
+        record_event(
+            conn,
+            NewEvent {
+                op: "update",
+                collection: &other.collection,
+                entry_id: &other.id,
+                row_id: &other.row_id,
+                locale: &other.locale,
+                rev: Some(other.rev),
+                path: other.path.as_deref(),
+                old_path: None,
+                by: &e.updated_by,
+                at: &e.updated_at,
+                public: false,
+            },
+        )
         .await?;
+    }
     Ok(())
 }
 
@@ -955,7 +1010,7 @@ impl Store for SqliteStore {
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &u.revision).await?;
         write_derived(&mut tx, &entry, "draft", &u.derived).await?;
-        write_shared(&mut tx, &entry, &u.shared).await?;
+        write_shared(&mut tx, &entry, &u.shared, &u.revision).await?;
         let moved = entry.path != current.path;
         let seq = record_event(
             &mut tx,
@@ -1046,7 +1101,7 @@ impl Store for SqliteStore {
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &put.revision).await?;
         write_derived(&mut tx, &entry, "draft", &put.derived).await?;
-        write_shared(&mut tx, &entry, &put.shared).await?;
+        write_shared(&mut tx, &entry, &put.shared, &put.revision).await?;
         let seq = record_event(
             &mut tx,
             NewEvent {

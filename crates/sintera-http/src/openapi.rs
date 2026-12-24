@@ -533,7 +533,7 @@ fn localize_entry(s: &mut Value, locales: &[String], admin: bool) {
     }
 }
 
-/// `?locale=` (and on public reads `?fallback=`) on every operation of a localized model, and
+/// `?locale=` (and on public reads and admin lists `?fallback=`) on every operation of a localized model, and
 /// `locale`/`locales` in its entry schemas.
 fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locales: &[String], admin: bool) {
     for m in models.iter().filter(|m| m.localized && (admin || m.public)) {
@@ -572,10 +572,15 @@ fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locale
                     "description": "The language version to use; the default language when left out.",
                     "schema": { "type": "string", "enum": locales },
                 })];
-                if !admin && method == "get" {
+                let list = path.ends_with("/entries");
+                if method == "get" && (!admin || list) {
                     extra.push(json!({
                         "name": "fallback", "in": "query",
-                        "description": "`true` serves the default language where the requested one is not published.",
+                        "description": if admin {
+                            "`true` lists the default language's version of entries missing in the requested one."
+                        } else {
+                            "`true` serves the default language where the requested one is not published."
+                        },
                         "schema": { "type": "string", "enum": ["true", "false"] },
                     }));
                 }
@@ -1479,6 +1484,8 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
             "position": { "type": ["string", "null"], "description": "Trees only: sort key among siblings." },
             "path": { "type": ["string", "null"], "description": "Trees only: slugs from the root, joined by `/`." },
             "type": { "type": "string", "description": "Trees with page types only: the page type." },
+            "locale": { "type": "string", "description": "Localized models only: the language of this version." },
+            "locales": { "type": "array", "items": schema_ref("VariantStatus"), "description": "Localized models only: every language the entry has." },
             "data": schema_ref("EntryData"),
             "created_by": { "type": "string" },
             "updated_by": { "type": "string" },
@@ -1510,6 +1517,25 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         },
     });
     schemas["SingletonPut"] = put_body_schema(schema_ref("EntryData"));
+    schemas["VariantStatus"] = json!({
+        "type": "object",
+        "required": ["locale", "status", "changed"],
+        "properties": {
+            "locale": { "type": "string" },
+            "status": { "type": "string", "enum": ["draft", "published"] },
+            "changed": { "type": "boolean", "description": "Published, with draft changes since." },
+        },
+        "additionalProperties": false,
+    });
+    schemas["TranslateBody"] = json!({
+        "type": "object",
+        "required": ["locale"],
+        "properties": {
+            "locale": { "type": "string", "description": "The language of the new version." },
+            "from": { "type": "string", "description": "The language to copy; the default language when left out." },
+        },
+        "additionalProperties": false,
+    });
     let mut revision = revision_schema(false, true, schema_ref("EntryData"));
     if let Some(Value::Array(req)) = revision.get_mut("required") {
         req.retain(|k| k != "slug" && k != "parent_id");
@@ -1650,6 +1676,48 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         &entry_ref,
         &tags,
     );
+    let translations = format!("{item}/translations");
+    paths[&translations]["parameters"] = json!([coll, id_param()]);
+    paths[&translations]["post"] = json!({
+        "operationId": "translateEntry",
+        "summary": "Start another language version of an entry",
+        "description": "Localized models only: copies an existing version's draft into a new language.",
+        "tags": tags,
+        "requestBody": body(schema_ref("TranslateBody")),
+        "responses": {
+            "201": ok_json("Created", entry_ref.clone(), true),
+            "400": resp_ref("BadRequest"),
+            "404": resp_ref("NotFound"),
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
+    // `?locale=` on every entry operation (ignored for models that are not localized).
+    if let Some(all) = paths.as_object_mut() {
+        for (path, item) in all.iter_mut() {
+            let entries = path.starts_with("/admin/api/collections/{collection}/") || path.starts_with(single);
+            if !entries || path.ends_with("/translations") {
+                continue;
+            }
+            let Some(ops) = item.as_object_mut() else { continue };
+            for (method, op) in ops.iter_mut().filter(|(m, _)| *m != "parameters") {
+                let p = json!({ "name": "locale", "in": "query",
+                    "description": "Localized models: the language version (default: the default language).",
+                    "schema": { "type": "string" } });
+                let mut extra = vec![p];
+                if path == "/admin/api/collections/{collection}/entries" && method == "get" {
+                    extra.push(json!({ "name": "fallback", "in": "query",
+                        "description": "Localized models: `true` lists the default language's version of entries missing in `locale`.",
+                        "schema": { "type": "string", "enum": ["true", "false"] } }));
+                }
+                match op.get_mut("parameters").and_then(Value::as_array_mut) {
+                    Some(params) => params.extend(extra),
+                    None => op["parameters"] = json!(extra),
+                }
+                op["responses"]["400"] = resp_ref("BadRequest");
+            }
+        }
+    }
     add_auth_responses(paths);
     spec
 }
