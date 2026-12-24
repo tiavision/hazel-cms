@@ -69,7 +69,14 @@ pub trait Store: Send + Sync + 'static {
     async fn put_singleton(&self, put: SingletonPut) -> Result<(Entry, bool)>;
 
     /// Deletes an entry. Refused for a tree entry with children.
-    async fn delete_entry(&self, collection: &str, id: &str, expected_rev: Option<i64>) -> Result<()>;
+    async fn delete_entry(
+        &self,
+        collection: &str,
+        id: &str,
+        expected_rev: Option<i64>,
+        by: &str,
+        at: &str,
+    ) -> Result<()>;
 
     /// Copies the draft to the published copy, if the draft is still at `expected_rev`, and
     /// with it the slug, parent and path the public API serves. In a tree, published
@@ -90,6 +97,19 @@ pub trait Store: Send + Sync + 'static {
 
     /// Which of these entry ids, of any collection, have a published copy.
     async fn published_ids(&self, ids: &[String]) -> Result<std::collections::HashSet<String>>;
+
+    /// Events after `seq`, oldest first, at most `limit`.
+    async fn events_after(&self, seq: i64, limit: u32) -> Result<Vec<ContentEvent>>;
+
+    /// The oldest and newest `seq` in the event log; `None` while it is empty.
+    async fn event_bounds(&self) -> Result<Option<(i64, i64)>>;
+
+    /// Deletes events older than `before` (RFC 3339), always keeping the newest one.
+    async fn prune_events(&self, before: &str) -> Result<u64>;
+
+    /// The `seq` of the newest committed event, updated after every write commits. Streams wait
+    /// on it, then read the log, so nothing is missed between two reads.
+    fn changes(&self) -> tokio::sync::watch::Receiver<i64>;
 
     /// Clears the published copy.
     async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, at: &str) -> Result<Entry>;

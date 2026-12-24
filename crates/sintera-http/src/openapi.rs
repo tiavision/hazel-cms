@@ -15,10 +15,14 @@ use crate::admin_auth::{
 };
 use crate::auth::AuthConfig;
 use crate::error::{ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};
+use crate::events::ContentEventBody;
 use crate::listing::MAX_LIMIT;
 
 #[derive(OpenApi)]
-#[openapi(paths(crate::public::openapi), components(schemas(ErrorBody)))]
+#[openapi(
+    paths(crate::public::openapi, crate::events::public_events),
+    components(schemas(ErrorBody, ContentEventBody))
+)]
 struct PublicFixed;
 
 #[derive(OpenApi)]
@@ -35,6 +39,7 @@ struct PublicFixed;
         crate::admin_auth::create_api_key,
         crate::admin_auth::revoke_api_key,
         crate::admin_auth::list_audit,
+        crate::events::admin_events,
     ),
     components(schemas(
         ErrorBody,
@@ -55,6 +60,7 @@ struct PublicFixed;
         ApiKeyCreated,
         AuditEntryBody,
         AuditList,
+        ContentEventBody,
     ))
 )]
 struct AdminFixed;

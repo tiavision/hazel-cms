@@ -54,6 +54,7 @@ struct Inner {
     auth: AuthRuntime,
     public_spec: Spec,
     admin_spec: Spec,
+    closing: tokio_util::sync::CancellationToken,
 }
 
 /// Shared state of the CMS router. Cheap to clone.
@@ -99,6 +100,7 @@ impl AppState {
             auth,
             public_spec,
             admin_spec,
+            closing: tokio_util::sync::CancellationToken::new(),
         })))
     }
 
@@ -112,6 +114,17 @@ impl AppState {
 
     pub fn base_path(&self) -> &str {
         &self.0.config.base_path
+    }
+
+    /// Ends every open event stream, each with a hint to reconnect soon. Call it when the server
+    /// shuts down, or graceful shutdown waits for streams that never end. `sintera::Cms::run`
+    /// does it for you.
+    pub fn close_streams(&self) {
+        self.0.closing.cancel();
+    }
+
+    pub(crate) fn closing(&self) -> &tokio_util::sync::CancellationToken {
+        &self.0.closing
     }
 
     /// Whether the built-in admin UI is served (see [`StateConfig::admin_ui`]).

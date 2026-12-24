@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::Router;
 use sintera_core::{Model, Models};
 use sintera_http::{AppState, AuthConfig, BASE_PATH_HEADER, Identity, StateConfig};
-use sintera_store::{ListQuery, Sort, SortKey, Source, SqliteStore, Store};
+use sintera_store::{ContentEvent, ListQuery, Sort, SortKey, Source, SqliteStore, Store};
 use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
 
@@ -78,6 +78,7 @@ pub struct CmsBuilder {
     auth: AuthConfig,
     admin_ui: bool,
     keep_revisions: u32,
+    event_retention_days: u32,
 }
 
 impl CmsBuilder {
@@ -143,6 +144,13 @@ impl CmsBuilder {
         self
     }
 
+    /// Days the event log keeps changes for streams that reconnect (default 7; 0 keeps all).
+    /// A client that comes back after longer gets a `reset` event and reloads.
+    pub fn event_retention_days(mut self, days: u32) -> Self {
+        self.event_retention_days = days;
+        self
+    }
+
     /// Takes base path, public URL, models directory, database and media from a [`Config`].
     pub fn config(self, config: &Config) -> Self {
         let mut b = self
@@ -152,7 +160,8 @@ impl CmsBuilder {
             .media(Media::fs(config.media_path()))
             .auth(config.auth.clone())
             .admin_ui(config.admin_ui)
-            .keep_revisions(config.keep_revisions);
+            .keep_revisions(config.keep_revisions)
+            .event_retention_days(config.event_retention_days);
         b.public_url = config.public_url.clone();
         b
     }
@@ -172,6 +181,8 @@ impl CmsBuilder {
         };
         store.migrate().await?;
         report_invalid_entries(store.as_ref(), &models).await?;
+        // `subscribe()` receivers get every event after this point, even when run() starts later.
+        let events_from = store.event_bounds().await?.map_or(0, |(_, max)| max);
 
         let base_path = normalize_base_path(&self.base_path);
         let auth_copy = self.auth.clone();
@@ -193,6 +204,9 @@ impl CmsBuilder {
                 state,
                 auth: auth_copy,
                 media: self.media,
+                event_retention_days: self.event_retention_days,
+                events_from,
+                events: tokio::sync::broadcast::channel(EVENT_CAPACITY).0,
             }),
         })
     }
@@ -254,7 +268,14 @@ struct Inner {
     auth: AuthConfig,
     #[allow(dead_code)] // used from M6
     media: Media,
+    event_retention_days: u32,
+    /// Where the [`Cms::subscribe`] pump starts.
+    events_from: i64,
+    events: tokio::sync::broadcast::Sender<ContentEvent>,
 }
+
+/// Events a [`Cms::subscribe`] receiver can fall behind by before it sees `Lagged`.
+const EVENT_CAPACITY: usize = 1024;
 
 /// A built CMS. Cheap to clone.
 #[derive(Clone)]
@@ -274,29 +295,74 @@ impl Cms {
             auth: AuthConfig::default(),
             admin_ui: true,
             keep_revisions: 50,
+            event_retention_days: 7,
         }
     }
 
-    /// The CMS router with its state applied: public API, admin API (and, from later
-    /// milestones, the admin UI, media and event streams). Nest it at [`Cms::base_path`].
+    /// The CMS router with its state applied: public API, admin API, event streams and the
+    /// admin UI. Nest it at [`Cms::base_path`].
     pub fn router(&self) -> Router {
         sintera_http::router(self.inner.state.clone())
     }
 
     /// Runs the CMS's background work until `shutdown` is cancelled. Spawn it once.
     ///
-    /// Today that is pruning expired sessions and abandoned logins every 15 minutes. From M5 it
-    /// also holds the event broadcast pump and webhook delivery.
+    /// It prunes expired sessions, abandoned logins and old events every 15 minutes, feeds
+    /// [`Cms::subscribe`], and on shutdown ends the open event streams (with a hint to reconnect)
+    /// so that graceful shutdown does not wait for them.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), Error> {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(15 * 60));
+        let mut changes = self.store().changes();
+        let mut cursor = self.inner.events_from;
+        self.pump(&mut cursor).await;
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
-                _ = tick.tick() => self.prune().await,
+                _ = tick.tick() => {
+                    self.prune().await;
+                    // Also picks up events that another process wrote.
+                    self.pump(&mut cursor).await;
+                }
+                changed = changes.changed() => match changed {
+                    Ok(()) => self.pump(&mut cursor).await,
+                    Err(_) => {
+                        shutdown.cancelled().await;
+                        break;
+                    }
+                },
             }
         }
+        self.inner.state.close_streams();
         tracing::debug!("sintera background tasks stopped");
         Ok(())
+    }
+
+    /// Sends the events after `cursor` to [`Cms::subscribe`] receivers.
+    async fn pump(&self, cursor: &mut i64) {
+        loop {
+            match self.store().events_after(*cursor, 500).await {
+                Ok(batch) if batch.is_empty() => return,
+                Ok(batch) => {
+                    for e in batch {
+                        *cursor = e.seq;
+                        // No receivers is fine.
+                        let _ = self.inner.events.send(e);
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not read the event log");
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Content changes as they commit, in order: every op of every collection, drafts included
+    /// (filter on `public` for what the public API shows). Fed by [`Cms::run`], so it is
+    /// silent until that runs. A receiver that falls more than 1024 events behind gets
+    /// `RecvError::Lagged`; it can catch up from `store().events_after(seq, ..)`.
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<ContentEvent> {
+        self.inner.events.subscribe()
     }
 
     async fn prune(&self) {
@@ -308,6 +374,13 @@ impl Cms {
         }
         if let Err(e) = store.prune_login_states(&sintera_core::time::from_now(-600)).await {
             tracing::warn!(error = %e, "could not prune login states");
+        }
+        let days = self.inner.event_retention_days;
+        if days > 0 {
+            let before = sintera_core::time::from_now(-(i64::from(days) * 86_400));
+            if let Err(e) = store.prune_events(&before).await {
+                tracing::warn!(error = %e, "could not prune the event log");
+            }
         }
     }
 

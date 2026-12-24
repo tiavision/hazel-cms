@@ -23,6 +23,11 @@ const COLUMNS: &str = "id, collection, slug, status, data, published, rev, publi
 #[derive(Debug, Clone)]
 pub struct SqliteStore {
     pool: SqlitePool,
+    changes: std::sync::Arc<tokio::sync::watch::Sender<i64>>,
+}
+
+fn changes_channel() -> std::sync::Arc<tokio::sync::watch::Sender<i64>> {
+    std::sync::Arc::new(tokio::sync::watch::channel(0).0)
 }
 
 #[derive(sqlx::FromRow)]
@@ -94,7 +99,10 @@ impl SqliteStore {
             .max_connections(8)
             .connect_with(options)
             .await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            changes: changes_channel(),
+        })
     }
 
     /// An in-memory database, for tests.
@@ -107,17 +115,36 @@ impl SqliteStore {
             .max_lifetime(None)
             .connect_with(options)
             .await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            changes: changes_channel(),
+        })
     }
 
     /// Uses a pool the host app owns. The host decides the pool's settings; enable foreign keys
     /// (sqlx does by default) and a busy timeout.
     pub fn from_pool(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            changes: changes_channel(),
+        }
     }
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+
+    /// Tells waiting streams that events up to `seq` are committed. Commits of concurrent
+    /// writes can finish out of order; the value only grows.
+    fn committed(&self, seq: i64) {
+        self.changes.send_if_modified(|v| {
+            if seq > *v {
+                *v = seq;
+                true
+            } else {
+                false
+            }
+        });
     }
 
     async fn begin_write(&self) -> Result<sqlx::Transaction<'static, Sqlite>> {
@@ -244,6 +271,57 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
     Ok(())
 }
 
+/// Appends an event to the log inside the write's transaction; returns its `seq`.
+async fn record_event(conn: &mut SqliteConnection, ev: NewEvent<'_>) -> Result<i64> {
+    let seq: i64 = sqlx::query_scalar(
+        "INSERT INTO sintera_events (at, op, collection, entry_id, rev, path, old_path, by, public) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+    )
+    .bind(ev.at)
+    .bind(ev.op)
+    .bind(ev.collection)
+    .bind(ev.entry_id)
+    .bind(ev.rev)
+    .bind(ev.path)
+    .bind(ev.old_path)
+    .bind(ev.by)
+    .bind(ev.public)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(seq)
+}
+
+#[derive(sqlx::FromRow)]
+struct EventRow {
+    seq: i64,
+    at: String,
+    op: String,
+    collection: String,
+    entry_id: String,
+    rev: Option<i64>,
+    path: Option<String>,
+    old_path: Option<String>,
+    by: String,
+    public: bool,
+}
+
+impl From<EventRow> for ContentEvent {
+    fn from(r: EventRow) -> Self {
+        ContentEvent {
+            seq: r.seq,
+            at: r.at,
+            op: r.op,
+            collection: r.collection,
+            entry_id: r.entry_id,
+            rev: r.rev,
+            path: r.path,
+            old_path: r.old_path,
+            by: r.by,
+            public: r.public,
+        }
+    }
+}
+
 /// Maps a unique-index violation to the field it concerns.
 fn map_unique(e: sqlx::Error, tree: bool) -> StoreError {
     if let sqlx::Error::Database(db) = &e
@@ -352,7 +430,23 @@ impl Store for SqliteStore {
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &new.revision).await?;
+        let seq = record_event(
+            &mut tx,
+            NewEvent {
+                op: "create",
+                collection: &entry.collection,
+                entry_id: &entry.id,
+                rev: Some(entry.rev),
+                path: entry.path.as_deref(),
+                old_path: None,
+                by: &new.by,
+                at: &new.at,
+                public: false,
+            },
+        )
+        .await?;
         tx.commit().await?;
+        self.committed(seq);
         Ok(entry)
     }
 
@@ -534,7 +628,24 @@ impl Store for SqliteStore {
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &u.revision).await?;
+        let moved = entry.path != current.path;
+        let seq = record_event(
+            &mut tx,
+            NewEvent {
+                op: if moved { "move" } else { "update" },
+                collection: &entry.collection,
+                entry_id: &entry.id,
+                rev: Some(entry.rev),
+                path: entry.path.as_deref(),
+                old_path: if moved { current.path.as_deref() } else { None },
+                by: &u.by,
+                at: &u.at,
+                public: false,
+            },
+        )
+        .await?;
         tx.commit().await?;
+        self.committed(seq);
         Ok(entry)
     }
 
@@ -594,11 +705,34 @@ impl Store for SqliteStore {
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &put.revision).await?;
+        let seq = record_event(
+            &mut tx,
+            NewEvent {
+                op: if created { "create" } else { "update" },
+                collection: &entry.collection,
+                entry_id: &entry.id,
+                rev: Some(entry.rev),
+                path: None,
+                old_path: None,
+                by: &put.by,
+                at: &put.at,
+                public: false,
+            },
+        )
+        .await?;
         tx.commit().await?;
+        self.committed(seq);
         Ok((entry, created))
     }
 
-    async fn delete_entry(&self, collection: &str, id: &str, expected_rev: Option<i64>) -> Result<()> {
+    async fn delete_entry(
+        &self,
+        collection: &str,
+        id: &str,
+        expected_rev: Option<i64>,
+        by: &str,
+        at: &str,
+    ) -> Result<()> {
         let mut tx = self.begin_write().await?;
         let current = fetch_one_entry(&mut tx, collection, id)
             .await?
@@ -623,7 +757,29 @@ impl Store for SqliteStore {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        let published = current.published.is_some();
+        let seq = record_event(
+            &mut tx,
+            NewEvent {
+                op: "delete",
+                collection,
+                entry_id: id,
+                rev: Some(current.rev),
+                // A published page is gone from its public path; a draft from its draft path.
+                path: if published {
+                    current.published_path.as_deref()
+                } else {
+                    current.path.as_deref()
+                },
+                old_path: None,
+                by,
+                at,
+                public: published,
+            },
+        )
+        .await?;
         tx.commit().await?;
+        self.committed(seq);
         Ok(())
     }
 
@@ -697,7 +853,26 @@ impl Store for SqliteStore {
         let entry = fetch_one_entry(&mut tx, collection, id)
             .await?
             .ok_or(StoreError::NotFound)?;
+        let seq = record_event(
+            &mut tx,
+            NewEvent {
+                op: "publish",
+                collection,
+                entry_id: id,
+                rev: Some(current.rev),
+                path: published_path.as_deref(),
+                old_path: current
+                    .published_path
+                    .as_deref()
+                    .filter(|old| Some(*old) != published_path.as_deref()),
+                by,
+                at,
+                public: true,
+            },
+        )
+        .await?;
         tx.commit().await?;
+        self.committed(seq);
         Ok(entry)
     }
 
@@ -750,9 +925,12 @@ impl Store for SqliteStore {
         Ok(out)
     }
 
-    async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, _at: &str) -> Result<Entry> {
+    async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, at: &str) -> Result<Entry> {
         let mut tx = self.begin_write().await?;
-        let done = sqlx::query(
+        let current = fetch_one_entry(&mut tx, collection, id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        sqlx::query(
             "UPDATE sintera_entries SET published = NULL, published_rev = NULL, status = 'draft', \
              published_at = NULL, published_slug = NULL, published_parent_id = NULL, published_path = NULL, \
              updated_by = ? WHERE collection = ? AND id = ?",
@@ -762,14 +940,68 @@ impl Store for SqliteStore {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        if done.rows_affected() == 0 {
-            return Err(StoreError::NotFound);
-        }
         let entry = fetch_one_entry(&mut tx, collection, id)
             .await?
             .ok_or(StoreError::NotFound)?;
+        // Unpublishing a draft changes nothing anyone can see: no event.
+        let seq = if current.published.is_some() {
+            Some(
+                record_event(
+                    &mut tx,
+                    NewEvent {
+                        op: "unpublish",
+                        collection,
+                        entry_id: id,
+                        rev: Some(current.rev),
+                        path: current.published_path.as_deref(),
+                        old_path: None,
+                        by,
+                        at,
+                        public: true,
+                    },
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         tx.commit().await?;
+        if let Some(seq) = seq {
+            self.committed(seq);
+        }
         Ok(entry)
+    }
+
+    async fn events_after(&self, seq: i64, limit: u32) -> Result<Vec<ContentEvent>> {
+        let rows: Vec<EventRow> = sqlx::query_as(
+            "SELECT seq, at, op, collection, entry_id, rev, path, old_path, by, public FROM sintera_events \
+             WHERE seq > ? ORDER BY seq LIMIT ?",
+        )
+        .bind(seq)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(ContentEvent::from).collect())
+    }
+
+    async fn event_bounds(&self) -> Result<Option<(i64, i64)>> {
+        let (min, max): (Option<i64>, Option<i64>) = sqlx::query_as("SELECT MIN(seq), MAX(seq) FROM sintera_events")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(min.zip(max))
+    }
+
+    async fn prune_events(&self, before: &str) -> Result<u64> {
+        let done =
+            sqlx::query("DELETE FROM sintera_events WHERE at < ? AND seq < (SELECT MAX(seq) FROM sintera_events)")
+                .bind(before)
+                .execute(&self.pool)
+                .await?;
+        Ok(done.rows_affected())
+    }
+
+    fn changes(&self) -> tokio::sync::watch::Receiver<i64> {
+        self.changes.subscribe()
     }
 
     async fn upsert_user(

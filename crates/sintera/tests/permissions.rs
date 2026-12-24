@@ -218,6 +218,13 @@ fn cases() -> Vec<Case> {
             &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages],
         ),
         c(Method::GET, "/admin/api/models/{name}", None, readers),
+        c(
+            Method::GET,
+            "/admin/api/events",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages],
+        ),
+        c(Method::GET, "/admin/api/events?collections=pages", None, readers),
         c(Method::GET, "/admin/api/collections/pages/entries", None, readers),
         c(
             Method::POST,
@@ -418,6 +425,7 @@ async fn matrix_covers_every_admin_operation() {
                 .replace("{user}", "{id}")
                 .replace("{key}", "{id}")
                 .replace("/revisions/1", "/revisions/{rev}");
+            let p = p.split('?').next().unwrap();
             format!("{} {}", c.method, p)
         })
         .collect();

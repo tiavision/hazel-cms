@@ -397,7 +397,7 @@ pub async fn delete_entry(
     })?;
     state
         .store()
-        .delete_entry(&m.name, &id, expected)
+        .delete_entry(&m.name, &id, expected, &access.id, &sintera_core::time::now())
         .await
         .map_err(|e| store_error(m, e))?;
     state

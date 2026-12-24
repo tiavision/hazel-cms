@@ -1,0 +1,342 @@
+//! Server-sent event streams of content changes: `GET /api/v1/events` (published content) and
+//! `GET /admin/api/events` (drafts too).
+//!
+//! A stream does not keep a buffer of its own. It reads the event log in the database, then
+//! waits for the store to report a newer commit, then reads again from where it stopped. So a
+//! reconnect with `Last-Event-ID` replays exactly the rows after that id and continues live,
+//! with no gap and no duplicate at the switch, and a slow client only slows its own reads.
+
+use std::collections::{HashSet, VecDeque};
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{RawQuery, State};
+use axum::http::HeaderMap;
+use axum::response::IntoResponse;
+use axum::response::sse::{Event, Sse};
+use serde::Serialize;
+use serde_json::json;
+use sintera_store::{ContentEvent, Store};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+use utoipa::ToSchema;
+
+use crate::auth::{Access, Action, PublicAccess};
+use crate::error::ApiError;
+use crate::state::AppState;
+
+/// How often an idle stream sends a `heartbeat` event.
+pub const HEARTBEAT: Duration = Duration::from_secs(25);
+/// Rows read from the log at a time.
+const BATCH: u32 = 500;
+/// The reconnect delay a stream suggests when the server shuts down.
+const RETRY_ON_SHUTDOWN: Duration = Duration::from_secs(2);
+
+/// One `content` event of a stream. Events carry no content: fetch the entry to see it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ContentEventBody {
+    /// Increases with every change. Also the SSE `id`, so a reconnect resumes after it.
+    pub seq: i64,
+    pub at: String,
+    /// `create`, `update`, `move` (a tree page's path changed), `publish`, `unpublish` or
+    /// `delete`. The public stream sends only `publish`, `unpublish` and `delete`.
+    #[schema(pattern = "^(create|update|move|publish|unpublish|delete)$")]
+    pub op: String,
+    pub collection: String,
+    /// The entry's id.
+    pub id: String,
+    /// The draft's revision after the change; for `publish`, the revision now published.
+    pub rev: Option<i64>,
+    /// Trees: the page's path after the change. In the public stream, its public path.
+    pub path: Option<String>,
+    /// Trees: the path before the change, when the change moved the page.
+    pub old_path: Option<String>,
+    /// Who made the change (admin stream only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+impl ContentEventBody {
+    fn new(e: &ContentEvent, admin: bool) -> Self {
+        Self {
+            seq: e.seq,
+            at: e.at.clone(),
+            op: e.op.clone(),
+            collection: e.collection.clone(),
+            id: e.entry_id.clone(),
+            rev: e.rev,
+            path: e.path.clone(),
+            old_path: e.old_path.clone(),
+            by: admin.then(|| e.by.clone()),
+        }
+    }
+}
+
+/// Changes to published content, as server-sent events.
+///
+/// Each change is an event named `content` whose `id` is its `seq` and whose data is a
+/// `ContentEvent`. An idle stream sends a `heartbeat` event every 25 seconds. On reconnect,
+/// `Last-Event-ID` (or `?after=`) replays every change after that id, then the stream continues
+/// live. When that id is older than the kept log (or unknown), the stream starts with a `reset`
+/// event: reload what you show, then carry on.
+#[utoipa::path(
+    get,
+    path = "/api/v1/events",
+    operation_id = "streamPublicEvents",
+    tags = ["Events"],
+    params(
+        ("collections" = Option<String>, Query, description = "Comma-separated collection names. Default: every public collection."),
+        ("after" = Option<String>, Query, description = "Resume after this `seq`, like `Last-Event-ID`.", pattern = "^[0-9]{1,18}$"),
+        ("Last-Event-ID" = Option<String>, Header, description = "Resume after this `seq`; browsers send it when they reconnect."),
+    ),
+    responses(
+        (status = 200, description = "A stream of `content`, `heartbeat` and `reset` events", content_type = "text/event-stream", body = ContentEventBody),
+        (status = 400, description = "Bad query", body = crate::error::ErrorBody),
+        (status = 404, description = "No such public collection", body = crate::error::ErrorBody),
+    )
+)]
+pub async fn public_events(
+    State(state): State<AppState>,
+    _access: PublicAccess,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let q = EventsQuery::parse(query.as_deref(), &headers)?;
+    let allowed: HashSet<String> = match q.collections {
+        Some(names) => names
+            .into_iter()
+            .map(|n| match state.models().get(&n) {
+                Some(m) if m.public => Ok(n),
+                _ => Err(ApiError::not_found(format!("no public collection `{n}`"))),
+            })
+            .collect::<Result<_, _>>()?,
+        None => state
+            .models()
+            .iter()
+            .filter(|m| m.public)
+            .map(|m| m.name.clone())
+            .collect(),
+    };
+    stream(&state, allowed, false, q.after).await
+}
+
+/// Changes to content, drafts included, as server-sent events.
+///
+/// Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made
+/// each change, for the collections the caller may read.
+#[utoipa::path(
+    get,
+    path = "/admin/api/events",
+    operation_id = "streamEvents",
+    tags = ["Events"],
+    params(
+        ("collections" = Option<String>, Query, description = "Comma-separated collection or singleton names. Default: all the caller may read."),
+        ("after" = Option<String>, Query, description = "Resume after this `seq`, like `Last-Event-ID`.", pattern = "^[0-9]{1,18}$"),
+        ("Last-Event-ID" = Option<String>, Header, description = "Resume after this `seq`; browsers send it when they reconnect."),
+    ),
+    responses(
+        (status = 200, description = "A stream of `content`, `heartbeat` and `reset` events", content_type = "text/event-stream", body = ContentEventBody),
+        (status = 400, description = "Bad query", body = crate::error::ErrorBody),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "A named collection is not readable for the caller", body = crate::error::ErrorBody),
+        (status = 404, description = "No such collection", body = crate::error::ErrorBody),
+    )
+)]
+pub async fn admin_events(
+    State(state): State<AppState>,
+    access: Access,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let q = EventsQuery::parse(query.as_deref(), &headers)?;
+    let allowed: HashSet<String> = match q.collections {
+        Some(names) => {
+            let mut set = HashSet::new();
+            for n in names {
+                if state.models().get(&n).is_none() {
+                    return Err(ApiError::not_found(format!("no collection `{n}`")));
+                }
+                access.require(Action::Read { collection: &n })?;
+                set.insert(n);
+            }
+            set
+        }
+        None => state
+            .models()
+            .iter()
+            .filter(|m| access.require(Action::Read { collection: &m.name }).is_ok())
+            .map(|m| m.name.clone())
+            .collect(),
+    };
+    if allowed.is_empty() {
+        access.require(Action::ReadModels)?;
+    }
+    stream(&state, allowed, true, q.after).await
+}
+
+struct EventsQuery {
+    collections: Option<Vec<String>>,
+    after: Option<i64>,
+}
+
+impl EventsQuery {
+    fn parse(query: Option<&str>, headers: &HeaderMap) -> Result<Self, ApiError> {
+        let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query.unwrap_or(""))
+            .map_err(|_| ApiError::bad_request("malformed query string"))?;
+        let mut collections: Option<Vec<String>> = None;
+        let mut after = None;
+        for (k, v) in pairs {
+            match k.as_str() {
+                "collections" => collections
+                    .get_or_insert_default()
+                    .extend(v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)),
+                "after" => after = Some(parse_seq(&v, "after")?),
+                _ => return Err(ApiError::bad_request(format!("unknown query parameter `{k}`"))),
+            }
+        }
+        if let Some(v) = headers.get("last-event-id") {
+            let v = v
+                .to_str()
+                .map_err(|_| ApiError::bad_request("Last-Event-ID is not valid"))?;
+            if !v.trim().is_empty() {
+                after = Some(parse_seq(v.trim(), "Last-Event-ID")?);
+            }
+        }
+        Ok(Self { collections, after })
+    }
+}
+
+fn parse_seq(v: &str, what: &str) -> Result<i64, ApiError> {
+    v.parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0 && v.len() <= 18)
+        .ok_or_else(|| ApiError::bad_request(format!("{what} must be an event id")))
+}
+
+async fn stream(
+    state: &AppState,
+    allowed: HashSet<String>,
+    admin: bool,
+    after: Option<i64>,
+) -> Result<impl IntoResponse + use<>, ApiError> {
+    let store = state.store().clone();
+    // Subscribe before reading the log, so a commit between the two is not missed.
+    let changes = store.changes();
+    let bounds = store.event_bounds().await?;
+    let mut queue = VecDeque::new();
+    let latest = bounds.map_or(0, |(_, max)| max);
+    let cursor = match after {
+        None => latest,
+        Some(n) => {
+            let gone = match bounds {
+                None => n > 0,
+                Some((min, max)) => n > max || n + 1 < min,
+            };
+            if gone {
+                queue.push_back(
+                    Event::default()
+                        .event("reset")
+                        .id(latest.to_string())
+                        .data(json!({ "seq": latest }).to_string()),
+                );
+                latest
+            } else {
+                n
+            }
+        }
+    };
+    let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let feed = Feed {
+        store,
+        allowed,
+        admin,
+        cursor,
+        changes,
+        queue,
+        heartbeat,
+        closing: state.closing().clone(),
+        done: false,
+    };
+    let events = futures_util::stream::unfold(feed, |mut f| async move {
+        f.next().await.map(|e| (Ok::<_, Infallible>(e), f))
+    });
+    Ok(([("x-accel-buffering", "no")], Sse::new(events)))
+}
+
+struct Feed {
+    store: Arc<dyn Store>,
+    allowed: HashSet<String>,
+    admin: bool,
+    cursor: i64,
+    changes: watch::Receiver<i64>,
+    queue: VecDeque<Event>,
+    heartbeat: tokio::time::Interval,
+    closing: CancellationToken,
+    done: bool,
+}
+
+impl Feed {
+    async fn next(&mut self) -> Option<Event> {
+        loop {
+            if let Some(e) = self.queue.pop_front() {
+                return Some(e);
+            }
+            if self.done {
+                return None;
+            }
+            // Mark the newest commit as seen before reading: a later commit wakes us below.
+            self.changes.borrow_and_update();
+            match self.store.events_after(self.cursor, BATCH).await {
+                Ok(batch) => {
+                    let full = batch.len() == BATCH as usize;
+                    for e in &batch {
+                        self.cursor = e.seq;
+                        if self.wants(e) {
+                            self.queue.push_back(content_event(e, self.admin));
+                        }
+                    }
+                    if full || !self.queue.is_empty() {
+                        continue;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "event stream could not read the log");
+                    self.close();
+                    continue;
+                }
+            }
+            tokio::select! {
+                biased;
+                _ = self.closing.cancelled() => self.close(),
+                changed = self.changes.changed() => {
+                    if changed.is_err() {
+                        self.close();
+                    }
+                }
+                // Also reads the log again: picks up changes another process wrote.
+                _ = self.heartbeat.tick() => self.queue.push_back(Event::default().event("heartbeat").data("1")),
+            }
+        }
+    }
+
+    fn wants(&self, e: &ContentEvent) -> bool {
+        self.allowed.contains(&e.collection) && (self.admin || e.public)
+    }
+
+    /// Ends the stream, asking the client to reconnect soon (it resumes from its last id).
+    fn close(&mut self) {
+        self.queue
+            .push_back(Event::default().retry(RETRY_ON_SHUTDOWN).comment("closing"));
+        self.done = true;
+    }
+}
+
+fn content_event(e: &ContentEvent, admin: bool) -> Event {
+    let body = ContentEventBody::new(e, admin);
+    Event::default()
+        .event("content")
+        .id(e.seq.to_string())
+        .data(serde_json::to_string(&body).expect("event serializes"))
+}

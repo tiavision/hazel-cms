@@ -1,5 +1,5 @@
 import { configure, loginRedirect, onUnauthorized } from '@tiaforge-ui/sinter';
-import { ADMIN, BASE } from './base';
+import { ADMIN, API, BASE } from './base';
 
 const toLogin = loginRedirect({ to: `${ADMIN}/login`, returnUrl: { allow: [`${ADMIN}/`], param: 'next' } });
 
@@ -11,6 +11,8 @@ async function hostLogin(response: Response): Promise<string | null> {
 }
 
 configure({
+  // An event stream reconnects only while the session holds (a 401 goes to sign in).
+  sessionProbe: `${API}/me`,
   request: [
     // A 401 anywhere but on the sign-in page itself goes to sign in, with the way back: to the host
     // app's page when it names one (with `next`), else to the admin's own.

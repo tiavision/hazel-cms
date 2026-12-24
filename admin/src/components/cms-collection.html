@@ -7,6 +7,11 @@
                  src="/admin/api/collections/{collection}/entries?q={$url.q || null}&status={$url.status || null}&sort={$url.sort || null}&fields={cms.listFields(cmsModel)}"
                  when="cmsModel" select="items" key="id"
                  paginate="{ append: { cursor: $item.cursor }, size: 25, more: 'next' }"></sn-resource>
+    <!-- Live: any change in this collection, by anyone, reloads the list; so does a reset (missed events). -->
+    <sn-sync src="/admin/api/events?collections={collection}" heartbeat="30s">
+      <sn-event name="content" resource="cmsEntries" op="refresh"></sn-event>
+      <sn-event name="reset" resource="cmsEntries" op="refresh"></sn-event>
+    </sn-sync>
 
     <div data-tm-layout="row" data-tm-gap="sm">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>

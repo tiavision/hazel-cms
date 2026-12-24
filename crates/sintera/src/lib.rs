@@ -37,6 +37,8 @@ pub mod config;
 pub use cms::{Cms, CmsBuilder, Database, Error, Media};
 pub use config::Config;
 
+pub use sintera_store::ContentEvent;
+
 pub use sintera_core::{Model, ModelKind, Models, Role};
 pub use sintera_http::{AuthConfig, BASE_PATH_HEADER, Identity, OidcProviderConfig, Principal, RoleFromClaim};
 

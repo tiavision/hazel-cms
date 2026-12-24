@@ -29,6 +29,9 @@ pub struct Config {
     pub admin_ui: bool,
     /// Revisions kept per entry, besides every revision that was published. 0 keeps all.
     pub keep_revisions: u32,
+    /// Days the event log keeps changes for clients that reconnect (the SSE streams resume
+    /// from it). 0 keeps all.
+    pub event_retention_days: u32,
 }
 
 impl Default for Config {
@@ -43,6 +46,7 @@ impl Default for Config {
             auth: sintera_http::AuthConfig::default(),
             admin_ui: true,
             keep_revisions: 50,
+            event_retention_days: 7,
         }
     }
 }

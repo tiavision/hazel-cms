@@ -115,12 +115,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tasks = tokio::spawn(cms.clone().run(shutdown.clone()));
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("listening on http://{addr}");
+    // One token for both: cancelling it also ends the CMS's open event streams, which graceful
+    // shutdown would otherwise wait for.
+    let signal = shutdown.clone();
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        signal.cancel();
+    });
     axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(shutdown.clone().cancelled_owned())
         .await?;
-    shutdown.cancel();
     tasks.await??;
     Ok(())
 }

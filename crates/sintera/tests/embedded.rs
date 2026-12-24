@@ -130,7 +130,8 @@ async fn shares_one_file_without_migration_collisions() {
     assert!(tables.contains(&sintera_store::MIGRATIONS_TABLE.into()), "{tables:?}");
     for t in tables
         .iter()
-        .filter(|t| !["notes", "_sqlx_migrations"].contains(&t.as_str()))
+        // sqlite_sequence is SQLite's own table for AUTOINCREMENT (the CMS's event log).
+        .filter(|t| !["notes", "_sqlx_migrations", "sqlite_sequence"].contains(&t.as_str()))
     {
         assert!(t.starts_with("sintera_"), "the CMS created an unprefixed table {t}");
     }

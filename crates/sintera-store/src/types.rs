@@ -256,3 +256,40 @@ pub struct AuditEntry {
     pub target_id: Option<String>,
     pub detail: Option<Value>,
 }
+
+/// One change to content, as the event log records it and the SSE streams send it. Carries no
+/// content: clients refetch what changed, so permission checks stay in one place.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ContentEvent {
+    /// Increases with every change and never repeats: the SSE event id.
+    pub seq: i64,
+    pub at: String,
+    /// `create`, `update`, `move` (a tree page's path changed), `publish`, `unpublish`, `delete`.
+    pub op: String,
+    pub collection: String,
+    #[serde(rename = "id")]
+    pub entry_id: String,
+    /// The draft's revision, or for `publish` the published one.
+    pub rev: Option<i64>,
+    /// Trees: the path after the change (the public path for publish, unpublish and delete).
+    pub path: Option<String>,
+    /// Trees: the path before, when the change moved the page.
+    pub old_path: Option<String>,
+    pub by: String,
+    /// Whether the public stream sends it: publish, unpublish, and delete of a published entry.
+    pub public: bool,
+}
+
+/// What a write records in the event log (seq and time are added by the store).
+#[derive(Debug, Clone)]
+pub(crate) struct NewEvent<'a> {
+    pub op: &'a str,
+    pub collection: &'a str,
+    pub entry_id: &'a str,
+    pub rev: Option<i64>,
+    pub path: Option<&'a str>,
+    pub old_path: Option<&'a str>,
+    pub by: &'a str,
+    pub at: &'a str,
+    pub public: bool,
+}

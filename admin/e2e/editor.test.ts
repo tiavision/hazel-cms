@@ -216,3 +216,23 @@ test('the history lists every save, shows an old revision and restores it as the
   await expect.poll(() => history.getByText('Live').count()).toBe(0);
   done();
 });
+
+test('the list follows changes made by someone else, without a reload', async () => {
+  const ana = await signedIn('ana');
+  const eli = await signedIn('eli');
+  await ana.page.goto(`${ORIGIN}/cms/admin/c/pages`);
+  await expect.poll(() => ana.page.getByRole('heading', { level: 1 }).textContent()).toBe('Pages');
+  const rows = ana.page.getByRole('row').filter({ hasText: 'Made elsewhere' });
+  expect(await rows.count()).toBe(0);
+
+  const write = (method: 'post' | 'patch', path: string, data: unknown) =>
+    eli.page.request[method](`${ORIGIN}/cms/admin/api${path}`, { data, headers: { 'x-cms-request': '1' } }).then((r) => r.json());
+  const created = await write('post', '/collections/pages/entries', { data: { title: 'Made elsewhere' } });
+  await expect.poll(() => rows.count(), { timeout: 10_000 }).toBe(1);
+  expect(await rows.innerText()).toContain('Draft');
+
+  await write('post', `/collections/pages/entries/${created.id}/publish`, null);
+  await expect.poll(() => rows.innerText(), { timeout: 10_000 }).toContain('Published');
+  ana.done();
+  eli.done();
+});

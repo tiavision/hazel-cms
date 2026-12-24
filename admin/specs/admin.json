@@ -259,6 +259,101 @@
         }
       }
     },
+    "/admin/api/events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Changes to content, drafts included, as server-sent events.",
+        "description": "Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made\neach change, for the collections the caller may read.",
+        "operationId": "streamEvents",
+        "parameters": [
+          {
+            "name": "collections",
+            "in": "query",
+            "description": "Comma-separated collection or singleton names. Default: all the caller may read.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Resume after this `seq`, like `Last-Event-ID`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,18}$"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Resume after this `seq`; browsers send it when they reconnect.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A stream of `content`, `heartbeat` and `reset` events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentEventBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A named collection is not readable for the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such collection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/api/me": {
       "get": {
         "tags": [
@@ -1848,6 +1943,68 @@
               "null"
             ],
             "description": "The entry as it is now, for a stale revision."
+          }
+        }
+      },
+      "ContentEventBody": {
+        "type": "object",
+        "description": "One `content` event of a stream. Events carry no content: fetch the entry to see it.",
+        "required": [
+          "seq",
+          "at",
+          "op",
+          "collection",
+          "id"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Increases with every change. Also the SSE `id`, so a reconnect resumes after it."
+          },
+          "at": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string",
+            "description": "`create`, `update`, `move` (a tree page's path changed), `publish`, `unpublish` or\n`delete`. The public stream sends only `publish`, `unpublish` and `delete`.",
+            "pattern": "^(create|update|move|publish|unpublish|delete)$"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "The entry's id."
+          },
+          "rev": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The draft's revision after the change; for `publish`, the revision now published."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page's path after the change. In the public stream, its public path."
+          },
+          "old_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the path before the change, when the change moved the page."
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who made the change (admin stream only)."
           }
         }
       },

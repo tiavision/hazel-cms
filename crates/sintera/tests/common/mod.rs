@@ -55,6 +55,17 @@ pub async fn send(app: &Router, method: Method, uri: &str, body: Option<Value>, 
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let headers = res.headers().clone();
+    if headers
+        .get("content-type")
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/event-stream"))
+    {
+        // An event stream does not end; the status and headers are enough here.
+        return Res {
+            status,
+            headers,
+            body: Value::Null,
+        };
+    }
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     let body = if bytes.is_empty() {
         Value::Null

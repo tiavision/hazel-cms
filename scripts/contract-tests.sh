@@ -53,7 +53,9 @@ cd "$root"
 status=0
 for spec in api/v1 admin/api; do
   echo "== Schemathesis: /$spec/openapi.json"
+  # The event streams never end, so they have tests of their own (crates/sintera/tests/events.rs).
   st run "$base/$spec/openapi.json" --url "$base" --checks all -H "$auth" \
+    --exclude-path-regex '/events$' \
     --max-examples "$max_examples" --suppress-health-check all || status=1
 done
 if [[ $status -ne 0 ]]; then

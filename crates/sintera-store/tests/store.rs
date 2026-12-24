@@ -107,13 +107,20 @@ async fn crud(store: &dyn Store) {
     assert!(un.published.is_none());
 
     assert!(matches!(
-        store.delete_entry("posts", &e.id, Some(1)).await,
+        store
+            .delete_entry("posts", &e.id, Some(1), "tester", &sintera_core::time::now())
+            .await,
         Err(StoreError::Conflict(_))
     ));
-    store.delete_entry("posts", &e.id, Some(3)).await.unwrap();
+    store
+        .delete_entry("posts", &e.id, Some(3), "tester", &sintera_core::time::now())
+        .await
+        .unwrap();
     assert!(store.get_entry("posts", Lookup::Id(&e.id)).await.unwrap().is_none());
     assert!(matches!(
-        store.delete_entry("posts", &e.id, None).await,
+        store
+            .delete_entry("posts", &e.id, None, "tester", &sintera_core::time::now())
+            .await,
         Err(StoreError::NotFound)
     ));
 }
@@ -237,7 +244,9 @@ async fn tree(store: &dyn Store) {
 
     // A page with children cannot be deleted.
     assert!(matches!(
-        store.delete_entry("pages", &moved.id, None).await,
+        store
+            .delete_entry("pages", &moved.id, None, "tester", &sintera_core::time::now())
+            .await,
         Err(StoreError::HasChildren)
     ));
 }
@@ -478,7 +487,10 @@ async fn revisions(store: &dyn Store) {
     assert!(store.published_ids(&[]).await.unwrap().is_empty());
 
     // Deleting the entry deletes its history.
-    store.delete_entry("posts", &other.id, None).await.unwrap();
+    store
+        .delete_entry("posts", &other.id, None, "tester", &sintera_core::time::now())
+        .await
+        .unwrap();
     assert!(
         store
             .list_revisions("posts", &other.id, None, 50)
@@ -582,6 +594,79 @@ async fn published_places(store: &dyn Store) {
     assert_eq!(paths(store.list_entries(&q).await.unwrap()), ["docs/setup", "docs"]);
 }
 
+/// The event log: one event per change, in commit order, written with the change.
+async fn events(store: &dyn Store) {
+    let now = sintera_core::time::now;
+    let mut changes = store.changes();
+    let start = store.event_bounds().await.unwrap().map_or(0, |(_, max)| max);
+
+    let a = store
+        .create_entry(new_entry("pages", "a", json!({}), true, None))
+        .await
+        .unwrap();
+    assert!(changes.has_changed().unwrap(), "a commit wakes the streams");
+    assert_eq!(*changes.borrow_and_update(), start + 1);
+    let b = store
+        .create_entry(new_entry("pages", "b", json!({}), true, Some(&a.id)))
+        .await
+        .unwrap();
+    let a = store
+        .update_entry(update(&a, json!({ "x": 1 }), "a", None))
+        .await
+        .unwrap();
+    let a = store.publish_entry("pages", &a.id, a.rev, "ed", &now()).await.unwrap();
+    let b = store.publish_entry("pages", &b.id, b.rev, "ed", &now()).await.unwrap();
+    let a = store
+        .update_entry(update(&a, json!({ "x": 1 }), "c", None))
+        .await
+        .unwrap();
+    store.publish_entry("pages", &a.id, a.rev, "ed", &now()).await.unwrap();
+    store.unpublish_entry("pages", &b.id, "ed", &now()).await.unwrap();
+    store.unpublish_entry("pages", &b.id, "ed", &now()).await.unwrap(); // not published: no event
+    store.delete_entry("pages", &b.id, None, "ed", &now()).await.unwrap();
+
+    let evs = store.events_after(start, 100).await.unwrap();
+    type Row<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>, bool);
+    let ops: Vec<Row> = evs
+        .iter()
+        .map(|e| {
+            (
+                e.op.as_str(),
+                e.entry_id.as_str(),
+                e.path.as_deref(),
+                e.old_path.as_deref(),
+                e.public,
+            )
+        })
+        .collect();
+    let (ai, bi) = (a.id.as_str(), b.id.as_str());
+    assert_eq!(
+        ops,
+        [
+            ("create", ai, Some("a"), None, false),
+            ("create", bi, Some("a/b"), None, false),
+            ("update", ai, Some("a"), None, false),
+            ("publish", ai, Some("a"), None, true),
+            ("publish", bi, Some("a/b"), None, true),
+            ("move", ai, Some("c"), Some("a"), false),
+            ("publish", ai, Some("c"), Some("a"), true),
+            ("unpublish", bi, Some("c/b"), None, true),
+            ("delete", bi, Some("c/b"), None, false),
+        ]
+    );
+    let seqs: Vec<i64> = evs.iter().map(|e| e.seq).collect();
+    assert!(seqs.windows(2).all(|w| w[1] == w[0] + 1), "{seqs:?}");
+    assert_eq!(evs[3].by, "ed");
+    assert_eq!(*changes.borrow(), *seqs.last().unwrap());
+    assert_eq!(store.events_after(seqs[6], 1).await.unwrap()[0].seq, seqs[7]);
+
+    // Pruning keeps the newest event, so a resume can always be checked against the log.
+    let (min, max) = store.event_bounds().await.unwrap().unwrap();
+    assert!(min <= seqs[0] && max == seqs[8]);
+    store.prune_events("9999-01-01T00:00:00.000Z").await.unwrap();
+    assert_eq!(store.event_bounds().await.unwrap(), Some((max, max)));
+}
+
 async fn sqlite() -> SqliteStore {
     let s = SqliteStore::memory().await.unwrap();
     s.migrate().await.unwrap();
@@ -614,6 +699,11 @@ async fn sqlite_published_places() {
 }
 
 #[tokio::test]
+async fn sqlite_events() {
+    events(&sqlite().await).await;
+}
+
+#[tokio::test]
 async fn sqlite_singletons() {
     singletons(&sqlite().await).await;
 }
@@ -631,7 +721,8 @@ async fn sqlite_migrations_use_their_own_table_and_are_idempotent() {
         .unwrap();
     assert!(tables.contains(&MIGRATIONS_TABLE.to_string()), "{tables:?}");
     assert!(!tables.iter().any(|t| t == "_sqlx_migrations"), "{tables:?}");
-    for t in &tables {
+    // sqlite_sequence is SQLite's own bookkeeping for AUTOINCREMENT (the event log).
+    for t in tables.iter().filter(|t| *t != "sqlite_sequence") {
         assert!(t.starts_with("sintera_"), "unprefixed table {t}");
     }
     let mode: String = sqlx::query_scalar("PRAGMA journal_mode")

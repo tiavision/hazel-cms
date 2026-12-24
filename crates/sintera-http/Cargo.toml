@@ -9,6 +9,9 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+futures-util.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
 getrandom.workspace = true
 openidconnect = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
@@ -28,7 +31,6 @@ utoipa.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
-tokio.workspace = true
 tower.workspace = true
 
 [features]

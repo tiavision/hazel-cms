@@ -20,6 +20,8 @@ models_dir = "models"
 # admin_ui = true
 # Revisions kept per entry besides every published one (0 keeps all).
 # keep_revisions = 50
+# Days the event log keeps changes for event streams that reconnect (0 = keep all).
+# event_retention_days = 7
 
 [cms.auth]
 # Who becomes admin on first login: "<issuer>|<subject>", or an email the provider has verified.

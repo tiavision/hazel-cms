@@ -5,9 +5,9 @@ A small, self-hosted headless CMS: one Rust binary on SQLite, a JSON API describ
 app can embed it and still ship one binary. Its first content models are a wiki: a `pages`
 tree and a `settings` singleton.
 
-Status: **milestone M4** (library shape, models, CRUD, OpenAPI, login, roles, API keys, an
-admin UI, drafts and revisions). Live updates, media, webhooks and the wiki features follow in
-M5 to M8; see [Roadmap](#roadmap).
+Status: **milestone M5** (library shape, models, CRUD, OpenAPI, login, roles, API keys, an
+admin UI, drafts and revisions, live updates). Media, webhooks and the wiki features follow in
+M6 to M8; see [Roadmap](#roadmap).
 
 ## Quick start
 
@@ -166,6 +166,7 @@ hash.
 | `GET /api/v1/{collection}/by-slug/{slug}` | One entry of a flat collection. |
 | `GET /api/v1/{tree}/by-path?path=guides/setup` | One entry of a tree. |
 | `GET /api/v1/{singleton}` | A singleton. |
+| `GET /api/v1/events?collections=a,b` | Server-sent events: publish, unpublish and delete of public content ([Live updates](#live-updates)). |
 
 Lists return `{ "items": [...], "next": "<cursor>" | null }`. Responses carry an `ETag` and
 honour `If-None-Match`.
@@ -179,7 +180,7 @@ honour `If-None-Match`.
 | `POST …/entries/{id}/publish`, `…/unpublish` | Copy the draft to the published copy, or remove it. |
 | `GET, PUT /admin/api/singletons/{name}` and `…/publish`, `…/unpublish` | Singletons. |
 | `GET /admin/api/models`, `/admin/api/models/{name}` | Models with their compiled schemas. |
-
+| `GET /admin/api/events?collections=a,b` | Server-sent events of every change, drafts included, for the collections the caller may read. |
 | `GET …/entries/{id}/revisions` (`limit`, `before`) | The entry's history, newest first: who saved each revision and when, which one is the draft and which one is live. |
 | `GET …/revisions/{rev}`, `POST …/revisions/{rev}/restore` | One revision with its data; restore it as a new draft revision. Singletons have the same under `/admin/api/singletons/{name}/revisions`. |
 
@@ -199,6 +200,40 @@ entry (default 50; 0 keeps all) plus every revision that was ever published. Res
 revision saves its data as a new draft; the published copy waits for the next publish. The
 public API leaves out relations to entries that are not published.
 
+## Live updates
+
+Every change is written to an event log in the same transaction as the change itself, and two
+server-sent event streams follow that log:
+
+- `GET /api/v1/events` sends `publish`, `unpublish` and `delete` (of a published entry) for
+  public collections.
+- `GET /admin/api/events` also sends draft saves (`create`, `update`, and `move` when a tree
+  page's path changed) and who made each change. It covers only the collections the caller may
+  read.
+
+Both take `collections=a,b` to narrow the stream. Each change is an event named `content`, and
+it carries no content, so clients refetch what they show:
+
+```
+id: 42
+event: content
+data: {"seq":42,"at":"2026-01-21T10:00:00Z","op":"move","collection":"pages","id":"01J…","rev":3,"path":"guides/setup","old_path":"setup","by":"01J…"}
+```
+
+- **Resume.** A client that reconnects with `Last-Event-ID` (browsers send it on their own) or
+  `?after=<seq>` gets every change after that id in order, then the live stream, with no gap
+  and no duplicate.
+- **Reset.** The log keeps `event_retention_days` (default 7; 0 keeps all). A client resuming
+  from an id older than that, or from an unknown id, first gets an `event: reset`: it should
+  reload what it shows.
+- **Idle streams.** An idle stream sends `event: heartbeat` every 25 seconds.
+- **Shutdown.** Streams end with a `retry:` hint when the server shuts down.
+- **Slow clients.** A slow client only delays its own reads from the log.
+- **The admin UI.** Collection lists update live.
+
+In a host, `cms.subscribe()` returns a `tokio::sync::broadcast::Receiver<ContentEvent>` of the
+same changes (fed by `cms.run`).
+
 ## Embedding in a host app
 
 ```rust
@@ -213,8 +248,8 @@ let cms = sintera::Cms::builder()
 let app = Router::new().nest("/cms", cms.router()).merge(host_routes);
 cms.verify_mount(&app).await?;                          // base_path matches the nest prefix
 
-let tasks = tokio::spawn(cms.clone().run(shutdown.clone()));
-axum::serve(listener, app).with_graceful_shutdown(shutdown.cancelled_owned()).await?;
+let tasks = tokio::spawn(cms.clone().run(shutdown.clone()));      // cancelling `shutdown` also
+axum::serve(listener, app).with_graceful_shutdown(shutdown.cancelled_owned()).await?; // ends event streams
 tasks.await??;
 ```
 
@@ -225,7 +260,9 @@ tasks.await??;
 - **Database.** A separate SQLite file is recommended (SQLite has one writer at a time). A
   shared file works too: every CMS table is prefixed `sintera_`, and the CMS records its
   migrations in `sintera_migrations`, never in sqlx's `_sqlx_migrations`.
-- **Background work** runs only in `cms.run(shutdown)`; `build()` spawns nothing. The library
+- **Background work** runs only in `cms.run(shutdown)`; `build()` spawns nothing. Use the
+  same token for graceful shutdown: when it is cancelled, `run` ends the open event streams,
+  which graceful shutdown would otherwise wait for. The library
   emits `tracing` events and never installs a subscriber.
 - **Config.** `sintera::Config` is a plain serde struct: read it from a `[cms]` section of your
   own config (`sintera::config::load`) or set it in code.
@@ -270,7 +307,7 @@ commands.
 | ✅ M2 | OIDC login (tested against Pocket ID), sessions, roles admin/editor/author, API keys. |
 | ✅ M3 | Admin UI built with sinter and temper, first usable version. |
 | ✅ M4 | Drafts and revisions: history, restore. |
-| M5 | Live updates over SSE with resume. |
+| ✅ M5 | Live updates over SSE with resume. |
 | M6 | Media on the filesystem or S3. |
 | M7 | Webhooks, container image and static binaries. |
 | M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, diffs, move events. |
