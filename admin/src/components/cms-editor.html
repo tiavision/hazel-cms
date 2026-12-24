@@ -6,7 +6,7 @@
      missing language as a copy of another. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
-       data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef() }">
+       data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef(), sched: cms.scheduleForm(null), asked: false }">
     <sn-resource name="cmsModel" src="/admin/api/models/{model}"
                  then="form = form.entry || form.type ? form : cms.newForm(form.parent, cms.newType($result, $url.type))"></sn-resource>
     <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}?locale={$url.locale || null}" when="!singleton && id && id != 'new'"
@@ -38,6 +38,9 @@
       <h1 data-tm-grow data-sn-text="form.entry ? (singleton ? cmsModel?.label ?? '' : cms.titleOf(form.entry, cmsModel)) : 'New entry'"></h1>
       <template data-sn-if="form.entry">
         <span data-tm-badge data-sn-let="{ s: cms.statusOf(form.entry) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
+      </template>
+      <template data-sn-for="l in cms.scheduleLines(form.entry)">
+        <span data-tm-badge data-sn-text="l"></span>
       </template>
     </div>
     <template data-sn-if="cms.localesOf(cmsModel).length && (form.entry || singleton)">
@@ -104,6 +107,19 @@
           </div>
         </div>
       </template>
+      <template data-sn-if="asked && form.entry?.publish_at">
+        <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="sm">
+          <strong data-sn-text="'Still scheduled. ' + cms.scheduleLines(form.entry)[0] + '.'"></strong>
+          <span>The draft you just saved is what will be published then.</span>
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+            <button type="button" data-tm-variant="secondary" data-sn-on-click="asked = false">Keep the schedule</button>
+            <button type="button" data-tm-variant="outline" data-tm-tone="warning"
+                    data-sn-call="cmsApi.cancelPublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.locale ?? '', form.entry?.unpublish_at ?? null)"
+                    data-sn-then="form = cms.rebased(form, $result); asked = false"
+                    data-sn-catch="errors = cms.formErrors($error)">Cancel the scheduled publish</button>
+          </div>
+        </div>
+      </template>
       <template data-sn-if="cms.hasErrors(errors)">
         <div data-tm-callout data-tm-tone="danger" data-tm-layout="stack" data-tm-gap="xs">
           <strong>Not saved. Please check:</strong>
@@ -120,7 +136,7 @@
     <form id="cms-save" novalidate data-tm-layout="stack" data-tm-gap="md"
           data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
           data-sn-when="cmsModel && !conflict"
-          data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' && navigate('/__sintera__/admin/c/' + model + '/' + $result.id + cms.localeQuery(cmsModel, $url.locale), { replace: true })"
+          data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' ? navigate('/__sintera__/admin/c/' + model + '/' + $result.id + cms.localeQuery(cmsModel, $url.locale), { replace: true }) : (asked = !!$result.publish_at)"
           data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)"
           data-sn-attr="{ hidden: !!cms.notTranslated($meta.cmsEntry.error) }">
       <template data-sn-if="cmsModel?.kind == 'tree'">
@@ -172,6 +188,16 @@
                   data-sn-call="cmsApi.unpublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.locale ?? '')"
                   data-sn-then="form = cms.rebased(form, $result)">Unpublish</button>
         </template>
+        <template data-sn-if="form.entry && cmsMe?.role != 'author'">
+          <button type="button" data-tm-variant="ghost" data-tm-icon="clock"
+                  data-sn-on-click="sched = cms.scheduleForm(form.entry); openDialog('cms-schedule')">Schedule…</button>
+        </template>
+        <template data-sn-if="form.entry && cmsModel?.preview">
+          <button type="button" data-tm-variant="ghost" data-tm-icon="eye"
+                  data-sn-attr="{ disabled: cms.formDirty(form), title: cms.formDirty(form) ? 'Save your changes first' : 'Opens the site with this draft (the link works for an hour)' }"
+                  data-sn-call="cmsApi.preview(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.locale ?? '')"
+                  data-sn-catch="errors = cms.formErrors($error)">Preview</button>
+        </template>
         <span data-tm-grow></span>
         <template data-sn-if="form.entry && !singleton">
           <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
@@ -185,6 +211,32 @@
         <small data-tm-muted data-sn-text="'Last saved ' + cms.shortDate(form.entry.updated_at ?? '') + (form.entry.published_at ? ' · published ' + cms.shortDate(form.entry.published_at) : '')"></small>
       </template>
     </form>
+
+    <dialog id="cms-schedule" aria-labelledby="cms-schedule-title" closedby="any" data-tm-layout="stack">
+      <header>
+        <h2 id="cms-schedule-title">Schedule</h2>
+        <button type="button" commandfor="cms-schedule" command="close" aria-label="Close"></button>
+      </header>
+      <form data-tm-layout="stack" data-tm-gap="md"
+            data-sn-call="cmsApi.schedule(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.locale ?? '', sched.publishAt, sched.unpublishAt)"
+            data-sn-then="form = cms.rebased(form, $result); asked = false; closeDialog('cms-schedule')"
+            data-sn-catch="errors = cms.formErrors($error); closeDialog('cms-schedule')">
+        <label>
+          <span>Publish at</span>
+          <input type="datetime-local" data-sn-model="sched.publishAt">
+        </label>
+        <label>
+          <span>Unpublish at</span>
+          <input type="datetime-local" data-sn-model="sched.unpublishAt">
+        </label>
+        <small data-tm-muted>In your time zone. Leave a field empty for none. Publishing takes the draft as it is at that time.</small>
+        <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end" data-tm-wrap="wrap">
+          <button type="button" data-tm-variant="ghost" data-sn-on-click="sched = { publishAt: '', unpublishAt: '' }">Clear both</button>
+          <button type="button" data-tm-variant="ghost" commandfor="cms-schedule" command="close">Cancel</button>
+          <button>Save schedule</button>
+        </div>
+      </form>
+    </dialog>
 
     <template data-sn-if="form.entry && !singleton && cms.hasMarkdown(cmsModel) && !cms.notTranslated($meta.cmsEntry.error)">
       <cms-backlinks data-sn-with="{ items: cmsBacklinks, loaded: !!$meta.cmsBacklinks.loadedAt }"></cms-backlinks>

@@ -23,6 +23,7 @@ pub mod openapi;
 mod page_types;
 mod public;
 mod revisions;
+mod schedule;
 mod state;
 mod tree;
 mod webhooks;
@@ -36,6 +37,7 @@ pub use export::{ExportError, ExportReport, export};
 pub use identity::{Identity, Principal};
 pub use import::{ImportError, ImportOptions, ImportProblem, ImportReport, import};
 pub use media::{DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings};
+pub use schedule::{CHECK_EVERY, PREVIEW_SECONDS, publish_due, run as run_schedules};
 pub use state::{AppState, StateConfig, server_url as state_server_url};
 pub use webhooks::{
     DeliveryBody, MAX_ATTEMPTS, SecretKey, WebhookBody, WebhookEvent, WebhookPayload, backoff, deliver_due,
@@ -44,7 +46,7 @@ pub use webhooks::{
 pub use wiki::reindex;
 
 use axum::Router;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 
 /// The header every response from the CMS router carries, naming its configured base path.
 /// `sintera::Cms::verify_mount` uses it to check that the router is nested where `base_path`
@@ -163,6 +165,22 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/admin/api/collections/{collection}/entries/{id}/unpublish",
             post(admin::unpublish_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/schedule",
+            put(schedule::schedule_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/preview",
+            post(schedule::preview_entry),
+        )
+        .route(
+            "/admin/api/singletons/{name}/schedule",
+            put(schedule::schedule_singleton),
+        )
+        .route(
+            "/admin/api/singletons/{name}/preview",
+            post(schedule::preview_singleton),
         )
         .route(
             "/admin/api/collections/{collection}/entries/{id}/revisions",

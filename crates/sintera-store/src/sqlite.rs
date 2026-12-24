@@ -22,7 +22,8 @@ const COLUMNS: &str = "sintera_entries.id AS row_id, COALESCE(entry_id, sintera_
                        slug, status, data, published, rev, published_rev, \
                        parent_id, \
                        position, path, created_by, updated_by, created_at, updated_at, published_at, published_slug, \
-                       published_parent_id, published_path, published_md, page_type, published_page_type";
+                       published_parent_id, published_path, published_md, page_type, published_page_type, \
+                       publish_at, unpublish_at, schedule_by";
 
 /// The SQLite implementation of [`Store`].
 #[derive(Debug, Clone)]
@@ -64,6 +65,9 @@ struct Row {
     published_md: Option<String>,
     page_type: Option<String>,
     published_page_type: Option<String>,
+    publish_at: Option<String>,
+    unpublish_at: Option<String>,
+    schedule_by: Option<String>,
 }
 
 impl TryFrom<Row> for Entry {
@@ -94,6 +98,9 @@ impl TryFrom<Row> for Entry {
             published_md: r.published_md,
             page_type: r.page_type,
             published_page_type: r.published_page_type,
+            publish_at: r.publish_at,
+            unpublish_at: r.unpublish_at,
+            schedule_by: r.schedule_by,
         })
     }
 }
@@ -952,6 +959,9 @@ impl Store for SqliteStore {
         if let Some(status) = query.status {
             qb.push(" AND status = ").push_bind(status.as_str());
         }
+        if query.scheduled {
+            qb.push(" AND (publish_at IS NOT NULL OR unpublish_at IS NOT NULL)");
+        }
         match query.links {
             Some(LinkFilter::Broken) => {
                 qb.push(
@@ -1379,7 +1389,7 @@ impl Store for SqliteStore {
         sqlx::query(
             "UPDATE sintera_entries SET published = data, published_rev = rev, status = 'published', \
              published_at = ?, updated_by = ?, published_slug = slug, published_parent_id = parent_id, \
-             published_path = ?, published_md = ?, published_page_type = page_type WHERE id = ?",
+             published_path = ?, published_md = ?, published_page_type = page_type, publish_at = NULL WHERE id = ?",
         )
         .bind(at)
         .bind(by)
@@ -1805,7 +1815,8 @@ impl Store for SqliteStore {
         sqlx::query(
             "UPDATE sintera_entries SET published = NULL, published_rev = NULL, status = 'draft', \
              published_at = NULL, published_slug = NULL, published_parent_id = NULL, published_path = NULL, \
-             published_md = NULL, published_page_type = NULL, updated_by = ? WHERE collection = ? AND id = ?",
+             published_md = NULL, published_page_type = NULL, unpublish_at = NULL, updated_by = ? \
+             WHERE collection = ? AND id = ?",
         )
         .bind(by)
         .bind(collection)
@@ -1845,6 +1856,116 @@ impl Store for SqliteStore {
             self.committed(seq);
         }
         Ok(entry)
+    }
+
+    async fn set_schedule(&self, sc: &Schedule) -> Result<Entry> {
+        let mut tx = self.begin_write().await?;
+        let row = row_of(&mut tx, &sc.collection, &sc.id, &sc.locale)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        let by = (sc.publish_at.is_some() || sc.unpublish_at.is_some()).then_some(&sc.by);
+        sqlx::query("UPDATE sintera_entries SET publish_at = ?, unpublish_at = ?, schedule_by = ? WHERE id = ?")
+            .bind(&sc.publish_at)
+            .bind(&sc.unpublish_at)
+            .bind(by)
+            .bind(&row)
+            .execute(&mut *tx)
+            .await?;
+        let entry = fetch_one_entry(&mut tx, &sc.collection, &row)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(entry)
+    }
+
+    async fn take_due(&self, now: &str, limit: u32) -> Result<Vec<DueSchedule>> {
+        let mut tx = self.begin_write().await?;
+        let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
+            "SELECT id, collection, COALESCE(entry_id, id), locale, op, at FROM ( \
+               SELECT id, collection, entry_id, locale, 'publish' AS op, publish_at AS at FROM sintera_entries \
+               WHERE publish_at IS NOT NULL AND publish_at <= ?1 \
+               UNION ALL \
+               SELECT id, collection, entry_id, locale, 'unpublish', unpublish_at FROM sintera_entries \
+               WHERE unpublish_at IS NOT NULL AND unpublish_at <= ?1) \
+             ORDER BY at, op LIMIT ?2",
+        )
+        .bind(now)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for (row, collection, entry_id, locale, op, at) in rows {
+            let column = if op == "publish" { "publish_at" } else { "unpublish_at" };
+            let by: Option<String> = sqlx::query_scalar("SELECT schedule_by FROM sintera_entries WHERE id = ?")
+                .bind(&row)
+                .fetch_one(&mut *tx)
+                .await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE sintera_entries SET {column} = NULL WHERE id = ?"
+            )))
+            .bind(&row)
+            .execute(&mut *tx)
+            .await?;
+            out.push(DueSchedule {
+                collection,
+                entry_id,
+                locale,
+                op: if op == "publish" {
+                    ScheduleOp::Publish
+                } else {
+                    ScheduleOp::Unpublish
+                },
+                at,
+                by: by.unwrap_or_default(),
+            });
+        }
+        tx.commit().await?;
+        Ok(out)
+    }
+
+    async fn create_preview(&self, token_hash: &str, g: &PreviewGrant, at: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO sintera_previews (token_hash, collection, entry_id, locale, created_by, created_at, \
+             expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(token_hash)
+        .bind(&g.collection)
+        .bind(&g.entry_id)
+        .bind(&g.locale)
+        .bind(&g.created_by)
+        .bind(at)
+        .bind(&g.expires_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn get_preview(&self, token_hash: &str, now: &str) -> Result<Option<PreviewGrant>> {
+        let row: Option<(String, String, String, String, String)> = sqlx::query_as(
+            "SELECT collection, entry_id, locale, created_by, expires_at FROM sintera_previews \
+             WHERE token_hash = ? AND expires_at > ?",
+        )
+        .bind(token_hash)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(
+            row.map(|(collection, entry_id, locale, created_by, expires_at)| PreviewGrant {
+                collection,
+                entry_id,
+                locale,
+                created_by,
+                expires_at,
+            }),
+        )
+    }
+
+    async fn prune_previews(&self, now: &str) -> Result<u64> {
+        Ok(sqlx::query("DELETE FROM sintera_previews WHERE expires_at <= ?")
+            .bind(now)
+            .execute(&self.pool)
+            .await?
+            .rows_affected())
     }
 
     async fn events_after(&self, seq: i64, limit: u32) -> Result<Vec<ContentEvent>> {

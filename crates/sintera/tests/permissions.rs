@@ -354,6 +354,30 @@ fn cases() -> Vec<Case> {
             page_writers,
         ),
         c(
+            Method::PUT,
+            "/admin/api/collections/pages/entries/{admin_page}/schedule",
+            Some(json!({ "publish_at": "2999-01-01T00:00:00Z" })),
+            page_writers,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{admin_page}/preview",
+            None,
+            readers,
+        ),
+        c(
+            Method::PUT,
+            "/admin/api/singletons/settings/schedule",
+            Some(json!({ "publish_at": "2999-01-01T00:00:00Z" })),
+            settings_editors,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/singletons/settings/preview",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts],
+        ),
+        c(
             Method::GET,
             "/admin/api/singletons/settings",
             None,

@@ -455,3 +455,15 @@ describe('page tree drag and drop', () => {
     expect(cms.dropRefused(items, 'a1', '', types)).toBe(false);
   });
 });
+
+describe('scheduling', () => {
+  test('what a version has scheduled, as lines', () => {
+    const e = { id: 'a', status: 'draft', changed: false, data: {}, publish_at: '2030-01-01T09:00:00.000Z', unpublish_at: null };
+    const lines = cms.scheduleLines(e);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^Publishes /);
+    expect(cms.scheduleLines(null)).toEqual([]);
+    expect(cms.scheduleForm(e).unpublishAt).toBe('');
+    expect(cms.scheduleForm(e).publishAt).toBe(cms.toLocalInput('2030-01-01T09:00:00.000Z'));
+  });
+});

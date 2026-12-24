@@ -52,6 +52,7 @@
           <option value="">All</option>
           <option value="draft">Drafts</option>
           <option value="published">Published</option>
+          <option value="scheduled">Scheduled</option>
         </select>
       </label>
       <template data-sn-if="cms.hasMarkdown(cmsModel)">
@@ -108,7 +109,12 @@
                 </span>
               </td>
             </template>
-            <td><span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span></td>
+            <td>
+              <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
+                <span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
+                <template data-sn-for="l in cms.scheduleLines(e)"><span data-tm-badge data-sn-text="l"></span></template>
+              </span>
+            </td>
           </tr>
         </template>
       </tbody>

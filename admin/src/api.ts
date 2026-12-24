@@ -1,7 +1,7 @@
 // Requests that need more than an action attribute gives: an `If-Match` header with the revision the
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
-import { createData, patchBody, putData, type Form, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
+import { createData, fromLocalInput, patchBody, putData, type Form, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -26,6 +26,9 @@ export interface Saved {
   locale?: string;
   /** Localized models: every language the entry has. */
   locales?: Variant[];
+  /** A scheduled publish and unpublish of this version. */
+  publish_at?: string | null;
+  unpublish_at?: string | null;
 }
 
 const enc = encodeURIComponent;
@@ -251,4 +254,51 @@ export async function uploadAll(files: File[], ctx: Ctx): Promise<MediaItem[]> {
   const out: MediaItem[] = [];
   for (const f of files) out.push(await uploadMedia(f, '', ctx));
   return out;
+}
+
+/** Where a version's schedule and preview are: `…/entries/{id}/<what>` or `…/singletons/{name}/<what>`. */
+const versionUrl = (collection: string | null, id: string, what: string, locale: string) =>
+  (collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/${what}` : `${API}/singletons/${enc(id)}/${what}`) + lq(locale);
+
+/**
+ * Sets when a version is published and unpublished (`datetime-local` values; `''` for none).
+ * `collection` is null for a singleton, whose name is then `id`.
+ */
+export async function schedule(collection: string | null, id: string, locale: string, publishAt: string, unpublishAt: string, ctx: Ctx): Promise<Saved> {
+  const at = (local: string) => fromLocalInput(local) || null;
+  return (await ctx.request(versionUrl(collection, id, 'schedule', locale), {
+    method: 'PUT',
+    body: { publish_at: at(publishAt), unpublish_at: at(unpublishAt) },
+    headers: csrf,
+  })) as Saved;
+}
+
+/** Clears a version's scheduled publish, keeping a scheduled unpublish. */
+export async function cancelPublish(collection: string | null, id: string, locale: string, unpublishAt: string | null, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(versionUrl(collection, id, 'schedule', locale), {
+    method: 'PUT',
+    body: { publish_at: null, unpublish_at: unpublishAt },
+    headers: csrf,
+  })) as Saved;
+}
+
+/**
+ * Opens the model's preview page for a version's saved draft in a new tab, with a link that works
+ * for an hour. The tab opens at once (a browser allows that only during the click), then loads.
+ */
+export async function preview(collection: string | null, id: string, locale: string, ctx: Ctx): Promise<string> {
+  const tab = window.open('about:blank', '_blank');
+  try {
+    const body = (await ctx.request(versionUrl(collection, id, 'preview', locale), { method: 'POST', headers: csrf })) as {
+      url: string | null;
+    };
+    if (tab && body.url) {
+      tab.opener = null;
+      tab.location.href = body.url;
+    } else tab?.close();
+    return body.url ?? '';
+  } catch (e) {
+    tab?.close();
+    throw e;
+  }
 }

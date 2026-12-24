@@ -2589,6 +2589,282 @@
         }
       }
     },
+    "/admin/api/collections/{collection}/entries/{id}/schedule": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "scheduleEntry",
+        "summary": "Schedule publishing and unpublishing",
+        "description": "Sets when the draft is published and when the entry is unpublished (per language version); `null` clears one. The publish takes the draft as it is then, and runs as the user who scheduled it. A time that has passed runs at the next check (every 30 seconds).",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scheduled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/api/collections/{collection}/entries/{id}/preview": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "previewEntry",
+        "summary": "A preview link for the draft",
+        "description": "A token that lets the public API serve this version's draft for an hour (`?preview=<token>` on its single-entry reads), and the model's preview page (`x-cms-preview-url`) with it.",
+        "tags": [
+          "Entries"
+        ],
+        "responses": {
+          "201": {
+            "description": "A preview link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/api/singletons/{name}/schedule": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "scheduleSingleton",
+        "summary": "Schedule publishing and unpublishing",
+        "description": "Sets when the draft is published and when the entry is unpublished (per language version); `null` clears one. The publish takes the draft as it is then, and runs as the user who scheduled it. A time that has passed runs at the next check (every 30 seconds).",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scheduled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/api/singletons/{name}/preview": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "previewSingleton",
+        "summary": "A preview link for the draft",
+        "description": "A token that lets the public API serve this version's draft for an hour (`?preview=<token>` on its single-entry reads), and the model's preview page (`x-cms-preview-url`) with it.",
+        "tags": [
+          "Entries"
+        ],
+        "responses": {
+          "201": {
+            "description": "A preview link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/admin/api/collections/{collection}/entries/{id}/revisions": {
       "get": {
         "operationId": "listEntryRevisions",
@@ -4424,6 +4700,7 @@
           "public",
           "localized",
           "locales",
+          "preview",
           "schema"
         ],
         "properties": {
@@ -4464,6 +4741,10 @@
               "type": "string"
             },
             "description": "The languages entries of this model can have, the default first; empty unless `localized`."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Whether the model has a preview page for drafts (`x-cms-preview-url`, public models)."
           },
           "schema": {
             "type": "object",
@@ -5032,6 +5313,54 @@
         },
         "additionalProperties": false
       },
+      "ScheduleBody": {
+        "type": "object",
+        "properties": {
+          "publish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When to publish the draft; `null` or left out: no scheduled publish."
+          },
+          "unpublish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When to unpublish; after `publish_at` when both are set."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Preview": {
+        "type": "object",
+        "required": [
+          "token",
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Pass as `?preview=` to the public API."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model's preview page for this draft (`x-cms-preview-url`), if it has one."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
       "RevisionSummary": {
         "type": "object",
         "required": [
@@ -5218,6 +5547,22 @@
             ],
             "format": "date-time"
           },
+          "publish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "A scheduled publish."
+          },
+          "unpublish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "A scheduled unpublish."
+          },
           "cursor": {
             "type": "string",
             "description": "The `cursor` for the page after this item."
@@ -5327,6 +5672,22 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "publish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "A scheduled publish."
+          },
+          "unpublish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "A scheduled unpublish."
           }
         }
       },

@@ -41,6 +41,8 @@ pub struct ModelInfo {
     pub localized: bool,
     /// The languages entries of this model can have, the default first; empty unless `localized`.
     pub locales: Vec<String>,
+    /// Whether the model has a preview page for drafts (`x-cms-preview-url`, public models).
+    pub preview: bool,
     /// The compiled JSON Schema (draft 2020-12) of the entry data, with `x-cms-*` keywords.
     #[schema(value_type = Object)]
     pub schema: Value,
@@ -63,6 +65,7 @@ fn model_info(m: &Model, locales: &[String]) -> ModelInfo {
         public: m.public,
         localized: m.localized,
         locales: if m.localized { locales.to_vec() } else { Vec::new() },
+        preview: m.public && m.has_preview(),
         schema: m.schema.clone(),
     }
 }
@@ -416,6 +419,9 @@ pub async fn translate_entry(
         return Err(ApiError::not_found(format!("`{}` is not localized", m.name)));
     }
     let body = json_body(&headers, &bytes)?;
+    if !body.is_object() {
+        return Err(ApiError::field("", "the body must be an object"));
+    }
     let body: TranslateBody =
         serde_json::from_value(body).map_err(|e| ApiError::field("", format!("invalid body: {e}")))?;
     if !state.locales().contains(&body.locale) {
@@ -676,6 +682,20 @@ pub async fn delete_entry(
 }
 
 async fn publish(state: &AppState, m: &Model, e: Entry, expected: Option<i64>, by: &str) -> Result<Response, ApiError> {
+    let e = publish_now(state, m, e, expected, by, None).await?;
+    entry_response(state, StatusCode::OK, m, &e, None).await
+}
+
+/// Publishes a version's draft (as it is at `expected`, when given). `scheduled` names when a
+/// scheduled publish was due, for the audit log.
+pub(crate) async fn publish_now(
+    state: &AppState,
+    m: &Model,
+    e: Entry,
+    expected: Option<i64>,
+    by: &str,
+    scheduled: Option<&str>,
+) -> Result<Entry, ApiError> {
     if let Some(rev) = expected
         && rev != e.rev
     {
@@ -702,20 +722,39 @@ async fn publish(state: &AppState, m: &Model, e: Entry, expected: Option<i64>, b
             "entry.publish",
             Some(&m.name),
             Some(&e.id),
-            Some(json!({ "rev": e.rev })),
+            Some(match scheduled {
+                Some(at) => json!({ "rev": e.rev, "locale": e.locale, "scheduled": at }),
+                None => json!({ "rev": e.rev, "locale": e.locale }),
+            }),
         )
         .await;
-    entry_response(state, StatusCode::OK, m, &e, None).await
+    Ok(e)
 }
 
 async fn unpublish(state: &AppState, m: &Model, id: &str, locale: &str, by: &str) -> Result<Response, ApiError> {
+    let e = unpublish_now(state, m, id, locale, by, None).await?;
+    entry_response(state, StatusCode::OK, m, &e, None).await
+}
+
+/// Unpublishes a version; `scheduled` as for [`publish_now`].
+pub(crate) async fn unpublish_now(
+    state: &AppState,
+    m: &Model,
+    id: &str,
+    locale: &str,
+    by: &str,
+    scheduled: Option<&str>,
+) -> Result<Entry, ApiError> {
     let e = state
         .store()
         .unpublish_entry(&m.name, id, locale, by, &sintera_core::time::now())
         .await
         .map_err(|err| store_error(m, err))?;
-    state.audit(by, "entry.unpublish", Some(&m.name), Some(id), None).await;
-    entry_response(state, StatusCode::OK, m, &e, None).await
+    let details = scheduled.map(|at| json!({ "locale": locale, "scheduled": at }));
+    state
+        .audit(by, "entry.unpublish", Some(&m.name), Some(id), details)
+        .await;
+    Ok(e)
 }
 
 pub async fn publish_entry(

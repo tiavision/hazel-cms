@@ -62,6 +62,7 @@ async fn all_entries(state: &AppState, m: &Model) -> Result<Vec<Entry>, StoreErr
                 fallback: None,
                 source: Source::Draft,
                 status: None,
+                scheduled: false,
                 filters: vec![],
                 search: None,
                 links: None,

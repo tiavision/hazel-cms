@@ -299,6 +299,7 @@ async fn lists(store: &dyn Store) {
         collection: "items".into(),
         source: Source::Draft,
         status: None,
+        scheduled: false,
         filters: vec![],
         search: None,
         sort: Sort {
@@ -656,6 +657,7 @@ async fn published_places(store: &dyn Store) {
         collection: "pages".into(),
         source: Source::Published,
         status: None,
+        scheduled: false,
         filters: vec![],
         search: None,
         sort: Sort {

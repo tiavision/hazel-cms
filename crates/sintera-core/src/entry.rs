@@ -70,6 +70,11 @@ pub struct Entry {
     /// Trees with page types: the draft's type, and the type it was published as.
     pub page_type: Option<String>,
     pub published_page_type: Option<String>,
+    /// A scheduled publish and unpublish of this variant, and who set them (the publish runs as
+    /// them).
+    pub publish_at: Option<String>,
+    pub unpublish_at: Option<String>,
+    pub schedule_by: Option<String>,
 }
 
 impl Entry {

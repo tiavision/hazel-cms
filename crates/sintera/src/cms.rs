@@ -476,6 +476,7 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
             collection: m.name.clone(),
             source: Source::Draft,
             status: None,
+            scheduled: false,
             filters: vec![],
             search: None,
             sort: Sort {
@@ -587,13 +588,15 @@ impl Cms {
 
     /// Runs the CMS's background work until `shutdown` is cancelled. Spawn it once.
     ///
-    /// It sends webhook deliveries (retrying failed ones), prunes expired sessions, abandoned
-    /// logins, old events and old webhook deliveries every 15 minutes, feeds
+    /// It sends webhook deliveries (retrying failed ones), runs scheduled publishes and unpublishes
+    /// (checked every 30 seconds), prunes expired sessions, abandoned logins, old events, old
+    /// webhook deliveries and expired preview links every 15 minutes, feeds
     /// [`Cms::subscribe`], and on shutdown ends the open event streams (with a hint to reconnect)
     /// so that graceful shutdown does not wait for them.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), Error> {
         let webhooks = sintera_http::run_webhooks(self.inner.state.clone(), shutdown.clone());
-        let ((), result) = tokio::join!(webhooks, self.clone().run_main(shutdown));
+        let schedules = sintera_http::run_schedules(self.inner.state.clone(), shutdown.clone());
+        let ((), (), result) = tokio::join!(webhooks, schedules, self.clone().run_main(shutdown));
         result
     }
 
@@ -673,6 +676,16 @@ impl Cms {
         if let Err(e) = store.prune_webhook_deliveries(&before).await {
             tracing::warn!(error = %e, "could not prune the webhook delivery log");
         }
+        if let Err(e) = store.prune_previews(&now).await {
+            tracing::warn!(error = %e, "could not prune preview links");
+        }
+    }
+
+    /// Publishes and unpublishes the entries whose scheduled time has come; returns how many.
+    /// [`Cms::run`] calls it every 30 seconds; a host that does not run the background tasks
+    /// can call it itself.
+    pub async fn publish_due(&self) -> usize {
+        sintera_http::publish_due(&self.inner.state).await
     }
 
     /// Creates an API key, e.g. for a first machine client before anyone has signed in.

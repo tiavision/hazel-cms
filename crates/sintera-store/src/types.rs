@@ -158,6 +158,8 @@ pub struct ListQuery {
     pub fallback: Option<String>,
     pub source: Source,
     pub status: Option<EntryStatus>,
+    /// Only entries with a scheduled publish or unpublish.
+    pub scheduled: bool,
     pub filters: Vec<Filter>,
     /// Only entries whose `field` contains `text`, ignoring ASCII case.
     pub search: Option<Search>,
@@ -670,4 +672,46 @@ pub enum LinkFilter {
     Broken,
     /// Entries nothing links to that are not the top of a tree.
     Orphans,
+}
+
+/// Sets or clears the scheduled publish and unpublish of an entry's version (M14).
+#[derive(Debug, Clone)]
+pub struct Schedule {
+    pub collection: String,
+    pub id: String,
+    pub locale: String,
+    pub publish_at: Option<String>,
+    pub unpublish_at: Option<String>,
+    /// Who sets it; the publish runs as them.
+    pub by: String,
+}
+
+/// What a due schedule does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleOp {
+    Publish,
+    Unpublish,
+}
+
+/// A schedule that came due, taken off its entry by [`crate::Store::take_due`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueSchedule {
+    pub collection: String,
+    pub entry_id: String,
+    pub locale: String,
+    pub op: ScheduleOp,
+    /// When it was due.
+    pub at: String,
+    /// Who scheduled it.
+    pub by: String,
+}
+
+/// What a preview token grants: reading one entry version's draft through the public API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewGrant {
+    pub collection: String,
+    pub entry_id: String,
+    pub locale: String,
+    pub created_by: String,
+    pub expires_at: String,
 }

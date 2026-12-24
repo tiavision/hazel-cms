@@ -454,7 +454,7 @@ impl Model {
             Some(Value::Number(n)) if n.as_u64().is_some_and(|n| n > 0) => {}
             Some(_) => return Err(err("`x-cms-revisions` must be `all` or a number of revisions".into())),
         }
-        for key in ["x-cms-url", "x-cms-missing-url"] {
+        for key in ["x-cms-url", "x-cms-missing-url", "x-cms-preview-url"] {
             if let Some(v) = schema.get(key)
                 && !v.is_string()
             {
@@ -821,6 +821,39 @@ impl Model {
     pub fn entry_url(&self, id: &str, slug: Option<&str>, path: Option<&str>, locale: &str) -> Option<String> {
         let pattern = self.schema.get("x-cms-url").and_then(Value::as_str)?;
         Some(fill_url(pattern, id, slug, path, locale))
+    }
+
+    /// Whether the model has a preview page (`x-cms-preview-url`).
+    pub fn has_preview(&self) -> bool {
+        self.schema.get("x-cms-preview-url").is_some_and(Value::is_string)
+    }
+
+    /// The page that previews a draft (`x-cms-preview-url`, e.g.
+    /// `https://site.example/{path}?preview={token}`), with `{id}`, `{slug}`, `{path}`, `{locale}`
+    /// and `{token}` filled in; without `{token}` in the pattern, `preview=<token>` is added to the
+    /// query.
+    pub fn preview_url(
+        &self,
+        id: &str,
+        slug: Option<&str>,
+        path: Option<&str>,
+        locale: &str,
+        token: &str,
+    ) -> Option<String> {
+        let pattern = self.schema.get("x-cms-preview-url").and_then(Value::as_str)?;
+        let url = fill_url(pattern, id, slug, path, locale);
+        Some(if url.contains("{token}") {
+            url.replace("{token}", token)
+        } else {
+            let (base, fragment) = url.split_once('#').map_or((url.as_str(), None), |(b, f)| (b, Some(f)));
+            let sep = if base.contains('?') { '&' } else { '?' };
+            let mut out = format!("{base}{sep}preview={token}");
+            if let Some(f) = fragment {
+                out.push('#');
+                out.push_str(f);
+            }
+            out
+        })
     }
 
     /// Where links to a missing or unpublished entry point (`x-cms-missing-url`), with `{id}`
@@ -1247,6 +1280,26 @@ fields:
     required: [a]
     properties: { a: { type: string } }
 "#;
+
+    #[test]
+    fn preview_urls() {
+        let with = |pattern: &str| {
+            let yaml = format!("{PAGES}x-cms-preview-url: \"{pattern}\"\n");
+            Model::from_yaml("pages", &yaml).unwrap()
+        };
+        let m = with("https://site.example/{path}?preview={token}");
+        assert!(m.has_preview());
+        assert_eq!(
+            m.preview_url("E1", Some("b"), Some("a/b"), "", "T0K").unwrap(),
+            "https://site.example/a/b?preview=T0K"
+        );
+        let m = with("https://site.example/{locale}/{slug}?x=1#top");
+        assert_eq!(
+            m.preview_url("E1", Some("b"), None, "de", "T0K").unwrap(),
+            "https://site.example/de/b?x=1&preview=T0K#top"
+        );
+        assert!(!Model::from_yaml("pages", PAGES).unwrap().has_preview());
+    }
 
     #[test]
     fn compiles_yaml() {

@@ -251,6 +251,16 @@ Resized, responsive images on request, cached by hash.
   list shows scheduled entries; changing the draft after scheduling asks whether to keep the
   schedule.
 
+**Built**. Differences from the plan above: preview tokens are random (32 bytes,
+stored as SHA-256) rather than signed, so they need no key and expire in the database (an hour);
+a token serves only its own entry's draft, on single-entry reads, also by the draft's slug or path.
+Without `{token}` in `x-cms-preview-url` the URL gets `preview=` added. Scheduling stores
+`publish_at`/`unpublish_at`/`schedule_by` per language version; a scheduled publish takes the
+draft as it is when due (not as it was when scheduled), so after a save the admin reminds the
+editor and offers to cancel; the API does not ask. Due schedules are taken off the entry before
+they run, so two processes never run one twice; a failed one is logged and dropped. The check
+runs every 30 seconds (`Cms::publish_due()` for hosts without the background tasks).
+
 ## Left out on purpose
 
 Trimmed by Tia as not core CMS features:

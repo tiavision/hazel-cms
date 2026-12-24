@@ -52,6 +52,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
     let mut sort = None;
     let mut fields = None;
     let mut status = None;
+    let mut scheduled = false;
     let mut filters = Vec::new();
     let mut search = None;
     let mut links = None;
@@ -111,13 +112,16 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
                 };
             }
             "type" if model.has_types() => page_types = Some(type_filter(model, &v)?),
-            "status" if admin => {
-                status = Some(match v.as_str() {
-                    "draft" => EntryStatus::Draft,
-                    "published" => EntryStatus::Published,
-                    _ => return Err(ApiError::bad_request("`status` must be `draft` or `published`")),
-                });
-            }
+            "status" if admin => match v.as_str() {
+                "draft" => status = Some(EntryStatus::Draft),
+                "published" => status = Some(EntryStatus::Published),
+                "scheduled" => scheduled = true,
+                _ => {
+                    return Err(ApiError::bad_request(
+                        "`status` must be `draft`, `published` or `scheduled`",
+                    ));
+                }
+            },
             _ => {
                 if let Some(name) = k.strip_prefix("filter[").and_then(|r| r.strip_suffix(']')) {
                     filters.push(filter(model, name, &v)?);
@@ -173,6 +177,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
             collection: model.name.clone(),
             source: if admin { Source::Draft } else { Source::Published },
             status,
+            scheduled,
             filters,
             search,
             sort: Sort { key, desc },

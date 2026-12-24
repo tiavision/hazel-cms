@@ -296,6 +296,34 @@ own: `x-cms-revisions: all` (a wiki keeps its whole history) or a number. Restor
 revision saves its data as a new draft; the published copy waits for the next publish. The
 public API leaves out relations to entries that are not published.
 
+## Preview and scheduling
+
+**Preview.** A public model can name the page that shows a draft:
+
+```yaml
+x-cms-preview-url: https://site.example.com/{path}?preview={token}
+```
+
+`{id}`, `{slug}`, `{path}`, `{locale}` and `{token}` are filled in (without `{token}`, the URL
+gets `preview=<token>` added). The admin's Preview button calls
+`POST …/entries/{id}/preview` (or `…/singletons/{name}/preview`), which returns a token that
+works for an hour, and opens the page. The site passes the token on: `?preview=<token>` on the
+public API's single-entry reads (by id, slug or path, and singletons) serves that one entry's
+draft, with `Cache-Control: private, no-store`. Every other entry the site reads stays published
+only; an unknown or expired token is a 403 `invalid_preview`. Only the token's SHA-256 is stored.
+
+**Scheduling.** `PUT …/entries/{id}/schedule` (or `…/singletons/{name}/schedule`) with
+`{ "publish_at": "2026-12-24T09:00:00+01:00", "unpublish_at": null }` sets when a language
+version is published and unpublished (`null` clears one; editors and admins only). The
+background tasks (`Cms::run`) check every 30 seconds and publish the draft as it is then, as the
+user who scheduled it, through the same path as the Publish button: revisions, events, webhooks
+and the audit log. A publish that fails (the draft no longer validates) is logged and dropped.
+Publishing or unpublishing by hand clears the matching schedule. Entries carry `publish_at` and
+`unpublish_at`; `?status=scheduled` lists the scheduled ones. A host that does not run the
+background tasks can call `Cms::publish_due()` itself. In the admin: "Schedule…" on the form, the
+schedule as badges, a "Scheduled" list filter, and after saving a scheduled draft a reminder that
+this draft is what will go out, with a way to cancel the scheduled publish.
+
 ## Languages
 
 Configure the content languages, the default first, and let a model opt in:
@@ -649,7 +677,7 @@ commands.
 | ✅ M11 | Localization: a version per language, each with its own draft and publish. |
 | ✅ M12 | Content blocks: a list of typed items with a sortable admin widget (no page builder); drag and drop in the page tree. |
 | ✅ M13 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
-| M14 | Preview links for drafts, scheduled publish and unpublish. |
+| ✅ M14 | Preview links for drafts, scheduled publish and unpublish. |
 
 M9 to M14 are planned in [docs/roadmap.md](docs/roadmap.md).
 

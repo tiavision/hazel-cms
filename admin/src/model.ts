@@ -68,6 +68,8 @@ export interface ModelLike {
   /** Whether entries have a version per language, and which languages (the default first). */
   localized?: boolean;
   locales?: string[];
+  /** Whether the model has a preview page for drafts. */
+  preview?: boolean;
   schema: { [k: string]: unknown };
 }
 
@@ -290,6 +292,9 @@ export interface EntryLike {
   locale?: string;
   /** Localized models: every language the entry has. */
   locales?: Variant[];
+  /** A scheduled publish and unpublish of this version. */
+  publish_at?: string | null;
+  unpublish_at?: string | null;
 }
 
 /** The text of one cell. */
@@ -1404,3 +1409,29 @@ export function dragLabel(items: readonly TreeNode[] | null | undefined, id: str
 
 export const noDrag = (): string => '';
 export const noPlan = (): MovePlan | null => null;
+
+// ---- Scheduling ----
+
+/** What a version has scheduled, as short lines (`Publishes 24 Jan 2026, 09:00`). */
+export function scheduleLines(entry: EntryLike | null | undefined, locale = 'en'): string[] {
+  if (!entry) return [];
+  const out: string[] = [];
+  if (entry.publish_at) out.push(`Publishes ${shortDate(entry.publish_at, locale)}`);
+  if (entry.unpublish_at) out.push(`Unpublishes ${shortDate(entry.unpublish_at, locale)}`);
+  return out;
+}
+
+/** The schedule dialog's fields: `datetime-local` values. */
+export interface ScheduleForm {
+  publishAt: string;
+  unpublishAt: string;
+}
+
+export function scheduleForm(entry: EntryLike | null | undefined): ScheduleForm {
+  return { publishAt: toLocalInput(entry?.publish_at), unpublishAt: toLocalInput(entry?.unpublish_at) };
+}
+
+/** The local `datetime-local` value of now, the earliest a schedule can pick. */
+export function nowLocal(): string {
+  return toLocalInput(new Date().toISOString());
+}

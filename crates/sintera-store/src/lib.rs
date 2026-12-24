@@ -222,6 +222,24 @@ pub trait Store: Send + Sync + 'static {
 
     async fn unpublish_entry(&self, collection: &str, id: &str, locale: &str, by: &str, at: &str) -> Result<Entry>;
 
+    // --- Scheduling and preview (M14) ---
+
+    /// Sets (or with `None`s clears) a version's scheduled publish and unpublish.
+    async fn set_schedule(&self, schedule: &Schedule) -> Result<Entry>;
+
+    /// Takes up to `limit` schedules due at `now` off their entries, oldest first, so that two
+    /// processes never run the same one.
+    async fn take_due(&self, now: &str, limit: u32) -> Result<Vec<DueSchedule>>;
+
+    /// Stores a preview token (its SHA-256, hex) for a grant.
+    async fn create_preview(&self, token_hash: &str, grant: &PreviewGrant, at: &str) -> Result<()>;
+
+    /// The grant of an unexpired preview token.
+    async fn get_preview(&self, token_hash: &str, now: &str) -> Result<Option<PreviewGrant>>;
+
+    /// Deletes preview tokens that expired before `now`.
+    async fn prune_previews(&self, now: &str) -> Result<u64>;
+
     // --- Users, sessions, API keys, audit (M2) ---
 
     /// Creates the user on first sight, else refreshes email, name and `last_seen_at`.

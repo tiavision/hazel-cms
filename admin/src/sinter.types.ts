@@ -23,6 +23,7 @@ export type {
   PageType as CmsPageType,
   Variant as CmsVariant,
   LocaleChip as CmsLocaleChip,
+  ScheduleForm as CmsScheduleForm,
   BlockKind as CmsBlockKind,
   MovePlan as CmsMovePlan,
   BlockRow as CmsBlockRow,

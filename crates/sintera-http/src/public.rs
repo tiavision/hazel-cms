@@ -117,6 +117,26 @@ async fn one(
     lp: &LocaleParams,
 ) -> Result<Response, ApiError> {
     let opts = ViewOptions::parse(query)?;
+    // A preview link serves its entry's draft, never cached.
+    let token = serde_urlencoded::from_str::<Vec<(String, String)>>(query.unwrap_or(""))
+        .ok()
+        .and_then(|pairs| pairs.into_iter().find(|(k, _)| k == "preview").map(|(_, v)| v));
+    if let Some(token) = token
+        && let Some(e) = crate::schedule::preview_draft(state, m, &token, lookup).await?
+    {
+        let v = public_entry(m, &e, None).expect("a preview has a published copy");
+        let [mut v] = with_published_relations(state, m, [v]).await?;
+        decorate(state, m, &[&e], std::slice::from_mut(&mut v), opts).await?;
+        if m.is_tree() {
+            v["breadcrumbs"] =
+                serde_json::to_value(crate::tree::breadcrumbs(state, m, &e.id, &e.locale).await?).expect("serializes");
+        }
+        add_locales(state, m, std::slice::from_mut(&mut v), true).await?;
+        let mut r = axum::Json(v).into_response();
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        return Ok(r);
+    }
     // The requested language, then (with `fallback=true`) the default one.
     let mut found = None;
     for locale in lp.chain(state, m)? {

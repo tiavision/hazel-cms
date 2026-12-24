@@ -399,6 +399,14 @@ fn admin_entry_schema(m: &Model, data: Value) -> Value {
     p.insert("created_at".into(), timestamp(false));
     p.insert("updated_at".into(), timestamp(false));
     p.insert("published_at".into(), timestamp(true));
+    p.insert(
+        "publish_at".into(),
+        json!({ "type": ["string", "null"], "format": "date-time", "description": "A scheduled publish." }),
+    );
+    p.insert(
+        "unpublish_at".into(),
+        json!({ "type": ["string", "null"], "format": "date-time", "description": "A scheduled unpublish." }),
+    );
     let required: Vec<&String> = p.keys().collect();
     json!({ "type": "object", "required": required, "properties": p, "additionalProperties": false })
 }
@@ -929,6 +937,36 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
             }
         }
     }
+    // `?preview=` on single-entry reads (M14).
+    for m in models.iter().filter(|m| m.public) {
+        let base = format!("/api/v1/{}", m.name);
+        let singles = if m.is_singleton() {
+            vec![base]
+        } else {
+            vec![
+                format!("{base}/{{id}}"),
+                format!("{base}/by-path"),
+                format!("{base}/by-slug/{{slug}}"),
+            ]
+        };
+        for p in singles {
+            if let Some(get) = paths.get_mut(&p).and_then(|x| x.get_mut("get")) {
+                let param = json!({
+                    "name": "preview", "in": "query",
+                    "description": "A preview token from the admin API: serves this entry's draft instead (never cached).",
+                    "schema": { "type": "string" },
+                });
+                match get.get_mut("parameters").and_then(Value::as_array_mut) {
+                    Some(params) => params.push(param),
+                    None => get["parameters"] = json!([param]),
+                }
+                get["responses"]["403"] = json!({
+                    "description": "The preview token is unknown or has expired.",
+                    "content": json_content(schema_ref("ErrorBody")),
+                });
+            }
+        }
+    }
     let mut r = get_responses(ok_json(
         "Published entries that match, best first",
         schema_ref("SearchResults"),
@@ -1046,6 +1084,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
         spec["security"] = json!([{ "session": [] }, { "apiKey": [] }]);
         let sc = &mut spec["components"]["schemas"];
         sc["MoveBody"] = crate::tree::move_body_schema();
+        schedule_schemas(sc);
         sc["RevisionSummary"] = revision_summary_schema();
         sc["RevisionList"] = json!({
             "type": "object",
@@ -1107,7 +1146,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                     "422": resp_ref("ValidationFailed"),
                 },
             });
-            publish_ops(paths, &base, &t, &m.label, &entry, &tags, false);
+            publish_ops(paths, &base, &t, &m.label, &entry, &tags, false, m.public);
             schemas[format!("{t}Revision")] = revision_schema(m.is_singleton(), m.is_tree(), data_ref.clone());
             revision_ops(paths, &base, &t, &m.label, vec![], &entry, &tags);
             continue;
@@ -1199,7 +1238,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 "409": linked_conflict(),
             },
         });
-        publish_ops(paths, &item, &t, &m.label, &entry, &tags, true);
+        publish_ops(paths, &item, &t, &m.label, &entry, &tags, true, m.public);
         if m.is_tree() {
             tree_ops(
                 paths,
@@ -1417,7 +1456,17 @@ fn add_auth_responses(paths: &mut Value) {
     }
 }
 
-fn publish_ops(paths: &mut Value, base: &str, t: &str, label: &str, entry: &Value, tags: &Value, has_id: bool) {
+#[allow(clippy::too_many_arguments)]
+fn publish_ops(
+    paths: &mut Value,
+    base: &str,
+    t: &str,
+    label: &str,
+    entry: &Value,
+    tags: &Value,
+    has_id: bool,
+    public: bool,
+) {
     let params = |extra: Option<Value>| {
         let mut p = Vec::new();
         if has_id {
@@ -1452,6 +1501,64 @@ fn publish_ops(paths: &mut Value, base: &str, t: &str, label: &str, entry: &Valu
             "401": resp_ref("Unauthenticated"),
             "404": resp_ref("NotFound"),
         },
+    });
+    paths[format!("{base}/schedule")]["put"] = json!({
+        "operationId": format!("schedule{t}"),
+        "summary": format!("Schedule publishing {label}"),
+        "description": SCHEDULE_DESCRIPTION,
+        "tags": tags,
+        "parameters": params(None),
+        "requestBody": { "required": true, "content": json_content(schema_ref("ScheduleBody")) },
+        "responses": {
+            "200": ok_json("Scheduled", entry.clone(), false),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
+    if public {
+        paths[format!("{base}/preview")]["post"] = json!({
+            "operationId": format!("preview{t}"),
+            "summary": format!("A preview link for the draft of {label}"),
+            "description": PREVIEW_DESCRIPTION,
+            "tags": tags,
+            "parameters": params(None),
+            "responses": {
+                "201": { "description": "A preview link", "content": { "application/json": { "schema": schema_ref("Preview") } } },
+                "401": resp_ref("Unauthenticated"),
+                "404": resp_ref("NotFound"),
+            },
+        });
+    }
+}
+
+const SCHEDULE_DESCRIPTION: &str = "Sets when the draft is published and when the entry is unpublished (per language \
+    version); `null` clears one. The publish takes the draft as it is then, and runs as the user who scheduled it. A \
+    time that has passed runs at the next check (every 30 seconds).";
+const PREVIEW_DESCRIPTION: &str = "A token that lets the public API serve this version's draft for an hour \
+    (`?preview=<token>` on its single-entry reads), and the model's preview page (`x-cms-preview-url`) with it.";
+
+/// The bodies of the scheduling and preview operations.
+fn schedule_schemas(schemas: &mut Value) {
+    schemas["ScheduleBody"] = json!({
+        "type": "object",
+        "properties": {
+            "publish_at": { "type": ["string", "null"], "format": "date-time", "description": "When to publish the draft; `null` or left out: no scheduled publish." },
+            "unpublish_at": { "type": ["string", "null"], "format": "date-time", "description": "When to unpublish; after `publish_at` when both are set." },
+        },
+        "additionalProperties": false,
+    });
+    schemas["Preview"] = json!({
+        "type": "object",
+        "required": ["token", "url", "expires_at"],
+        "properties": {
+            "token": { "type": "string", "description": "Pass as `?preview=` to the public API." },
+            "url": { "type": ["string", "null"], "description": "The model's preview page for this draft (`x-cms-preview-url`), if it has one." },
+            "expires_at": { "type": "string", "format": "date-time" },
+        },
+        "additionalProperties": false,
     });
 }
 
@@ -1492,6 +1599,8 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
             "created_at": timestamp(false),
             "updated_at": timestamp(false),
             "published_at": timestamp(true),
+            "publish_at": { "type": ["string", "null"], "format": "date-time", "description": "A scheduled publish." },
+            "unpublish_at": { "type": ["string", "null"], "format": "date-time", "description": "A scheduled unpublish." },
         },
     });
     schemas["EntryListItem"] = list_item(entry.clone());
@@ -1621,6 +1730,30 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
             "operationId": op, "summary": summary, "tags": tags,
             "parameters": if suffix == "publish" { json!([param_ref("IfMatch")]) } else { json!([]) },
             "responses": write(ok_json(summary, entry_ref.clone(), false)),
+        });
+    }
+    for (base, params, suffix) in [
+        (item, json!([coll, id_param()]), "Entry"),
+        ("/admin/api/singletons/{name}", json!([name]), "Singleton"),
+    ] {
+        let p = format!("{base}/schedule");
+        paths[&p]["parameters"] = params.clone();
+        paths[&p]["put"] = json!({
+            "operationId": format!("schedule{suffix}"), "summary": "Schedule publishing and unpublishing",
+            "description": SCHEDULE_DESCRIPTION, "tags": tags,
+            "requestBody": body(schema_ref("ScheduleBody")),
+            "responses": write(ok_json("Scheduled", entry_ref.clone(), false)),
+        });
+        let p = format!("{base}/preview");
+        paths[&p]["parameters"] = params;
+        paths[&p]["post"] = json!({
+            "operationId": format!("preview{suffix}"), "summary": "A preview link for the draft",
+            "description": PREVIEW_DESCRIPTION, "tags": tags,
+            "responses": {
+                "201": { "description": "A preview link", "content": { "application/json": { "schema": schema_ref("Preview") } } },
+                "404": resp_ref("NotFound"),
+                "422": resp_ref("ValidationFailed"),
+            },
         });
     }
     revision_ops(

@@ -373,6 +373,14 @@
                 "tree"
               ]
             }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "A preview token from the admin API: serves this entry's draft instead (never cached).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -399,6 +407,16 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "description": "The preview token is unknown or has expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -694,6 +712,14 @@
                 "tree"
               ]
             }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "A preview token from the admin API: serves this entry's draft instead (never cached).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -720,6 +746,16 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "description": "The preview token is unknown or has expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -779,6 +815,14 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "A preview token from the admin API: serves this entry's draft instead (never cached).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -802,6 +846,16 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "description": "The preview token is unknown or has expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
