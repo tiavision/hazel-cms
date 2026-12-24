@@ -330,12 +330,41 @@ pub async fn upload_media(
     if bytes.is_empty() {
         return Err(ApiError::bad_request("the file is empty"));
     }
+    let media = store_media(&state, &blobs, None, filename, bytes, &alt, &access.id).await?;
+    state
+        .audit(&access.id, "media.upload", None, Some(&media.id), None)
+        .await;
+    let location = state.url(&format!("/admin/api/media/{}", media.id));
+    let mut res = (StatusCode::CREATED, Json(MediaBody::new(&state, &media, true))).into_response();
+    if let Ok(v) = HeaderValue::from_str(&location) {
+        res.headers_mut().insert(header::LOCATION, v);
+    }
+    Ok(res)
+}
+
+/// Checks and stores an uploaded file as a new media item (with `id`, or a new one).
+pub(crate) async fn store_media(
+    state: &AppState,
+    blobs: &std::sync::Arc<dyn sintera_store::BlobStore>,
+    id: Option<String>,
+    filename: String,
+    bytes: Bytes,
+    alt: &str,
+    by: &str,
+) -> Result<Media, ApiError> {
     let alt = alt.trim().to_owned();
     if alt.chars().count() > 1000 {
         return Err(ApiError::validation(vec![FieldError::new(
             "/alt",
             "keep alt text under 1000 characters",
         )]));
+    }
+    let max = state.media_settings().max_bytes;
+    if bytes.len() as u64 > max {
+        return Err(ApiError::payload_too_large(format!(
+            "the file is larger than the upload limit of {} MB",
+            max.div_ceil(1024 * 1024)
+        )));
     }
     let allowed = &state.media_settings().allowed_types;
     let mime = sniff(&bytes)
@@ -358,7 +387,7 @@ pub async fn upload_media(
     blobs.put(&hash, bytes).await?;
     let now = sintera_core::time::now();
     let media = Media {
-        id: sintera_core::entry::new_id(),
+        id: id.unwrap_or_else(sintera_core::entry::new_id),
         hash,
         filename,
         mime_type: mime.to_owned(),
@@ -366,20 +395,12 @@ pub async fn upload_media(
         width,
         height,
         alt,
-        created_by: access.id.clone(),
+        created_by: by.to_owned(),
         created_at: now.clone(),
         updated_at: now,
     };
     state.store().create_media(media.clone()).await?;
-    state
-        .audit(&access.id, "media.upload", None, Some(&media.id), None)
-        .await;
-    let location = state.url(&format!("/admin/api/media/{}", media.id));
-    let mut res = (StatusCode::CREATED, Json(MediaBody::new(&state, &media, true))).into_response();
-    if let Ok(v) = HeaderValue::from_str(&location) {
-        res.headers_mut().insert(header::LOCATION, v);
-    }
-    Ok(res)
+    Ok(media)
 }
 
 /// The media library, newest first.

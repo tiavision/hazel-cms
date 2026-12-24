@@ -58,6 +58,12 @@ The tree view shows each page's type.
 cannot be created under a page whose type forbids it, and `sinter check` narrows `doc.data` by
 `doc.type` against the exported spec.
 
+**Built**. Differences from the plan above: the admin shows a "Page type" select on
+every page of a typed tree (not only where several types are allowed), and changing it is a normal
+save whose help text says that fields are dropped, rather than a separate dialog. The example
+site shows a runbook's owner with `data-sn-if="doc.type == 'runbook'"`, which narrows `doc.data`
+the same way an `sn-component` per type would.
+
 ### M9, second part: `sintera import`
 
 Added at Tia's request, next to M8's export. One-way like export, no two-way sync,
@@ -95,6 +101,13 @@ collection folder goes into `--collection`.
   when the files carry none). Without it everything stays a draft.
 - **Events and webhooks** fire as for any save; a large import arrives in few deliveries thanks
   to M8's debounce.
+
+**Built**. Differences from the plan above: a file without an `id` updates the page
+already at its path (trees) or slug, so re-importing a folder of notes changes nothing instead of
+failing on taken slugs; `[[target]]` also matches a file name; embedded media are matched to
+earlier imports by content and file name; `--dry-run` does not check media fields (the media are
+not uploaded yet). Front matter keys that are not fields are ignored with a note instead of
+failing the file, since Obsidian notes carry `aliases`, `cssclasses` and the like.
 
 **Done when:** exporting a wiki and importing it into an empty instance gives the same pages,
 paths, types, links, backlinks and media (a test compares the two), importing the export again

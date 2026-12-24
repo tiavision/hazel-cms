@@ -178,6 +178,8 @@ pub enum Error {
     Mount(String),
     #[error("export: {0}")]
     Export(#[from] sintera_http::ExportError),
+    #[error("import: {0}")]
+    Import(#[from] sintera_http::ImportError),
 }
 
 enum ModelSource {
@@ -524,6 +526,19 @@ impl Cms {
     /// links, and the media that published entries mention under `media/`.
     pub async fn export(&self, out: &std::path::Path) -> Result<sintera_http::ExportReport, Error> {
         Ok(sintera_http::export(&self.inner.state, out).await?)
+    }
+
+    /// Reads Markdown files with YAML front matter from `from` (`sintera import`), the other
+    /// half of [`Cms::export`]: the export layout, or with `options.collection` a plain folder of
+    /// notes. Folders become the page tree, ids are kept, relative links and `[[Page]]` links
+    /// become `entry:` links, and media and embedded images are uploaded. Files that fail
+    /// validation are skipped and listed in the report.
+    pub async fn import(
+        &self,
+        from: &std::path::Path,
+        options: &sintera_http::ImportOptions,
+    ) -> Result<sintera_http::ImportReport, Error> {
+        Ok(sintera_http::import(&self.inner.state, from, options).await?)
     }
 
     /// The CMS router with its state applied: public API, admin API, event streams and the

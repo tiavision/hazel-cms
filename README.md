@@ -45,6 +45,7 @@ The server reads an optional TOML config (`--config sintera.toml`, see
 | `sintera check-models` | Checks the model files and prints a summary. |
 | `sintera api-key create --name ci --scope write:pages` | Creates an API key and prints it once. |
 | `sintera export --out dir` | Writes published content as Markdown files with YAML front matter (see [Wiki](#wiki)). |
+| `sintera import --from dir` | Reads such files back in, or a folder of notes with `--collection pages`; `--publish`, `--dry-run` (see [Wiki](#wiki)). |
 | `sintera reindex` | Rebuilds the search index, the links table and the parsed Markdown from the entries. |
 
 ## Sign-in, roles and API keys
@@ -300,6 +301,16 @@ The `pages` model is a wiki: a tree with Markdown bodies that link to each other
 - **Export.** `sintera export --out dir` writes each published entry as Markdown with YAML front
   matter: `pages/guides/index.md` for a page with children, `pages/guides/setup.md` for one
   without, `entry:` links as relative file links, and the media they use under `media/`.
+- **Import.** `sintera import --from dir` reads an export back (into another instance, or after
+  editing the files with scripts); `--collection pages` reads any folder of Markdown notes, such as
+  an Obsidian vault, into one collection. Folders become the page tree (a folder without
+  `index.md` gets a page of its own), `id`s are kept, and a file without one updates the page at
+  its path. Relative links to imported files and `[[Page]]` links become `entry:` links,
+  `![[image.png]]` embeds and relative images are uploaded as media, and front matter that is not
+  a field is ignored with a note. A file that fails validation is skipped and listed; the others
+  are imported. `--publish` publishes what the export had published (all, for files without
+  `published_at`), `--dry-run` writes nothing. Importing the same files again changes nothing.
+  In Rust: `cms.import(dir, &ImportOptions { .. })`.
 
 ## Media
 
@@ -500,7 +511,7 @@ commands.
 | ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
 | ✅ M7 | Signed webhooks with retries and a delivery log, static binaries, container image, example site. |
 | ✅ M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events, export. |
-| M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter (done). `sintera import` (the other half of export; in progress). |
+| ✅ M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter. `sintera import` (the other half of export). |
 | M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
 | M11 | Localization: a variant per locale, each with its own draft and publish. |
 | M12 | Admin list widget for arrays of typed objects (no page builder). |

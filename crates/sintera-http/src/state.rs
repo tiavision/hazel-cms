@@ -183,6 +183,11 @@ impl AppState {
         }
     }
 
+    /// Revisions kept per entry when the model does not say (`None`: all).
+    pub(crate) fn keep_revisions(&self) -> Option<u32> {
+        self.0.config.keep_revisions
+    }
+
     pub fn search_mode(&self) -> sintera_core::search::SearchMode {
         self.0.config.search_mode
     }

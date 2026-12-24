@@ -49,6 +49,16 @@ pub(crate) async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Media>> {
     .await?)
 }
 
+pub(crate) async fn find(pool: &SqlitePool, hash: &str, filename: &str) -> Result<Option<Media>> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM sintera_media WHERE hash = ? AND filename = ? ORDER BY created_at, id LIMIT 1"
+    )))
+    .bind(hash)
+    .bind(filename)
+    .fetch_optional(pool)
+    .await?)
+}
+
 pub(crate) async fn get_many(pool: &SqlitePool, ids: &[String]) -> Result<Vec<Media>> {
     if ids.is_empty() {
         return Ok(vec![]);

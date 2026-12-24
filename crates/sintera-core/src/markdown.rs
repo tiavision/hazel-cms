@@ -1031,6 +1031,102 @@ pub fn wiki_links(source: &str) -> Vec<WikiLink> {
     out
 }
 
+/// The destination of an inline link or image, as written in the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkDest {
+    /// The bytes of the destination (inside `<…>` when written so).
+    pub range: Range<usize>,
+    /// The destination as written.
+    pub url: String,
+    pub image: bool,
+}
+
+/// The destinations of the inline links and images in `source` (`[a](b)`, `![a](b)`), outside
+/// code. Reference links and autolinks are left out.
+pub fn link_dests(source: &str) -> Vec<LinkDest> {
+    let mut out = Vec::new();
+    for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        let (dest, image) = match &event {
+            Event::Start(Tag::Link {
+                link_type: LinkType::Inline,
+                dest_url,
+                ..
+            }) => (dest_url, false),
+            Event::Start(Tag::Image {
+                link_type: LinkType::Inline,
+                dest_url,
+                ..
+            }) => (dest_url, true),
+            _ => continue,
+        };
+        if dest.is_empty() {
+            continue;
+        }
+        // The destination follows the last `](` before it; find it as written.
+        let text = &source[range.clone()];
+        let Some(open) = text.rfind("](") else { continue };
+        let after = open + 2;
+        let rest = &text[after..];
+        let skip = rest.len() - rest.trim_start().len();
+        let start = after + skip;
+        let rest = &text[start..];
+        let (start, len) = if let Some(inner) = rest.strip_prefix('<') {
+            (start + 1, inner.find('>').unwrap_or(0))
+        } else {
+            (
+                start,
+                rest.find(|c: char| c.is_whitespace() || c == ')').unwrap_or(rest.len()),
+            )
+        };
+        let raw = &text[start..start + len];
+        if raw.is_empty() {
+            continue;
+        }
+        out.push(LinkDest {
+            range: range.start + start..range.start + start + len,
+            url: raw.to_owned(),
+            image,
+        });
+    }
+    out
+}
+
+/// Every Obsidian-style embed `![[file]]` or `![[file|label]]` in `source`, outside code. The
+/// range covers the whole `![[…]]`.
+pub fn wiki_embeds(source: &str) -> Vec<WikiLink> {
+    if !source.contains("![[") {
+        return Vec::new();
+    }
+    let code = code_ranges(source);
+    let mut out = Vec::new();
+    for (start, _) in source.match_indices("![[") {
+        if code.iter().any(|r| r.contains(&start)) {
+            continue;
+        }
+        let inner_start = start + 3;
+        let Some(len) = source[inner_start..].find("]]") else {
+            continue;
+        };
+        let inner = &source[inner_start..inner_start + len];
+        if inner.contains('\n') || inner.contains('[') {
+            continue;
+        }
+        let (target, label) = match inner.split_once('|') {
+            Some((t, l)) => (t.trim(), l.trim()),
+            None => (inner.trim(), ""),
+        };
+        if target.is_empty() {
+            continue;
+        }
+        out.push(WikiLink {
+            range: start..inner_start + len + 2,
+            target: target.to_owned(),
+            label: label.to_owned(),
+        });
+    }
+    out
+}
+
 /// Escapes text for a link's label in Markdown.
 pub fn escape_label(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -1082,6 +1178,23 @@ pub fn map_tree_links(node: &mut Value, f: &mut impl FnMut(&mut Map<String, Valu
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn link_destinations_and_embeds() {
+        let src = "See [a](setup.md#x), ![pic](<img/a b.png> \"t\"), `[c](no.md)` and [d]( ../x.md ).\n\n![[diagram.png|300]] and [[Page]]\n";
+        let d = link_dests(src);
+        let urls: Vec<&str> = d.iter().map(|l| l.url.as_str()).collect();
+        assert_eq!(urls, ["setup.md#x", "img/a b.png", "../x.md"]);
+        assert!(d[1].image && !d[0].image);
+        assert_eq!(&src[d[1].range.clone()], "img/a b.png");
+        let e = wiki_embeds(src);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].target, "diagram.png");
+        assert_eq!(&src[e[0].range.clone()], "![[diagram.png|300]]");
+        let w: Vec<String> = wiki_links(src).into_iter().map(|w| w.target).collect();
+        assert_eq!(w, ["Page"]);
+    }
+
     use super::*;
 
     #[test]

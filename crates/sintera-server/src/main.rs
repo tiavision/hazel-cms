@@ -46,6 +46,22 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Read Markdown files with front matter (an export, or a folder of notes) into the CMS.
+    Import {
+        /// The folder to read.
+        #[arg(long)]
+        from: PathBuf,
+        /// Read the whole folder into this collection (a folder of notes, an Obsidian vault)
+        /// instead of the export layout.
+        #[arg(long)]
+        collection: Option<String>,
+        /// Publish what was published in the export (everything, when no file says).
+        #[arg(long)]
+        publish: bool,
+        /// Show what would happen without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Rebuild the search index, the links table and the parsed Markdown from the entries.
     Reindex,
 }
@@ -120,6 +136,41 @@ async fn main() -> anyhow::Result<()> {
                 out.display()
             );
             Ok(())
+        }
+        Command::Import {
+            from,
+            collection,
+            publish,
+            dry_run,
+        } => {
+            let cms = sintera::Cms::builder().config(&config.cms).build().await?;
+            let opts = sintera::ImportOptions {
+                collection,
+                publish,
+                dry_run,
+            };
+            let r = cms.import(&from, &opts).await?;
+            for p in &r.notes {
+                eprintln!("note: {}: {}", p.file, p.message);
+            }
+            for p in &r.skipped {
+                eprintln!("skipped: {}: {}", p.file, p.message);
+            }
+            eprintln!(
+                "{}{} created, {} updated, {} unchanged, {} published, {} media file(s), {} skipped",
+                if dry_run { "Dry run, nothing written: " } else { "" },
+                r.created,
+                r.updated,
+                r.unchanged,
+                r.published,
+                r.media,
+                r.skipped.len()
+            );
+            if r.skipped.is_empty() {
+                Ok(())
+            } else {
+                Err(anyhow::anyhow!("{} file(s) were not imported", r.skipped.len()))
+            }
         }
         Command::Reindex => {
             let cms = sintera::Cms::builder().config(&config.cms).build().await?;

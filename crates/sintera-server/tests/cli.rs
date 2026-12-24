@@ -186,3 +186,37 @@ fn serves_crud_and_keeps_data_across_restarts() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains(&id));
 }
+
+#[test]
+fn import_then_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join("notes");
+    std::fs::create_dir_all(notes.join("guides")).unwrap();
+    std::fs::write(notes.join("guides/setup.md"), "# Setup\n\nSee [[Start]].\n").unwrap();
+    std::fs::write(notes.join("start.md"), "Hello.\n").unwrap();
+    let data = dir.path().join("data");
+    let run = |args: &[&str]| {
+        let out = bin().args(args).env("SINTERA_CMS__DATA_DIR", &data).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let from = notes.to_str().unwrap();
+    let (ok, err) = run(&["import", "--from", from, "--collection", "pages", "--dry-run"]);
+    assert!(ok && err.contains("Dry run, nothing written: 3 created"), "{err}");
+    let (ok, err) = run(&["import", "--from", from, "--collection", "pages", "--publish"]);
+    assert!(
+        ok && err.contains("3 created, 0 updated, 0 unchanged, 3 published"),
+        "{err}"
+    );
+    let out = dir.path().join("out");
+    let (ok, err) = run(&["export", "--out", out.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    let setup = std::fs::read_to_string(out.join("pages/guides/setup.md")).unwrap();
+    assert!(
+        setup.contains("title: Setup") && setup.contains("See [Start](../start.md)."),
+        "{setup}"
+    );
+    // A file in no collection folder fails the run.
+    std::fs::write(out.join("stray.md"), "x").unwrap();
+    let (ok, err) = run(&["import", "--from", out.to_str().unwrap()]);
+    assert!(!ok && err.contains("skipped: stray.md"), "{err}");
+}

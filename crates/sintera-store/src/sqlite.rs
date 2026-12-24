@@ -1476,6 +1476,10 @@ impl Store for SqliteStore {
         crate::sqlite_media::get(&self.pool, id).await
     }
 
+    async fn find_media(&self, hash: &str, filename: &str) -> Result<Option<Media>> {
+        crate::sqlite_media::find(&self.pool, hash, filename).await
+    }
+
     async fn get_media_many(&self, ids: &[String]) -> Result<Vec<Media>> {
         crate::sqlite_media::get_many(&self.pool, ids).await
     }
