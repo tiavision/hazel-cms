@@ -279,11 +279,7 @@ impl Cms {
         let req = axum::http::Request::get(&uri)
             .body(axum::body::Body::empty())
             .map_err(|e| Error::Mount(e.to_string()))?;
-        let res = app
-            .clone()
-            .oneshot(req)
-            .await
-            .map_err(|e| Error::Mount(e.to_string()))?;
+        let Ok(res) = app.clone().oneshot(req).await;
         let header = res.headers().get(BASE_PATH_HEADER).and_then(|v| v.to_str().ok());
         match header.filter(|_| res.status().is_success()) {
             Some(b) if b == self.base_path() => Ok(()),
