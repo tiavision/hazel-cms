@@ -1031,6 +1031,8 @@ export interface TreeNode {
   status: string;
   published: boolean;
   type?: string | null;
+  /** Localized models: the language shown (the default one where the page has no version in the one asked for). */
+  locale?: string | null;
 }
 
 /** A row of the tree view: the node, whether it is open, and the label to show. */

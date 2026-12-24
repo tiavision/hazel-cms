@@ -172,8 +172,13 @@ written to every variant in the same transaction.
 **Built**. Differences from the plan above:
 - Each language's version is a row of its own (`id` is the row, `entry_id` the shared id, the
   first version's row id equals the entry id). Revisions and links are keyed by the row.
-- Tree structure is per language too: a parent must exist in the same language, and a move
-  changes only that language. Page types are per version as well; a copy keeps the type.
+- The tree is shared by every language (changed at Tia's request after the first version, which
+  kept a tree per language): parent and position belong to the entry, and a move or a new parent
+  applies to every version, each recording a revision. A version's path is built from the slugs
+  of its ancestors in its language, falling back to the default language's slug (else the first
+  version's) where an ancestor has none; paths are recomputed after every tree change and at
+  startup. Deleting one language of a page with subpages is allowed while another remains. Page
+  types stay per version; a copy keeps the type.
 - "Translate from …" is `POST …/entries/{id}/translations` (`{ locale, from? }`), a copy that
   stays a draft. A missing version is a 404 `not_translated` naming the languages it has.
 - A shared field written into another language records a revision there ("Shared fields changed

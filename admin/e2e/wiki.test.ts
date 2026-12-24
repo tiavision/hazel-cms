@@ -84,7 +84,7 @@ test('the page tree: open and close, add a child page, move a page', async () =>
   await dialog.getByLabel('Parent page').selectOption({ label: 'Top level' });
   await dialog.getByLabel('Place').selectOption({ label: 'After “Guides”' });
   await dialog.getByRole('button', { name: 'Move', exact: true }).click();
-  await expect.poll(async () => (await item('Setup').innerText()).includes('/setup')).toBe(true);
+  await expect.poll(async () => (await item('Setup').innerText()).includes('/guides/setup')).toBe(false);
   const tree = await api(page, '/collections/pages/tree');
   const paths = tree.items.map((n: { path: string }) => n.path);
   expect(paths.indexOf('setup')).toBe(paths.indexOf('guides/linux') + 1);

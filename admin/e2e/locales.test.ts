@@ -126,3 +126,25 @@ test('the list: a language filter, the default language where one is missing, an
   await expect.poll(() => page.getByRole('button', { name: 'Copy from English (en)' }).count()).toBe(1);
   done();
 });
+
+test('the tree is one for every language: untranslated pages are marked, a move moves every language', async () => {
+  const { page, done } = await signedIn('eli');
+  const handbook = await post(page, '/collections/docs/entries', { data: { title: 'Handbook' } });
+  const intro = await post(page, '/collections/docs/entries', { data: { title: 'Intro' }, parent_id: handbook.id });
+  await post(page, `/collections/docs/entries/${intro.id}/translations`, { locale: 'de' });
+
+  await page.goto(`${ORIGIN}/cms/admin/c/docs?locale=de`);
+  const item = (name: string) => page.locator('.cms-tree-row').filter({ has: page.getByRole('link', { name, exact: true }) });
+  await expect.poll(() => item('Handbook').count()).toBe(1);
+  expect(await item('Handbook').innerText()).toContain('Not translated · EN');
+  expect(await item('Intro').innerText()).toContain('/handbook/intro');
+
+  // Moving the German Intro to the top level moves the English one too.
+  await page.getByRole('button', { name: 'Move Intro' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Move “Intro”' });
+  await dialog.getByLabel('Parent page').selectOption({ label: 'Top level' });
+  await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+  await expect.poll(async () => (await api(page, `/collections/docs/entries/${intro.id}`)).path).toBe('intro');
+  expect((await api(page, `/collections/docs/entries/${intro.id}?locale=de`)).path).toBe('intro');
+  done();
+});

@@ -1,5 +1,7 @@
 //! Tree reads: navigation nodes and ancestors. SQLite-specific for the title (`json_extract`).
 
+use std::collections::HashMap;
+
 use sqlx::SqlitePool;
 
 use crate::types::{Source, TreeNode};
@@ -8,6 +10,7 @@ use crate::{Result, StoreError};
 #[derive(sqlx::FromRow)]
 struct NodeRow {
     id: String,
+    locale: String,
     parent_id: Option<String>,
     position: Option<String>,
     path: Option<String>,
@@ -22,6 +25,7 @@ impl From<NodeRow> for TreeNode {
     fn from(r: NodeRow) -> Self {
         TreeNode {
             id: r.id,
+            locale: r.locale,
             parent_id: r.parent_id,
             position: r.position.unwrap_or_default(),
             path: r.path.unwrap_or_default(),
@@ -60,68 +64,251 @@ fn node_columns(source: Source, title_field: Option<&str>) -> Result<String> {
         }
         None => "NULL".into(),
     };
-    // Parent columns hold the parent variant's row; nodes name entry ids.
     Ok(format!(
-        "COALESCE(e.entry_id, e.id) AS id, (SELECT p.entry_id FROM sintera_entries p WHERE p.id = {parent}) AS parent_id, e.position AS position, {path} AS path, {slug} AS slug, \
-         {title} AS title, e.published IS NOT NULL AS published, e.status AS status, {ty} AS page_type"
+        "COALESCE(e.entry_id, e.id) AS id, e.locale AS locale, {parent} AS parent_id, e.position AS position, \
+         {path} AS path, {slug} AS slug, {title} AS title, e.published IS NOT NULL AS published, e.status AS status, \
+         {ty} AS page_type"
     ))
 }
 
+/// Every page of a tree once, in the first of `locales` it has (the tree is shared by every
+/// language). Reading the published copy, a published version wins over a draft-only one.
 pub(crate) async fn nodes(
     pool: &SqlitePool,
     collection: &str,
-    locale: &str,
+    locales: &[String],
     source: Source,
     title_field: Option<&str>,
 ) -> Result<Vec<TreeNode>> {
     let cols = node_columns(source, title_field)?;
-    let rows: Vec<NodeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {cols} FROM sintera_entries e WHERE e.collection = ? AND e.locale = ? AND e.path IS NOT NULL"
-    )))
-    .bind(collection)
-    .bind(locale)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows.into_iter().map(TreeNode::from).collect())
+    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(format!(
+        "SELECT {cols} FROM sintera_entries e WHERE e.path IS NOT NULL AND e.collection = "
+    ));
+    qb.push_bind(collection.to_owned()).push(" AND e.locale IN (''");
+    for l in locales {
+        qb.push(", ").push_bind(l.clone());
+    }
+    qb.push(")");
+    let rows: Vec<NodeRow> = qb.build_query_as().fetch_all(pool).await?;
+    let rank = |n: &TreeNode| {
+        let published_first = source == Source::Published && !n.published;
+        (
+            published_first,
+            locales.iter().position(|l| *l == n.locale).unwrap_or(locales.len()),
+        )
+    };
+    let mut best: HashMap<String, TreeNode> = HashMap::new();
+    for n in rows.into_iter().map(TreeNode::from) {
+        match best.get(&n.id) {
+            Some(o) if rank(o) <= rank(&n) => {}
+            _ => {
+                best.insert(n.id.clone(), n);
+            }
+        }
+    }
+    let mut out: Vec<TreeNode> = best.into_values().collect();
+    out.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.id.cmp(&b.id)));
+    Ok(out)
 }
 
 /// Trees are at most this deep when walking up; a deeper chain means corrupt data.
 const MAX_DEPTH: i64 = 256;
 
+/// The ancestors of a page, root first, each in the first of `locales` it has.
 pub(crate) async fn ancestors(
     pool: &SqlitePool,
     collection: &str,
     id: &str,
-    locale: &str,
+    locales: &[String],
     source: Source,
     title_field: Option<&str>,
 ) -> Result<Vec<TreeNode>> {
-    let cols = node_columns(source, title_field)?;
-    let parent = |t: &str| match source {
-        Source::Draft => format!("{t}.parent_id"),
-        Source::Published => {
-            format!("CASE WHEN {t}.published IS NOT NULL THEN {t}.published_parent_id ELSE {t}.parent_id END")
+    let all = nodes(pool, collection, locales, source, title_field).await?;
+    let by_id: HashMap<&str, &TreeNode> = all.iter().map(|n| (n.id.as_str(), n)).collect();
+    let mut out = Vec::new();
+    let mut cur = by_id.get(id).and_then(|n| n.parent_id.as_deref());
+    while let Some(p) = cur {
+        let Some(n) = by_id.get(p) else { break };
+        if out.len() as i64 >= MAX_DEPTH {
+            return Err(StoreError::Cycle);
         }
+        out.push((*n).clone());
+        cur = n.parent_id.as_deref();
+    }
+    out.reverse();
+    Ok(out)
+}
+
+// ---- Draft paths of a tree shared by every language ----
+
+/// A draft path that [`repath`] changed.
+#[derive(Debug, Clone)]
+pub(crate) struct PathChange {
+    pub row_id: String,
+    pub new: String,
+}
+
+struct PathEntry {
+    parent: Option<String>,
+    /// The entry's first version (its row id is the entry id), the last fallback for a slug.
+    first: Option<String>,
+    /// locale → slug
+    slugs: HashMap<String, String>,
+}
+
+/// The page tree is one for every language: parent and order belong to the entry. A version's
+/// path is built from the slugs of its ancestors in its language, using an ancestor's
+/// `default_locale` slug (else its first version's) where it has no version in that language.
+/// Recomputes every draft path of the collection and writes the ones that changed.
+pub(crate) async fn repath(
+    conn: &mut sqlx::SqliteConnection,
+    collection: &str,
+    default_locale: &str,
+) -> Result<Vec<PathChange>> {
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, COALESCE(entry_id, id), locale, slug, parent_id, path FROM sintera_entries \
+         WHERE collection = ? AND path IS NOT NULL",
+    )
+    .bind(collection)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut entries: HashMap<String, PathEntry> = HashMap::new();
+    for (row, entry_id, locale, slug, parent, _) in &rows {
+        let e = entries.entry(entry_id.clone()).or_insert_with(|| PathEntry {
+            parent: parent.clone(),
+            first: None,
+            slugs: HashMap::new(),
+        });
+        if row == entry_id {
+            e.first = Some(locale.clone());
+            e.parent = parent.clone();
+        }
+        e.slugs
+            .insert(locale.clone(), slug.clone().unwrap_or_else(|| entry_id.clone()));
+    }
+    let mut memo: HashMap<(String, String), String> = HashMap::new();
+    let mut changes = Vec::new();
+    for (row, entry_id, locale, _, _, old) in rows {
+        let new = effective_path(&entries, &entry_id, &locale, default_locale, &mut memo, 0)?;
+        if old.as_deref() != Some(new.as_str()) {
+            changes.push(PathChange { row_id: row, new });
+        }
+    }
+    // Two steps, so that paths that trade places never collide on the unique index.
+    for c in &changes {
+        sqlx::query("UPDATE sintera_entries SET path = ? WHERE id = ?")
+            .bind(format!("\u{1}{}", c.row_id))
+            .bind(&c.row_id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    for c in &changes {
+        sqlx::query("UPDATE sintera_entries SET path = ? WHERE id = ?")
+            .bind(&c.new)
+            .bind(&c.row_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| crate::sqlite::map_unique(e, true))?;
+    }
+    Ok(changes)
+}
+
+fn effective_path(
+    entries: &HashMap<String, PathEntry>,
+    id: &str,
+    locale: &str,
+    default_locale: &str,
+    memo: &mut HashMap<(String, String), String>,
+    depth: i64,
+) -> Result<String> {
+    if depth > MAX_DEPTH {
+        return Err(StoreError::Cycle);
+    }
+    let key = (id.to_owned(), locale.to_owned());
+    if let Some(p) = memo.get(&key) {
+        return Ok(p.clone());
+    }
+    let Some(e) = entries.get(id) else {
+        return Err(StoreError::ParentNotFound);
     };
-    // Portable recursive CTE (SQLite and Postgres).
-    let sql = format!(
-        "WITH RECURSIVE up(id, depth) AS ( \
-           SELECT {start}, 1 FROM sintera_entries s WHERE s.collection = ? AND s.entry_id = ? AND s.locale = ? \
-           UNION ALL \
-           SELECT {step}, up.depth + 1 FROM sintera_entries p JOIN up ON p.id = up.id \
-           WHERE up.depth < {MAX_DEPTH} \
-         ) \
-         SELECT {cols} FROM up JOIN sintera_entries e ON e.id = up.id \
-         WHERE e.collection = ? ORDER BY up.depth DESC",
-        start = parent("s"),
-        step = parent("p"),
-    );
-    let rows: Vec<NodeRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+    let slug = e
+        .slugs
+        .get(locale)
+        .or_else(|| e.slugs.get(default_locale))
+        .or_else(|| e.first.as_ref().and_then(|f| e.slugs.get(f)))
+        .or_else(|| e.slugs.values().min())
+        .cloned()
+        .unwrap_or_else(|| id.to_owned());
+    let path = match &e.parent {
+        Some(p) if entries.contains_key(p) => {
+            format!(
+                "{}/{slug}",
+                effective_path(entries, p, locale, default_locale, memo, depth + 1)?
+            )
+        }
+        _ => slug,
+    };
+    memo.insert(key, path.clone());
+    Ok(path)
+}
+
+/// Whether `candidate` is `id` or lies below it (a move there would make a cycle).
+pub(crate) async fn is_in_subtree(
+    conn: &mut sqlx::SqliteConnection,
+    collection: &str,
+    candidate: &str,
+    id: &str,
+) -> Result<bool> {
+    let mut cur = Some(candidate.to_owned());
+    for _ in 0..MAX_DEPTH {
+        let Some(c) = cur else { return Ok(false) };
+        if c == id {
+            return Ok(true);
+        }
+        cur = sqlx::query_scalar(
+            "SELECT parent_id FROM sintera_entries WHERE collection = ? AND entry_id = ? AND path IS NOT NULL LIMIT 1",
+        )
         .bind(collection)
-        .bind(id)
-        .bind(locale)
+        .bind(&c)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten();
+    }
+    Err(StoreError::Cycle)
+}
+
+/// Checks that a tree page `parent_id` exists (in any language).
+pub(crate) async fn parent_exists(conn: &mut sqlx::SqliteConnection, collection: &str, parent_id: &str) -> Result<()> {
+    let found: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM sintera_entries WHERE collection = ? AND entry_id = ? AND path IS NOT NULL LIMIT 1",
+    )
+    .bind(collection)
+    .bind(parent_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    found.map(|_| ()).ok_or(StoreError::ParentNotFound)
+}
+
+/// The last position among the children of `parent` (the top level for `None`), in any language.
+pub(crate) async fn last_position(
+    conn: &mut sqlx::SqliteConnection,
+    collection: &str,
+    parent: Option<&str>,
+) -> Result<Option<String>> {
+    Ok(match parent {
+        Some(p) => {
+            sqlx::query_scalar("SELECT MAX(position) FROM sintera_entries WHERE collection = ? AND parent_id = ?")
+                .bind(collection)
+                .bind(p)
+                .fetch_one(&mut *conn)
+                .await?
+        }
+        None => sqlx::query_scalar(
+            "SELECT MAX(position) FROM sintera_entries WHERE collection = ? AND parent_id IS NULL AND path IS NOT NULL",
+        )
         .bind(collection)
-        .fetch_all(pool)
-        .await?;
-    Ok(rows.into_iter().map(TreeNode::from).collect())
+        .fetch_one(&mut *conn)
+        .await?,
+    })
 }

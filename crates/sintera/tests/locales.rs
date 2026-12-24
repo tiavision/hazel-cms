@@ -186,15 +186,66 @@ async fn trees_links_and_fallback_follow_the_language() {
     let guide = create(&app, "Guide", None).await;
     let setup = create(&app, "Setup", Some(&guide)).await;
 
-    // A page's parent must exist in its language first.
-    let r = post(&app, &format!("{DOCS}/{setup}/translations"), json!({ "locale": "de" })).await;
-    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
-    assert_eq!(r.body["errors"][0]["path"], "/locale");
+    // The tree is shared by every language. A page can be translated before its parent; its
+    // path then uses the parent's default-language slug, until the parent has a German version.
+    let de = translate(&app, &setup, "de").await;
+    assert_eq!(de["path"], "guide/setup");
+    assert_eq!(de["parent_id"], guide.as_str());
     translate(&app, &guide, "de").await;
     patch(&app, &guide, "de", json!({ "title": "Anleitung", "slug": "anleitung" })).await;
-    let de = translate(&app, &setup, "de").await;
-    assert_eq!(de["path"], "anleitung/setup");
-    assert_eq!(de["parent_id"], guide.as_str());
+    let de = get(&app, &format!("{DOCS}/{setup}?locale=de")).await;
+    assert_eq!(de.body["path"], "anleitung/setup");
+    let en = get(&app, &format!("{DOCS}/{setup}")).await;
+    assert_eq!(
+        en.body["path"], "guide/setup",
+        "the English path keeps the English slugs"
+    );
+
+    // A move in one language moves every language; so does a new parent in a save.
+    let r = post(
+        &app,
+        &format!("{DOCS}/{setup}/move?locale=de"),
+        json!({ "parent_id": null, "after": guide }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["path"], "setup");
+    let en = get(&app, &format!("{DOCS}/{setup}")).await;
+    assert_eq!(en.body["path"], "setup");
+    assert_eq!(en.body["parent_id"], Value::Null);
+    let tree = get(&app, "/admin/api/collections/docs/tree").await;
+    let order: Vec<&str> = tree.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(order, [guide.as_str(), setup.as_str()]);
+    let r = send(
+        &app,
+        Method::PATCH,
+        &format!("{DOCS}/{setup}"),
+        Some(json!({ "parent_id": guide })),
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let de = get(&app, &format!("{DOCS}/{setup}?locale=de")).await;
+    assert_eq!(de.body["path"], "anleitung/setup");
+    assert_eq!(de.body["parent_id"], guide.as_str());
+
+    // A page that has subpages in any language keeps its last version.
+    let r = send(&app, Method::DELETE, &format!("{DOCS}/{guide}?locale=en"), None, &[]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let en = get(&app, &format!("{DOCS}/{setup}")).await;
+    assert_eq!(
+        en.body["path"], "anleitung/setup",
+        "now the German slug is the only one"
+    );
+    let r = send(&app, Method::DELETE, &format!("{DOCS}/{guide}?locale=de"), None, &[]).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    translate(&app, &guide, "en").await;
+    patch(&app, &guide, "en", json!({ "title": "Guide", "slug": "guide" })).await;
 
     // Links resolve to the linking page's language, else the default.
     patch(

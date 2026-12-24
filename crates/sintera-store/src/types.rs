@@ -534,6 +534,9 @@ pub struct DeliveryAttempt {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TreeNode {
     pub id: String,
+    /// The language of the version read (the tree is shared; a page shows in the first
+    /// language asked for that it has).
+    pub locale: String,
     /// The parent in the copy read (for the published copy, the parent it was published under).
     pub parent_id: Option<String>,
     pub position: String,

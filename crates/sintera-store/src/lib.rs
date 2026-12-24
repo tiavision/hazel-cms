@@ -34,7 +34,7 @@ pub enum StoreError {
     /// A unique slug or path is already taken. Carries the data field or system column.
     #[error("{0} is already in use")]
     Duplicate(&'static str),
-    #[error("the parent entry does not exist in this collection (in this language)")]
+    #[error("the parent entry does not exist in this collection")]
     ParentNotFound,
     #[error("an entry cannot be moved below itself")]
     Cycle,
@@ -201,10 +201,11 @@ pub trait Store: Send + Sync + 'static {
     /// Every page of a tree collection, in no particular order. `Published` reads each page's
     /// published parent, path, slug and title (pages never published keep their draft ones,
     /// so callers can walk past them).
+    /// Every page of a tree once, in the first of `locales` it has.
     async fn tree_nodes(
         &self,
         collection: &str,
-        locale: &str,
+        locales: &[String],
         source: Source,
         title_field: Option<&str>,
     ) -> Result<Vec<TreeNode>>;
@@ -214,7 +215,7 @@ pub trait Store: Send + Sync + 'static {
         &self,
         collection: &str,
         id: &str,
-        locale: &str,
+        locales: &[String],
         source: Source,
         title_field: Option<&str>,
     ) -> Result<Vec<TreeNode>>;

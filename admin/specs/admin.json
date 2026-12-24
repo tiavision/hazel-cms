@@ -3705,6 +3705,13 @@
               "null"
             ],
             "description": "The page type, for trees with page types."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Localized models: the language shown. The tree is shared by every language; a page\nwithout a version in the language asked for shows in the default one."
           }
         }
       },

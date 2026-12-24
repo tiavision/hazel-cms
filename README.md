@@ -315,8 +315,8 @@ fields:
   owner: { type: string, x-cms-localized: false }   # the same in every language
 ```
 
-An entry keeps one id, and each language is a version of its own: its own draft, publish, slug,
-tree place and history. German can be published while English is still a draft. Fields with
+An entry keeps one id, and each language is a version of its own: its own draft, publish, slug
+and history. The page tree is one for every language. German can be published while English is still a draft. Fields with
 `x-cms-localized: false` are shared: a save writes them into every language's draft (as a new
 revision there, so a published version shows as changed).
 
@@ -327,8 +327,11 @@ revision there, so a published version shows as changed).
 - The public API serves the published version in `?locale=`; `fallback=true` serves the default
   language where that one is not published, on single entries and lists. Responses carry
   `locale` and `locales` (the admin API: every language with its status).
-- Trees are per language: a page's parent must exist in the same language, and moving a page moves
-  only that language's version.
+- The tree is shared: parent and order belong to the entry, so moving a page in any language
+  moves every language. Each language's path is built from its own slugs; an ancestor without a
+  version in that language lends its default-language slug (`de/engineering/start` until
+  Engineering has a German version, then `de/technik/start`). A page can be translated before
+  its parent. The public path still changes only when that language is published.
 - `entry:` links resolve to the same language, then to the default one. Search looks in one
   language at a time (`?locale=`). Events and webhook payloads carry `locale`.
 - Export writes `<locale>/<model>/…` with `locale` in the front matter; `sintera import` reads

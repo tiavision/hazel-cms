@@ -24,8 +24,14 @@
           <a data-sn-href="/__sintera__/admin/c/{collection}/{n.id}?locale={locale || null}" data-sn-text="label"></a>
           <small data-tm-muted data-tm-truncate data-sn-text="(n.type && types?.length ? cms.typeLabel(types, n.type) + ' · ' : '') + '/' + n.path"></small>
         </span>
-        <span data-tm-badge data-sn-let="{ s: cms.statusOf({ status: n.status, changed: false }) }"
-              data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
+        <template data-sn-if="locale && n.locale && n.locale != locale">
+          <span data-tm-badge data-tm-tone="danger" data-sn-attr="{ title: 'Shown in ' + cms.localeName(n.locale ?? '') }"
+                data-sn-text="'Not translated · ' + (n.locale ?? '').toUpperCase()"></span>
+        </template>
+        <template data-sn-else>
+          <span data-tm-badge data-sn-let="{ s: cms.statusOf({ status: n.status, changed: false }) }"
+                data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
+        </template>
         <a role="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
            data-sn-href="/__sintera__/admin/c/{collection}/new?parent={n.id}&type={cms.childType(types ?? [], n.type) || null}&locale={locale || null}"
            data-sn-attr="{ 'aria-label': 'Add a page under ' + label, title: 'Add a page under ' + label }"></a>

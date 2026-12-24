@@ -74,6 +74,10 @@ pub struct AdminTreeNodeBody {
     /// The page type, for trees with page types.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub page_type: Option<String>,
+    /// Localized models: the language shown. The tree is shared by every language; a page
+    /// without a version in the language asked for shows in the default one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -232,11 +236,25 @@ pub async fn public_tree(
 ) -> Result<Response, ApiError> {
     let m = tree_model(&state, &name)?;
     let q = tree_query(query.as_deref())?;
+    // The tree is shared by every language: read it with the default language's pages, which
+    // keep its shape but show only with `fallback=true`.
     let locale = lp.resolve(&state, &m)?;
-    let nodes = state
+    let shown = lp.chain(&state, &m)?;
+    let mut nodes = state
         .store()
-        .tree_nodes(&m.name, &locale, Source::Published, m.title_field.as_deref())
+        .tree_nodes(
+            &m.name,
+            &state.locale_chain(&locale),
+            Source::Published,
+            m.title_field.as_deref(),
+        )
         .await?;
+    for n in nodes
+        .iter_mut()
+        .filter(|n| !n.locale.is_empty() && !shown.contains(&n.locale))
+    {
+        n.published = false;
+    }
     let l = layout(&nodes, q.root.as_deref(), q.depth, true)?;
     let items: Vec<TreeNodeBody> = l
         .rows
@@ -306,7 +324,13 @@ pub(crate) async fn breadcrumbs(
 ) -> Result<Vec<Breadcrumb>, ApiError> {
     let up = state
         .store()
-        .ancestors(&m.name, id, locale, Source::Published, m.title_field.as_deref())
+        .ancestors(
+            &m.name,
+            id,
+            &state.locale_chain(locale),
+            Source::Published,
+            m.title_field.as_deref(),
+        )
         .await?;
     Ok(up
         .into_iter()
@@ -337,7 +361,12 @@ pub async fn admin_tree(
     let locale = lp.resolve(&state, m)?;
     let nodes = state
         .store()
-        .tree_nodes(&m.name, &locale, Source::Draft, m.title_field.as_deref())
+        .tree_nodes(
+            &m.name,
+            &state.locale_chain(&locale),
+            Source::Draft,
+            m.title_field.as_deref(),
+        )
         .await?;
     let l = layout(&nodes, q.root.as_deref(), q.depth, false)?;
     let items = l
@@ -355,6 +384,7 @@ pub async fn admin_tree(
             status: n.status.clone(),
             published: n.published,
             page_type: m.type_or_default(n.page_type.as_deref()),
+            locale: m.localized.then(|| n.locale.clone()),
         })
         .collect();
     Ok(axum::Json(AdminTreeBody { items }))

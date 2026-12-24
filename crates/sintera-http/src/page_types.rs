@@ -31,11 +31,22 @@ async fn parent_type(
     locale: &str,
 ) -> Result<Option<String>, ApiError> {
     let Some(p) = parent_id else { return Ok(None) };
-    // A missing parent is reported by the store as a field error; let it.
+    // The tree is shared by every language: the parent's version in this language, else in
+    // the default one, else any. A missing parent is reported by the store as a field error.
+    for l in state.locale_chain(locale) {
+        if let Some(e) = state.store().get_entry(&m.name, &l, Lookup::Id(p)).await? {
+            return Ok(m.type_or_default(e.page_type.as_deref()));
+        }
+    }
+    if let Some(e) = state.store().get_entry(&m.name, locale, Lookup::Id(p)).await? {
+        return Ok(m.type_or_default(e.page_type.as_deref()));
+    }
     Ok(state
         .store()
-        .get_entry(&m.name, locale, Lookup::Id(p))
+        .entry_variants(&m.name, p)
         .await?
+        .into_iter()
+        .next()
         .and_then(|e| m.type_or_default(e.page_type.as_deref())))
 }
 
@@ -74,7 +85,10 @@ pub(crate) async fn check_children(
     let Some(ty) = ty.filter(|_| m.has_types()) else {
         return Ok(());
     };
-    let nodes = state.store().tree_nodes(&m.name, locale, Source::Draft, None).await?;
+    let nodes = state
+        .store()
+        .tree_nodes(&m.name, &state.locale_chain(locale), Source::Draft, None)
+        .await?;
     for n in nodes.iter().filter(|n| n.parent_id.as_deref() == Some(id)) {
         let child = m.type_or_default(n.page_type.as_deref()).unwrap_or_default();
         if !m.may_place(Some(ty), &child) {
