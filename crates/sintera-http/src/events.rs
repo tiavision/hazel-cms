@@ -64,6 +64,9 @@ pub struct ContentEventBody {
     /// published type). Left out otherwise.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub page_type: Option<String>,
+    /// Localized models: the language of the changed version. Left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
 }
 
 /// `affected`: a list of ids, `"all"`, or null.
@@ -92,6 +95,7 @@ impl ContentEventBody {
             by: admin.then(|| e.by.clone()),
             affected: e.affected.clone(),
             page_type: e.page_type.clone(),
+            locale: e.locale.clone(),
         }
     }
 }

@@ -419,6 +419,93 @@ fn list_schema(item: Value) -> Value {
     })
 }
 
+/// Adds `locale` and `locales` to the entry schemas of a localized model (through `oneOf`).
+fn localize_entry(s: &mut Value, locales: &[String], admin: bool) {
+    if let Some(Value::Array(variants)) = s.get_mut("oneOf") {
+        for v in variants.iter_mut() {
+            localize_entry(v, locales, admin);
+        }
+        return;
+    }
+    let Some(p) = s.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    p.insert(
+        "locale".into(),
+        json!({ "type": "string", "enum": locales, "description": "The language of this version." }),
+    );
+    p.insert(
+        "locales".into(),
+        if admin {
+            json!({ "type": "array", "items": schema_ref("VariantStatus"),
+                    "description": "Every language this entry has, with its status." })
+        } else {
+            json!({ "type": "array", "items": { "type": "string", "enum": locales },
+                    "description": "The languages this entry is published in." })
+        },
+    );
+    if let Some(r) = s.get_mut("required").and_then(Value::as_array_mut) {
+        r.push(json!("locale"));
+        r.push(json!("locales"));
+    }
+}
+
+/// `?locale=` (and on public reads `?fallback=`) on every operation of a localized model, and
+/// `locale`/`locales` in its entry schemas.
+fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locales: &[String], admin: bool) {
+    for m in models.iter().filter(|m| m.localized && (admin || m.public)) {
+        let t = m.type_name();
+        for name in [t.clone(), format!("{t}ListItem")] {
+            if let Some(s) = schemas.get_mut(&name) {
+                localize_entry(s, locales, admin);
+            }
+        }
+        let bases = if admin {
+            vec![
+                format!("/admin/api/collections/{}/", m.name),
+                format!("/admin/api/singletons/{}", m.name),
+            ]
+        } else {
+            vec![format!("/api/v1/{}", m.name)]
+        };
+        let Some(paths) = spec_paths.as_object_mut() else {
+            return;
+        };
+        for (path, item) in paths.iter_mut() {
+            let own = bases.iter().any(|b| {
+                path.starts_with(b.as_str())
+                    && (b.ends_with('/') || path.len() == b.len() || path[b.len()..].starts_with('/'))
+            });
+            if !own || path.ends_with("/translations") {
+                continue;
+            }
+            let Some(ops) = item.as_object_mut() else { continue };
+            for (method, op) in ops.iter_mut() {
+                if method == "parameters" {
+                    continue;
+                }
+                let mut extra = vec![json!({
+                    "name": "locale", "in": "query",
+                    "description": "The language version to use; the default language when left out.",
+                    "schema": { "type": "string", "enum": locales },
+                })];
+                if !admin && method == "get" {
+                    extra.push(json!({
+                        "name": "fallback", "in": "query",
+                        "description": "`true` serves the default language where the requested one is not published.",
+                        "schema": { "type": "string", "enum": ["true", "false"] },
+                    }));
+                }
+                match op.get_mut("parameters").and_then(Value::as_array_mut) {
+                    Some(params) => params.extend(extra),
+                    None => op["parameters"] = Value::Array(extra),
+                }
+                op["responses"]["400"] = resp_ref("BadRequest");
+            }
+        }
+    }
+}
+
 /// `links=raw` and `md=tree` for a model with Markdown fields.
 fn view_params(m: &Model) -> Vec<Value> {
     if m.markdown_fields().is_empty() {
@@ -587,7 +674,7 @@ fn base_spec(fixed: utoipa::openapi::OpenApi, title: &str, description: &str, mo
 }
 
 /// The public read API: published content only.
-pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
+pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[String]) -> Value {
     let mut spec = base_spec(
         PublicFixed::openapi(),
         "sintera CMS public API",
@@ -780,6 +867,17 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
         ],
         "responses": r,
     });
+    if !locales.is_empty() {
+        paths["/api/v1/search"]["get"]["parameters"]
+            .as_array_mut()
+            .expect("parameters")
+            .push(json!({
+                "name": "locale", "in": "query",
+                "description": "The language to search in localized collections; the default language when left out.",
+                "schema": { "type": "string", "enum": locales },
+            }));
+    }
+    localize(&mut paths, &mut schemas, models, locales, false);
     md_schemas(&mut schemas);
     spec["components"]["schemas"] = schemas;
     spec["paths"] = paths;
@@ -832,7 +930,7 @@ fn md_schemas(schemas: &mut Value) {
 }
 
 /// The admin API: drafts, publishing and models, for the backoffice and machine clients.
-pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
+pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[String]) -> Value {
     let mut spec = base_spec(
         AdminFixed::openapi(),
         "sintera CMS admin API",
@@ -1031,7 +1129,47 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
             }
         }
         revision_ops(paths, &item, &t, &m.label, vec![id_param()], &entry, &tags);
+        if m.localized {
+            paths[format!("{item}/translations")]["post"] = json!({
+                "operationId": format!("translate{t}"),
+                "summary": format!("Start another language version of one of {}", m.label),
+                "description": "Copies the draft of an existing language version (`from`, default: the default language) into a new draft in `locale`, to be translated and published on its own.",
+                "tags": tags,
+                "parameters": [id_param()],
+                "requestBody": body(schema_ref("TranslateBody")),
+                "responses": {
+                    "201": ok_json("Created", entry.clone(), true),
+                    "400": resp_ref("BadRequest"),
+                    "401": resp_ref("Unauthenticated"),
+                    "404": resp_ref("NotFound"),
+                    "415": resp_ref("UnsupportedMediaType"),
+                    "422": resp_ref("ValidationFailed"),
+                },
+            });
+        }
     }
+    if models.iter().any(|m| m.localized) {
+        schemas["TranslateBody"] = json!({
+            "type": "object",
+            "required": ["locale"],
+            "properties": {
+                "locale": { "type": "string", "enum": locales, "description": "The language of the new version." },
+                "from": { "type": "string", "enum": locales, "description": "The language to copy; the default language when left out." },
+            },
+            "additionalProperties": false,
+        });
+        schemas["VariantStatus"] = json!({
+            "type": "object",
+            "required": ["locale", "status", "changed"],
+            "properties": {
+                "locale": { "type": "string", "enum": locales },
+                "status": { "type": "string", "enum": ["draft", "published"] },
+                "changed": { "type": "boolean", "description": "Published, with draft changes since." },
+            },
+            "additionalProperties": false,
+        });
+    }
+    localize(&mut paths, &mut schemas, models, locales, true);
     spec["components"]["schemas"] = schemas;
     add_auth_responses(&mut paths);
     spec["paths"] = paths;
@@ -1233,7 +1371,7 @@ fn publish_ops(paths: &mut Value, base: &str, t: &str, label: &str, entry: &Valu
 /// shape rather than against any one model.
 pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
     let empty = Models::new(Vec::new()).expect("no models is valid");
-    let mut spec = admin_spec(&empty, server, auth);
+    let mut spec = admin_spec(&empty, server, auth, &[]);
     spec["info"]["title"] = json!("sintera CMS admin API (generic)");
     spec["info"]["version"] = json!(env!("CARGO_PKG_VERSION"));
     let schemas = &mut spec["components"]["schemas"];

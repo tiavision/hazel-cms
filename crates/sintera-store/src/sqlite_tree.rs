@@ -60,8 +60,9 @@ fn node_columns(source: Source, title_field: Option<&str>) -> Result<String> {
         }
         None => "NULL".into(),
     };
+    // Parent columns hold the parent variant's row; nodes name entry ids.
     Ok(format!(
-        "e.id AS id, {parent} AS parent_id, e.position AS position, {path} AS path, {slug} AS slug, \
+        "COALESCE(e.entry_id, e.id) AS id, (SELECT p.entry_id FROM sintera_entries p WHERE p.id = {parent}) AS parent_id, e.position AS position, {path} AS path, {slug} AS slug, \
          {title} AS title, e.published IS NOT NULL AS published, e.status AS status, {ty} AS page_type"
     ))
 }
@@ -69,14 +70,16 @@ fn node_columns(source: Source, title_field: Option<&str>) -> Result<String> {
 pub(crate) async fn nodes(
     pool: &SqlitePool,
     collection: &str,
+    locale: &str,
     source: Source,
     title_field: Option<&str>,
 ) -> Result<Vec<TreeNode>> {
     let cols = node_columns(source, title_field)?;
     let rows: Vec<NodeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {cols} FROM sintera_entries e WHERE e.collection = ? AND e.path IS NOT NULL"
+        "SELECT {cols} FROM sintera_entries e WHERE e.collection = ? AND e.locale = ? AND e.path IS NOT NULL"
     )))
     .bind(collection)
+    .bind(locale)
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(TreeNode::from).collect())
@@ -89,6 +92,7 @@ pub(crate) async fn ancestors(
     pool: &SqlitePool,
     collection: &str,
     id: &str,
+    locale: &str,
     source: Source,
     title_field: Option<&str>,
 ) -> Result<Vec<TreeNode>> {
@@ -102,7 +106,7 @@ pub(crate) async fn ancestors(
     // Portable recursive CTE (SQLite and Postgres).
     let sql = format!(
         "WITH RECURSIVE up(id, depth) AS ( \
-           SELECT {start}, 1 FROM sintera_entries s WHERE s.collection = ? AND s.id = ? \
+           SELECT {start}, 1 FROM sintera_entries s WHERE s.collection = ? AND s.entry_id = ? AND s.locale = ? \
            UNION ALL \
            SELECT {step}, up.depth + 1 FROM sintera_entries p JOIN up ON p.id = up.id \
            WHERE up.depth < {MAX_DEPTH} \
@@ -115,6 +119,7 @@ pub(crate) async fn ancestors(
     let rows: Vec<NodeRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(collection)
         .bind(id)
+        .bind(locale)
         .bind(collection)
         .fetch_all(pool)
         .await?;

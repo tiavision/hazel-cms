@@ -94,7 +94,7 @@ async fn list(state: &AppState, m: &Model, current: &Entry, query: Option<&str>)
     let (limit, before) = page_params(query)?;
     let mut rows = state
         .store()
-        .list_revisions(&m.name, &current.id, before, limit + 1)
+        .list_revisions(&m.name, &current.id, &current.locale, before, limit + 1)
         .await?;
     let next = if rows.len() > limit as usize {
         rows.truncate(limit as usize);
@@ -109,7 +109,7 @@ async fn list(state: &AppState, m: &Model, current: &Entry, query: Option<&str>)
 async fn one(state: &AppState, m: &Model, current: &Entry, rev: i64) -> Result<Revision, ApiError> {
     state
         .store()
-        .get_revision(&m.name, &current.id, rev)
+        .get_revision(&m.name, &current.id, &current.locale, rev)
         .await?
         .ok_or_else(|| ApiError::not_found(format!("no revision {rev} (it may have been pruned)")))
 }
@@ -118,13 +118,14 @@ pub async fn list_entry_revisions(
     State(state): State<AppState>,
     access: Access,
     Path((name, id)): Path<(String, String)>,
+    lp: crate::locales::LocaleParams,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Value>, ApiError> {
     let api = collection_api(&state, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
-    let current = load(&state, &api.model, &id).await?;
+    let current = load(&state, &api.model, &id, &lp.resolve(&state, &api.model)?).await?;
     list(&state, &api.model, &current, query.as_deref()).await
 }
 
@@ -132,13 +133,14 @@ pub async fn get_entry_revision(
     State(state): State<AppState>,
     access: Access,
     Path((name, id, rev)): Path<(String, String, String)>,
+    lp: crate::locales::LocaleParams,
 ) -> Result<Json<Value>, ApiError> {
     let rev = parse_rev(&rev)?;
     let api = collection_api(&state, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
-    let current = load(&state, &api.model, &id).await?;
+    let current = load(&state, &api.model, &id, &lp.resolve(&state, &api.model)?).await?;
     let r = one(&state, &api.model, &current, rev).await?;
     Ok(Json(full(&api.model, &r, &current)))
 }
@@ -149,6 +151,7 @@ pub async fn restore_entry_revision(
     State(state): State<AppState>,
     access: Access,
     Path((name, id, rev)): Path<(String, String, String)>,
+    lp: crate::locales::LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let rev = parse_rev(&rev)?;
@@ -156,7 +159,7 @@ pub async fn restore_entry_revision(
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
     let expected = if_match(&headers)?;
-    let current = load(&state, m, &id).await?;
+    let current = load(&state, m, &id, &lp.resolve(&state, m)?).await?;
     access.require(Action::Update {
         collection: &m.name,
         owner: &current.created_by,
@@ -170,18 +173,29 @@ pub async fn restore_entry_revision(
     let mut data = r.data;
     let page_type = m.type_or_default(r.page_type.as_deref().or(current.page_type.as_deref()));
     if page_type != m.type_or_default(current.page_type.as_deref()) {
-        crate::page_types::check_place(&state, m, current.parent_id.as_deref(), page_type.as_deref(), "/type").await?;
-        crate::page_types::check_children(&state, m, &current.id, page_type.as_deref()).await?;
+        crate::page_types::check_place(
+            &state,
+            m,
+            current.parent_id.as_deref(),
+            &current.locale,
+            page_type.as_deref(),
+            "/type",
+        )
+        .await?;
+        crate::page_types::check_children(&state, m, &current.id, &current.locale, page_type.as_deref()).await?;
     }
     let slug = ensure_slug(m, &mut data)?;
     // The model may have changed since: the old data must still be valid.
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let shared = crate::admin::shared_values(m, &data);
     let e = state
         .store()
         .update_entry(EntryUpdate {
             collection: m.name.clone(),
+            locale: current.locale.clone(),
+            shared,
             id,
             expected_rev: Some(current.rev),
             data,
@@ -205,20 +219,21 @@ pub async fn restore_entry_revision(
             Some(json!({ "from": rev, "rev": e.rev })),
         )
         .await;
-    Ok(entry_response(StatusCode::OK, m, &e, None))
+    entry_response(&state, StatusCode::OK, m, &e, None).await
 }
 
 pub async fn list_singleton_revisions(
     State(state): State<AppState>,
     access: Access,
     Path(name): Path<String>,
+    lp: crate::locales::LocaleParams,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Value>, ApiError> {
     let api = singleton_api(&state, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
-    let current = load_singleton(&state, &api.model).await?;
+    let current = load_singleton(&state, &api.model, &lp.resolve(&state, &api.model)?).await?;
     list(&state, &api.model, &current, query.as_deref()).await
 }
 
@@ -226,13 +241,14 @@ pub async fn get_singleton_revision(
     State(state): State<AppState>,
     access: Access,
     Path((name, rev)): Path<(String, String)>,
+    lp: crate::locales::LocaleParams,
 ) -> Result<Json<Value>, ApiError> {
     let rev = parse_rev(&rev)?;
     let api = singleton_api(&state, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
-    let current = load_singleton(&state, &api.model).await?;
+    let current = load_singleton(&state, &api.model, &lp.resolve(&state, &api.model)?).await?;
     let r = one(&state, &api.model, &current, rev).await?;
     Ok(Json(full(&api.model, &r, &current)))
 }
@@ -241,6 +257,7 @@ pub async fn restore_singleton_revision(
     State(state): State<AppState>,
     access: Access,
     Path((name, rev)): Path<(String, String)>,
+    lp: crate::locales::LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let rev = parse_rev(&rev)?;
@@ -248,7 +265,7 @@ pub async fn restore_singleton_revision(
     let m = &api.model;
     access.require(Action::EditSingleton { collection: &m.name })?;
     let expected = if_match(&headers)?;
-    let current = load_singleton(&state, m).await?;
+    let current = load_singleton(&state, m, &lp.resolve(&state, m)?).await?;
     if let Some(e) = expected
         && e != current.rev
     {
@@ -257,10 +274,13 @@ pub async fn restore_singleton_revision(
     let r = one(&state, m, &current, rev).await?;
     check(m, &r.data)?;
     let derived = crate::wiki::derive(state.search_mode(), m, &r.data);
+    let shared = crate::admin::shared_values(m, &r.data);
     let (e, _) = state
         .store()
         .put_singleton(SingletonPut {
             collection: m.name.clone(),
+            locale: current.locale.clone(),
+            shared,
             expected_rev: Some(current.rev),
             data: r.data,
             by: access.id.clone(),
@@ -279,5 +299,5 @@ pub async fn restore_singleton_revision(
             Some(json!({ "from": rev, "rev": e.rev })),
         )
         .await;
-    Ok(entry_response(StatusCode::OK, m, &e, None))
+    entry_response(&state, StatusCode::OK, m, &e, None).await
 }

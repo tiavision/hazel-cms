@@ -584,7 +584,7 @@ async fn uses_with_titles(state: &AppState, uses: Vec<MediaUse>) -> Result<Vec<M
                 };
                 state
                     .store()
-                    .get_entry(&model.name, lookup)
+                    .get_entry(&model.name, &u.locale, lookup)
                     .await?
                     .and_then(|e| title_of(model, &e.data))
             }

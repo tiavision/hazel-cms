@@ -31,6 +31,18 @@ pub struct StateConfig {
     pub webhook_debounce: std::time::Duration,
     /// Serve the read-only MCP endpoint at `/mcp`.
     pub mcp: bool,
+    /// The content languages, the default first (e.g. `["en", "de"]`). Models with
+    /// `localized: true` keep one variant per language; they need at least one here.
+    pub locales: Vec<String>,
+}
+
+/// Whether `s` looks like a language tag: `de`, `en-GB`, `zh-Hant`, `pt-br`.
+pub fn valid_locale(s: &str) -> bool {
+    let mut parts = s.split('-');
+    let first = parts.next().unwrap_or("");
+    (2..=3).contains(&first.len())
+        && first.chars().all(|c| c.is_ascii_lowercase())
+        && parts.all(|p| (2..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
 /// Request validators derived from one model, compiled once.
@@ -81,6 +93,19 @@ impl AppState {
         identity: Option<Arc<dyn Identity>>,
         config: StateConfig,
     ) -> Result<Self, String> {
+        for l in &config.locales {
+            if !valid_locale(l) {
+                return Err(format!("locales: `{l}` is not a language tag such as `en` or `de-CH`"));
+            }
+        }
+        if let Some(m) = models.iter().find(|m| m.localized)
+            && config.locales.is_empty()
+        {
+            return Err(format!(
+                "model `{}` is localized, but no locales are configured (`[cms] locales = [\"en\", \"de\"]`)",
+                m.name
+            ));
+        }
         let mut apis = HashMap::new();
         for m in models.iter() {
             let compile = |schema: serde_json::Value| {
@@ -102,8 +127,14 @@ impl AppState {
             json: serde_json::to_vec_pretty(&v).expect("spec serializes").into(),
             etag: format!("\"{}-{which}\"", models.revision()),
         };
-        let public_spec = spec(openapi::public_spec(&models, &server, &config.auth), "public");
-        let admin_spec = spec(openapi::admin_spec(&models, &server, &config.auth), "admin");
+        let public_spec = spec(
+            openapi::public_spec(&models, &server, &config.auth, &config.locales),
+            "public",
+        );
+        let admin_spec = spec(
+            openapi::admin_spec(&models, &server, &config.auth, &config.locales),
+            "admin",
+        );
         Ok(Self(Arc::new(Inner {
             store,
             blobs,
@@ -192,6 +223,50 @@ impl AppState {
 
     pub fn search_mode(&self) -> sintera_core::search::SearchMode {
         self.0.config.search_mode
+    }
+
+    /// The configured content languages, the default first.
+    pub fn locales(&self) -> &[String] {
+        &self.0.config.locales
+    }
+
+    /// The default language (`""` when none is configured).
+    pub fn default_locale(&self) -> &str {
+        self.0.config.locales.first().map(String::as_str).unwrap_or("")
+    }
+
+    /// The variant a request asks for: `""` for a model that is not localized, else the
+    /// requested language (422 at `at` if it is not configured), else the default.
+    pub(crate) fn locale_for(
+        &self,
+        m: &sintera_core::Model,
+        requested: Option<&str>,
+    ) -> Result<String, crate::error::ApiError> {
+        if !m.localized {
+            return Ok(String::new());
+        }
+        match requested.filter(|l| !l.is_empty()) {
+            None => Ok(self.default_locale().to_owned()),
+            Some(l) if self.0.config.locales.iter().any(|c| c == l) => Ok(l.to_owned()),
+            Some(l) => Err(crate::error::ApiError::bad_request(format!(
+                "`locale`: `{l}` is not one of the languages: {}",
+                self.0.config.locales.join(", ")
+            ))),
+        }
+    }
+
+    /// The languages to try for a link or relation from a variant in `locale`: that language,
+    /// then the default.
+    pub(crate) fn locale_chain(&self, locale: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        if !locale.is_empty() {
+            out.push(locale.to_owned());
+        }
+        let d = self.default_locale();
+        if !d.is_empty() && d != locale {
+            out.push(d.to_owned());
+        }
+        out
     }
 
     pub fn mcp_enabled(&self) -> bool {

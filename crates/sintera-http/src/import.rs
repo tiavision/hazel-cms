@@ -39,6 +39,9 @@ pub struct ImportOptions {
     pub publish: bool,
     /// Report what would happen without writing anything.
     pub dry_run: bool,
+    /// The language of localized entries outside a language folder (default: the default
+    /// language). Files under `<locale>/` (as export writes them) are in that language.
+    pub locale: Option<String>,
 }
 
 /// What [`import`] did (or, in a dry run, would do).
@@ -84,6 +87,10 @@ struct Planned {
     /// The file it comes from, relative to the import folder (a folder for a made-up page).
     file: String,
     model: usize,
+    /// The folder group it belongs to (one per model and language), for tree parents.
+    group: usize,
+    /// The language variant it writes (`""` for models that are not localized).
+    locale: String,
     id: String,
     existing: Option<Entry>,
     /// Trees: the folder key of the parent page (`guides` for `guides/setup.md`).
@@ -290,27 +297,72 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
     walk(from, from, &mut files)?;
     let mut report = ImportReport::default();
 
-    // Which files go where: (model index, path inside the collection folder).
-    let mut by_model: Vec<Vec<String>> = vec![Vec::new(); models.len()];
-    let mut singletons: Vec<(usize, String)> = Vec::new();
+    // Localized entries outside a language folder are in this language.
+    let loose_locale = match &opts.locale {
+        Some(l) if state.locales().contains(l) => l.clone(),
+        Some(l) => {
+            return Err(ImportError::Invalid(format!(
+                "`{l}` is not one of the configured languages"
+            )));
+        }
+        None => state.default_locale().to_owned(),
+    };
+    let locale_of = |m: &Model, folder: Option<&str>| -> String {
+        match (m.localized, folder) {
+            (false, _) => String::new(),
+            (true, Some(l)) => l.to_owned(),
+            (true, None) => loose_locale.clone(),
+        }
+    };
+
+    // Which files go where: groups of (model index, language, folder prefix, paths inside it).
+    let mut groups: Vec<(usize, String, String, Vec<String>)> = Vec::new();
+    let group_of = |groups: &mut Vec<(usize, String, String, Vec<String>)>,
+                    mi: usize,
+                    locale: String,
+                    prefix: String| {
+        match groups.iter().position(|g| g.0 == mi && g.1 == locale && g.2 == prefix) {
+            Some(i) => i,
+            None => {
+                groups.push((mi, locale, prefix, Vec::new()));
+                groups.len() - 1
+            }
+        }
+    };
+    let mut singletons: Vec<(usize, String, String)> = Vec::new();
     let in_media = |f: &str| f.starts_with("media/");
     if let Some(name) = &opts.collection {
         let i = models
             .iter()
             .position(|m| &m.name == name && !m.is_singleton())
             .ok_or_else(|| ImportError::Invalid(format!("there is no collection `{name}`")))?;
-        by_model[i] = files
+        let g = group_of(&mut groups, i, locale_of(models[i], None), String::new());
+        groups[g].3 = files
             .iter()
             .filter(|f| f.ends_with(".md") && !in_media(f))
             .cloned()
             .collect();
     } else {
         for f in files.iter().filter(|f| f.ends_with(".md") && !in_media(f)) {
-            let (head, rest) = f.split_once('/').unwrap_or(("", f));
+            // Export puts localized entries under a folder per language: de/pages/….
+            let (folder, inner) = match f.split_once('/') {
+                Some((l, rest)) if state.locales().iter().any(|c| c == l) && !models.iter().any(|m| m.name == l) => {
+                    (Some(l), rest)
+                }
+                _ => (None, f.as_str()),
+            };
+            let shown_prefix = folder.map(|l| format!("{l}/")).unwrap_or_default();
+            let (head, rest) = inner.split_once('/').unwrap_or(("", inner));
             if head.is_empty() {
-                let stem = f.trim_end_matches(".md");
+                let stem = inner.trim_end_matches(".md");
                 match models.iter().position(|m| m.name == stem && m.is_singleton()) {
-                    Some(i) => singletons.push((i, f.clone())),
+                    Some(i) if folder.is_none() || models[i].localized => {
+                        singletons.push((i, f.clone(), locale_of(models[i], folder)))
+                    }
+                    Some(i) => report.skipped.push(ImportProblem {
+                        file: f.clone(),
+                        message: format!("{} is not localized, so it has no language folders", models[i].name),
+                    }),
                     None => report.skipped.push(ImportProblem {
                         file: f.clone(),
                         message: "not in a collection folder; use --collection to import a plain folder".into(),
@@ -319,7 +371,19 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 continue;
             }
             match models.iter().position(|m| m.name == head && !m.is_singleton()) {
-                Some(i) => by_model[i].push(rest.to_owned()),
+                Some(i) if folder.is_some() && !models[i].localized => report.skipped.push(ImportProblem {
+                    file: f.clone(),
+                    message: format!("{} is not localized, so it has no language folders", models[i].name),
+                }),
+                Some(i) => {
+                    let g = group_of(
+                        &mut groups,
+                        i,
+                        locale_of(models[i], folder),
+                        format!("{shown_prefix}{head}/"),
+                    );
+                    groups[g].3.push(rest.to_owned());
+                }
                 None => report.skipped.push(ImportProblem {
                     file: f.clone(),
                     message: format!("`{head}` is not a collection"),
@@ -327,19 +391,14 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             }
         }
     }
-    let prefix = |i: usize| -> String {
-        if opts.collection.is_some() {
-            String::new()
-        } else {
-            format!("{}/", models[i].name)
-        }
-    };
 
     // Plan every entry: read its file, find the entry it updates, give it an id.
     let mut plan: Vec<Planned> = Vec::new();
-    // Trees: folder key → index into `plan`, per model.
-    let mut folders: Vec<HashMap<String, usize>> = vec![HashMap::new(); models.len()];
-    for (mi, list) in by_model.iter().enumerate() {
+    // Trees: folder key → index into `plan`, per group.
+    let mut folders: Vec<HashMap<String, usize>> = vec![HashMap::new(); groups.len()];
+    for (gi, (mi, locale, prefix, list)) in groups.iter().enumerate() {
+        let (mi, prefix) = (*mi, prefix.clone());
+        let prefix = |_: usize| prefix.clone();
         let m = models[mi];
         let mut keys: BTreeMap<String, String> = BTreeMap::new(); // folder key → file
         for f in list {
@@ -396,9 +455,9 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             } else {
                 format!("{}{f}", prefix(mi))
             };
-            match plan_entry(state, m, mi, from, &prefix(mi), &key, &f, &mut report).await {
+            match plan_entry(state, m, (mi, gi), locale, from, &prefix(mi), &key, &f, &mut report).await {
                 Ok(Some(p)) => {
-                    folders[mi].insert(key, plan.len());
+                    folders[gi].insert(key, plan.len());
                     plan.push(p);
                 }
                 Ok(None) => {}
@@ -409,9 +468,9 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             }
         }
     }
-    for (mi, f) in &singletons {
+    for (mi, f, locale) in &singletons {
         let m = models[*mi];
-        match plan_entry(state, m, *mi, from, "", "", f, &mut report).await {
+        match plan_entry(state, m, (*mi, usize::MAX), locale, from, "", "", f, &mut report).await {
             Ok(Some(p)) => plan.push(p),
             Ok(None) => {}
             Err(msg) => report.skipped.push(ImportProblem {
@@ -433,7 +492,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
         let parent = plan[i]
             .parent_key
             .as_ref()
-            .and_then(|k| folders[plan[i].model].get(k).copied());
+            .and_then(|k| folders[plan[i].group].get(k).copied());
         if parent.is_some_and(|p| dropped.contains(&p)) {
             dropped.insert(i);
             report.skipped.push(ImportProblem {
@@ -477,10 +536,11 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             continue;
         }
         let m = models[plan[i].model];
+        let locale = plan[i].locale.clone();
         let found = if let Some(p) = &plan[i].path {
-            state.store().get_entry(&m.name, Lookup::Path(p)).await?
+            state.store().get_entry(&m.name, &locale, Lookup::Path(p)).await?
         } else if m.is_singleton() {
-            state.store().get_entry(&m.name, Lookup::Singleton).await?
+            state.store().get_entry(&m.name, &locale, Lookup::Singleton).await?
         } else {
             let slug = m
                 .slug_field
@@ -488,7 +548,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 .and_then(|f| plan[i].data.get(f))
                 .and_then(Value::as_str);
             match slug {
-                Some(s) => state.store().get_entry(&m.name, Lookup::Slug(s)).await?,
+                Some(s) => state.store().get_entry(&m.name, &locale, Lookup::Slug(s)).await?,
                 None => None,
             }
         };
@@ -624,7 +684,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             plan[i]
                 .parent_key
                 .as_ref()
-                .and_then(|k| folders[plan[i].model].get(k))
+                .and_then(|k| folders[plan[i].group].get(k))
                 .map(|&p| plan[p].id.clone())
         } else {
             None
@@ -653,7 +713,8 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
 async fn plan_entry(
     state: &AppState,
     m: &Model,
-    mi: usize,
+    (mi, group): (usize, usize),
+    locale: &str,
     from: &Path,
     prefix: &str,
     key: &str,
@@ -692,6 +753,8 @@ async fn plan_entry(
         Some(_) => return Err("`id` must be an entry id (26 characters, as export writes it)".into()),
     };
     front.remove("path");
+    // The folder decides the language (export writes it as a hint).
+    front.remove("locale");
     let published_at = front.remove("published_at").is_some_and(|v| !v.is_null());
     let page_type = match front.remove("type") {
         None | Some(Value::Null) => m.default_type().map(str::to_owned),
@@ -761,7 +824,7 @@ async fn plan_entry(
     let existing = match &id {
         Some(id) => state
             .store()
-            .get_entry(&m.name, Lookup::Id(id))
+            .get_entry(&m.name, locale, Lookup::Id(id))
             .await
             .map_err(|e| e.to_string())?,
         None => None,
@@ -769,6 +832,8 @@ async fn plan_entry(
     Ok(Some(Planned {
         file: shown,
         model: mi,
+        group,
+        locale: locale.to_owned(),
         id: id.unwrap_or_default(),
         existing,
         parent_key: if m.is_tree() {
@@ -1025,7 +1090,7 @@ async fn write_entry(
             .await
             .map_err(|e| describe(&e))?;
     }
-    crate::wiki::prepare_save(state, m, &mut data)
+    crate::wiki::prepare_save(state, m, &p.locale, &mut data)
         .await
         .map_err(|e| describe(&e))?;
     let slug = crate::admin::ensure_slug(m, &mut data).map_err(|e| describe(&e))?;
@@ -1058,6 +1123,8 @@ async fn write_entry(
                 .store()
                 .put_singleton(SingletonPut {
                     collection: m.name.clone(),
+                    locale: p.locale.clone(),
+                    shared: crate::admin::shared_values(m, &data),
                     expected_rev: Some(e.rev),
                     data,
                     by: BY.into(),
@@ -1074,6 +1141,8 @@ async fn write_entry(
                 .store()
                 .update_entry(EntryUpdate {
                     page_type: p.page_type.clone(),
+                    locale: p.locale.clone(),
+                    shared: crate::admin::shared_values(m, &data),
                     collection: m.name.clone(),
                     id: e.id.clone(),
                     expected_rev: Some(e.rev),
@@ -1095,6 +1164,8 @@ async fn write_entry(
                 .store()
                 .put_singleton(SingletonPut {
                     collection: m.name.clone(),
+                    locale: p.locale.clone(),
+                    shared: crate::admin::shared_values(m, &data),
                     expected_rev: None,
                     data,
                     by: BY.into(),
@@ -1111,6 +1182,7 @@ async fn write_entry(
                 .store()
                 .create_entry(NewEntry {
                     id: p.id.clone(),
+                    locale: p.locale.clone(),
                     collection: m.name.clone(),
                     slug,
                     data,
@@ -1134,6 +1206,7 @@ async fn write_entry(
             .publish(sintera_store::Publish {
                 collection: m.name.clone(),
                 id: entry.id.clone(),
+                locale: entry.locale.clone(),
                 expected_rev: entry.rev,
                 by: BY.into(),
                 at: sintera_core::time::now(),

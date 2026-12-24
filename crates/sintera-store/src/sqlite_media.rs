@@ -132,18 +132,20 @@ pub(crate) async fn uses(pool: &SqlitePool, id: &str) -> Result<Vec<MediaUse>> {
     // Media ids are ULIDs: a match in the stored JSON is a reference (a media field, or a
     // `/media/<id>/…` URL in Markdown).
     let pattern = format!("%{}%", like_escape(id));
-    let rows: Vec<(String, String, bool)> = sqlx::query_as(
-        "SELECT collection, id, COALESCE(published LIKE ?1 ESCAPE '\\', 0) FROM sintera_entries \
-         WHERE data LIKE ?1 ESCAPE '\\' OR published LIKE ?1 ESCAPE '\\' ORDER BY collection, id",
+    let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT collection, COALESCE(entry_id, id), locale, COALESCE(published LIKE ?1 ESCAPE '\\', 0) \
+         FROM sintera_entries WHERE data LIKE ?1 ESCAPE '\\' OR published LIKE ?1 ESCAPE '\\' \
+         ORDER BY collection, id",
     )
     .bind(pattern)
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(collection, id, published)| MediaUse {
+        .map(|(collection, id, locale, published)| MediaUse {
             collection,
             id,
+            locale,
             published,
         })
         .collect())

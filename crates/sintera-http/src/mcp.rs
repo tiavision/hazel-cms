@@ -109,11 +109,15 @@ enum Reader {
 }
 
 /// What a request carries over to the API calls it makes.
+#[derive(Clone)]
 struct Ctx {
     state: AppState,
     headers: HeaderMap,
     extensions: http::Extensions,
     reader: Reader,
+    /// The language a tool call asked for: sent as `locale` (with `fallback=true`) on every
+    /// API call it makes.
+    locale: Option<String>,
 }
 
 /// An API call that failed: its status and message.
@@ -125,6 +129,14 @@ struct ApiFail {
 impl Ctx {
     /// `GET path` on the CMS router, as the caller.
     async fn get(&self, path: &str) -> Result<Value, ApiFail> {
+        let path = match &self.locale {
+            Some(l) => format!(
+                "{path}{}locale={}&fallback=true",
+                if path.contains('?') { '&' } else { '?' },
+                enc(l)
+            ),
+            None => path.to_owned(),
+        };
         let mut req = http::Request::builder()
             .method(Method::GET)
             .uri(path)
@@ -171,6 +183,7 @@ async fn reader(state: &AppState, headers: &HeaderMap, extensions: &http::Extens
         headers: headers.clone(),
         extensions: extensions.clone(),
         reader: Reader::Public,
+        locale: None,
     };
     let has_bearer = headers.contains_key(header::AUTHORIZATION);
     match probe.get("/admin/api/me").await {
@@ -336,6 +349,7 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
         headers: parts.headers,
         extensions: parts.extensions,
         reader,
+        locale: None,
     };
     let result = match method.as_str() {
         "server/discover" => Ok(json!({
@@ -354,7 +368,7 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
             }))
         }
         "ping" if !modern => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools() })),
+        "tools/list" => Ok(json!({ "tools": tools(ctx.state.locales()) })),
         "tools/call" => call_tool(&ctx, &params).await,
         "resources/list" => list_resources(&ctx, &params).await,
         "resources/templates/list" => Ok(json!({ "resourceTemplates": [{
@@ -487,7 +501,28 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
     })
 }
 
-fn tools() -> Vec<Value> {
+/// The tools, with a `locale` argument on those that read content when languages are configured.
+fn tools(locales: &[String]) -> Vec<Value> {
+    let mut list = base_tools();
+    if !locales.is_empty() {
+        for t in list
+            .iter_mut()
+            .filter(|t| !matches!(t["name"].as_str(), Some("list_models" | "describe_model")))
+        {
+            t["inputSchema"]["properties"]["locale"] = json!({
+                "type": "string",
+                "enum": locales,
+                "description": format!(
+                    "The language to read localized content in (default: {}). Pages missing in it come in the default language.",
+                    locales[0]
+                ),
+            });
+        }
+    }
+    list
+}
+
+fn base_tools() -> Vec<Value> {
     let collection = json!({ "type": "string", "description": "The collection (see list_models). Default: the first page tree, usually `pages`." });
     let drafts = json!({ "type": "boolean", "description": "Read drafts instead of published content (needs permission to read drafts)." });
     let page = |extra: &str| {
@@ -582,7 +617,7 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
         Some(Value::Object(a)) => a.clone(),
         Some(_) => return Err(RpcError::invalid_params("`arguments` must be an object")),
     };
-    let known = tools();
+    let known = tools(ctx.state.locales());
     let Some(def) = known.iter().find(|t| t["name"] == name) else {
         return Err(RpcError::invalid_params(format!("no tool `{name}`")));
     };
@@ -592,6 +627,9 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
         let msg: Vec<String> = errors.iter().map(|e| format!("{} {}", e.path, e.message)).collect();
         return Ok(tool_error(format!("invalid arguments: {}", msg.join("; "))));
     }
+    let mut local = ctx.clone();
+    local.locale = args.get("locale").and_then(Value::as_str).map(str::to_owned);
+    let ctx = &local;
     let out = match name {
         "search" => search(ctx, &args).await,
         "get_page" => get_page(ctx, &args).await,

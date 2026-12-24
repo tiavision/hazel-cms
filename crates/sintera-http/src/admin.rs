@@ -19,6 +19,7 @@ use crate::body::{if_match, json_body};
 use crate::entry_json::admin_entry;
 use crate::error::ApiError;
 use crate::listing;
+use crate::locales::{LocaleParams, add_locales};
 use crate::public::cached;
 use crate::state::{AppState, ModelApi};
 
@@ -139,9 +140,19 @@ pub(crate) fn singleton_api<'a>(state: &'a AppState, name: &str) -> Result<&'a M
         .ok_or_else(|| ApiError::not_found(format!("no singleton `{name}`")))
 }
 
-/// An entry response with `ETag: "<rev>"`, so it can be sent back as `If-Match`.
-pub(crate) fn entry_response(status: StatusCode, m: &Model, e: &Entry, location: Option<String>) -> Response {
-    let mut res = (status, Json(admin_entry(m, e))).into_response();
+/// An entry response with `ETag: "<rev>"`, so it can be sent back as `If-Match`. A localized
+/// entry lists its language variants in `locales`.
+pub(crate) async fn entry_response(
+    state: &AppState,
+    status: StatusCode,
+    m: &Model,
+    e: &Entry,
+    location: Option<String>,
+) -> Result<Response, ApiError> {
+    let mut v = [admin_entry(m, e)];
+    add_locales(state, m, &mut v, false).await?;
+    let [v] = v;
+    let mut res = (status, Json(v)).into_response();
     let h = res.headers_mut();
     h.insert(
         header::ETAG,
@@ -152,7 +163,16 @@ pub(crate) fn entry_response(status: StatusCode, m: &Model, e: &Entry, location:
     {
         h.insert(header::LOCATION, v);
     }
-    res
+    Ok(res)
+}
+
+/// Values of a localized model's shared fields in `data`, for the other variants (a shared
+/// field missing from `data` is removed there too).
+pub(crate) fn shared_values(m: &Model, data: &Map<String, Value>) -> Map<String, Value> {
+    m.shared_fields()
+        .into_iter()
+        .map(|f| (f.to_owned(), data.get(f).cloned().unwrap_or(Value::Null)))
+        .collect()
 }
 
 pub(crate) fn store_error(m: &Model, e: StoreError) -> ApiError {
@@ -229,9 +249,10 @@ pub async fn list_entries(
     let api = collection_api(&state, &name)?;
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
-    let parsed = listing::parse(m, query.as_deref(), true)?;
+    let mut parsed = listing::parse(m, query.as_deref(), true)?;
+    parsed.resolve_locale(&state, m)?;
     let page = state.store().list_entries(&parsed.query).await?;
-    let items: Vec<Value> = page
+    let mut items: Vec<Value> = page
         .items
         .iter()
         .map(|e| {
@@ -239,7 +260,7 @@ pub async fn list_entries(
             // Each item's own cursor: the page after it. Lets a client page from any row.
             let pos = sintera_store::Position {
                 value: sintera_store::sort_value(e, &parsed.query.sort.key, parsed.query.source),
-                id: e.id.clone(),
+                id: e.row_id.clone(),
             };
             v["cursor"] = json!(listing::encode_cursor(&parsed.sort, &pos));
             if let Some(fields) = &parsed.fields {
@@ -254,6 +275,7 @@ pub async fn list_entries(
             v
         })
         .collect();
+    add_locales(&state, m, &mut items, false).await?;
     let next = page.next.map(|p| listing::encode_cursor(&parsed.sort, &p));
     Ok(Json(json!({ "items": items, "next": next })))
 }
@@ -262,12 +284,14 @@ pub async fn create_entry(
     State(state): State<AppState>,
     access: Access,
     Path(name): Path<String>,
+    lp: LocaleParams,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &name)?;
     let m = &api.model;
     access.require(Action::Create { collection: &m.name })?;
+    let locale = lp.resolve(&state, m)?;
     let mut body = json_body(&headers, &bytes)?;
     let errors = api.create.errors(&body, "");
     if !errors.is_empty() {
@@ -279,17 +303,18 @@ pub async fn create_entry(
     let requested = crate::page_types::requested(m, &body)?;
     let at = if requested.is_some() { "/type" } else { "/parent_id" };
     let page_type = requested.or_else(|| m.default_type().map(str::to_owned));
-    crate::page_types::check_place(&state, m, parent_id.as_deref(), page_type.as_deref(), at).await?;
+    crate::page_types::check_place(&state, m, parent_id.as_deref(), &locale, page_type.as_deref(), at).await?;
     let slug = ensure_slug(m, &mut data)?;
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
-    crate::wiki::prepare_save(&state, m, &mut data).await?;
+    crate::wiki::prepare_save(&state, m, &locale, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let id = sintera_core::entry::new_id();
     let e = state
         .store()
         .create_entry(NewEntry {
             id: id.clone(),
+            locale: locale.clone(),
             collection: m.name.clone(),
             slug,
             data,
@@ -307,34 +332,173 @@ pub async fn create_entry(
         .audit(&access.id, "entry.create", Some(&m.name), Some(&e.id), None)
         .await;
     let location = state.url(&format!("/admin/api/collections/{}/entries/{id}", m.name));
-    Ok(entry_response(StatusCode::CREATED, m, &e, Some(location)))
+    entry_response(&state, StatusCode::CREATED, m, &e, Some(location)).await
 }
 
-pub(crate) async fn load(state: &AppState, m: &Model, id: &str) -> Result<Entry, ApiError> {
-    state
-        .store()
-        .get_entry(&m.name, Lookup::Id(id))
-        .await?
-        .ok_or_else(|| ApiError::not_found("no such entry"))
+/// An entry's variant in `locale`. A localized entry that exists in other languages only is a
+/// 404 with the code `not_translated` and the languages it has.
+pub(crate) async fn load(state: &AppState, m: &Model, id: &str, locale: &str) -> Result<Entry, ApiError> {
+    if let Some(e) = state.store().get_entry(&m.name, locale, Lookup::Id(id)).await? {
+        return Ok(e);
+    }
+    if m.localized {
+        let have: Vec<String> = state
+            .store()
+            .entry_variants(&m.name, id)
+            .await?
+            .into_iter()
+            .map(|e| e.locale)
+            .collect();
+        if !have.is_empty() {
+            return Err(ApiError {
+                status: StatusCode::NOT_FOUND,
+                body: json!({
+                    "code": "not_translated",
+                    "message": format!("this entry has no `{locale}` version yet; it exists in: {}", have.join(", ")),
+                    "locales": have,
+                }),
+            });
+        }
+    }
+    Err(ApiError::not_found("no such entry"))
 }
 
 pub async fn get_entry(
     State(state): State<AppState>,
     access: Access,
     Path((name, id)): Path<(String, String)>,
+    lp: LocaleParams,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
-    let e = load(&state, &api.model, &id).await?;
-    Ok(entry_response(StatusCode::OK, &api.model, &e, None))
+    let locale = lp.resolve(&state, &api.model)?;
+    let e = load(&state, &api.model, &id, &locale).await?;
+    entry_response(&state, StatusCode::OK, &api.model, &e, None).await
+}
+
+/// Body of `POST …/entries/{id}/translations`.
+#[derive(Debug, serde::Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TranslateBody {
+    /// The language of the new variant.
+    pub locale: String,
+    /// The language to copy the draft from (default: the default language, else any).
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
+/// Starts a localized entry's variant in another language as a copy of an existing variant's
+/// draft (same slug, parent and type), to be translated and published on its own.
+pub async fn translate_entry(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response, ApiError> {
+    let api = collection_api(&state, &name)?;
+    let m = &api.model;
+    access.require(Action::Create { collection: &m.name })?;
+    if !m.localized {
+        return Err(ApiError::not_found(format!("`{}` is not localized", m.name)));
+    }
+    let body = json_body(&headers, &bytes)?;
+    let body: TranslateBody =
+        serde_json::from_value(body).map_err(|e| ApiError::field("", format!("invalid body: {e}")))?;
+    if !state.locales().contains(&body.locale) {
+        return Err(ApiError::field(
+            "/locale",
+            format!(
+                "`{}` is not one of the languages: {}",
+                body.locale,
+                state.locales().join(", ")
+            ),
+        ));
+    }
+    let variants = state.store().entry_variants(&m.name, &id).await?;
+    if variants.is_empty() {
+        return Err(ApiError::not_found("no such entry"));
+    }
+    if variants.iter().any(|v| v.locale == body.locale) {
+        return Err(ApiError::field(
+            "/locale",
+            format!("this entry already has a `{}` version", body.locale),
+        ));
+    }
+    let source = match &body.from {
+        Some(f) => variants
+            .iter()
+            .find(|v| &v.locale == f)
+            .ok_or_else(|| ApiError::field("/from", format!("this entry has no `{f}` version")))?,
+        None => variants
+            .iter()
+            .find(|v| v.locale == state.default_locale())
+            .unwrap_or(&variants[0]),
+    };
+    let mut data = source.data.clone();
+    let page_type = m.type_or_default(source.page_type.as_deref());
+    crate::page_types::check_place(
+        &state,
+        m,
+        source.parent_id.as_deref(),
+        &body.locale,
+        page_type.as_deref(),
+        "/locale",
+    )
+    .await?;
+    let slug = ensure_slug(m, &mut data)?;
+    crate::wiki::prepare_save(&state, m, &body.locale, &mut data).await?;
+    let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let e = state
+        .store()
+        .create_entry(NewEntry {
+            id: id.clone(),
+            locale: body.locale.clone(),
+            collection: m.name.clone(),
+            slug,
+            data,
+            tree: m.is_tree(),
+            parent_id: source.parent_id.clone(),
+            page_type,
+            by: access.id.clone(),
+            at: sintera_core::time::now(),
+            revision: state.revision_meta(m, &access, Some(format!("Translated from {}", source.locale))),
+            derived,
+        })
+        .await
+        .map_err(|e| match e {
+            StoreError::ParentNotFound => ApiError::field(
+                "/locale",
+                format!(
+                    "the parent page has no `{}` version yet; translate it first",
+                    body.locale
+                ),
+            ),
+            e => store_error(m, e),
+        })?;
+    state
+        .audit(
+            &access.id,
+            "entry.translate",
+            Some(&m.name),
+            Some(&e.id),
+            Some(json!({ "locale": e.locale, "from": source.locale })),
+        )
+        .await;
+    let location = state.url(&format!(
+        "/admin/api/collections/{}/entries/{id}?locale={}",
+        m.name, e.locale
+    ));
+    entry_response(&state, StatusCode::CREATED, m, &e, Some(location)).await
 }
 
 pub async fn update_entry(
     State(state): State<AppState>,
     access: Access,
     Path((name, id)): Path<(String, String)>,
+    lp: LocaleParams,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
@@ -347,7 +511,8 @@ pub async fn update_entry(
     if !errors.is_empty() {
         return Err(ApiError::validation(errors));
     }
-    let current = load(&state, m, &id).await?;
+    let locale = lp.resolve(&state, m)?;
+    let current = load(&state, m, &id, &locale).await?;
     access.require(Action::Update {
         collection: &m.name,
         owner: &current.created_by,
@@ -372,7 +537,7 @@ pub async fn update_entry(
     if page_type != old_type {
         // Fields the new type lacks go; the revision before keeps them.
         m.drop_foreign_fields(page_type.as_deref(), &mut data);
-        crate::page_types::check_children(&state, m, &current.id, page_type.as_deref()).await?;
+        crate::page_types::check_children(&state, m, &current.id, &locale, page_type.as_deref()).await?;
     }
     if page_type != old_type || parent_id.is_some() {
         let parent = match &parent_id {
@@ -380,17 +545,20 @@ pub async fn update_entry(
             None => current.parent_id.clone(),
         };
         let at = if page_type != old_type { "/type" } else { "/parent_id" };
-        crate::page_types::check_place(&state, m, parent.as_deref(), page_type.as_deref(), at).await?;
+        crate::page_types::check_place(&state, m, parent.as_deref(), &locale, page_type.as_deref(), at).await?;
     }
     let slug = ensure_slug(m, &mut data)?;
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
-    crate::wiki::prepare_save(&state, m, &mut data).await?;
+    crate::wiki::prepare_save(&state, m, &locale, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let shared = shared_values(m, &data);
     let e = state
         .store()
         .update_entry(EntryUpdate {
             page_type,
+            locale,
+            shared,
             collection: m.name.clone(),
             id,
             // Without If-Match, still refuse to overwrite a save that landed since we loaded.
@@ -415,7 +583,7 @@ pub async fn update_entry(
             Some(json!({ "rev": e.rev })),
         )
         .await;
-    Ok(entry_response(StatusCode::OK, m, &e, None))
+    entry_response(&state, StatusCode::OK, m, &e, None).await
 }
 
 /// 409 on delete: other entries link to this one. Send `?force=true` to delete anyway.
@@ -432,13 +600,15 @@ pub async fn delete_entry(
     access: Access,
     Path((name, id)): Path<(String, String)>,
     RawQuery(query): RawQuery,
+    lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let api = collection_api(&state, &name)?;
     let m = &api.model;
     access.require(Action::Read { collection: &m.name })?;
     let expected = if_match(&headers)?;
-    let current = load(&state, m, &id).await?;
+    let locale = lp.resolve(&state, m)?;
+    let current = load(&state, m, &id, &locale).await?;
     access.require(Action::Delete {
         collection: &m.name,
         owner: &current.created_by,
@@ -456,8 +626,12 @@ pub async fn delete_entry(
             };
         }
     }
-    if !force {
-        let backlinks = crate::wiki::admin_backlinks_of(&state, &access, &id).await?;
+    // Links fall back to the default language, so deleting another language's version breaks none.
+    let last = !m.localized || locale == state.default_locale() || {
+        state.store().entry_variants(&m.name, &id).await?.len() <= 1
+    };
+    if !force && last {
+        let backlinks = crate::wiki::admin_backlinks_of(&state, &access, &id, "").await?;
         if !backlinks.is_empty() {
             let n = backlinks.len();
             return Err(ApiError {
@@ -475,11 +649,17 @@ pub async fn delete_entry(
     }
     state
         .store()
-        .delete_entry(&m.name, &id, expected, &access.id, &sintera_core::time::now())
+        .delete_entry(&m.name, &id, &locale, expected, &access.id, &sintera_core::time::now())
         .await
         .map_err(|e| store_error(m, e))?;
     state
-        .audit(&access.id, "entry.delete", Some(&m.name), Some(&id), None)
+        .audit(
+            &access.id,
+            "entry.delete",
+            Some(&m.name),
+            Some(&id),
+            (!locale.is_empty()).then(|| json!({ "locale": locale })),
+        )
         .await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -496,6 +676,7 @@ async fn publish(state: &AppState, m: &Model, e: Entry, expected: Option<i64>, b
         .publish(sintera_store::Publish {
             collection: m.name.clone(),
             id: e.id.clone(),
+            locale: e.locale.clone(),
             expected_rev: e.rev,
             by: by.to_owned(),
             at: sintera_core::time::now(),
@@ -513,23 +694,24 @@ async fn publish(state: &AppState, m: &Model, e: Entry, expected: Option<i64>, b
             Some(json!({ "rev": e.rev })),
         )
         .await;
-    Ok(entry_response(StatusCode::OK, m, &e, None))
+    entry_response(state, StatusCode::OK, m, &e, None).await
 }
 
-async fn unpublish(state: &AppState, m: &Model, id: &str, by: &str) -> Result<Response, ApiError> {
+async fn unpublish(state: &AppState, m: &Model, id: &str, locale: &str, by: &str) -> Result<Response, ApiError> {
     let e = state
         .store()
-        .unpublish_entry(&m.name, id, by, &sintera_core::time::now())
+        .unpublish_entry(&m.name, id, locale, by, &sintera_core::time::now())
         .await
         .map_err(|err| store_error(m, err))?;
     state.audit(by, "entry.unpublish", Some(&m.name), Some(id), None).await;
-    Ok(entry_response(StatusCode::OK, m, &e, None))
+    entry_response(state, StatusCode::OK, m, &e, None).await
 }
 
 pub async fn publish_entry(
     State(state): State<AppState>,
     access: Access,
     Path((name, id)): Path<(String, String)>,
+    lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &name)?;
@@ -537,7 +719,8 @@ pub async fn publish_entry(
         collection: &api.model.name,
     })?;
     let expected = if_match(&headers)?;
-    let e = load(&state, &api.model, &id).await?;
+    let locale = lp.resolve(&state, &api.model)?;
+    let e = load(&state, &api.model, &id, &locale).await?;
     publish(&state, &api.model, e, expected, &access.id).await
 }
 
@@ -545,18 +728,20 @@ pub async fn unpublish_entry(
     State(state): State<AppState>,
     access: Access,
     Path((name, id)): Path<(String, String)>,
+    lp: LocaleParams,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &name)?;
     access.require(Action::Publish {
         collection: &api.model.name,
     })?;
-    unpublish(&state, &api.model, &id, &access.id).await
+    let locale = lp.resolve(&state, &api.model)?;
+    unpublish(&state, &api.model, &id, &locale, &access.id).await
 }
 
-pub(crate) async fn load_singleton(state: &AppState, m: &Model) -> Result<Entry, ApiError> {
+pub(crate) async fn load_singleton(state: &AppState, m: &Model, locale: &str) -> Result<Entry, ApiError> {
     state
         .store()
-        .get_entry(&m.name, Lookup::Singleton)
+        .get_entry(&m.name, locale, Lookup::Singleton)
         .await?
         .ok_or_else(|| ApiError::not_found(format!("`{}` has not been saved yet", m.name)))
 }
@@ -565,25 +750,29 @@ pub async fn get_singleton(
     State(state): State<AppState>,
     access: Access,
     Path(name): Path<String>,
+    lp: LocaleParams,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
-    let e = load_singleton(&state, &api.model).await?;
-    Ok(entry_response(StatusCode::OK, &api.model, &e, None))
+    let locale = lp.resolve(&state, &api.model)?;
+    let e = load_singleton(&state, &api.model, &locale).await?;
+    entry_response(&state, StatusCode::OK, &api.model, &e, None).await
 }
 
 pub async fn put_singleton(
     State(state): State<AppState>,
     access: Access,
     Path(name): Path<String>,
+    lp: LocaleParams,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
     let m = &api.model;
     access.require(Action::EditSingleton { collection: &m.name })?;
+    let locale = lp.resolve(&state, m)?;
     let expected = if_match(&headers)?;
     let mut body = json_body(&headers, &bytes)?;
     let errors = api.put.errors(&body, "");
@@ -594,12 +783,15 @@ pub async fn put_singleton(
     let message = take_message(&mut body);
     check(m, &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
-    crate::wiki::prepare_save(&state, m, &mut data).await?;
+    crate::wiki::prepare_save(&state, m, &locale, &mut data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let shared = shared_values(m, &data);
     let (e, created) = state
         .store()
         .put_singleton(SingletonPut {
             collection: m.name.clone(),
+            locale,
+            shared,
             expected_rev: expected,
             data,
             by: access.id.clone(),
@@ -618,18 +810,21 @@ pub async fn put_singleton(
             Some(json!({ "rev": e.rev })),
         )
         .await;
-    Ok(entry_response(
+    entry_response(
+        &state,
         if created { StatusCode::CREATED } else { StatusCode::OK },
         m,
         &e,
         None,
-    ))
+    )
+    .await
 }
 
 pub async fn publish_singleton(
     State(state): State<AppState>,
     access: Access,
     Path(name): Path<String>,
+    lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
@@ -637,7 +832,8 @@ pub async fn publish_singleton(
         collection: &api.model.name,
     })?;
     let expected = if_match(&headers)?;
-    let e = load_singleton(&state, &api.model).await?;
+    let locale = lp.resolve(&state, &api.model)?;
+    let e = load_singleton(&state, &api.model, &locale).await?;
     publish(&state, &api.model, e, expected, &access.id).await
 }
 
@@ -645,11 +841,13 @@ pub async fn unpublish_singleton(
     State(state): State<AppState>,
     access: Access,
     Path(name): Path<String>,
+    lp: LocaleParams,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
     access.require(Action::Publish {
         collection: &api.model.name,
     })?;
-    let e = load_singleton(&state, &api.model).await?;
-    unpublish(&state, &api.model, &e.id, &access.id).await
+    let locale = lp.resolve(&state, &api.model)?;
+    let e = load_singleton(&state, &api.model, &locale).await?;
+    unpublish(&state, &api.model, &e.id, &locale, &access.id).await
 }

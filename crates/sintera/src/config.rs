@@ -48,6 +48,9 @@ pub struct Config {
     pub webhooks: WebhooksConfig,
     /// The read-only MCP endpoint for AI agents (`[cms.mcp]`).
     pub mcp: McpConfig,
+    /// The content languages, the default first, e.g. `["en", "de"]`. Models with
+    /// `localized: true` keep a version per language.
+    pub locales: Vec<String>,
 }
 
 /// `[cms.mcp]`.
@@ -107,6 +110,7 @@ impl Default for Config {
             search: SearchConfig::default(),
             webhooks: WebhooksConfig::default(),
             mcp: McpConfig::default(),
+            locales: Vec::new(),
         }
     }
 }

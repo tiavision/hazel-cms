@@ -35,7 +35,12 @@ impl std::str::FromStr for EntryStatus {
 /// One stored entry: its working draft (`data`), its published copy, and the system columns.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
+    /// The entry's id, shared by all its language variants.
     pub id: String,
+    /// The language of this variant; empty for models that are not localized.
+    pub locale: String,
+    /// The store's key for this variant (the entry id for the first variant). Internal.
+    pub row_id: String,
     pub collection: String,
     pub slug: Option<String>,
     pub status: EntryStatus,

@@ -1040,6 +1040,13 @@
               "null"
             ],
             "description": "Trees with page types: the page's type (for `publish`, `unpublish` and `delete`, its\npublished type). Left out otherwise."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Localized models: the language of the changed version. Left out otherwise."
           }
         }
       },

@@ -8,6 +8,9 @@ pub fn admin_entry(model: &Model, e: &Entry) -> Value {
     let mut o = Map::new();
     o.insert("id".into(), json!(e.id));
     o.insert("collection".into(), json!(e.collection));
+    if model.localized {
+        o.insert("locale".into(), json!(e.locale));
+    }
     if !model.is_singleton() {
         o.insert("slug".into(), json!(e.slug));
     }
@@ -46,6 +49,9 @@ pub fn public_entry(model: &Model, e: &Entry, fields: Option<&[String]>) -> Opti
     let mut o = Map::new();
     o.insert("id".into(), json!(e.id));
     o.insert("collection".into(), json!(e.collection));
+    if model.localized {
+        o.insert("locale".into(), json!(e.locale));
+    }
     // The slug, parent and path it was published with, not the draft's.
     if !model.is_singleton() {
         o.insert("slug".into(), json!(e.published_slug));

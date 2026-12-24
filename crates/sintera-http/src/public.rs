@@ -15,6 +15,7 @@ use crate::auth::PublicAccess;
 use crate::entry_json::{drop_unpublished_relations, public_entry, relation_ids};
 use crate::error::ApiError;
 use crate::listing;
+use crate::locales::{LocaleParams, add_locales};
 use crate::state::AppState;
 use crate::wiki::{ViewOptions, decorate};
 
@@ -84,23 +85,16 @@ pub async fn collection(
     _access: PublicAccess,
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
+    lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let m = public_model(&state, &name)?;
     let opts = ViewOptions::parse(query.as_deref())?;
     if m.is_singleton() {
-        let e = state
-            .store()
-            .get_entry(&m.name, Lookup::Singleton)
-            .await?
-            .filter(|e| e.published.is_some())
-            .ok_or_else(|| ApiError::not_found("not published"))?;
-        let v = public_entry(&m, &e, None).expect("published");
-        let [mut v] = with_published_relations(&state, &m, [v]).await?;
-        decorate(&state, &m, &[&e], std::slice::from_mut(&mut v), opts).await?;
-        return Ok(json_with_etag(&headers, &v));
+        return one(&state, &headers, &m, Lookup::Singleton, query.as_deref(), &lp).await;
     }
-    let parsed = listing::parse(&m, query.as_deref(), false)?;
+    let mut parsed = listing::parse(&m, query.as_deref(), false)?;
+    parsed.resolve_locale(&state, &m)?;
     let page = state.store().list_entries(&parsed.query).await?;
     let sources: Vec<&sintera_core::Entry> = page.items.iter().filter(|e| e.published.is_some()).collect();
     let items: Vec<Value> = sources
@@ -109,6 +103,7 @@ pub async fn collection(
         .collect();
     let mut items = with_published_relations(&state, &m, items).await?;
     decorate(&state, &m, &sources, &mut items, opts).await?;
+    add_locales(&state, &m, &mut items, true).await?;
     let next = page.next.map(|p| listing::encode_cursor(&parsed.sort, &p));
     Ok(json_with_etag(&headers, &json!({ "items": items, "next": next })))
 }
@@ -119,21 +114,37 @@ async fn one(
     m: &Model,
     lookup: Lookup<'_>,
     query: Option<&str>,
+    lp: &LocaleParams,
 ) -> Result<Response, ApiError> {
     let opts = ViewOptions::parse(query)?;
-    let e = state
-        .store()
-        .get_entry(&m.name, lookup)
-        .await?
-        .filter(|e| e.published.is_some())
-        .ok_or_else(|| ApiError::not_found("no such published entry"))?;
+    // The requested language, then (with `fallback=true`) the default one.
+    let mut found = None;
+    for locale in lp.chain(state, m)? {
+        found = state
+            .store()
+            .get_entry(&m.name, &locale, lookup)
+            .await?
+            .filter(|e| e.published.is_some());
+        if found.is_some() {
+            break;
+        }
+    }
+    let e = found.ok_or_else(|| {
+        ApiError::not_found(if m.is_singleton() {
+            "not published"
+        } else {
+            "no such published entry"
+        })
+    })?;
     let v = public_entry(m, &e, None).expect("published");
     let [mut v] = with_published_relations(state, m, [v]).await?;
     decorate(state, m, &[&e], std::slice::from_mut(&mut v), opts).await?;
     if m.is_tree() {
         let id = v["id"].as_str().unwrap_or_default().to_owned();
-        v["breadcrumbs"] = serde_json::to_value(crate::tree::breadcrumbs(state, m, &id).await?).expect("serializes");
+        v["breadcrumbs"] =
+            serde_json::to_value(crate::tree::breadcrumbs(state, m, &id, &e.locale).await?).expect("serializes");
     }
+    add_locales(state, m, std::slice::from_mut(&mut v), true).await?;
     Ok(json_with_etag(headers, &v))
 }
 
@@ -158,13 +169,14 @@ pub async fn by_id(
     _access: PublicAccess,
     Path((name, id)): Path<(String, String)>,
     RawQuery(query): RawQuery,
+    lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let m = public_model(&state, &name)?;
     if m.is_singleton() {
         return Err(ApiError::not_found("a singleton has no entries by id"));
     }
-    one(&state, &headers, &m, Lookup::Id(&id), query.as_deref()).await
+    one(&state, &headers, &m, Lookup::Id(&id), query.as_deref(), &lp).await
 }
 
 pub async fn by_slug(
@@ -172,13 +184,22 @@ pub async fn by_slug(
     _access: PublicAccess,
     Path((name, slug)): Path<(String, String)>,
     RawQuery(query): RawQuery,
+    lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let m = public_model(&state, &name)?;
     if m.is_singleton() || m.is_tree() || m.slug_field.is_none() {
         return Err(ApiError::not_found(format!("`{name}` has no lookup by slug")));
     }
-    one(&state, &headers, &m, Lookup::PublishedSlug(&slug), query.as_deref()).await
+    one(
+        &state,
+        &headers,
+        &m,
+        Lookup::PublishedSlug(&slug),
+        query.as_deref(),
+        &lp,
+    )
+    .await
 }
 
 pub async fn by_path(
@@ -186,6 +207,7 @@ pub async fn by_path(
     _access: PublicAccess,
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
+    lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let m = public_model(&state, &name)?;
@@ -200,5 +222,5 @@ pub async fn by_path(
         .map(|(_, v)| v)
         .ok_or_else(|| ApiError::bad_request("`path` is required, e.g. `?path=guides/setup`"))?;
     let path = path.trim_matches('/');
-    one(&state, &headers, &m, Lookup::PublishedPath(path), query.as_deref()).await
+    one(&state, &headers, &m, Lookup::PublishedPath(path), query.as_deref(), &lp).await
 }

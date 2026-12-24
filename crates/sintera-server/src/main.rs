@@ -61,6 +61,10 @@ enum Command {
         /// Show what would happen without writing anything.
         #[arg(long)]
         dry_run: bool,
+        /// The language of localized entries outside a language folder (default: the
+        /// default language).
+        #[arg(long)]
+        locale: Option<String>,
     },
     /// Rebuild the search index, the links table and the parsed Markdown from the entries.
     Reindex,
@@ -142,12 +146,14 @@ async fn main() -> anyhow::Result<()> {
             collection,
             publish,
             dry_run,
+            locale,
         } => {
             let cms = sintera::Cms::builder().config(&config.cms).build().await?;
             let opts = sintera::ImportOptions {
                 collection,
                 publish,
                 dry_run,
+                locale,
             };
             let r = cms.import(&from, &opts).await?;
             for p in &r.notes {

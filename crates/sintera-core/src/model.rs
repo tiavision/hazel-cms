@@ -156,6 +156,8 @@ pub struct Model {
     pub slug_field: Option<String>,
     /// Whether the public API serves this model (`x-cms-public`, default true).
     pub public: bool,
+    /// Whether each entry has a variant per configured language (`x-cms-localized`).
+    pub localized: bool,
     pub fields: Vec<Field>,
     /// The compiled JSON Schema of the entry data.
     pub schema: Value,
@@ -231,6 +233,11 @@ impl Model {
             Some(_) => return Err(err("`public` must be true or false".into())),
         };
         let list = def.remove("list");
+        let localized = match def.remove("localized") {
+            None => None,
+            Some(Value::Bool(b)) => Some(b),
+            Some(_) => return Err(err("`localized` must be true or false".into())),
+        };
         let types_def = def.remove("types");
         let root_types = def.remove("root_types");
         let default_type = take_str(&mut def, "default_type")?;
@@ -351,6 +358,9 @@ impl Model {
         if let Some(p) = public {
             schema.insert("x-cms-public".into(), json!(p));
         }
+        if let Some(l) = localized {
+            schema.insert("x-cms-localized".into(), json!(l));
+        }
         if let Some(l) = list {
             schema.insert("x-cms-list".into(), l);
         }
@@ -410,6 +420,11 @@ impl Model {
             Some(Value::Bool(b)) => *b,
             Some(_) => return Err(err("`x-cms-public` must be true or false".into())),
         };
+        let localized = match schema.get("x-cms-localized") {
+            None => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err(err("`x-cms-localized` must be true or false".into())),
+        };
         match schema.get("x-cms-revisions") {
             None => {}
             Some(Value::String(s)) if s == "all" => {}
@@ -450,6 +465,11 @@ impl Model {
                 && let Some(w) = default_widget(f)
             {
                 f.insert("x-cms-widget".into(), json!(w));
+            }
+            if let Some(v) = f.get("x-cms-localized")
+                && !v.is_boolean()
+            {
+                return Err(err(format!("field `{fname}`: `x-cms-localized` must be true or false")));
             }
             if Some(fname.as_str()) == slug_field.as_deref() && !f.contains_key("pattern") {
                 f.insert("pattern".into(), json!(SLUG_PATTERN));
@@ -508,6 +528,7 @@ impl Model {
             title_field,
             slug_field,
             public,
+            localized,
             fields,
             schema,
             source: None,
@@ -613,6 +634,19 @@ impl Model {
         self.kind == ModelKind::Singleton
     }
 
+    /// Fields of a localized model that every language shares (`x-cms-localized: false`): a
+    /// save of one variant writes them to all of them.
+    pub fn shared_fields(&self) -> Vec<&str> {
+        if !self.localized {
+            return Vec::new();
+        }
+        self.fields
+            .iter()
+            .filter(|f| f.schema.get("x-cms-localized") == Some(&Value::Bool(false)))
+            .map(|f| f.name.as_str())
+            .collect()
+    }
+
     /// Validates entry data, with error paths prefixed by `prefix` (e.g. `/data`).
     pub fn validate(&self, data: &Value, prefix: &str) -> Vec<FieldError> {
         self.validator.errors(data, prefix)
@@ -663,17 +697,18 @@ impl Model {
             .collect()
     }
 
-    /// The site URL of an entry (`x-cms-url`, e.g. `/wiki/{path}`), with `{id}`, `{slug}`
-    /// and `{path}` filled in.
-    pub fn entry_url(&self, id: &str, slug: Option<&str>, path: Option<&str>) -> Option<String> {
+    /// The site URL of an entry (`x-cms-url`, e.g. `/wiki/{path}` or `/{locale}/wiki/{path}`),
+    /// with `{id}`, `{slug}`, `{path}` and `{locale}` filled in.
+    pub fn entry_url(&self, id: &str, slug: Option<&str>, path: Option<&str>, locale: &str) -> Option<String> {
         let pattern = self.schema.get("x-cms-url").and_then(Value::as_str)?;
-        Some(fill_url(pattern, id, slug, path))
+        Some(fill_url(pattern, id, slug, path, locale))
     }
 
-    /// Where links to a missing or unpublished entry point (`x-cms-missing-url`), with `{id}`.
-    pub fn missing_url(&self, id: &str) -> Option<String> {
+    /// Where links to a missing or unpublished entry point (`x-cms-missing-url`), with `{id}`
+    /// and `{locale}` (the linking page's language).
+    pub fn missing_url(&self, id: &str, locale: &str) -> Option<String> {
         let pattern = self.schema.get("x-cms-missing-url").and_then(Value::as_str)?;
-        Some(fill_url(pattern, id, None, None))
+        Some(fill_url(pattern, id, None, None, locale))
     }
 
     /// Revisions kept per entry: `x-cms-revisions: all` keeps every one (`Some(None)`), a
@@ -800,11 +835,19 @@ fn pascal_case(name: &str) -> String {
         .collect()
 }
 
-fn fill_url(pattern: &str, id: &str, slug: Option<&str>, path: Option<&str>) -> String {
-    pattern
+fn fill_url(pattern: &str, id: &str, slug: Option<&str>, path: Option<&str>, locale: &str) -> String {
+    let mut url = pattern
         .replace("{id}", id)
         .replace("{slug}", slug.unwrap_or(id))
-        .replace("{path}", path.or(slug).unwrap_or(id))
+        .replace("{path}", path.or(slug).unwrap_or(id));
+    if url.contains("{locale}") {
+        url = url.replace("{locale}", locale);
+        // An entry without a language leaves no empty segment behind.
+        while url.contains("//") && !url.contains("://") {
+            url = url.replace("//", "/");
+        }
+    }
+    url
 }
 
 /// The set of models a CMS serves, with a revision hash over all of them.

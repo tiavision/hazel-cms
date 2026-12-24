@@ -35,7 +35,10 @@ pub struct Revision {
 /// A new entry. `id`, `at` and `by` are chosen by the caller.
 #[derive(Debug, Clone)]
 pub struct NewEntry {
+    /// The entry id. A new language of an existing entry passes that entry's id.
     pub id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
     pub collection: String,
     pub slug: Option<String>,
     pub data: Map<String, Value>,
@@ -55,6 +58,8 @@ pub struct NewEntry {
 pub struct EntryUpdate {
     pub collection: String,
     pub id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
     /// Optimistic lock: the save fails with [`crate::StoreError::Conflict`] unless the entry
     /// is still at this revision.
     pub expected_rev: Option<i64>,
@@ -65,6 +70,9 @@ pub struct EntryUpdate {
     pub parent_id: Option<Option<String>>,
     /// Trees with page types: the type after the save (the current one when unchanged).
     pub page_type: Option<String>,
+    /// Localized models: values of shared fields (`x-cms-localized: false`) to write into the
+    /// entry's other language variants' drafts in the same transaction (`null` removes one).
+    pub shared: Map<String, Value>,
     pub by: String,
     pub at: String,
     pub revision: RevisionMeta,
@@ -74,6 +82,11 @@ pub struct EntryUpdate {
 #[derive(Debug, Clone)]
 pub struct SingletonPut {
     pub collection: String,
+    /// Localized models: values of shared fields (`x-cms-localized: false`) to write into the
+    /// entry's other language variants' drafts in the same transaction (`null` removes one).
+    pub shared: Map<String, Value>,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
     pub expected_rev: Option<i64>,
     pub data: Map<String, Value>,
     pub by: String,
@@ -127,7 +140,7 @@ pub struct Sort {
     pub desc: bool,
 }
 
-/// Where a page ended: the sort value and id of its last entry.
+/// Where a page ended: the sort value and row key ([`Entry::row_id`]) of its last entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Position {
     pub value: Value,
@@ -137,6 +150,12 @@ pub struct Position {
 #[derive(Debug, Clone)]
 pub struct ListQuery {
     pub collection: String,
+    /// Only variants in this language (`""` for models that are not localized); `None` lists
+    /// every variant.
+    pub locale: Option<String>,
+    /// With `locale`: also entries that lack that language (or, for `Published`, have not
+    /// published it), in this language instead.
+    pub fallback: Option<String>,
     pub source: Source,
     pub status: Option<EntryStatus>,
     pub filters: Vec<Filter>,
@@ -311,6 +330,8 @@ pub struct ContentEvent {
     pub affected: Option<Affected>,
     /// The page's type, for tree models with types.
     pub page_type: Option<String>,
+    /// The variant's language, for localized models.
+    pub locale: Option<String>,
 }
 
 /// The `affected` ids of an event, or all entries when there are too many to list.
@@ -344,7 +365,11 @@ impl serde::Serialize for Affected {
 pub(crate) struct NewEvent<'a> {
     pub op: &'a str,
     pub collection: &'a str,
+    /// The shared entry id.
     pub entry_id: &'a str,
+    /// The variant's row and language.
+    pub row_id: &'a str,
+    pub locale: &'a str,
     pub rev: Option<i64>,
     pub path: Option<&'a str>,
     pub old_path: Option<&'a str>,
@@ -390,6 +415,9 @@ pub struct MediaQuery {
 pub struct MediaUse {
     pub collection: String,
     pub id: String,
+    /// The variant's language, for localized models.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub locale: String,
     /// Whether the published copy refers to it (else only the draft does).
     pub published: bool,
 }
@@ -508,6 +536,8 @@ pub struct TreeNode {
 pub struct EntryMove {
     pub collection: String,
     pub id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
     pub expected_rev: Option<i64>,
     /// The new parent; `None` for the top level.
     pub parent_id: Option<String>,
@@ -551,6 +581,8 @@ pub struct SearchDoc {
 pub struct Publish {
     pub collection: String,
     pub id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
     pub expected_rev: i64,
     pub by: String,
     pub at: String,
@@ -568,6 +600,8 @@ pub struct SearchQuery {
     pub collections: Vec<String>,
     /// `published` or `draft`.
     pub state: &'static str,
+    /// Only variants in this language (and entries of models that are not localized).
+    pub locale: Option<String>,
     pub limit: u32,
     /// Skip this many results (the cursor).
     pub offset: u32,
@@ -577,6 +611,8 @@ pub struct SearchQuery {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchHit {
     pub entry_id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
     pub collection: String,
     pub title: String,
     pub lead: String,
@@ -584,10 +620,24 @@ pub struct SearchHit {
     pub rank: f64,
 }
 
+/// One language variant of an entry, as lists show it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct VariantStatus {
+    #[serde(skip)]
+    pub entry_id: String,
+    pub locale: String,
+    /// `draft` or `published`.
+    pub status: String,
+    /// Published, and the draft has changes since.
+    pub changed: bool,
+}
+
 /// An entry that links to another.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Backlink {
+    /// The linking entry's id and the language of the variant that links.
     pub source_id: String,
+    pub locale: String,
     pub collection: String,
     /// Fields the links are in.
     pub fields: Vec<String>,

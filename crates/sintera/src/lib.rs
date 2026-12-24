@@ -51,12 +51,12 @@ pub mod openapi {
 
     /// The public API spec for the models of a config.
     pub fn public(models: &Models, config: &crate::Config) -> serde_json::Value {
-        openapi::public_spec(models, &server(config), &config.auth)
+        openapi::public_spec(models, &server(config), &config.auth, &config.locales)
     }
 
     /// The admin API spec for the models of a config.
     pub fn admin(models: &Models, config: &crate::Config) -> serde_json::Value {
-        openapi::admin_spec(models, &server(config), &config.auth)
+        openapi::admin_spec(models, &server(config), &config.auth, &config.locales)
     }
 
     /// The generic admin spec the admin UI is type-checked against: entry operations with
@@ -77,6 +77,7 @@ pub mod openapi {
             search_mode: Default::default(),
             webhook_debounce: Default::default(),
             mcp: false,
+            locales: Vec::new(),
         })
     }
 }

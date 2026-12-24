@@ -58,6 +58,8 @@ async fn all_entries(state: &AppState, m: &Model) -> Result<Vec<Entry>, StoreErr
             .store()
             .list_entries(&ListQuery {
                 collection: m.name.clone(),
+                locale: None,
+                fallback: None,
                 source: Source::Draft,
                 status: None,
                 filters: vec![],
@@ -90,19 +92,24 @@ fn safe_segment(s: &str) -> Option<&str> {
     ok.then_some(s)
 }
 
-/// The file (relative to the output directory) a published entry goes to.
-fn file_of(m: &Model, e: &Entry, parents: &HashSet<String>) -> PathBuf {
+/// The file (relative to the output directory) a published entry goes to. A localized
+/// entry's variants go under a folder per language: `de/pages/…`.
+fn file_of(m: &Model, e: &Entry, parents: &HashSet<(String, String)>) -> PathBuf {
+    let base = match safe_segment(&e.locale) {
+        Some(l) => PathBuf::from(l),
+        None => PathBuf::new(),
+    };
     if m.is_singleton() {
-        return PathBuf::from(format!("{}.md", m.name));
+        return base.join(format!("{}.md", m.name));
     }
-    let mut p = PathBuf::from(&m.name);
+    let mut p = base.join(&m.name);
     if let Some(path) = e.published_path.as_deref().filter(|_| m.is_tree()) {
         let segs: Option<Vec<&str>> = path.split('/').map(safe_segment).collect();
         if let Some(segs) = segs {
             for s in &segs {
                 p.push(s);
             }
-            if parents.contains(path) {
+            if parents.contains(&(e.locale.clone(), path.to_owned())) {
                 p.push("index.md");
             } else {
                 p.set_extension("md");
@@ -147,35 +154,42 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
             }
         }
     }
-    let parents: HashSet<String> = entries
+    let parents: HashSet<(String, String)> = entries
         .iter()
-        .filter_map(|(_, e)| e.published_path.as_deref())
-        .filter_map(|p| p.rsplit_once('/').map(|(parent, _)| parent.to_owned()))
-        .flat_map(|p| {
+        .filter_map(|(_, e)| Some((e.locale.clone(), e.published_path.as_deref()?)))
+        .filter_map(|(l, p)| p.rsplit_once('/').map(|(parent, _)| (l, parent.to_owned())))
+        .flat_map(|(l, p)| {
             // Every ancestor of a published page has children.
-            let mut all = vec![p.clone()];
+            let mut all = vec![(l.clone(), p.clone())];
             let mut cur = p.as_str();
             while let Some((up, _)) = cur.rsplit_once('/') {
-                all.push(up.to_owned());
+                all.push((l.clone(), up.to_owned()));
                 cur = up;
             }
             all
         })
         .collect();
-    let files: HashMap<String, PathBuf> = entries
+    let files: HashMap<(String, String), PathBuf> = entries
         .iter()
-        .map(|(m, e)| (e.id.clone(), file_of(m, e, &parents)))
+        .map(|(m, e)| ((e.id.clone(), e.locale.clone()), file_of(m, e, &parents)))
         .collect();
+    // A link goes to the target in the linking page's language, else the default one.
+    let default = state.default_locale().to_owned();
+    let target = |id: &str, locale: &str| {
+        [locale, default.as_str(), ""]
+            .iter()
+            .find_map(|l| files.get(&(id.to_owned(), (*l).to_owned())))
+    };
 
     let mut report = ExportReport::default();
     let mut mentioned = String::new();
     for (m, e) in &entries {
-        let file = &files[&e.id];
+        let file = &files[&(e.id.clone(), e.locale.clone())];
         let mut data: Map<String, Value> = e.published.clone().unwrap_or_default();
         mentioned.push_str(&Value::Object(data.clone()).to_string());
         for f in m.markdown_fields() {
             if let Some(Value::String(s)) = data.get_mut(f) {
-                *s = markdown::rewrite_entry_refs(s, |r| files.get(&r.id).map(|to| relative(file, to)));
+                *s = markdown::rewrite_entry_refs(s, |r| target(&r.id, &e.locale).map(|to| relative(file, to)));
             }
         }
         let body = main_field(m)
@@ -184,6 +198,9 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
             .unwrap_or_default();
         let mut front = Map::new();
         front.insert("id".into(), Value::String(e.id.clone()));
+        if !e.locale.is_empty() {
+            front.insert("locale".into(), Value::String(e.locale.clone()));
+        }
         if let Some(p) = &e.published_path {
             front.insert("path".into(), Value::String(p.clone()));
         } else if let Some(s) = &e.published_slug {

@@ -11,6 +11,7 @@ fn obj(v: Value) -> Map<String, Value> {
 
 fn new_entry(collection: &str, slug: &str, data: Value, tree: bool, parent: Option<&str>) -> NewEntry {
     NewEntry {
+        locale: String::new(),
         id: sintera_core::entry::new_id(),
         collection: collection.into(),
         slug: Some(slug.into()),
@@ -27,6 +28,8 @@ fn new_entry(collection: &str, slug: &str, data: Value, tree: bool, parent: Opti
 
 fn update(e: &sintera_core::Entry, data: Value, slug: &str, parent: Option<Option<&str>>) -> EntryUpdate {
     EntryUpdate {
+        shared: Default::default(),
+        locale: String::new(),
         collection: e.collection.clone(),
         id: e.id.clone(),
         expected_rev: Some(e.rev),
@@ -51,10 +54,14 @@ async fn crud(store: &dyn Store) {
     assert_eq!(e.status, EntryStatus::Draft);
     assert_eq!(e.path, None);
 
-    let found = store.get_entry("posts", Lookup::Slug("hello")).await.unwrap().unwrap();
+    let found = store
+        .get_entry("posts", "", Lookup::Slug("hello"))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(found.id, e.id);
     assert!(
-        store.get_entry("other", Lookup::Id(&e.id)).await.unwrap().is_none(),
+        store.get_entry("other", "", Lookup::Id(&e.id)).await.unwrap().is_none(),
         "scoped to its collection"
     );
 
@@ -85,7 +92,7 @@ async fn crud(store: &dyn Store) {
     }
 
     let published = store
-        .publish_entry("posts", &e.id, 2, "tester", &sintera_core::time::now())
+        .publish_entry("posts", &e.id, "", 2, "tester", &sintera_core::time::now())
         .await
         .unwrap();
     assert_eq!(published.status, EntryStatus::Published);
@@ -102,28 +109,28 @@ async fn crud(store: &dyn Store) {
         "saving leaves the published copy"
     );
     assert!(matches!(
-        store.publish_entry("posts", &e.id, 2, "tester", "x").await,
+        store.publish_entry("posts", &e.id, "", 2, "tester", "x").await,
         Err(StoreError::Conflict(_))
     ));
 
-    let un = store.unpublish_entry("posts", &e.id, "tester", "x").await.unwrap();
+    let un = store.unpublish_entry("posts", &e.id, "", "tester", "x").await.unwrap();
     assert_eq!(un.status, EntryStatus::Draft);
     assert!(un.published.is_none());
 
     assert!(matches!(
         store
-            .delete_entry("posts", &e.id, Some(1), "tester", &sintera_core::time::now())
+            .delete_entry("posts", &e.id, "", Some(1), "tester", &sintera_core::time::now())
             .await,
         Err(StoreError::Conflict(_))
     ));
     store
-        .delete_entry("posts", &e.id, Some(3), "tester", &sintera_core::time::now())
+        .delete_entry("posts", &e.id, "", Some(3), "tester", &sintera_core::time::now())
         .await
         .unwrap();
-    assert!(store.get_entry("posts", Lookup::Id(&e.id)).await.unwrap().is_none());
+    assert!(store.get_entry("posts", "", Lookup::Id(&e.id)).await.unwrap().is_none());
     assert!(matches!(
         store
-            .delete_entry("posts", &e.id, None, "tester", &sintera_core::time::now())
+            .delete_entry("posts", &e.id, "", None, "tester", &sintera_core::time::now())
             .await,
         Err(StoreError::NotFound)
     ));
@@ -198,14 +205,14 @@ async fn tree(store: &dyn Store) {
         .unwrap();
     assert_eq!(renamed.path.as_deref(), Some("guides/install"));
     let l = store
-        .get_entry("pages", Lookup::Path("guides/install/linux"))
+        .get_entry("pages", "", Lookup::Path("guides/install/linux"))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(l.id, linux.id);
     assert!(
         store
-            .get_entry("pages", Lookup::Path("guides/setup/linux"))
+            .get_entry("pages", "", Lookup::Path("guides/setup/linux"))
             .await
             .unwrap()
             .is_none()
@@ -240,7 +247,7 @@ async fn tree(store: &dyn Store) {
     assert_eq!(moved.parent_id, None);
     assert!(
         store
-            .get_entry("pages", Lookup::Path("install/mac"))
+            .get_entry("pages", "", Lookup::Path("install/mac"))
             .await
             .unwrap()
             .is_some()
@@ -249,7 +256,7 @@ async fn tree(store: &dyn Store) {
     // A page with children cannot be deleted.
     assert!(matches!(
         store
-            .delete_entry("pages", &moved.id, None, "tester", &sintera_core::time::now())
+            .delete_entry("pages", &moved.id, "", None, "tester", &sintera_core::time::now())
             .await,
         Err(StoreError::HasChildren)
     ));
@@ -278,12 +285,14 @@ async fn lists(store: &dyn Store) {
             .unwrap();
         if i % 2 == 0 {
             store
-                .publish_entry("items", &e.id, 1, "t", &format!("2026-12-0{}T00:00:00.000Z", i + 1))
+                .publish_entry("items", &e.id, "", 1, "t", &format!("2026-12-0{}T00:00:00.000Z", i + 1))
                 .await
                 .unwrap();
         }
     }
     let base = ListQuery {
+        fallback: None,
+        locale: None,
         parent: None,
         links: None,
         page_types: None,
@@ -317,6 +326,8 @@ async fn lists(store: &dyn Store) {
 
     // Descending by a number field.
     let q = ListQuery {
+        fallback: None,
+        locale: None,
         parent: None,
         links: None,
         page_types: None,
@@ -335,6 +346,8 @@ async fn lists(store: &dyn Store) {
     assert_eq!(ns, [4, 3, 2]);
     let page2 = store
         .list_entries(&ListQuery {
+            fallback: None,
+            locale: None,
             parent: None,
             links: None,
             page_types: None,
@@ -349,6 +362,8 @@ async fn lists(store: &dyn Store) {
 
     // Published only, newest first.
     let q = ListQuery {
+        fallback: None,
+        locale: None,
         parent: None,
         links: None,
         page_types: None,
@@ -372,6 +387,8 @@ async fn lists(store: &dyn Store) {
 
     // Filters: equality and array membership.
     let q = ListQuery {
+        fallback: None,
+        locale: None,
         parent: None,
         links: None,
         page_types: None,
@@ -393,6 +410,8 @@ async fn lists(store: &dyn Store) {
         .collect();
     assert_eq!(titles, ["Bravo", "Delta"]);
     let q = ListQuery {
+        fallback: None,
+        locale: None,
         parent: None,
         links: None,
         page_types: None,
@@ -406,6 +425,8 @@ async fn lists(store: &dyn Store) {
     };
     assert_eq!(store.list_entries(&q).await.unwrap().items.len(), 1);
     let q = ListQuery {
+        fallback: None,
+        locale: None,
         parent: None,
         links: None,
         page_types: None,
@@ -417,8 +438,16 @@ async fn lists(store: &dyn Store) {
 }
 
 async fn singletons(store: &dyn Store) {
-    assert!(store.get_entry("settings", Lookup::Singleton).await.unwrap().is_none());
+    assert!(
+        store
+            .get_entry("settings", "", Lookup::Singleton)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let put = |data: Value, rev: Option<i64>| SingletonPut {
+        shared: Default::default(),
+        locale: String::new(),
         collection: "settings".into(),
         expected_rev: rev,
         data: obj(data),
@@ -454,7 +483,7 @@ async fn revisions(store: &dyn Store) {
     let mut new = new_entry("posts", "r1", json!({"title": "v1"}), false, None);
     new.revision = keep3.clone();
     let mut e = store.create_entry(new).await.unwrap();
-    let first = store.get_revision("posts", &e.id, 1).await.unwrap().unwrap();
+    let first = store.get_revision("posts", &e.id, "", 1).await.unwrap().unwrap();
     assert_eq!(
         (first.data.clone(), first.by_name.as_deref(), first.published),
         (obj(json!({"title": "v1"})), Some("Ana"), false)
@@ -465,7 +494,7 @@ async fn revisions(store: &dyn Store) {
     u.revision = keep3.clone();
     e = store.update_entry(u).await.unwrap();
     e = store
-        .publish_entry("posts", &e.id, 2, "t", &sintera_core::time::now())
+        .publish_entry("posts", &e.id, "", 2, "t", &sintera_core::time::now())
         .await
         .unwrap();
     for i in 3..=6 {
@@ -473,7 +502,7 @@ async fn revisions(store: &dyn Store) {
         u.revision = keep3.clone();
         e = store.update_entry(u).await.unwrap();
     }
-    let all = store.list_revisions("posts", &e.id, None, 50).await.unwrap();
+    let all = store.list_revisions("posts", &e.id, "", None, 50).await.unwrap();
     let revs: Vec<(i64, bool)> = all.iter().map(|r| (r.rev, r.published)).collect();
     assert_eq!(
         revs,
@@ -483,10 +512,10 @@ async fn revisions(store: &dyn Store) {
     assert_eq!(all[0].data, e.data, "the newest revision is the current draft");
 
     // Paging, and lookups that miss.
-    let older = store.list_revisions("posts", &e.id, Some(5), 2).await.unwrap();
+    let older = store.list_revisions("posts", &e.id, "", Some(5), 2).await.unwrap();
     assert_eq!(older.iter().map(|r| r.rev).collect::<Vec<_>>(), [4, 2]);
-    assert!(store.get_revision("posts", &e.id, 3).await.unwrap().is_none());
-    assert!(store.get_revision("pages", &e.id, 6).await.unwrap().is_none());
+    assert!(store.get_revision("posts", &e.id, "", 3).await.unwrap().is_none());
+    assert!(store.get_revision("pages", &e.id, "", 6).await.unwrap().is_none());
 
     // Without a limit, everything stays.
     let mut other = store
@@ -500,7 +529,11 @@ async fn revisions(store: &dyn Store) {
             .unwrap();
     }
     assert_eq!(
-        store.list_revisions("posts", &other.id, None, 50).await.unwrap().len(),
+        store
+            .list_revisions("posts", &other.id, "", None, 50)
+            .await
+            .unwrap()
+            .len(),
         6
     );
 
@@ -514,12 +547,12 @@ async fn revisions(store: &dyn Store) {
 
     // Deleting the entry deletes its history.
     store
-        .delete_entry("posts", &other.id, None, "tester", &sintera_core::time::now())
+        .delete_entry("posts", &other.id, "", None, "tester", &sintera_core::time::now())
         .await
         .unwrap();
     assert!(
         store
-            .list_revisions("posts", &other.id, None, 50)
+            .list_revisions("posts", &other.id, "", None, 50)
             .await
             .unwrap()
             .is_empty()
@@ -533,16 +566,22 @@ async fn published_places(store: &dyn Store) {
         .create_entry(new_entry("posts", "hello", json!({}), false, None))
         .await
         .unwrap();
-    let flat = store.publish_entry("posts", &flat.id, 1, "t", &now()).await.unwrap();
+    let flat = store
+        .publish_entry("posts", &flat.id, "", 1, "t", &now())
+        .await
+        .unwrap();
     let flat = store
         .update_entry(update(&flat, json!({}), "hello-there", None))
         .await
         .unwrap();
     assert_eq!(flat.published_slug.as_deref(), Some("hello"));
-    let by = |s| store.get_entry("posts", Lookup::PublishedSlug(s));
+    let by = |s| store.get_entry("posts", "", Lookup::PublishedSlug(s));
     assert_eq!(by("hello").await.unwrap().unwrap().id, flat.id);
     assert!(by("hello-there").await.unwrap().is_none());
-    store.publish_entry("posts", &flat.id, 2, "t", &now()).await.unwrap();
+    store
+        .publish_entry("posts", &flat.id, "", 2, "t", &now())
+        .await
+        .unwrap();
     assert!(by("hello").await.unwrap().is_none());
     assert_eq!(by("hello-there").await.unwrap().unwrap().id, flat.id);
 
@@ -555,10 +594,16 @@ async fn published_places(store: &dyn Store) {
         .create_entry(new_entry("pages", "setup", json!({}), true, Some(&guides.id)))
         .await
         .unwrap();
-    let guides = store.publish_entry("pages", &guides.id, 1, "t", &now()).await.unwrap();
-    let setup = store.publish_entry("pages", &setup.id, 1, "t", &now()).await.unwrap();
+    let guides = store
+        .publish_entry("pages", &guides.id, "", 1, "t", &now())
+        .await
+        .unwrap();
+    let setup = store
+        .publish_entry("pages", &setup.id, "", 1, "t", &now())
+        .await
+        .unwrap();
     assert_eq!(setup.published_path.as_deref(), Some("guides/setup"));
-    let path = |p| store.get_entry("pages", Lookup::PublishedPath(p));
+    let path = |p| store.get_entry("pages", "", Lookup::PublishedPath(p));
     let guides = store
         .update_entry(update(&guides, json!({}), "docs", None))
         .await
@@ -570,7 +615,10 @@ async fn published_places(store: &dyn Store) {
         "the public path does not, yet"
     );
     assert!(path("docs/setup").await.unwrap().is_none());
-    store.publish_entry("pages", &guides.id, 2, "t", &now()).await.unwrap();
+    store
+        .publish_entry("pages", &guides.id, "", 2, "t", &now())
+        .await
+        .unwrap();
     assert_eq!(
         path("docs/setup").await.unwrap().unwrap().id,
         setup.id,
@@ -587,16 +635,21 @@ async fn published_places(store: &dyn Store) {
         .create_entry(new_entry("pages", "note", json!({}), true, Some(&drafts.id)))
         .await
         .unwrap();
-    let note = store.publish_entry("pages", &note.id, 1, "t", &now()).await.unwrap();
+    let note = store
+        .publish_entry("pages", &note.id, "", 1, "t", &now())
+        .await
+        .unwrap();
     assert_eq!(note.published_path.as_deref(), Some("drafts/note"));
 
     // Unpublishing frees the public URL.
-    let note = store.unpublish_entry("pages", &note.id, "t", &now()).await.unwrap();
+    let note = store.unpublish_entry("pages", &note.id, "", "t", &now()).await.unwrap();
     assert_eq!((note.published_slug, note.published_path), (None, None));
     assert!(path("drafts/note").await.unwrap().is_none());
 
     // The published list sorts by the published path.
     let mut q = ListQuery {
+        fallback: None,
+        locale: None,
         parent: None,
         links: None,
         page_types: None,
@@ -643,16 +696,28 @@ async fn events(store: &dyn Store) {
         .update_entry(update(&a, json!({ "x": 1 }), "a", None))
         .await
         .unwrap();
-    let a = store.publish_entry("pages", &a.id, a.rev, "ed", &now()).await.unwrap();
-    let b = store.publish_entry("pages", &b.id, b.rev, "ed", &now()).await.unwrap();
+    let a = store
+        .publish_entry("pages", &a.id, "", a.rev, "ed", &now())
+        .await
+        .unwrap();
+    let b = store
+        .publish_entry("pages", &b.id, "", b.rev, "ed", &now())
+        .await
+        .unwrap();
     let a = store
         .update_entry(update(&a, json!({ "x": 1 }), "c", None))
         .await
         .unwrap();
-    store.publish_entry("pages", &a.id, a.rev, "ed", &now()).await.unwrap();
-    store.unpublish_entry("pages", &b.id, "ed", &now()).await.unwrap();
-    store.unpublish_entry("pages", &b.id, "ed", &now()).await.unwrap(); // not published: no event
-    store.delete_entry("pages", &b.id, None, "ed", &now()).await.unwrap();
+    store
+        .publish_entry("pages", &a.id, "", a.rev, "ed", &now())
+        .await
+        .unwrap();
+    store.unpublish_entry("pages", &b.id, "", "ed", &now()).await.unwrap();
+    store.unpublish_entry("pages", &b.id, "", "ed", &now()).await.unwrap(); // not published: no event
+    store
+        .delete_entry("pages", &b.id, "", None, "ed", &now())
+        .await
+        .unwrap();
 
     let evs = store.events_after(start, 100).await.unwrap();
     type Row<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>, bool);

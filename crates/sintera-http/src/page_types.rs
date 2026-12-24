@@ -24,12 +24,17 @@ pub(crate) fn requested(m: &Model, body: &Value) -> Result<Option<String>, ApiEr
 }
 
 /// The type of the page `parent_id` (its draft), or `None` for the top level.
-async fn parent_type(state: &AppState, m: &Model, parent_id: Option<&str>) -> Result<Option<String>, ApiError> {
+async fn parent_type(
+    state: &AppState,
+    m: &Model,
+    parent_id: Option<&str>,
+    locale: &str,
+) -> Result<Option<String>, ApiError> {
     let Some(p) = parent_id else { return Ok(None) };
     // A missing parent is reported by the store as a field error; let it.
     Ok(state
         .store()
-        .get_entry(&m.name, Lookup::Id(p))
+        .get_entry(&m.name, locale, Lookup::Id(p))
         .await?
         .and_then(|e| m.type_or_default(e.page_type.as_deref())))
 }
@@ -39,13 +44,14 @@ pub(crate) async fn check_place(
     state: &AppState,
     m: &Model,
     parent_id: Option<&str>,
+    locale: &str,
     ty: Option<&str>,
     at: &str,
 ) -> Result<(), ApiError> {
     let Some(ty) = ty.filter(|_| m.has_types()) else {
         return Ok(());
     };
-    let parent = parent_type(state, m, parent_id).await?;
+    let parent = parent_type(state, m, parent_id, locale).await?;
     if m.may_place(parent.as_deref(), ty) {
         return Ok(());
     }
@@ -58,11 +64,17 @@ pub(crate) async fn check_place(
 }
 
 /// 422 unless every child of `id` may stay under a page of type `ty` (after a type change).
-pub(crate) async fn check_children(state: &AppState, m: &Model, id: &str, ty: Option<&str>) -> Result<(), ApiError> {
+pub(crate) async fn check_children(
+    state: &AppState,
+    m: &Model,
+    id: &str,
+    locale: &str,
+    ty: Option<&str>,
+) -> Result<(), ApiError> {
     let Some(ty) = ty.filter(|_| m.has_types()) else {
         return Ok(());
     };
-    let nodes = state.store().tree_nodes(&m.name, Source::Draft, None).await?;
+    let nodes = state.store().tree_nodes(&m.name, locale, Source::Draft, None).await?;
     for n in nodes.iter().filter(|n| n.parent_id.as_deref() == Some(id)) {
         let child = m.type_or_default(n.page_type.as_deref()).unwrap_or_default();
         if !m.may_place(Some(ty), &child) {

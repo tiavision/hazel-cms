@@ -13,6 +13,10 @@ pub const MAX_LIMIT: u32 = 100;
 
 pub struct ParsedList {
     pub query: ListQuery,
+    /// The `locale` asked for, checked by [`ParsedList::resolve_locale`].
+    pub locale: Option<String>,
+    /// `fallback=true`: entries missing in `locale` in the default language.
+    pub fallback: bool,
     pub fields: Option<Vec<String>>,
     pub sort: String,
 }
@@ -52,6 +56,8 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
     let mut search = None;
     let mut links = None;
     let mut page_types = None;
+    let mut locale = None;
+    let mut fallback = false;
     for (k, v) in pairs {
         match k.as_str() {
             "limit" => {
@@ -94,6 +100,14 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
                     "broken" => Some(sintera_store::LinkFilter::Broken),
                     "orphans" => Some(sintera_store::LinkFilter::Orphans),
                     _ => return Err(ApiError::bad_request("`links` must be `broken` or `orphans`")),
+                };
+            }
+            "locale" if model.localized => locale = Some(v),
+            "fallback" if model.localized => {
+                fallback = match v.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(ApiError::bad_request("`fallback` is `true` or `false`")),
                 };
             }
             "type" if model.has_types() => page_types = Some(type_filter(model, &v)?),
@@ -148,7 +162,11 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
     };
     let after = cursor.map(|c| decode_cursor(&c, &sort_str)).transpose()?;
     Ok(ParsedList {
+        locale,
+        fallback,
         query: ListQuery {
+            locale: None,
+            fallback: None,
             parent: None,
             links,
             page_types,
@@ -164,6 +182,19 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool) -> Result<ParsedList
         fields,
         sort: sort_str,
     })
+}
+
+impl ParsedList {
+    /// Checks the `locale` against the configured ones and limits the list to that language
+    /// (the default when none was asked for).
+    pub fn resolve_locale(&mut self, state: &crate::state::AppState, model: &Model) -> Result<String, ApiError> {
+        let locale = state.locale_for(model, self.locale.as_deref())?;
+        if self.fallback && !locale.is_empty() {
+            self.query.fallback = Some(state.default_locale().to_owned());
+        }
+        self.query.locale = Some(locale.clone());
+        Ok(locale)
+    }
 }
 
 fn filter(model: &Model, name: &str, raw: &str) -> Result<Filter, ApiError> {

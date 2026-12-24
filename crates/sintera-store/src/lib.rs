@@ -34,7 +34,7 @@ pub enum StoreError {
     /// A unique slug or path is already taken. Carries the data field or system column.
     #[error("{0} is already in use")]
     Duplicate(&'static str),
-    #[error("the parent entry does not exist in this collection")]
+    #[error("the parent entry does not exist in this collection (in this language)")]
     ParentNotFound,
     #[error("an entry cannot be moved below itself")]
     Cycle,
@@ -68,8 +68,21 @@ pub trait Store: Send + Sync + 'static {
     /// Inserts a new entry. For a tree, computes `path` and `position` from the parent.
     async fn create_entry(&self, new: NewEntry) -> Result<Entry>;
 
-    /// Finds one entry of a collection, whatever its status.
-    async fn get_entry(&self, collection: &str, lookup: Lookup<'_>) -> Result<Option<Entry>>;
+    /// Finds one entry's variant in `locale` (`""` for models that are not localized), whatever
+    /// its status.
+    async fn get_entry(&self, collection: &str, locale: &str, lookup: Lookup<'_>) -> Result<Option<Entry>>;
+
+    /// Every language variant of an entry, by locale.
+    async fn entry_variants(&self, collection: &str, id: &str) -> Result<Vec<Entry>>;
+
+    /// The language variants of these entries (of one collection): which exist, and whether
+    /// each is published. Entries that are not localized are left out.
+    async fn variant_status(&self, collection: &str, ids: &[String]) -> Result<Vec<VariantStatus>>;
+
+    /// Makes a collection's stored variants match its model: a localized model's entries saved
+    /// without a language get `default_locale`; a model that is no longer localized uses the
+    /// default language's variants. Returns how many rows changed.
+    async fn normalize_locales(&self, collection: &str, localized: bool, default_locale: &str) -> Result<u64>;
 
     /// One page of a collection's entries.
     async fn list_entries(&self, query: &ListQuery) -> Result<Page>;
@@ -81,11 +94,12 @@ pub trait Store: Send + Sync + 'static {
     /// Creates or replaces a singleton's draft. Returns the entry and whether it was created.
     async fn put_singleton(&self, put: SingletonPut) -> Result<(Entry, bool)>;
 
-    /// Deletes an entry. Refused for a tree entry with children.
+    /// Deletes an entry's variant in `locale`. Refused for a tree page with children.
     async fn delete_entry(
         &self,
         collection: &str,
         id: &str,
+        locale: &str,
         expected_rev: Option<i64>,
         by: &str,
         at: &str,
@@ -94,10 +108,19 @@ pub trait Store: Send + Sync + 'static {
     /// Copies the draft to the published copy, if the draft is still at `expected_rev`, and
     /// with it the slug, parent and path the public API serves. In a tree, published
     /// descendants' public paths follow a renamed or moved page.
-    async fn publish_entry(&self, collection: &str, id: &str, expected_rev: i64, by: &str, at: &str) -> Result<Entry> {
+    async fn publish_entry(
+        &self,
+        collection: &str,
+        id: &str,
+        locale: &str,
+        expected_rev: i64,
+        by: &str,
+        at: &str,
+    ) -> Result<Entry> {
         self.publish(Publish {
             collection: collection.to_owned(),
             id: id.to_owned(),
+            locale: locale.to_owned(),
             expected_rev,
             by: by.to_owned(),
             at: at.to_owned(),
@@ -116,6 +139,7 @@ pub trait Store: Send + Sync + 'static {
         &self,
         collection: &str,
         id: &str,
+        locale: &str,
         draft: &Derived,
         published: Option<(&Derived, Option<&str>)>,
     ) -> Result<()>;
@@ -127,29 +151,33 @@ pub trait Store: Send + Sync + 'static {
     /// Full-text search, best first. SQLite: FTS5 with bm25.
     async fn search(&self, q: &SearchQuery) -> Result<Vec<SearchHit>>;
 
-    /// The entries that link to `target_id` in their `state` copy (`draft` or `published`).
-    async fn backlinks(&self, target_id: &str, state: &str) -> Result<Vec<Backlink>>;
+    /// The entries that link to `target_id` in their `state` copy (`draft` or `published`);
+    /// with `locale`, only variants in that language and entries that are not localized.
+    async fn backlinks(&self, target_id: &str, state: &str, locale: Option<&str>) -> Result<Vec<Backlink>>;
 
-    /// Entries by id, in any collection; missing ids are left out.
-    async fn get_entries(&self, ids: &[String]) -> Result<Vec<Entry>>;
+    /// Entries by id, in any collection, one variant each: the first of `locales` it has (an
+    /// entry that is not localized always matches). Missing ids are left out.
+    async fn get_entries(&self, ids: &[String], locales: &[String]) -> Result<Vec<Entry>>;
 
     /// Entries of `collections` whose draft title field (`title_field` per collection) equals
-    /// `title`, ignoring case. For resolving `[[Title]]` links.
-    async fn find_by_title(&self, collections: &[(&str, &str)], title: &str) -> Result<Vec<Entry>>;
+    /// `title`, ignoring case, one variant each as [`Store::get_entries`] picks. For resolving
+    /// `[[Title]]` links.
+    async fn find_by_title(&self, collections: &[(&str, &str)], title: &str, locales: &[String]) -> Result<Vec<Entry>>;
 
     /// An entry's revisions, newest first, older than `before` when given.
     async fn list_revisions(
         &self,
         collection: &str,
         entry_id: &str,
+        locale: &str,
         before: Option<i64>,
         limit: u32,
     ) -> Result<Vec<Revision>>;
 
     /// One revision of an entry.
-    async fn get_revision(&self, collection: &str, entry_id: &str, rev: i64) -> Result<Option<Revision>>;
+    async fn get_revision(&self, collection: &str, entry_id: &str, locale: &str, rev: i64) -> Result<Option<Revision>>;
 
-    /// Which of these entry ids, of any collection, have a published copy.
+    /// Which of these entry ids, of any collection, have a published copy (in any language).
     async fn published_ids(&self, ids: &[String]) -> Result<std::collections::HashSet<String>>;
 
     /// Events after `seq`, oldest first, at most `limit`.
@@ -173,18 +201,25 @@ pub trait Store: Send + Sync + 'static {
     /// Every page of a tree collection, in no particular order. `Published` reads each page's
     /// published parent, path, slug and title (pages never published keep their draft ones,
     /// so callers can walk past them).
-    async fn tree_nodes(&self, collection: &str, source: Source, title_field: Option<&str>) -> Result<Vec<TreeNode>>;
+    async fn tree_nodes(
+        &self,
+        collection: &str,
+        locale: &str,
+        source: Source,
+        title_field: Option<&str>,
+    ) -> Result<Vec<TreeNode>>;
 
     /// The ancestors of a tree page, root first, read as [`Store::tree_nodes`] does.
     async fn ancestors(
         &self,
         collection: &str,
         id: &str,
+        locale: &str,
         source: Source,
         title_field: Option<&str>,
     ) -> Result<Vec<TreeNode>>;
 
-    async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, at: &str) -> Result<Entry>;
+    async fn unpublish_entry(&self, collection: &str, id: &str, locale: &str, by: &str, at: &str) -> Result<Entry>;
 
     // --- Users, sessions, API keys, audit (M2) ---
 

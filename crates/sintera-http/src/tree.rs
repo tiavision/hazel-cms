@@ -18,6 +18,7 @@ use crate::body::{if_match, json_body};
 use crate::entry_json::public_entry;
 use crate::error::ApiError;
 use crate::listing;
+use crate::locales::{LocaleParams, add_locales};
 use crate::public::{json_with_etag, public_model};
 use crate::state::AppState;
 
@@ -226,13 +227,15 @@ pub async fn public_tree(
     _access: PublicAccess,
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
+    lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let m = tree_model(&state, &name)?;
     let q = tree_query(query.as_deref())?;
+    let locale = lp.resolve(&state, &m)?;
     let nodes = state
         .store()
-        .tree_nodes(&m.name, Source::Published, m.title_field.as_deref())
+        .tree_nodes(&m.name, &locale, Source::Published, m.title_field.as_deref())
         .await?;
     let l = layout(&nodes, q.root.as_deref(), q.depth, true)?;
     let items: Vec<TreeNodeBody> = l
@@ -272,9 +275,10 @@ pub async fn public_children(
         format!("{raw}&sort=position")
     };
     let mut parsed = listing::parse(&m, Some(&raw), false)?;
+    let locale = parsed.resolve_locale(&state, &m)?;
     let parent = state
         .store()
-        .get_entry(&m.name, sintera_store::Lookup::Id(&id))
+        .get_entry(&m.name, &locale, sintera_store::Lookup::Id(&id))
         .await?
         .filter(|e| e.published.is_some())
         .ok_or_else(|| ApiError::not_found("no such published entry"))?;
@@ -288,15 +292,21 @@ pub async fn public_children(
         .collect();
     let mut items = crate::public::with_published_relations(&state, &m, items).await?;
     crate::wiki::decorate(&state, &m, &sources, &mut items, opts).await?;
+    add_locales(&state, &m, &mut items, true).await?;
     let next = page.next.map(|p| listing::encode_cursor(&parsed.sort, &p));
     Ok(json_with_etag(&headers, &json!({ "items": items, "next": next })))
 }
 
 /// The published ancestors of a published page, root first.
-pub(crate) async fn breadcrumbs(state: &AppState, m: &Model, id: &str) -> Result<Vec<Breadcrumb>, ApiError> {
+pub(crate) async fn breadcrumbs(
+    state: &AppState,
+    m: &Model,
+    id: &str,
+    locale: &str,
+) -> Result<Vec<Breadcrumb>, ApiError> {
     let up = state
         .store()
-        .ancestors(&m.name, id, Source::Published, m.title_field.as_deref())
+        .ancestors(&m.name, id, locale, Source::Published, m.title_field.as_deref())
         .await?;
     Ok(up
         .into_iter()
@@ -315,6 +325,7 @@ pub async fn admin_tree(
     access: Access,
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
+    lp: LocaleParams,
 ) -> Result<axum::Json<AdminTreeBody>, ApiError> {
     let api = collection_api(&state, &name)?;
     let m = &api.model;
@@ -323,9 +334,10 @@ pub async fn admin_tree(
         return Err(ApiError::not_found(format!("`{name}` is not a tree")));
     }
     let q = tree_query(query.as_deref())?;
+    let locale = lp.resolve(&state, m)?;
     let nodes = state
         .store()
-        .tree_nodes(&m.name, Source::Draft, m.title_field.as_deref())
+        .tree_nodes(&m.name, &locale, Source::Draft, m.title_field.as_deref())
         .await?;
     let l = layout(&nodes, q.root.as_deref(), q.depth, false)?;
     let items = l
@@ -353,6 +365,7 @@ pub async fn move_entry(
     State(state): State<AppState>,
     access: Access,
     Path((name, id)): Path<(String, String)>,
+    lp: LocaleParams,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
@@ -376,20 +389,23 @@ pub async fn move_entry(
             message: format!("the body must be {{\"parent_id\": …, \"after\": …}}: {e}"),
         }])
     })?;
-    let current = load(&state, m, &id).await?;
+    let locale = lp.resolve(&state, m)?;
+    let current = load(&state, m, &id, &locale).await?;
     access.require(Action::Update {
         collection: &m.name,
         owner: &current.created_by,
     })?;
     if mv.parent_id != current.parent_id {
         let ty = m.type_or_default(current.page_type.as_deref());
-        crate::page_types::check_place(&state, m, mv.parent_id.as_deref(), ty.as_deref(), "/parent_id").await?;
+        crate::page_types::check_place(&state, m, mv.parent_id.as_deref(), &locale, ty.as_deref(), "/parent_id")
+            .await?;
     }
     let e = state
         .store()
         .move_entry(EntryMove {
             collection: m.name.clone(),
             id: id.clone(),
+            locale,
             expected_rev: expected,
             parent_id: mv.parent_id.clone(),
             after: mv.after.clone(),
@@ -411,5 +427,5 @@ pub async fn move_entry(
             Some(json!({ "parent_id": mv.parent_id, "after": mv.after })),
         )
         .await;
-    Ok(entry_response(StatusCode::OK, m, &e, None))
+    entry_response(&state, StatusCode::OK, m, &e, None).await
 }

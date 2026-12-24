@@ -40,6 +40,7 @@ pub(crate) async fn configure(pool: &SqlitePool, mode: &str, tokenizer: &str) ->
 #[derive(sqlx::FromRow)]
 struct HitRow {
     entry_id: String,
+    locale: String,
     collection: String,
     title: String,
     lead: String,
@@ -50,12 +51,15 @@ struct HitRow {
 pub(crate) async fn search(pool: &SqlitePool, q: &SearchQuery) -> Result<Vec<SearchHit>> {
     let (wt, wl, wb) = sintera_core::search::COLUMN_WEIGHTS;
     let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(format!(
-        "SELECT entry_id, collection, title, lead, body, \
+        "SELECT entry_id, locale, collection, title, lead, body, \
          bm25(sintera_search, 0, 0, 0, 0, 0, 0, 0, {wt}, {wl}, {wb}) AS rank \
          FROM sintera_search WHERE sintera_search MATCH "
     ));
     qb.push_bind(q.expr.clone());
     qb.push(" AND state = ").push_bind(q.state);
+    if let Some(l) = &q.locale {
+        qb.push(" AND locale IN ('', ").push_bind(l.clone()).push(")");
+    }
     if !q.collections.is_empty() {
         qb.push(" AND collection IN (");
         let mut sep = qb.separated(", ");
@@ -73,6 +77,7 @@ pub(crate) async fn search(pool: &SqlitePool, q: &SearchQuery) -> Result<Vec<Sea
         .into_iter()
         .map(|r| SearchHit {
             entry_id: r.entry_id,
+            locale: r.locale,
             collection: r.collection,
             title: r.title,
             lead: r.lead,
@@ -82,21 +87,31 @@ pub(crate) async fn search(pool: &SqlitePool, q: &SearchQuery) -> Result<Vec<Sea
         .collect())
 }
 
-pub(crate) async fn backlinks(pool: &SqlitePool, target_id: &str, state: &str) -> Result<Vec<Backlink>> {
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT l.source_id, e.collection, group_concat(DISTINCT l.field) FROM sintera_links l \
-         JOIN sintera_entries e ON e.id = l.source_id \
-         WHERE l.target_id = ? AND l.state = ? AND l.source_id <> l.target_id \
-         GROUP BY l.source_id, e.collection ORDER BY e.collection, l.source_id",
+/// Links to `target_id` (an entry id) from other entries; with `locale`, only from variants in
+/// that language and from entries that are not localized.
+pub(crate) async fn backlinks(
+    pool: &SqlitePool,
+    target_id: &str,
+    state: &str,
+    locale: Option<&str>,
+) -> Result<Vec<Backlink>> {
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT COALESCE(e.entry_id, e.id), e.locale, e.collection, group_concat(DISTINCT l.field) \
+         FROM sintera_links l JOIN sintera_entries e ON e.id = l.source_id \
+         WHERE l.target_id = ?1 AND l.state = ?2 AND COALESCE(e.entry_id, e.id) <> l.target_id \
+         AND (?3 IS NULL OR e.locale IN ('', ?3)) \
+         GROUP BY e.id ORDER BY e.collection, e.entry_id, e.locale",
     )
     .bind(target_id)
     .bind(state)
+    .bind(locale)
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(source_id, collection, fields)| Backlink {
+        .map(|(source_id, locale, collection, fields)| Backlink {
             source_id,
+            locale,
             collection,
             fields: fields.split(',').map(str::to_owned).collect(),
         })

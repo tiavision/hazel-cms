@@ -266,7 +266,7 @@ pub struct WebhookEvent {
     pub old_path: Option<String>,
     /// Whether the change is visible on the public site.
     pub public: bool,
-    /// The language of the changed variant. Always null until content localization exists.
+    /// The language of the changed version, for localized models; null otherwise.
     #[schema(nullable)]
     pub locale: Option<String>,
     pub by: String,
@@ -869,7 +869,7 @@ pub async fn queue_webhook_events(store: &dyn Store, debounce: Duration) -> Resu
                     path: e.path.clone(),
                     old_path: e.old_path.clone(),
                     public: e.public,
-                    locale: None,
+                    locale: e.locale.clone(),
                     by: e.by.clone(),
                     affected: e.affected.clone(),
                     page_type: e.page_type.clone(),

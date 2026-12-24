@@ -49,8 +49,23 @@ fn link_collections<'a>(state: &'a AppState, own: &'a Model) -> Vec<(&'a str, &'
     out
 }
 
+/// The variants a link from a page in `locale` may point at in model `target`: none for a
+/// model that is not localized, else that language, then the default.
+pub(crate) fn target_locales(state: &AppState, target: &Model, locale: &str) -> Vec<String> {
+    if target.localized {
+        state.locale_chain(locale)
+    } else {
+        vec![String::new()]
+    }
+}
+
 /// What a typed `[[target]]` resolves to: `Ok(None)` when nothing matches.
-async fn resolve_wiki_link(state: &AppState, m: &Model, target: &str) -> Result<Option<Entry>, Vec<Entry>> {
+async fn resolve_wiki_link(
+    state: &AppState,
+    m: &Model,
+    locale: &str,
+    target: &str,
+) -> Result<Option<Entry>, Vec<Entry>> {
     let store = state.store();
     // A path in a tree: the saving model's tree first, then any other tree.
     let path = target.trim_matches('/');
@@ -67,13 +82,15 @@ async fn resolve_wiki_link(state: &AppState, m: &Model, target: &str) -> Result<
             .collect();
         trees.sort_by_key(|x| x.name != m.name);
         for t in trees {
-            if let Ok(Some(e)) = store.get_entry(&t.name, Lookup::Path(path)).await {
-                return Ok(Some(e));
+            for l in target_locales(state, t, locale) {
+                if let Ok(Some(e)) = store.get_entry(&t.name, &l, Lookup::Path(path)).await {
+                    return Ok(Some(e));
+                }
             }
         }
     }
     let found = store
-        .find_by_title(&link_collections(state, m), target)
+        .find_by_title(&link_collections(state, m), target, &state.locale_chain(locale))
         .await
         .unwrap_or_default();
     // Matches in the saving model win over matches elsewhere.
@@ -89,7 +106,12 @@ async fn resolve_wiki_link(state: &AppState, m: &Model, target: &str) -> Result<
 /// Prepares Markdown fields for saving: `[[Page]]` links that match exactly one entry become
 /// `entry:` links, and the slug hints of `entry:` links are refreshed. An ambiguous `[[…]]`
 /// is a 422 that names the candidates.
-pub(crate) async fn prepare_save(state: &AppState, m: &Model, data: &mut Map<String, Value>) -> Result<(), ApiError> {
+pub(crate) async fn prepare_save(
+    state: &AppState,
+    m: &Model,
+    locale: &str,
+    data: &mut Map<String, Value>,
+) -> Result<(), ApiError> {
     for field in m.markdown_fields() {
         let Some(Value::String(source)) = data.get(field) else {
             continue;
@@ -99,7 +121,7 @@ pub(crate) async fn prepare_save(state: &AppState, m: &Model, data: &mut Map<Str
         let mut wiki = markdown::wiki_links(&source);
         wiki.reverse();
         for w in wiki {
-            match resolve_wiki_link(state, m, &w.target).await {
+            match resolve_wiki_link(state, m, locale, &w.target).await {
                 Ok(Some(e)) => {
                     let label = markdown::escape_label(&w.label);
                     let href = markdown::entry_href(&e.id, e.slug.as_deref());
@@ -135,7 +157,7 @@ pub(crate) async fn prepare_save(state: &AppState, m: &Model, data: &mut Map<Str
             let ids: Vec<String> = unique(refs.iter().map(|r| r.id.clone()));
             let targets: HashMap<String, Entry> = state
                 .store()
-                .get_entries(&ids)
+                .get_entries(&ids, &state.locale_chain(locale))
                 .await?
                 .into_iter()
                 .map(|e| (e.id.clone(), e))
@@ -267,22 +289,43 @@ pub struct LinkInfo {
     pub exists: bool,
 }
 
-/// Link targets as the public sees them.
+/// The published variants of entries, as a page in `locale` links to them: that language,
+/// else the default one (entries that are not localized always match).
+pub(crate) async fn published_variants(
+    state: &AppState,
+    ids: &[String],
+    locale: &str,
+) -> Result<HashMap<String, Entry>, ApiError> {
+    let mut found: HashMap<String, Entry> = HashMap::new();
+    let mut chain = state.locale_chain(locale);
+    if chain.is_empty() {
+        chain.push(String::new());
+    }
+    for l in chain {
+        let rest: Vec<String> = ids.iter().filter(|id| !found.contains_key(*id)).cloned().collect();
+        if rest.is_empty() {
+            break;
+        }
+        for e in state.store().get_entries(&rest, std::slice::from_ref(&l)).await? {
+            if e.published.is_some() {
+                found.insert(e.id.clone(), e);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Link targets as the public sees them from a page in `locale`.
 async fn public_targets(
     state: &AppState,
     source: &Model,
     ids: Vec<String>,
+    locale: &str,
 ) -> Result<HashMap<String, LinkInfo>, ApiError> {
-    let found: HashMap<String, Entry> = if ids.is_empty() {
+    let found = if ids.is_empty() {
         HashMap::new()
     } else {
-        state
-            .store()
-            .get_entries(&ids)
-            .await?
-            .into_iter()
-            .map(|e| (e.id.clone(), e))
-            .collect()
+        published_variants(state, &ids, locale).await?
     };
     Ok(ids
         .into_iter()
@@ -293,13 +336,18 @@ async fn public_targets(
                     let tm = state.models().get(&e.collection).filter(|m| m.public)?;
                     let published = e.published.as_ref()?;
                     Some(LinkInfo {
-                        url: tm.entry_url(&e.id, e.published_slug.as_deref(), e.published_path.as_deref()),
+                        url: tm.entry_url(
+                            &e.id,
+                            e.published_slug.as_deref(),
+                            e.published_path.as_deref(),
+                            &e.locale,
+                        ),
                         title: title_of(tm, published),
                         exists: true,
                     })
                 })
                 .unwrap_or_else(|| LinkInfo {
-                    url: source.missing_url(&id),
+                    url: source.missing_url(&id, locale),
                     title: None,
                     exists: false,
                 });
@@ -332,10 +380,24 @@ pub(crate) async fn decorate(
         }
         per_entry.push(unique(ids.into_iter()));
     }
-    let all = unique(per_entry.iter().flatten().cloned());
-    let targets = public_targets(state, m, all).await?;
-    let url_for = |id: &str| targets.get(id).and_then(|t| t.url.clone());
+    // Links resolve in each page's own language (a list may mix languages with `fallback`).
+    let mut by_locale: HashMap<&str, HashMap<String, LinkInfo>> = HashMap::new();
+    for l in unique(sources.iter().map(|s| s.locale.clone())) {
+        let ids = unique(
+            per_entry
+                .iter()
+                .zip(sources)
+                .filter(|(_, s)| s.locale == l)
+                .flat_map(|(ids, _)| ids.iter().cloned()),
+        );
+        let targets = public_targets(state, m, ids, &l).await?;
+        let key = sources.iter().find(|s| s.locale == l).map_or("", |s| s.locale.as_str());
+        by_locale.insert(key, targets);
+    }
+    let empty = HashMap::new();
     for ((v, ids), src) in values.iter_mut().zip(&per_entry).zip(sources) {
+        let targets = by_locale.get(src.locale.as_str()).unwrap_or(&empty);
+        let url_for = |id: &str| targets.get(id).and_then(|t| t.url.clone());
         let links: Map<String, Value> = ids
             .iter()
             .filter_map(|id| Some((id.clone(), serde_json::to_value(targets.get(id)?).ok()?)))
@@ -417,6 +479,9 @@ pub struct AdminBacklinkBody {
     pub fields: Vec<String>,
     /// `draft` or `published`.
     pub status: String,
+    /// The language of the linking page, for localized models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -429,31 +494,35 @@ pub async fn public_backlinks(
     State(state): State<AppState>,
     _access: PublicAccess,
     Path((name, id)): Path<(String, String)>,
+    lp: crate::locales::LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let m = public_model(&state, &name)?;
     if m.is_singleton() {
         return Err(ApiError::not_found("a singleton has no entries by id"));
     }
+    let locale = lp.resolve(&state, &m)?;
     state
         .store()
-        .get_entry(&m.name, Lookup::Id(&id))
+        .get_entry(&m.name, &locale, Lookup::Id(&id))
         .await?
         .filter(|e| e.published.is_some())
         .ok_or_else(|| ApiError::not_found("no such published entry"))?;
-    let links = state.store().backlinks(&id, "published").await?;
-    let ids: Vec<String> = links.iter().map(|l| l.source_id.clone()).collect();
-    let entries: HashMap<String, Entry> = state
+    // Pages in this language (and in no language) that link here.
+    let links = state
         .store()
-        .get_entries(&ids)
-        .await?
-        .into_iter()
-        .map(|e| (e.id.clone(), e))
-        .collect();
+        .backlinks(
+            &id,
+            "published",
+            Some(&locale).filter(|l| !l.is_empty()).map(|l| l.as_str()),
+        )
+        .await?;
+    let ids: Vec<String> = links.iter().map(|l| l.source_id.clone()).collect();
+    let entries = backlink_sources(&state, &ids, &locale).await?;
     let items: Vec<BacklinkBody> = links
         .into_iter()
         .filter_map(|l| {
-            let e = entries.get(&l.source_id)?;
+            let e = entries.get(&(l.source_id.clone(), l.locale.clone()))?;
             let sm = state.models().get(&e.collection).filter(|m| m.public)?;
             let published = e.published.as_ref()?;
             Some(BacklinkBody {
@@ -461,7 +530,12 @@ pub async fn public_backlinks(
                 collection: e.collection.clone(),
                 title: title_of(sm, published),
                 path: e.published_path.clone(),
-                url: sm.entry_url(&e.id, e.published_slug.as_deref(), e.published_path.as_deref()),
+                url: sm.entry_url(
+                    &e.id,
+                    e.published_slug.as_deref(),
+                    e.published_path.as_deref(),
+                    &e.locale,
+                ),
                 fields: l.fields,
             })
         })
@@ -469,25 +543,46 @@ pub async fn public_backlinks(
     Ok(json_with_etag(&headers, &json!(BacklinkList { items })))
 }
 
-/// Draft backlinks, filtered to collections the caller may read.
+/// The linking variants named by backlinks: the source entries in `locale` and in no language.
+async fn backlink_sources(
+    state: &AppState,
+    ids: &[String],
+    locale: &str,
+) -> Result<HashMap<(String, String), Entry>, ApiError> {
+    let locales: Vec<String> = if locale.is_empty() {
+        state.locales().to_vec()
+    } else {
+        vec![locale.to_owned()]
+    };
+    let mut out = HashMap::new();
+    for l in locales.iter().map(String::as_str).chain([""]) {
+        for e in state.store().get_entries(ids, &[l.to_owned()]).await? {
+            if e.locale == l {
+                out.insert((e.id.clone(), e.locale.clone()), e);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Draft backlinks, filtered to collections the caller may read. With a `locale`, only links
+/// from pages in that language (and in none); without, from every language.
 pub(crate) async fn admin_backlinks_of(
     state: &AppState,
     access: &Access,
     id: &str,
+    locale: &str,
 ) -> Result<Vec<AdminBacklinkBody>, ApiError> {
-    let links = state.store().backlinks(id, "draft").await?;
-    let ids: Vec<String> = links.iter().map(|l| l.source_id.clone()).collect();
-    let entries: HashMap<String, Entry> = state
+    let links = state
         .store()
-        .get_entries(&ids)
-        .await?
-        .into_iter()
-        .map(|e| (e.id.clone(), e))
-        .collect();
+        .backlinks(id, "draft", Some(locale).filter(|l| !l.is_empty()))
+        .await?;
+    let ids: Vec<String> = links.iter().map(|l| l.source_id.clone()).collect();
+    let entries = backlink_sources(state, &ids, locale).await?;
     Ok(links
         .into_iter()
         .filter_map(|l| {
-            let e = entries.get(&l.source_id)?;
+            let e = entries.get(&(l.source_id.clone(), l.locale.clone()))?;
             if !access.may_read(&e.collection) {
                 return None;
             }
@@ -497,6 +592,7 @@ pub(crate) async fn admin_backlinks_of(
                 collection: e.collection.clone(),
                 title: title_of(sm, &e.data),
                 path: e.path.clone(),
+                locale: Some(e.locale.clone()).filter(|l| !l.is_empty()),
                 fields: l.fields,
                 status: e.status.as_str().to_owned(),
             })
@@ -522,14 +618,16 @@ pub async fn admin_backlinks(
     State(state): State<AppState>,
     access: Access,
     Path((name, id)): Path<(String, String)>,
+    lp: crate::locales::LocaleParams,
 ) -> Result<Json<AdminBacklinkList>, ApiError> {
     let api = crate::admin::collection_api(&state, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
-    crate::admin::load(&state, &api.model, &id).await?;
+    let locale = lp.resolve(&state, &api.model)?;
+    crate::admin::load(&state, &api.model, &id, &locale).await?;
     Ok(Json(AdminBacklinkList {
-        items: admin_backlinks_of(&state, &access, &id).await?,
+        items: admin_backlinks_of(&state, &access, &id, &locale).await?,
     }))
 }
 
@@ -621,6 +719,7 @@ struct SearchParams {
     collections: Vec<String>,
     limit: u32,
     offset: u32,
+    locale: Option<String>,
 }
 
 fn search_params(raw: Option<&str>) -> Result<SearchParams, ApiError> {
@@ -631,10 +730,12 @@ fn search_params(raw: Option<&str>) -> Result<SearchParams, ApiError> {
         collections: Vec::new(),
         limit: 20,
         offset: 0,
+        locale: None,
     };
     for (k, v) in pairs {
         match k.as_str() {
             "q" => p.q = v,
+            "locale" if !v.is_empty() => p.locale = Some(v),
             "collections" => {
                 p.collections = v
                     .split(',')
@@ -708,6 +809,17 @@ async fn run_search(
     published: bool,
 ) -> Result<(Vec<sintera_store::SearchHit>, Option<String>, HashMap<String, Entry>), ApiError> {
     let mode = state.search_mode();
+    // One language at a time (and entries in no language): the default unless asked.
+    let locale = match &p.locale {
+        Some(l) if state.locales().contains(l) => l.clone(),
+        Some(l) => {
+            return Err(ApiError::bad_request(format!(
+                "`locale`: `{l}` is not one of the languages: {}",
+                state.locales().join(", ")
+            )));
+        }
+        None => state.default_locale().to_owned(),
+    };
     let Some(expr) = mode.match_expr(&p.q) else {
         return Ok((vec![], None, HashMap::new()));
     };
@@ -720,6 +832,7 @@ async fn run_search(
             expr,
             collections,
             state: if published { "published" } else { "draft" },
+            locale: Some(locale.clone()),
             limit: p.limit + 1,
             offset: p.offset,
         })
@@ -729,7 +842,7 @@ async fn run_search(
     let ids: Vec<String> = hits.iter().map(|h| h.entry_id.clone()).collect();
     let entries = state
         .store()
-        .get_entries(&ids)
+        .get_entries(&ids, std::slice::from_ref(&locale))
         .await?
         .into_iter()
         .map(|e| (e.id.clone(), e))
@@ -774,7 +887,12 @@ pub async fn public_search(
             let e = entries.get(&h.entry_id)?;
             let m = state.models().get(&e.collection)?;
             Some(SearchResultBody {
-                url: m.entry_url(&e.id, e.published_slug.as_deref(), e.published_path.as_deref()),
+                url: m.entry_url(
+                    &e.id,
+                    e.published_slug.as_deref(),
+                    e.published_path.as_deref(),
+                    &e.locale,
+                ),
                 path: e.published_path.clone(),
                 snippet: best_snippet(mode, &h, &p.q),
                 id: h.entry_id,
@@ -795,6 +913,7 @@ pub async fn public_search(
     params(
         ("q" = String, Query, description = "Words to find; each matches as a prefix (or a stem, or a substring, as configured)."),
         ("collections" = Option<String>, Query, description = "Comma-separated collections; all readable ones when left out."),
+        ("locale" = Option<String>, Query, description = "The language to search (localized models); the default language when left out."),
         ("limit" = Option<u32>, Query, minimum = 1, maximum = 50),
         ("cursor" = Option<String>, Query, description = "The `next` of the previous page."),
     ),
@@ -852,6 +971,8 @@ pub async fn reindex(state: &AppState) -> Result<usize, sintera_store::StoreErro
                 .store()
                 .list_entries(&sintera_store::ListQuery {
                     collection: m.name.clone(),
+                    locale: None,
+                    fallback: None,
                     source: Source::Draft,
                     status: None,
                     filters: vec![],
@@ -875,6 +996,7 @@ pub async fn reindex(state: &AppState) -> Result<usize, sintera_store::StoreErro
                     .set_derived(
                         &m.name,
                         &e.id,
+                        &e.locale,
                         &draft,
                         published.as_ref().map(|(d, md)| (d, md.as_deref())),
                     )

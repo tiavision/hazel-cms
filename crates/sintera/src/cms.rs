@@ -204,6 +204,7 @@ pub struct CmsBuilder {
     search_mode: Result<sintera_core::search::SearchMode, String>,
     webhook_debounce: std::time::Duration,
     mcp: bool,
+    locales: Vec<String>,
 }
 
 impl CmsBuilder {
@@ -319,6 +320,17 @@ impl CmsBuilder {
         self
     }
 
+    /// The content languages, the default first (e.g. `["en", "de"]`). Models with
+    /// `localized: true` keep one version per language and need at least one here.
+    pub fn locales<I, S>(mut self, locales: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.locales = locales.into_iter().map(Into::into).collect();
+        self
+    }
+
     /// Serves the read-only MCP endpoint at `{base_path}/mcp`, for AI agents (default off).
     pub fn mcp(mut self, enabled: bool) -> Self {
         self.mcp = enabled;
@@ -342,7 +354,8 @@ impl CmsBuilder {
             .keep_revisions(config.keep_revisions)
             .event_retention_days(config.event_retention_days)
             .webhook_debounce(std::time::Duration::from_millis(config.webhooks.debounce_ms))
-            .mcp(config.mcp.enabled);
+            .mcp(config.mcp.enabled)
+            .locales(config.locales.clone());
         b.public_url = config.public_url.clone();
         b.search_mode = config.search.mode.parse().map_err(|e| format!("search.mode: {e}"));
         b.secret_key = Some(match &config.secret_key {
@@ -401,9 +414,21 @@ impl CmsBuilder {
                 search_mode,
                 webhook_debounce: self.webhook_debounce,
                 mcp: self.mcp,
+                locales: self.locales,
             },
         )
         .map_err(Error::Config)?;
+        // Stored versions follow the models: a model that became localized gets the default
+        // language for its existing entries.
+        for m in state.models().iter() {
+            let n = state
+                .store()
+                .normalize_locales(&m.name, m.localized, state.default_locale())
+                .await?;
+            if n > 0 {
+                tracing::info!(model = %m.name, entries = n, localized = m.localized, "updated entry languages");
+            }
+        }
         // A new search mode (or the first start since M8) rebuilds the index.
         if state
             .store()
@@ -443,6 +468,8 @@ pub(crate) fn normalize_base_path(p: &str) -> String {
 async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<(), Error> {
     for m in models.iter() {
         let mut query = ListQuery {
+            locale: None,
+            fallback: None,
             parent: None,
             links: None,
             page_types: None,
@@ -522,6 +549,7 @@ impl Cms {
             search_mode: Ok(Default::default()),
             webhook_debounce: std::time::Duration::from_secs(2),
             mcp: false,
+            locales: Vec::new(),
         }
     }
 

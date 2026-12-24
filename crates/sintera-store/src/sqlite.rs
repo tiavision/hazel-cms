@@ -3,7 +3,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sintera_core::{Entry, EntryStatus, fractional};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
@@ -15,9 +15,15 @@ use crate::{Result, Store, StoreError, json_object};
 /// `_sqlx_migrations`, so a host app's own sqlx migrations in the same file never collide.
 pub const MIGRATIONS_TABLE: &str = "sintera_migrations";
 
-const COLUMNS: &str = "id, collection, slug, status, data, published, rev, published_rev, parent_id, position, path, \
-                       created_by, updated_by, created_at, updated_at, published_at, published_slug, \
-                       published_parent_id, published_path, published_md, page_type, published_page_type";
+/// The columns of an entry. `id` is the shared entry id and parent ids are mapped from the
+/// parent variant's row to its entry id; the row's own key is `row_id`. Only for queries whose
+/// `FROM` names `sintera_entries` without an alias.
+const COLUMNS: &str = "sintera_entries.id AS row_id, COALESCE(entry_id, sintera_entries.id) AS id, locale, collection, \
+                       slug, status, data, published, rev, published_rev, \
+                       (SELECT p.entry_id FROM sintera_entries p WHERE p.id = sintera_entries.parent_id) AS parent_id, \
+                       position, path, created_by, updated_by, created_at, updated_at, published_at, published_slug, \
+                       (SELECT p.entry_id FROM sintera_entries p WHERE p.id = sintera_entries.published_parent_id) \
+                       AS published_parent_id, published_path, published_md, page_type, published_page_type";
 
 /// The SQLite implementation of [`Store`].
 #[derive(Debug, Clone)]
@@ -32,7 +38,9 @@ fn changes_channel() -> std::sync::Arc<tokio::sync::watch::Sender<i64>> {
 
 #[derive(sqlx::FromRow)]
 struct Row {
+    row_id: String,
     id: String,
+    locale: String,
     collection: String,
     slug: Option<String>,
     status: String,
@@ -64,6 +72,8 @@ impl TryFrom<Row> for Entry {
             data: json_object(&r.data)?,
             published: r.published.as_deref().map(json_object).transpose()?,
             id: r.id,
+            locale: r.locale,
+            row_id: r.row_id,
             collection: r.collection,
             slug: r.slug,
             rev: r.rev,
@@ -160,15 +170,60 @@ impl SqliteStore {
     }
 }
 
+/// One variant by its row key.
 async fn fetch_one_entry(conn: &mut SqliteConnection, collection: &str, id: &str) -> Result<Option<Entry>> {
     let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM sintera_entries WHERE collection = ? AND id = ?"
+        "SELECT {COLUMNS} FROM sintera_entries WHERE collection = ? AND sintera_entries.id = ?"
     )))
     .bind(collection)
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
     row.map(Entry::try_from).transpose()
+}
+
+/// The row key of an entry's variant in `locale`.
+async fn row_of(conn: &mut SqliteConnection, collection: &str, entry_id: &str, locale: &str) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM sintera_entries WHERE collection = ? AND entry_id = ? AND locale = ?")
+            .bind(collection)
+            .bind(entry_id)
+            .bind(locale)
+            .fetch_optional(&mut *conn)
+            .await?,
+    )
+}
+
+/// An entry's variant in `locale`.
+async fn fetch_variant(
+    conn: &mut SqliteConnection,
+    collection: &str,
+    entry_id: &str,
+    locale: &str,
+) -> Result<Option<Entry>> {
+    match row_of(conn, collection, entry_id, locale).await? {
+        Some(row) => fetch_one_entry(conn, collection, &row).await,
+        None => Ok(None),
+    }
+}
+
+/// The row of a parent page's variant in `locale`: a page's parent must exist in its language.
+async fn parent_row(conn: &mut SqliteConnection, collection: &str, parent_id: &str, locale: &str) -> Result<String> {
+    row_of(conn, collection, parent_id, locale)
+        .await?
+        .ok_or(StoreError::ParentNotFound)
+}
+
+/// The row key for a new variant: the entry id for its first variant, else `<id>~<locale>`.
+async fn new_row_id(conn: &mut SqliteConnection, entry_id: &str, locale: &str) -> Result<String> {
+    let taken: Option<String> = sqlx::query_scalar("SELECT id FROM sintera_entries WHERE id = ?")
+        .bind(entry_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(match taken {
+        None => entry_id.to_owned(),
+        Some(_) => format!("{entry_id}~{locale}"),
+    })
 }
 
 async fn parent_path(conn: &mut SqliteConnection, collection: &str, parent_id: &str) -> Result<String> {
@@ -185,21 +240,25 @@ async fn parent_path(conn: &mut SqliteConnection, collection: &str, parent_id: &
     }
 }
 
+/// The last position under a parent row (or at the top level of `locale`).
 async fn last_position(
     conn: &mut SqliteConnection,
     collection: &str,
-    parent_id: Option<&str>,
+    locale: &str,
+    parent_row: Option<&str>,
 ) -> Result<Option<String>> {
-    let q = match parent_id {
+    let q = match parent_row {
         Some(_) => "SELECT MAX(position) FROM sintera_entries WHERE collection = ? AND parent_id = ?",
         None => {
-            "SELECT MAX(position) FROM sintera_entries WHERE collection = ? AND parent_id IS NULL AND path IS NOT NULL"
+            "SELECT MAX(position) FROM sintera_entries WHERE collection = ? AND locale = ? AND parent_id IS NULL \
+             AND path IS NOT NULL"
         }
     };
     let mut query = sqlx::query_scalar(q).bind(collection);
-    if let Some(p) = parent_id {
-        query = query.bind(p);
-    }
+    query = match parent_row {
+        Some(p) => query.bind(p),
+        None => query.bind(locale),
+    };
     Ok(query.fetch_one(&mut *conn).await?)
 }
 
@@ -249,6 +308,14 @@ impl TryFrom<RevisionRow> for Revision {
     }
 }
 
+/// A revision row, named by the shared entry id (the table keys revisions by the variant's row;
+/// the parent is stored as an entry id).
+fn revision_of(r: RevisionRow, entry_id: &str) -> Result<Revision> {
+    let mut rev = Revision::try_from(r)?;
+    rev.entry_id = entry_id.to_owned();
+    Ok(rev)
+}
+
 /// Records the entry's current draft as its revision `rev`, then drops the revisions beyond
 /// what `meta.keep` allows (never one that was published).
 async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &RevisionMeta) -> Result<()> {
@@ -257,7 +324,7 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
         "INSERT INTO sintera_revisions (entry_id, collection, rev, data, slug, parent_id, created_by, by_name, \
          created_at, message, page_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(&e.id)
+    .bind(&e.row_id)
     .bind(&e.collection)
     .bind(e.rev)
     .bind(&data)
@@ -272,7 +339,7 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
     .await?;
     if let Some(keep) = meta.keep {
         sqlx::query("DELETE FROM sintera_revisions WHERE entry_id = ? AND published = 0 AND rev <= ?")
-            .bind(&e.id)
+            .bind(&e.row_id)
             .bind(e.rev - i64::from(keep.max(1)))
             .execute(&mut *conn)
             .await?;
@@ -280,16 +347,12 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
     Ok(())
 }
 
-/// Rewrites the links and search rows of one copy (`draft` or `published`) of an entry.
-async fn write_derived(
-    conn: &mut SqliteConnection,
-    entry_id: &str,
-    collection: &str,
-    state: &str,
-    derived: &Derived,
-) -> Result<()> {
+/// Rewrites the links and search rows of one copy (`draft` or `published`) of a variant. Links
+/// name the variant's row as their source; the search index names the entry id and locale.
+async fn write_derived(conn: &mut SqliteConnection, e: &Entry, state: &str, derived: &Derived) -> Result<()> {
+    let (entry_id, collection) = (e.id.as_str(), e.collection.as_str());
     sqlx::query("DELETE FROM sintera_links WHERE source_id = ? AND state = ?")
-        .bind(entry_id)
+        .bind(&e.row_id)
         .bind(state)
         .execute(&mut *conn)
         .await?;
@@ -297,27 +360,30 @@ async fn write_derived(
     links.sort();
     links.dedup();
     for l in &links {
-        sqlx::query("INSERT INTO sintera_links (source_id, target_id, field, state) VALUES (?, ?, ?, ?)")
-            .bind(entry_id)
+        sqlx::query("INSERT INTO sintera_links (source_id, target_id, field, state, locale) VALUES (?, ?, ?, ?, ?)")
+            .bind(&e.row_id)
             .bind(&l.target_id)
             .bind(&l.field)
             .bind(state)
+            .bind(&e.locale)
             .execute(&mut *conn)
             .await?;
     }
-    sqlx::query("DELETE FROM sintera_search WHERE entry_id = ? AND state = ?")
+    sqlx::query("DELETE FROM sintera_search WHERE entry_id = ? AND locale = ? AND state = ?")
         .bind(entry_id)
+        .bind(&e.locale)
         .bind(state)
         .execute(&mut *conn)
         .await?;
     if let Some(d) = &derived.search {
         sqlx::query(
             "INSERT INTO sintera_search (entry_id, collection, state, locale, title, lead, body, title_idx, \
-             lead_idx, body_idx) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)",
+             lead_idx, body_idx) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(entry_id)
         .bind(collection)
         .bind(state)
+        .bind(&e.locale)
         .bind(&d.title)
         .bind(&d.lead)
         .bind(&d.body)
@@ -330,14 +396,30 @@ async fn write_derived(
     Ok(())
 }
 
-/// Removes what the published copy derived (on unpublish).
-async fn clear_published(conn: &mut SqliteConnection, entry_id: &str) -> Result<()> {
-    sqlx::query("DELETE FROM sintera_links WHERE source_id = ? AND state = 'published'")
-        .bind(entry_id)
+/// Writes shared field values into the drafts of an entry's other language variants.
+async fn write_shared(conn: &mut SqliteConnection, e: &Entry, shared: &Map<String, Value>) -> Result<()> {
+    if shared.is_empty() || e.locale.is_empty() {
+        return Ok(());
+    }
+    // SQLite's json_patch is RFC 7396 merge: `null` removes a key.
+    sqlx::query("UPDATE sintera_entries SET data = json_patch(data, ?) WHERE entry_id = ? AND id <> ?")
+        .bind(serde_json::to_string(shared).expect("JSON serializes"))
+        .bind(&e.id)
+        .bind(&e.row_id)
         .execute(&mut *conn)
         .await?;
-    sqlx::query("DELETE FROM sintera_search WHERE entry_id = ? AND state = 'published'")
-        .bind(entry_id)
+    Ok(())
+}
+
+/// Removes what the published copy derived (on unpublish).
+async fn clear_published(conn: &mut SqliteConnection, e: &Entry) -> Result<()> {
+    sqlx::query("DELETE FROM sintera_links WHERE source_id = ? AND state = 'published'")
+        .bind(&e.row_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM sintera_search WHERE entry_id = ? AND locale = ? AND state = 'published'")
+        .bind(&e.id)
+        .bind(&e.locale)
         .execute(&mut *conn)
         .await?;
     Ok(())
@@ -366,12 +448,13 @@ async fn affected(conn: &mut SqliteConnection, ev: &NewEvent<'_>) -> Result<Opti
     } else {
         None
     };
+    // Pages below it in the same language, and entries (of any language) linking to any of them.
     let sql = format!(
-        "WITH t(id) AS (SELECT ?1 UNION SELECT id FROM sintera_entries \
-           WHERE ?2 IS NOT NULL AND collection = ?3 AND substr({path_col}, 1, length(?2)) = ?2) \
-         SELECT id FROM t WHERE id <> ?1 \
-         UNION SELECT source_id FROM sintera_links \
-           WHERE state = ?4 AND target_id IN (SELECT id FROM t) AND source_id <> ?1 \
+        "WITH t(eid) AS (SELECT ?1 UNION SELECT entry_id FROM sintera_entries \
+           WHERE ?2 IS NOT NULL AND collection = ?3 AND locale = ?5 AND substr({path_col}, 1, length(?2)) = ?2) \
+         SELECT eid FROM t WHERE eid <> ?1 \
+         UNION SELECT s.entry_id FROM sintera_links l JOIN sintera_entries s ON s.id = l.source_id \
+           WHERE l.state = ?4 AND l.target_id IN (SELECT eid FROM t) AND s.entry_id <> ?1 \
          LIMIT {}",
         MAX_AFFECTED + 1
     );
@@ -380,6 +463,7 @@ async fn affected(conn: &mut SqliteConnection, ev: &NewEvent<'_>) -> Result<Opti
         .bind(prefix)
         .bind(ev.collection)
         .bind(state)
+        .bind(ev.locale)
         .fetch_all(&mut *conn)
         .await?;
     Ok(match ids.len() {
@@ -396,10 +480,11 @@ async fn affected(conn: &mut SqliteConnection, ev: &NewEvent<'_>) -> Result<Opti
 async fn record_event(conn: &mut SqliteConnection, ev: NewEvent<'_>) -> Result<i64> {
     let affected = affected(conn, &ev).await?;
     let seq: i64 = sqlx::query_scalar(
-        "INSERT INTO sintera_events (at, op, collection, entry_id, rev, path, old_path, by, public, affected, page_type) \
+        "INSERT INTO sintera_events (at, op, collection, entry_id, rev, path, old_path, by, public, affected, page_type, \
+           locale) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
            (SELECT CASE WHEN ?2 IN ('publish', 'unpublish', 'delete') THEN COALESCE(published_page_type, page_type) \
-                   ELSE page_type END FROM sintera_entries WHERE id = ?4)) RETURNING seq",
+                   ELSE page_type END FROM sintera_entries WHERE id = ?11), ?12) RETURNING seq",
     )
     .bind(ev.at)
     .bind(ev.op)
@@ -411,6 +496,8 @@ async fn record_event(conn: &mut SqliteConnection, ev: NewEvent<'_>) -> Result<i
     .bind(ev.by)
     .bind(ev.public)
     .bind(affected)
+    .bind(ev.row_id)
+    .bind(ev.locale)
     .fetch_one(&mut *conn)
     .await?;
     Ok(seq)
@@ -430,6 +517,7 @@ struct EventRow {
     public: bool,
     affected: Option<String>,
     page_type: Option<String>,
+    locale: String,
 }
 
 impl From<EventRow> for ContentEvent {
@@ -447,8 +535,24 @@ impl From<EventRow> for ContentEvent {
             public: r.public,
             affected: r.affected.as_deref().and_then(Affected::from_column),
             page_type: r.page_type,
+            locale: Some(r.locale).filter(|l| !l.is_empty()),
         }
     }
+}
+
+/// One variant per entry id: the first of `locales` it has, else its language-neutral row.
+/// Keeps the order in which entries first appear.
+fn best_variants(entries: Vec<Entry>, locales: &[String]) -> Vec<Entry> {
+    let rank = |e: &Entry| locales.iter().position(|l| *l == e.locale).unwrap_or(locales.len());
+    let mut out: Vec<Entry> = Vec::new();
+    for e in entries {
+        match out.iter_mut().find(|o| o.id == e.id) {
+            Some(o) if rank(&e) < rank(o) => *o = e,
+            Some(_) => {}
+            None => out.push(e),
+        }
+    }
+    out
 }
 
 /// Maps a unique-index violation to the field it concerns.
@@ -519,16 +623,21 @@ impl Store for SqliteStore {
 
     async fn create_entry(&self, new: NewEntry) -> Result<Entry> {
         let mut tx = self.begin_write().await?;
+        let row_id = new_row_id(&mut tx, &new.id, &new.locale).await?;
+        let parent_row = match (&new.parent_id, new.tree) {
+            (Some(p), true) => Some(parent_row(&mut tx, &new.collection, p, &new.locale).await?),
+            _ => None,
+        };
         let (path, position) = if new.tree {
             let slug = new
                 .slug
                 .as_deref()
                 .ok_or(StoreError::Corrupt("a tree entry needs a slug".into()))?;
-            let parent = match &new.parent_id {
+            let parent = match &parent_row {
                 Some(p) => Some(parent_path(&mut tx, &new.collection, p).await?),
                 None => None,
             };
-            let last = last_position(&mut tx, &new.collection, new.parent_id.as_deref()).await?;
+            let last = last_position(&mut tx, &new.collection, &new.locale, parent_row.as_deref()).await?;
             (
                 Some(join_path(parent.as_deref(), slug)),
                 Some(fractional::key_after(last.as_deref())),
@@ -538,14 +647,17 @@ impl Store for SqliteStore {
         };
         let data = serde_json::to_string(&new.data).expect("JSON serializes");
         sqlx::query(
-            "INSERT INTO sintera_entries (id, collection, slug, status, data, rev, parent_id, position, path, \
-             created_by, updated_by, created_at, updated_at, page_type) VALUES (?, ?, ?, 'draft', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO sintera_entries (id, entry_id, locale, collection, slug, status, data, rev, parent_id, position, \
+             path, created_by, updated_by, created_at, updated_at, page_type) \
+             VALUES (?, ?, ?, ?, ?, 'draft', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
+        .bind(&row_id)
         .bind(&new.id)
+        .bind(&new.locale)
         .bind(&new.collection)
         .bind(&new.slug)
         .bind(&data)
-        .bind(if new.tree { new.parent_id.as_deref() } else { None })
+        .bind(&parent_row)
         .bind(&position)
         .bind(&path)
         .bind(&new.by)
@@ -556,17 +668,19 @@ impl Store for SqliteStore {
         .execute(&mut *tx)
         .await
         .map_err(|e| map_unique(e, new.tree))?;
-        let entry = fetch_one_entry(&mut tx, &new.collection, &new.id)
+        let entry = fetch_one_entry(&mut tx, &new.collection, &row_id)
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &new.revision).await?;
-        write_derived(&mut tx, &entry.id, &entry.collection, "draft", &new.derived).await?;
+        write_derived(&mut tx, &entry, "draft", &new.derived).await?;
         let seq = record_event(
             &mut tx,
             NewEvent {
                 op: "create",
                 collection: &entry.collection,
                 entry_id: &entry.id,
+                row_id: &entry.row_id,
+                locale: &entry.locale,
                 rev: Some(entry.rev),
                 path: entry.path.as_deref(),
                 old_path: None,
@@ -581,9 +695,9 @@ impl Store for SqliteStore {
         Ok(entry)
     }
 
-    async fn get_entry(&self, collection: &str, lookup: Lookup<'_>) -> Result<Option<Entry>> {
+    async fn get_entry(&self, collection: &str, locale: &str, lookup: Lookup<'_>) -> Result<Option<Entry>> {
         let (cond, arg) = match lookup {
-            Lookup::Id(id) => ("id = ?", Some(id)),
+            Lookup::Id(id) => ("entry_id = ?", Some(id)),
             Lookup::Slug(s) => ("slug = ? AND path IS NULL", Some(s)),
             Lookup::Path(p) => ("path = ?", Some(p)),
             Lookup::PublishedSlug(s) => (
@@ -594,9 +708,12 @@ impl Store for SqliteStore {
             Lookup::Singleton => ("1 = 1", None),
         };
         let sql = format!(
-            "SELECT {COLUMNS} FROM sintera_entries WHERE collection = ? AND {cond} ORDER BY created_at, id LIMIT 1"
+            "SELECT {COLUMNS} FROM sintera_entries WHERE collection = ? AND locale = ? AND {cond} \
+             ORDER BY created_at, sintera_entries.id LIMIT 1"
         );
-        let mut q = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql)).bind(collection);
+        let mut q = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql))
+            .bind(collection)
+            .bind(locale);
         if let Some(a) = arg {
             q = q.bind(a);
         }
@@ -611,6 +728,26 @@ impl Store for SqliteStore {
         let mut qb: QueryBuilder<Sqlite> =
             QueryBuilder::new(format!("SELECT {COLUMNS} FROM sintera_entries WHERE collection = "));
         qb.push_bind(query.collection.clone());
+        match (&query.locale, &query.fallback) {
+            (Some(locale), Some(fallback)) if fallback != locale => {
+                let published = if query.source == Source::Published {
+                    " AND o.published IS NOT NULL"
+                } else {
+                    ""
+                };
+                qb.push(" AND (locale = ").push_bind(locale.clone());
+                qb.push(" OR (locale = ").push_bind(fallback.clone());
+                qb.push(
+                    " AND NOT EXISTS (SELECT 1 FROM sintera_entries o WHERE o.entry_id = sintera_entries.entry_id \
+                     AND o.locale = ",
+                );
+                qb.push_bind(locale.clone()).push(format!("{published})))"));
+            }
+            (Some(locale), _) => {
+                qb.push(" AND locale = ").push_bind(locale.clone());
+            }
+            (None, _) => {}
+        }
         if query.source == Source::Published {
             qb.push(" AND published IS NOT NULL");
         }
@@ -621,13 +758,14 @@ impl Store for SqliteStore {
             Some(LinkFilter::Broken) => {
                 qb.push(
                     " AND EXISTS (SELECT 1 FROM sintera_links l WHERE l.source_id = sintera_entries.id \
-                     AND l.state = 'draft' AND NOT EXISTS (SELECT 1 FROM sintera_entries t WHERE t.id = l.target_id))",
+                     AND l.state = 'draft' AND NOT EXISTS (SELECT 1 FROM sintera_entries t WHERE t.entry_id = l.target_id))",
                 );
             }
             Some(LinkFilter::Orphans) => {
                 qb.push(
-                    " AND NOT EXISTS (SELECT 1 FROM sintera_links l WHERE l.target_id = sintera_entries.id \
-                     AND l.state = 'draft' AND l.source_id <> sintera_entries.id) \
+                    " AND NOT EXISTS (SELECT 1 FROM sintera_links l JOIN sintera_entries s ON s.id = l.source_id \
+                     WHERE l.target_id = sintera_entries.entry_id AND l.state = 'draft' \
+                     AND s.entry_id <> sintera_entries.entry_id) \
                      AND NOT (path IS NOT NULL AND parent_id IS NULL)",
                 );
             }
@@ -657,11 +795,15 @@ impl Store for SqliteStore {
             qb.push(")");
         }
         if let Some(parent) = &query.parent {
+            // The parent is an entry id; children point at its variant's row.
             qb.push(match query.source {
-                Source::Draft => " AND parent_id = ",
-                Source::Published => " AND published_parent_id = ",
+                Source::Draft => " AND parent_id IN (SELECT p.id FROM sintera_entries p WHERE p.entry_id = ",
+                Source::Published => {
+                    " AND published_parent_id IN (SELECT p.id FROM sintera_entries p WHERE p.entry_id = "
+                }
             })
-            .push_bind(parent.clone());
+            .push_bind(parent.clone())
+            .push(")");
         }
         // JSON field filters: SQLite-specific (json_extract / json_each).
         for f in &query.filters {
@@ -701,11 +843,11 @@ impl Store for SqliteStore {
             bind_value(&mut qb, &after.value);
             qb.push(format!(" OR ({key} = "));
             bind_value(&mut qb, &after.value);
-            qb.push(format!(" AND id {cmp} "))
+            qb.push(format!(" AND sintera_entries.id {cmp} "))
                 .push_bind(after.id.clone())
                 .push("))");
         }
-        qb.push(format!(" ORDER BY {key} {dir}, id {dir} LIMIT "));
+        qb.push(format!(" ORDER BY {key} {dir}, sintera_entries.id {dir} LIMIT "));
         qb.push_bind(i64::from(query.limit) + 1);
 
         let rows: Vec<Row> = qb.build_query_as().fetch_all(&self.pool).await?;
@@ -714,7 +856,7 @@ impl Store for SqliteStore {
             items.truncate(query.limit as usize);
             items.last().map(|e| Position {
                 value: sort_value(e, &query.sort.key, query.source),
-                id: e.id.clone(),
+                id: e.row_id.clone(),
             })
         } else {
             None
@@ -724,7 +866,7 @@ impl Store for SqliteStore {
 
     async fn update_entry(&self, u: EntryUpdate) -> Result<Entry> {
         let mut tx = self.begin_write().await?;
-        let current = fetch_one_entry(&mut tx, &u.collection, &u.id)
+        let current = fetch_variant(&mut tx, &u.collection, &u.id, &u.locale)
             .await?
             .ok_or(StoreError::NotFound)?;
         if let Some(rev) = u.expected_rev
@@ -732,11 +874,13 @@ impl Store for SqliteStore {
         {
             return Err(StoreError::Conflict(Box::new(current)));
         }
+        // Parent ids are entry ids; the column holds the parent variant's row.
         let (mut parent_id, mut position, mut path) = (
             current.parent_id.clone(),
             current.position.clone(),
             current.path.clone(),
         );
+        let mut parent_rowid = None;
         if u.tree {
             let slug = u
                 .slug
@@ -751,7 +895,9 @@ impl Store for SqliteStore {
                     if p == &current.id {
                         return Err(StoreError::Cycle);
                     }
-                    let pp = parent_path(&mut tx, &u.collection, p).await?;
+                    let row = parent_row(&mut tx, &u.collection, p, &u.locale).await?;
+                    let pp = parent_path(&mut tx, &u.collection, &row).await?;
+                    parent_rowid = Some(row);
                     if let Some(own) = &current.path
                         && (pp == *own || pp.starts_with(&format!("{own}/")))
                     {
@@ -762,7 +908,7 @@ impl Store for SqliteStore {
                 None => None,
             };
             if moved {
-                let last = last_position(&mut tx, &u.collection, parent_id.as_deref()).await?;
+                let last = last_position(&mut tx, &u.collection, &u.locale, parent_rowid.as_deref()).await?;
                 position = Some(fractional::key_after(last.as_deref()));
             }
             path = Some(join_path(parent.as_deref(), slug));
@@ -774,13 +920,13 @@ impl Store for SqliteStore {
         )
         .bind(&data)
         .bind(&u.slug)
-        .bind(&parent_id)
+        .bind(&parent_rowid)
         .bind(&position)
         .bind(&path)
         .bind(&u.by)
         .bind(&u.at)
         .bind(&u.page_type)
-        .bind(&u.id)
+        .bind(&current.row_id)
         .bind(current.rev)
         .execute(&mut *tx)
         .await
@@ -792,21 +938,24 @@ impl Store for SqliteStore {
             && old != new
         {
             sqlx::query(
-                "UPDATE sintera_entries SET path = ? || substr(path, ?) WHERE collection = ? AND path LIKE ? || '/%'",
+                "UPDATE sintera_entries SET path = ? || substr(path, ?) WHERE collection = ? AND locale = ? \
+                 AND path LIKE ? || '/%'",
             )
             .bind(new)
             .bind(old.len() as i64 + 1)
             .bind(&u.collection)
+            .bind(&u.locale)
             .bind(old)
             .execute(&mut *tx)
             .await
             .map_err(|e| map_unique(e, true))?;
         }
-        let entry = fetch_one_entry(&mut tx, &u.collection, &u.id)
+        let entry = fetch_one_entry(&mut tx, &u.collection, &current.row_id)
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &u.revision).await?;
-        write_derived(&mut tx, &entry.id, &entry.collection, "draft", &u.derived).await?;
+        write_derived(&mut tx, &entry, "draft", &u.derived).await?;
+        write_shared(&mut tx, &entry, &u.shared).await?;
         let moved = entry.path != current.path;
         let seq = record_event(
             &mut tx,
@@ -814,6 +963,8 @@ impl Store for SqliteStore {
                 op: if moved { "move" } else { "update" },
                 collection: &entry.collection,
                 entry_id: &entry.id,
+                row_id: &entry.row_id,
+                locale: &entry.locale,
                 rev: Some(entry.rev),
                 path: entry.path.as_deref(),
                 old_path: if moved { current.path.as_deref() } else { None },
@@ -830,11 +981,18 @@ impl Store for SqliteStore {
 
     async fn put_singleton(&self, put: SingletonPut) -> Result<(Entry, bool)> {
         let mut tx = self.begin_write().await?;
-        let existing: Option<String> =
-            sqlx::query_scalar("SELECT id FROM sintera_entries WHERE collection = ? ORDER BY created_at, id LIMIT 1")
-                .bind(&put.collection)
-                .fetch_optional(&mut *tx)
-                .await?;
+        // A singleton is one entry; each language is a variant of it.
+        let first: Option<(String, String)> = sqlx::query_as(
+            "SELECT COALESCE(entry_id, id), id FROM sintera_entries WHERE collection = ? ORDER BY created_at, id LIMIT 1",
+        )
+        .bind(&put.collection)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let entry_id = first.map(|(e, _)| e);
+        let existing = match &entry_id {
+            Some(e) => row_of(&mut tx, &put.collection, e, &put.locale).await?,
+            None => None,
+        };
         let data = serde_json::to_string(&put.data).expect("JSON serializes");
         let (id, created) = match existing {
             Some(id) => {
@@ -863,12 +1021,15 @@ impl Store for SqliteStore {
                 {
                     return Err(StoreError::NotFound);
                 }
-                let id = sintera_core::entry::new_id();
+                let eid = entry_id.unwrap_or_else(sintera_core::entry::new_id);
+                let id = new_row_id(&mut tx, &eid, &put.locale).await?;
                 sqlx::query(
-                    "INSERT INTO sintera_entries (id, collection, status, data, rev, created_by, updated_by, created_at, updated_at) \
-                     VALUES (?, ?, 'draft', ?, 1, ?, ?, ?, ?)",
+                    "INSERT INTO sintera_entries (id, entry_id, locale, collection, status, data, rev, created_by, \
+                     updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'draft', ?, 1, ?, ?, ?, ?)",
                 )
                 .bind(&id)
+                .bind(&eid)
+                .bind(&put.locale)
                 .bind(&put.collection)
                 .bind(&data)
                 .bind(&put.by)
@@ -884,13 +1045,16 @@ impl Store for SqliteStore {
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, &put.revision).await?;
-        write_derived(&mut tx, &entry.id, &entry.collection, "draft", &put.derived).await?;
+        write_derived(&mut tx, &entry, "draft", &put.derived).await?;
+        write_shared(&mut tx, &entry, &put.shared).await?;
         let seq = record_event(
             &mut tx,
             NewEvent {
                 op: if created { "create" } else { "update" },
                 collection: &entry.collection,
                 entry_id: &entry.id,
+                row_id: &entry.row_id,
+                locale: &entry.locale,
                 rev: Some(entry.rev),
                 path: None,
                 old_path: None,
@@ -909,12 +1073,13 @@ impl Store for SqliteStore {
         &self,
         collection: &str,
         id: &str,
+        locale: &str,
         expected_rev: Option<i64>,
         by: &str,
         at: &str,
     ) -> Result<()> {
         let mut tx = self.begin_write().await?;
-        let current = fetch_one_entry(&mut tx, collection, id)
+        let current = fetch_variant(&mut tx, collection, id, locale)
             .await?
             .ok_or(StoreError::NotFound)?;
         if let Some(rev) = expected_rev
@@ -923,18 +1088,19 @@ impl Store for SqliteStore {
             return Err(StoreError::Conflict(Box::new(current)));
         }
         let children: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sintera_entries WHERE parent_id = ?")
-            .bind(id)
+            .bind(&current.row_id)
             .fetch_one(&mut *tx)
             .await?;
         if children > 0 {
             return Err(StoreError::HasChildren);
         }
-        sqlx::query("DELETE FROM sintera_search WHERE entry_id = ?")
+        sqlx::query("DELETE FROM sintera_search WHERE entry_id = ? AND locale = ?")
             .bind(id)
+            .bind(locale)
             .execute(&mut *tx)
             .await?;
         sqlx::query("DELETE FROM sintera_entries WHERE id = ?")
-            .bind(id)
+            .bind(&current.row_id)
             .execute(&mut *tx)
             .await?;
         let published = current.published.is_some();
@@ -944,6 +1110,8 @@ impl Store for SqliteStore {
                 op: "delete",
                 collection,
                 entry_id: id,
+                row_id: &current.row_id,
+                locale,
                 rev: Some(current.rev),
                 // A published page is gone from its public path; a draft from its draft path.
                 path: if published {
@@ -972,9 +1140,10 @@ impl Store for SqliteStore {
             p.at.as_str(),
         );
         let mut tx = self.begin_write().await?;
-        let current = fetch_one_entry(&mut tx, collection, id)
+        let current = fetch_variant(&mut tx, collection, id, &p.locale)
             .await?
             .ok_or(StoreError::NotFound)?;
+        let row = current.row_id.clone();
         if current.rev != expected_rev {
             return Err(StoreError::Conflict(Box::new(current)));
         }
@@ -986,10 +1155,12 @@ impl Store for SqliteStore {
                 let parent = match &current.parent_id {
                     Some(p) => {
                         let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-                            "SELECT published_path, path FROM sintera_entries WHERE collection = ? AND id = ?",
+                            "SELECT published_path, path FROM sintera_entries WHERE collection = ? AND entry_id = ? \
+                             AND locale = ?",
                         )
                         .bind(collection)
                         .bind(p)
+                        .bind(&current.locale)
                         .fetch_optional(&mut *tx)
                         .await?;
                         let (pp, path) = row.ok_or(StoreError::ParentNotFound)?;
@@ -1013,7 +1184,7 @@ impl Store for SqliteStore {
         .bind(by)
         .bind(&published_path)
         .bind(&p.md)
-        .bind(id)
+        .bind(&row)
         .execute(&mut *tx)
         .await
         .map_err(|e| map_unique(e, tree))?;
@@ -1023,31 +1194,34 @@ impl Store for SqliteStore {
         {
             sqlx::query(
                 "UPDATE sintera_entries SET published_path = ? || substr(published_path, ?) \
-                 WHERE collection = ? AND published_path LIKE ? || '/%'",
+                 WHERE collection = ? AND locale = ? AND published_path LIKE ? || '/%'",
             )
             .bind(new)
             .bind(old.len() as i64 + 1)
             .bind(collection)
+            .bind(&current.locale)
             .bind(old)
             .execute(&mut *tx)
             .await
             .map_err(|e| map_unique(e, true))?;
         }
         sqlx::query("UPDATE sintera_revisions SET published = 1 WHERE entry_id = ? AND rev = ?")
-            .bind(id)
+            .bind(&row)
             .bind(current.rev)
             .execute(&mut *tx)
             .await?;
-        write_derived(&mut tx, id, collection, "published", &p.derived).await?;
-        let entry = fetch_one_entry(&mut tx, collection, id)
+        let entry = fetch_one_entry(&mut tx, collection, &row)
             .await?
             .ok_or(StoreError::NotFound)?;
+        write_derived(&mut tx, &entry, "published", &p.derived).await?;
         let seq = record_event(
             &mut tx,
             NewEvent {
                 op: "publish",
                 collection,
                 entry_id: id,
+                row_id: &row,
+                locale: &entry.locale,
                 rev: Some(current.rev),
                 path: published_path.as_deref(),
                 old_path: current
@@ -1069,40 +1243,50 @@ impl Store for SqliteStore {
         &self,
         collection: &str,
         entry_id: &str,
+        locale: &str,
         before: Option<i64>,
         limit: u32,
     ) -> Result<Vec<Revision>> {
+        let mut conn = self.pool.acquire().await?;
+        let Some(row) = row_of(&mut conn, collection, entry_id, locale).await? else {
+            return Ok(Vec::new());
+        };
         let rows: Vec<RevisionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {REVISION_COLUMNS} FROM sintera_revisions WHERE collection = ? AND entry_id = ? AND rev < ? \
              ORDER BY rev DESC LIMIT ?"
         )))
         .bind(collection)
-        .bind(entry_id)
+        .bind(&row)
         .bind(before.unwrap_or(i64::MAX))
         .bind(i64::from(limit))
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
-        rows.into_iter().map(Revision::try_from).collect()
+        rows.into_iter().map(|r| revision_of(r, entry_id)).collect()
     }
 
-    async fn get_revision(&self, collection: &str, entry_id: &str, rev: i64) -> Result<Option<Revision>> {
-        let row: Option<RevisionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    async fn get_revision(&self, collection: &str, entry_id: &str, locale: &str, rev: i64) -> Result<Option<Revision>> {
+        let mut conn = self.pool.acquire().await?;
+        let Some(row) = row_of(&mut conn, collection, entry_id, locale).await? else {
+            return Ok(None);
+        };
+        let found: Option<RevisionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {REVISION_COLUMNS} FROM sintera_revisions WHERE collection = ? AND entry_id = ? AND rev = ?"
         )))
         .bind(collection)
-        .bind(entry_id)
+        .bind(&row)
         .bind(rev)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
-        row.map(Revision::try_from).transpose()
+        found.map(|r| revision_of(r, entry_id)).transpose()
     }
 
     async fn published_ids(&self, ids: &[String]) -> Result<std::collections::HashSet<String>> {
         let mut out = std::collections::HashSet::new();
         // Bounded batches keep under SQLite's variable limit.
         for chunk in ids.chunks(500) {
-            let mut qb: QueryBuilder<Sqlite> =
-                QueryBuilder::new("SELECT id FROM sintera_entries WHERE published IS NOT NULL AND id IN (");
+            let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+                "SELECT DISTINCT entry_id FROM sintera_entries WHERE published IS NOT NULL AND entry_id IN (",
+            );
             let mut sep = qb.separated(", ");
             for id in chunk {
                 sep.push_bind(id.clone());
@@ -1118,16 +1302,20 @@ impl Store for SqliteStore {
         &self,
         collection: &str,
         id: &str,
+        locale: &str,
         draft: &Derived,
         published: Option<(&Derived, Option<&str>)>,
     ) -> Result<()> {
         let mut tx = self.begin_write().await?;
-        write_derived(&mut tx, id, collection, "draft", draft).await?;
+        let e = fetch_variant(&mut tx, collection, id, locale)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        write_derived(&mut tx, &e, "draft", draft).await?;
         if let Some((d, md)) = published {
-            write_derived(&mut tx, id, collection, "published", d).await?;
+            write_derived(&mut tx, &e, "published", d).await?;
             sqlx::query("UPDATE sintera_entries SET published_md = ? WHERE id = ? AND published IS NOT NULL")
                 .bind(md)
-                .bind(id)
+                .bind(&e.row_id)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -1143,52 +1331,132 @@ impl Store for SqliteStore {
         crate::sqlite_search::search(&self.pool, q).await
     }
 
-    async fn backlinks(&self, target_id: &str, state: &str) -> Result<Vec<Backlink>> {
-        crate::sqlite_search::backlinks(&self.pool, target_id, state).await
+    async fn backlinks(&self, target_id: &str, state: &str, locale: Option<&str>) -> Result<Vec<Backlink>> {
+        crate::sqlite_search::backlinks(&self.pool, target_id, state, locale).await
     }
 
-    async fn get_entries(&self, ids: &[String]) -> Result<Vec<Entry>> {
+    async fn get_entries(&self, ids: &[String], locales: &[String]) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
-        for chunk in ids.chunks(500) {
+        for chunk in ids.chunks(400) {
             let mut qb: QueryBuilder<Sqlite> =
-                QueryBuilder::new(format!("SELECT {COLUMNS} FROM sintera_entries WHERE id IN ("));
+                QueryBuilder::new(format!("SELECT {COLUMNS} FROM sintera_entries WHERE entry_id IN ("));
             let mut sep = qb.separated(", ");
             for id in chunk {
                 sep.push_bind(id.clone());
             }
+            qb.push(") AND locale IN (''");
+            for l in locales {
+                qb.push(", ").push_bind(l.clone());
+            }
             qb.push(")");
             let rows: Vec<Row> = qb.build_query_as().fetch_all(&self.pool).await?;
-            for r in rows {
-                out.push(Entry::try_from(r)?);
+            out.extend(rows.into_iter().map(Entry::try_from).collect::<Result<Vec<_>>>()?);
+        }
+        Ok(best_variants(out, locales))
+    }
+
+    async fn entry_variants(&self, collection: &str, id: &str) -> Result<Vec<Entry>> {
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM sintera_entries WHERE collection = ? AND entry_id = ? ORDER BY locale"
+        )))
+        .bind(collection)
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(Entry::try_from).collect()
+    }
+
+    async fn find_by_title(&self, collections: &[(&str, &str)], title: &str, locales: &[String]) -> Result<Vec<Entry>> {
+        let mut out = Vec::new();
+        for (collection, field) in collections {
+            check_identifier(field)?;
+            let mut qb: QueryBuilder<Sqlite> =
+                QueryBuilder::new(format!("SELECT {COLUMNS} FROM sintera_entries WHERE collection = "));
+            qb.push_bind(collection.to_string());
+            qb.push(format!(" AND lower(json_extract(data, '$.{field}')) = lower("));
+            qb.push_bind(title.to_owned()).push(") AND locale IN (''");
+            for l in locales {
+                qb.push(", ").push_bind(l.clone());
             }
+            qb.push(") LIMIT 20");
+            let rows: Vec<Row> = qb.build_query_as().fetch_all(&self.pool).await?;
+            out.extend(rows.into_iter().map(Entry::try_from).collect::<Result<Vec<_>>>()?);
+        }
+        Ok(best_variants(out, locales))
+    }
+
+    async fn variant_status(&self, collection: &str, ids: &[String]) -> Result<Vec<VariantStatus>> {
+        let mut out = Vec::new();
+        for chunk in ids.chunks(500) {
+            let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+                "SELECT entry_id, locale, status, COALESCE(published_rev <> rev, 0) FROM sintera_entries \
+                 WHERE locale <> '' AND collection = ",
+            );
+            qb.push_bind(collection.to_owned()).push(" AND entry_id IN (");
+            let mut sep = qb.separated(", ");
+            for id in chunk {
+                sep.push_bind(id.clone());
+            }
+            qb.push(") ORDER BY entry_id, locale");
+            let rows: Vec<(String, String, String, bool)> = qb.build_query_as().fetch_all(&self.pool).await?;
+            out.extend(
+                rows.into_iter()
+                    .map(|(entry_id, locale, status, changed)| VariantStatus {
+                        entry_id,
+                        locale,
+                        status,
+                        changed,
+                    }),
+            );
         }
         Ok(out)
     }
 
-    async fn find_by_title(&self, collections: &[(&str, &str)], title: &str) -> Result<Vec<Entry>> {
-        let mut out = Vec::new();
-        for (collection, field) in collections {
-            check_identifier(field)?;
-            let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-                "SELECT {COLUMNS} FROM sintera_entries WHERE collection = ? \
-                 AND lower(json_extract(data, '$.{field}')) = lower(?) LIMIT 10"
-            )))
+    async fn normalize_locales(&self, collection: &str, localized: bool, default_locale: &str) -> Result<u64> {
+        let mut tx = self.begin_write().await?;
+        // Localized: entries saved before get the default language. No longer localized: the
+        // default language's variant becomes the entry (other variants stay, unused).
+        let (from, to) = if localized {
+            ("", default_locale)
+        } else {
+            (default_locale, "")
+        };
+        let done = sqlx::query(
+            "UPDATE sintera_entries SET locale = ?1 WHERE collection = ?3 AND locale = ?2 \
+             AND NOT EXISTS (SELECT 1 FROM sintera_entries o WHERE o.entry_id = sintera_entries.entry_id \
+             AND o.locale = ?1)",
+        )
+        .bind(to)
+        .bind(from)
+        .bind(collection)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if done > 0 {
+            sqlx::query(
+                "UPDATE sintera_links SET locale = (SELECT e.locale FROM sintera_entries e WHERE e.id = source_id) \
+                 WHERE source_id IN (SELECT id FROM sintera_entries WHERE collection = ?)",
+            )
             .bind(collection)
-            .bind(title)
-            .fetch_all(&self.pool)
+            .execute(&mut *tx)
             .await?;
-            for r in rows {
-                out.push(Entry::try_from(r)?);
-            }
+            sqlx::query("UPDATE sintera_search SET locale = ? WHERE collection = ? AND locale = ?")
+                .bind(to)
+                .bind(collection)
+                .bind(from)
+                .execute(&mut *tx)
+                .await?;
         }
-        Ok(out)
+        tx.commit().await?;
+        Ok(done)
     }
 
     async fn move_entry(&self, mv: EntryMove) -> Result<Entry> {
         let mut tx = self.begin_write().await?;
-        let current = fetch_one_entry(&mut tx, &mv.collection, &mv.id)
+        let current = fetch_variant(&mut tx, &mv.collection, &mv.id, &mv.locale)
             .await?
             .ok_or(StoreError::NotFound)?;
+        let row = current.row_id.clone();
         if let Some(rev) = mv.expected_rev
             && rev != current.rev
         {
@@ -1197,11 +1465,18 @@ impl Store for SqliteStore {
         let (Some(own_path), Some(slug)) = (current.path.clone(), current.slug.clone()) else {
             return Err(StoreError::Corrupt(format!("entry {} is not a tree page", mv.id)));
         };
-        let parent_path = match &mv.parent_id {
+        // The parent variant's row in this language.
+        let parent_rowid = match &mv.parent_id {
             Some(p) => {
                 if *p == mv.id {
                     return Err(StoreError::Cycle);
                 }
+                Some(parent_row(&mut tx, &mv.collection, p, &mv.locale).await?)
+            }
+            None => None,
+        };
+        let parent_path = match &parent_rowid {
+            Some(p) => {
                 let pp = parent_path(&mut tx, &mv.collection, p).await?;
                 if pp == own_path || pp.starts_with(&format!("{own_path}/")) {
                     return Err(StoreError::Cycle);
@@ -1211,20 +1486,20 @@ impl Store for SqliteStore {
             None => None,
         };
         // The new place among the new siblings (this page left out).
-        let q = match &mv.parent_id {
+        let q = match &parent_rowid {
             Some(_) => {
-                "SELECT id, position FROM sintera_entries WHERE collection = ? AND parent_id = ? AND id <> ? \
+                "SELECT entry_id, position FROM sintera_entries WHERE collection = ? AND parent_id = ? AND id <> ? \
                  ORDER BY position, id"
             }
             None => {
-                "SELECT id, position FROM sintera_entries WHERE collection = ? AND parent_id IS NULL \
-                 AND path IS NOT NULL AND ? IS NULL AND id <> ? ORDER BY position, id"
+                "SELECT entry_id, position FROM sintera_entries WHERE collection = ? AND parent_id IS NULL \
+                 AND path IS NOT NULL AND locale = ? AND id <> ? ORDER BY position, id"
             }
         };
         let siblings: Vec<(String, Option<String>)> = sqlx::query_as(q)
             .bind(&mv.collection)
-            .bind(&mv.parent_id)
-            .bind(&mv.id)
+            .bind(parent_rowid.as_deref().unwrap_or(&mv.locale))
+            .bind(&row)
             .fetch_all(&mut *tx)
             .await?;
         let index = match &mv.after {
@@ -1247,22 +1522,24 @@ impl Store for SqliteStore {
                 "UPDATE sintera_entries SET parent_id = ?, position = ?, path = ?, rev = rev + 1, updated_by = ?, \
                  updated_at = ? WHERE id = ?",
             )
-            .bind(&mv.parent_id)
+            .bind(&parent_rowid)
             .bind(&position)
             .bind(&path)
             .bind(&mv.by)
             .bind(&mv.at)
-            .bind(&mv.id)
+            .bind(&row)
             .execute(&mut *tx)
             .await
             .map_err(|e| map_unique(e, true))?;
             if path != own_path {
                 sqlx::query(
-                    "UPDATE sintera_entries SET path = ? || substr(path, ?) WHERE collection = ? AND path LIKE ? || '/%'",
+                    "UPDATE sintera_entries SET path = ? || substr(path, ?) WHERE collection = ? AND locale = ? \
+                     AND path LIKE ? || '/%'",
                 )
                 .bind(&path)
                 .bind(own_path.len() as i64 + 1)
                 .bind(&mv.collection)
+                .bind(&mv.locale)
                 .bind(&own_path)
                 .execute(&mut *tx)
                 .await
@@ -1271,11 +1548,11 @@ impl Store for SqliteStore {
         } else {
             sqlx::query("UPDATE sintera_entries SET position = ? WHERE id = ?")
                 .bind(&position)
-                .bind(&mv.id)
+                .bind(&row)
                 .execute(&mut *tx)
                 .await?;
         }
-        let entry = fetch_one_entry(&mut tx, &mv.collection, &mv.id)
+        let entry = fetch_one_entry(&mut tx, &mv.collection, &row)
             .await?
             .ok_or(StoreError::NotFound)?;
         if reparent {
@@ -1287,6 +1564,8 @@ impl Store for SqliteStore {
                 op: "move",
                 collection: &entry.collection,
                 entry_id: &entry.id,
+                row_id: &entry.row_id,
+                locale: &entry.locale,
                 rev: Some(entry.rev),
                 path: entry.path.as_deref(),
                 old_path: Some(own_path.as_str()),
@@ -1302,25 +1581,33 @@ impl Store for SqliteStore {
         Ok(entry)
     }
 
-    async fn tree_nodes(&self, collection: &str, source: Source, title_field: Option<&str>) -> Result<Vec<TreeNode>> {
-        crate::sqlite_tree::nodes(&self.pool, collection, source, title_field).await
+    async fn tree_nodes(
+        &self,
+        collection: &str,
+        locale: &str,
+        source: Source,
+        title_field: Option<&str>,
+    ) -> Result<Vec<TreeNode>> {
+        crate::sqlite_tree::nodes(&self.pool, collection, locale, source, title_field).await
     }
 
     async fn ancestors(
         &self,
         collection: &str,
         id: &str,
+        locale: &str,
         source: Source,
         title_field: Option<&str>,
     ) -> Result<Vec<TreeNode>> {
-        crate::sqlite_tree::ancestors(&self.pool, collection, id, source, title_field).await
+        crate::sqlite_tree::ancestors(&self.pool, collection, id, locale, source, title_field).await
     }
 
-    async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, at: &str) -> Result<Entry> {
+    async fn unpublish_entry(&self, collection: &str, id: &str, locale: &str, by: &str, at: &str) -> Result<Entry> {
         let mut tx = self.begin_write().await?;
-        let current = fetch_one_entry(&mut tx, collection, id)
+        let current = fetch_variant(&mut tx, collection, id, locale)
             .await?
             .ok_or(StoreError::NotFound)?;
+        let row = current.row_id.clone();
         sqlx::query(
             "UPDATE sintera_entries SET published = NULL, published_rev = NULL, status = 'draft', \
              published_at = NULL, published_slug = NULL, published_parent_id = NULL, published_path = NULL, \
@@ -1328,11 +1615,11 @@ impl Store for SqliteStore {
         )
         .bind(by)
         .bind(collection)
-        .bind(id)
+        .bind(&row)
         .execute(&mut *tx)
         .await?;
-        clear_published(&mut tx, id).await?;
-        let entry = fetch_one_entry(&mut tx, collection, id)
+        clear_published(&mut tx, &current).await?;
+        let entry = fetch_one_entry(&mut tx, collection, &row)
             .await?
             .ok_or(StoreError::NotFound)?;
         // Unpublishing a draft changes nothing anyone can see: no event.
@@ -1344,6 +1631,8 @@ impl Store for SqliteStore {
                         op: "unpublish",
                         collection,
                         entry_id: id,
+                        row_id: &row,
+                        locale,
                         rev: Some(current.rev),
                         path: current.published_path.as_deref(),
                         old_path: None,
@@ -1366,7 +1655,8 @@ impl Store for SqliteStore {
 
     async fn events_after(&self, seq: i64, limit: u32) -> Result<Vec<ContentEvent>> {
         let rows: Vec<EventRow> = sqlx::query_as(
-            "SELECT seq, at, op, collection, entry_id, rev, path, old_path, by, public, affected, page_type FROM sintera_events \
+            "SELECT seq, at, op, collection, entry_id, rev, path, old_path, by, public, affected, page_type, locale \
+             FROM sintera_events \
              WHERE seq > ? ORDER BY seq LIMIT ?",
         )
         .bind(seq)

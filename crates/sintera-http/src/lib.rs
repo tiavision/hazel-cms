@@ -15,6 +15,7 @@ mod export;
 mod identity;
 mod import;
 mod listing;
+mod locales;
 mod mcp;
 mod media;
 pub mod openapi;
@@ -148,6 +149,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/admin/api/collections/{collection}/entries/{id}/move",
             post(tree::move_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/translations",
+            post(admin::translate_entry),
         )
         .route(
             "/admin/api/collections/{collection}/entries/{id}/publish",
