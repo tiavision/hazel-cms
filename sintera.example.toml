@@ -18,6 +18,8 @@ data_dir = "data"
 models_dir = "models"
 # Serve the admin UI at {base_path}/admin/.
 # admin_ui = true
+# Revisions kept per entry besides every published one (0 keeps all).
+# keep_revisions = 50
 
 [cms.auth]
 # Who becomes admin on first login: "<issuer>|<subject>", or an email the provider has verified.

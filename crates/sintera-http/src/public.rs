@@ -12,7 +12,7 @@ use sintera_core::Model;
 use sintera_store::Lookup;
 
 use crate::auth::PublicAccess;
-use crate::entry_json::public_entry;
+use crate::entry_json::{drop_unpublished_relations, public_entry, relation_ids};
 use crate::error::ApiError;
 use crate::listing;
 use crate::state::AppState;
@@ -91,6 +91,7 @@ pub async fn collection(
         let v = e
             .and_then(|e| public_entry(&m, &e, None))
             .ok_or_else(|| ApiError::not_found("not published"))?;
+        let [v] = with_published_relations(&state, &m, [v]).await?;
         return Ok(json_with_etag(&headers, &v));
     }
     let parsed = listing::parse(&m, query.as_deref(), false)?;
@@ -100,6 +101,7 @@ pub async fn collection(
         .iter()
         .filter_map(|e| public_entry(&m, e, parsed.fields.as_deref()))
         .collect();
+    let items = with_published_relations(&state, &m, items).await?;
     let next = page.next.map(|p| listing::encode_cursor(&parsed.sort, &p));
     Ok(json_with_etag(&headers, &json!({ "items": items, "next": next })))
 }
@@ -109,7 +111,24 @@ async fn one(state: &AppState, headers: &HeaderMap, m: &Model, lookup: Lookup<'_
     let v = e
         .and_then(|e| public_entry(m, &e, None))
         .ok_or_else(|| ApiError::not_found("no such published entry"))?;
+    let [v] = with_published_relations(state, m, [v]).await?;
     Ok(json_with_etag(headers, &v))
+}
+
+/// Public entries never point at unpublished ones: relations to them are dropped.
+async fn with_published_relations<C>(state: &AppState, m: &Model, mut entries: C) -> Result<C, ApiError>
+where
+    C: AsMut<[Value]>,
+{
+    let ids = relation_ids(m, entries.as_mut());
+    if ids.is_empty() {
+        return Ok(entries);
+    }
+    let published = state.store().published_ids(&ids).await?;
+    for e in entries.as_mut() {
+        drop_unpublished_relations(m, e, &published);
+    }
+    Ok(entries)
 }
 
 pub async fn by_id(
@@ -135,7 +154,7 @@ pub async fn by_slug(
     if m.is_singleton() || m.is_tree() || m.slug_field.is_none() {
         return Err(ApiError::not_found(format!("`{name}` has no lookup by slug")));
     }
-    one(&state, &headers, &m, Lookup::Slug(&slug)).await
+    one(&state, &headers, &m, Lookup::PublishedSlug(&slug)).await
 }
 
 pub async fn by_path(
@@ -157,5 +176,5 @@ pub async fn by_path(
         .map(|(_, v)| v)
         .ok_or_else(|| ApiError::bad_request("`path` is required, e.g. `?path=guides/setup`"))?;
     let path = path.trim_matches('/');
-    one(&state, &headers, &m, Lookup::Path(path)).await
+    one(&state, &headers, &m, Lookup::PublishedPath(path)).await
 }

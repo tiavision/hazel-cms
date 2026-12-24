@@ -163,3 +163,31 @@ describe('the form', () => {
     expect(cms.formDirty(form)).toBe(true);
   });
 });
+
+describe('history', () => {
+  const r = { rev: 2, created_by: 'key:01ABC', by_name: null, created_at: '2026-01-21T10:00:00Z', published: true, current: false, live: false, message: null };
+
+  test('who and which', () => {
+    expect(cms.authorOf(r)).toBe('API key');
+    expect(cms.authorOf({ ...r, by_name: 'Ana' })).toBe('Ana');
+    expect(cms.revisionTags(r)).toEqual(['Was published']);
+    expect(cms.revisionTags({ ...r, current: true, live: true })).toEqual(['Current draft', 'Live']);
+  });
+
+  test('old values as text', () => {
+    const [title, , tags, kind, , , , on, home] = cms.fieldsOf(pages);
+    expect(cms.valueText(title!, 'x'.repeat(400)).length).toBe(301);
+    expect(cms.valueText(tags!, ['a', 'b'])).toBe('a, b');
+    expect(cms.valueText(kind!, 'a')).toBe('Article');
+    expect(cms.valueText(on!, false)).toBe('No');
+    expect(cms.valueText(home!, 'e1', { e1: 'Home' })).toBe('Home');
+    expect(cms.valueText(title!, undefined)).toBe('—');
+  });
+
+  test('a publish keeps what was typed meanwhile', () => {
+    const form = cms.savedForm({ id: 'e1', rev: 2, status: 'draft', changed: false, data: { title: 'A' } });
+    form.draft = { title: 'A, typing' };
+    const after = cms.rebased(form, { id: 'e1', rev: 2, status: 'published', changed: false, data: { title: 'A' } });
+    expect([after.entry!.status, after.draft.title, cms.formDirty(after)]).toEqual(['published', 'A, typing', true]);
+  });
+});

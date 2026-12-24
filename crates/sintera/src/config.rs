@@ -27,6 +27,8 @@ pub struct Config {
     /// Serve the built-in admin UI under `<base_path>/admin/` (`admin_ui = false` turns it off,
     /// e.g. when a host app renders the admin components itself).
     pub admin_ui: bool,
+    /// Revisions kept per entry, besides every revision that was published. 0 keeps all.
+    pub keep_revisions: u32,
 }
 
 impl Default for Config {
@@ -40,6 +42,7 @@ impl Default for Config {
             media_dir: None,
             auth: sintera_http::AuthConfig::default(),
             admin_ui: true,
+            keep_revisions: 50,
         }
     }
 }

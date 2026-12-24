@@ -1,6 +1,35 @@
 use serde_json::{Map, Value};
 use sintera_core::{Entry, EntryStatus};
 
+/// What a save records in the entry's history besides the data.
+#[derive(Debug, Clone, Default)]
+pub struct RevisionMeta {
+    /// The author's display name, kept with the revision.
+    pub by_name: Option<String>,
+    /// An edit summary.
+    pub message: Option<String>,
+    /// How many revisions to keep per entry; revisions that were ever published are always
+    /// kept. `None` keeps all.
+    pub keep: Option<u32>,
+}
+
+/// One saved state of an entry's draft.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Revision {
+    pub entry_id: String,
+    pub collection: String,
+    pub rev: i64,
+    pub data: Map<String, Value>,
+    pub slug: Option<String>,
+    pub parent_id: Option<String>,
+    pub created_by: String,
+    pub by_name: Option<String>,
+    pub created_at: String,
+    /// Whether this revision was published at some point.
+    pub published: bool,
+    pub message: Option<String>,
+}
+
 /// A new entry. `id`, `at` and `by` are chosen by the caller.
 #[derive(Debug, Clone)]
 pub struct NewEntry {
@@ -13,6 +42,7 @@ pub struct NewEntry {
     pub parent_id: Option<String>,
     pub by: String,
     pub at: String,
+    pub revision: RevisionMeta,
 }
 
 /// A save of an existing entry.
@@ -30,6 +60,7 @@ pub struct EntryUpdate {
     pub parent_id: Option<Option<String>>,
     pub by: String,
     pub at: String,
+    pub revision: RevisionMeta,
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +70,7 @@ pub struct SingletonPut {
     pub data: Map<String, Value>,
     pub by: String,
     pub at: String,
+    pub revision: RevisionMeta,
 }
 
 /// How to find one entry.
@@ -47,6 +79,10 @@ pub enum Lookup<'a> {
     Id(&'a str),
     Slug(&'a str),
     Path(&'a str),
+    /// A published entry by the slug it was published with (flat collections).
+    PublishedSlug(&'a str),
+    /// A published entry by the tree path it was published at.
+    PublishedPath(&'a str),
     /// The only entry of a singleton.
     Singleton,
 }
@@ -122,10 +158,13 @@ pub const SYSTEM_COLUMNS: &[&str] = &["created_at", "updated_at", "published_at"
 pub fn sort_value(entry: &Entry, key: &SortKey, source: Source) -> Value {
     match key {
         SortKey::Column(c) => {
+            let published = source == Source::Published;
             let v = match c.as_str() {
                 "created_at" => Some(entry.created_at.clone()),
                 "updated_at" => Some(entry.updated_at.clone()),
                 "published_at" => entry.published_at.clone(),
+                "slug" if published => entry.published_slug.clone(),
+                "path" if published => entry.published_path.clone(),
                 "slug" => entry.slug.clone(),
                 "path" => entry.path.clone(),
                 "position" => entry.position.clone(),

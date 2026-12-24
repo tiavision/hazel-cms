@@ -5,9 +5,9 @@ A small, self-hosted headless CMS: one Rust binary on SQLite, a JSON API describ
 app can embed it and still ship one binary. Its first content models are a wiki: a `pages`
 tree and a `settings` singleton.
 
-Status: **milestone M3** (library shape, models, CRUD, OpenAPI, login, roles, API keys, and a
-first usable admin UI). Revisions, live updates, media, webhooks and the wiki features follow in
-M4 to M8; see [Roadmap](#roadmap).
+Status: **milestone M4** (library shape, models, CRUD, OpenAPI, login, roles, API keys, an
+admin UI, drafts and revisions). Live updates, media, webhooks and the wiki features follow in
+M5 to M8; see [Roadmap](#roadmap).
 
 ## Quick start
 
@@ -103,7 +103,8 @@ sortable columns, "show more"), and a form per entry with a widget per field (te
 number, toggle, date, date-time, select, tags, Markdown with preview, relation picker, JSON;
 media arrives in M6). Validation errors appear at their fields and in a summary that links to
 them; a save over someone else's newer revision offers "Load their version" or "Save mine over
-it". Authors are not offered Publish.
+it". Authors are not offered Publish. Under the form, the history lists each revision with its
+author and time, shows an old one's fields, and restores it as the draft.
 
 - It is built once and embedded in the binary (`crates/sintera-http/admin-dist`, feature
   `admin-ui`). The build writes every URL under the placeholder `/__sintera__`, which the server
@@ -179,9 +180,24 @@ honour `If-None-Match`.
 | `GET, PUT /admin/api/singletons/{name}` and `…/publish`, `…/unpublish` | Singletons. |
 | `GET /admin/api/models`, `/admin/api/models/{name}` | Models with their compiled schemas. |
 
+| `GET …/entries/{id}/revisions` (`limit`, `before`) | The entry's history, newest first: who saved each revision and when, which one is the draft and which one is live. |
+| `GET …/revisions/{rev}`, `POST …/revisions/{rev}/restore` | One revision with its data; restore it as a new draft revision. Singletons have the same under `/admin/api/singletons/{name}/revisions`. |
+
 Writes take `If-Match: <rev>` (entry responses send `ETag: "<rev>"`); a stale revision returns
 409 with the current entry. Invalid bodies return 422 with
 `errors: [{ "path": "/data/title", "message": "..." }]`, paths as JSON Pointers into the body.
+
+## Drafts and revisions
+
+Saving changes only the draft. The public API serves the published copy, and with it the slug
+and tree path the entry was published with: renaming or moving a published page changes its
+public URL only when it is published again, and its published subpages follow it then. A
+published entry whose draft has changed shows `changed: true`.
+
+Every save (create, edit, restore) is a revision. The CMS keeps the last `keep_revisions` per
+entry (default 50; 0 keeps all) plus every revision that was ever published. Restoring a
+revision saves its data as a new draft; the published copy waits for the next publish. The
+public API leaves out relations to entries that are not published.
 
 ## Embedding in a host app
 
@@ -253,7 +269,7 @@ commands.
 | ✅ M1 | Library shape, models, CRUD, both OpenAPI specs, `sintera openapi`. |
 | ✅ M2 | OIDC login (tested against Pocket ID), sessions, roles admin/editor/author, API keys. |
 | ✅ M3 | Admin UI built with sinter and temper, first usable version. |
-| M4 | Drafts and revisions: history, restore. |
+| ✅ M4 | Drafts and revisions: history, restore. |
 | M5 | Live updates over SSE with resume. |
 | M6 | Media on the filesystem or S3. |
 | M7 | Webhooks, container image and static binaries. |

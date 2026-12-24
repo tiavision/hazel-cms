@@ -77,6 +77,7 @@ pub struct CmsBuilder {
     identity: Option<Arc<dyn Identity>>,
     auth: AuthConfig,
     admin_ui: bool,
+    keep_revisions: u32,
 }
 
 impl CmsBuilder {
@@ -135,6 +136,13 @@ impl CmsBuilder {
         self
     }
 
+    /// Revisions kept per entry besides every revision that was published (default 50; 0
+    /// keeps all).
+    pub fn keep_revisions(mut self, n: u32) -> Self {
+        self.keep_revisions = n;
+        self
+    }
+
     /// Takes base path, public URL, models directory, database and media from a [`Config`].
     pub fn config(self, config: &Config) -> Self {
         let mut b = self
@@ -143,7 +151,8 @@ impl CmsBuilder {
             .database(Database::path(config.database_path()))
             .media(Media::fs(config.media_path()))
             .auth(config.auth.clone())
-            .admin_ui(config.admin_ui);
+            .admin_ui(config.admin_ui)
+            .keep_revisions(config.keep_revisions);
         b.public_url = config.public_url.clone();
         b
     }
@@ -175,6 +184,7 @@ impl CmsBuilder {
                 public_url: self.public_url,
                 auth: self.auth,
                 admin_ui: self.admin_ui,
+                keep_revisions: (self.keep_revisions > 0).then_some(self.keep_revisions),
             },
         )
         .map_err(Error::Config)?;
@@ -263,6 +273,7 @@ impl Cms {
             identity: None,
             auth: AuthConfig::default(),
             admin_ui: true,
+            keep_revisions: 50,
         }
     }
 

@@ -71,8 +71,25 @@ pub trait Store: Send + Sync + 'static {
     /// Deletes an entry. Refused for a tree entry with children.
     async fn delete_entry(&self, collection: &str, id: &str, expected_rev: Option<i64>) -> Result<()>;
 
-    /// Copies the draft to the published copy, if the draft is still at `expected_rev`.
+    /// Copies the draft to the published copy, if the draft is still at `expected_rev`, and
+    /// with it the slug, parent and path the public API serves. In a tree, published
+    /// descendants' public paths follow a renamed or moved page.
     async fn publish_entry(&self, collection: &str, id: &str, expected_rev: i64, by: &str, at: &str) -> Result<Entry>;
+
+    /// An entry's revisions, newest first, older than `before` when given.
+    async fn list_revisions(
+        &self,
+        collection: &str,
+        entry_id: &str,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<Revision>>;
+
+    /// One revision of an entry.
+    async fn get_revision(&self, collection: &str, entry_id: &str, rev: i64) -> Result<Option<Revision>>;
+
+    /// Which of these entry ids, of any collection, have a published copy.
+    async fn published_ids(&self, ids: &[String]) -> Result<std::collections::HashSet<String>>;
 
     /// Clears the published copy.
     async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, at: &str) -> Result<Entry>;

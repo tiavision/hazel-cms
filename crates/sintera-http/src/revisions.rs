@@ -1,0 +1,269 @@
+//! An entry's history (`…/revisions`): list, read one, restore one as the new draft.
+//!
+//! Every save records the new draft as a revision. Reading history needs the same right as
+//! reading the draft; restoring is a save, so it needs the right to save the entry.
+
+use axum::Json;
+use axum::extract::{Path, RawQuery, State};
+use axum::response::Response;
+use http::{HeaderMap, StatusCode};
+use serde_json::{Value, json};
+use sintera_core::{Entry, Model};
+use sintera_store::{EntryUpdate, Revision, SingletonPut};
+
+use crate::admin::{
+    check, collection_api, ensure_slug, entry_response, load, load_singleton, singleton_api, store_error,
+};
+use crate::auth::{Access, Action};
+use crate::body::if_match;
+use crate::entry_json::admin_entry;
+use crate::error::ApiError;
+use crate::state::AppState;
+
+const DEFAULT_LIMIT: u32 = 20;
+const MAX_LIMIT: u32 = 100;
+
+/// A revision in a list: who saved it and when, without its data.
+fn summary(r: &Revision, current: &Entry) -> Value {
+    json!({
+        "rev": r.rev,
+        "created_by": r.created_by,
+        "by_name": r.by_name,
+        "created_at": r.created_at,
+        "published": r.published,
+        "current": r.rev == current.rev,
+        "live": current.published.is_some() && current.published_rev == Some(r.rev),
+        "message": r.message,
+    })
+}
+
+/// One revision with its data.
+fn full(m: &Model, r: &Revision, current: &Entry) -> Value {
+    let mut v = summary(r, current);
+    if !m.is_singleton() {
+        v["slug"] = json!(r.slug);
+    }
+    if m.is_tree() {
+        v["parent_id"] = json!(r.parent_id);
+    }
+    v["data"] = Value::Object(r.data.clone());
+    v
+}
+
+fn parse_rev(text: &str) -> Result<i64, ApiError> {
+    text.parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| ApiError::not_found("no such revision"))
+}
+
+fn page_params(query: Option<&str>) -> Result<(u32, Option<i64>), ApiError> {
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query.unwrap_or("")).map_err(|_| ApiError::bad_request("malformed query string"))?;
+    let mut limit = DEFAULT_LIMIT;
+    let mut before = None;
+    for (k, v) in pairs {
+        match k.as_str() {
+            "limit" => {
+                limit = v
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| (1..=MAX_LIMIT).contains(n))
+                    .ok_or_else(|| {
+                        ApiError::bad_request(format!("`limit` must be a whole number from 1 to {MAX_LIMIT}"))
+                    })?;
+            }
+            "before" => {
+                before = Some(
+                    v.parse::<i64>()
+                        .ok()
+                        .filter(|n| *n >= 1)
+                        .ok_or_else(|| ApiError::bad_request("`before` must be a revision number"))?,
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok((limit, before))
+}
+
+async fn list(state: &AppState, m: &Model, current: &Entry, query: Option<&str>) -> Result<Json<Value>, ApiError> {
+    let (limit, before) = page_params(query)?;
+    let mut rows = state
+        .store()
+        .list_revisions(&m.name, &current.id, before, limit + 1)
+        .await?;
+    let next = if rows.len() > limit as usize {
+        rows.truncate(limit as usize);
+        rows.last().map(|r| r.rev)
+    } else {
+        None
+    };
+    let items: Vec<Value> = rows.iter().map(|r| summary(r, current)).collect();
+    Ok(Json(json!({ "items": items, "next": next })))
+}
+
+async fn one(state: &AppState, m: &Model, current: &Entry, rev: i64) -> Result<Revision, ApiError> {
+    state
+        .store()
+        .get_revision(&m.name, &current.id, rev)
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("no revision {rev} (it may have been pruned)")))
+}
+
+pub async fn list_entry_revisions(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, id)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> Result<Json<Value>, ApiError> {
+    let api = collection_api(&state, &name)?;
+    access.require(Action::Read {
+        collection: &api.model.name,
+    })?;
+    let current = load(&state, &api.model, &id).await?;
+    list(&state, &api.model, &current, query.as_deref()).await
+}
+
+pub async fn get_entry_revision(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, id, rev)): Path<(String, String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let rev = parse_rev(&rev)?;
+    let api = collection_api(&state, &name)?;
+    access.require(Action::Read {
+        collection: &api.model.name,
+    })?;
+    let current = load(&state, &api.model, &id).await?;
+    let r = one(&state, &api.model, &current, rev).await?;
+    Ok(Json(full(&api.model, &r, &current)))
+}
+
+/// Restores a revision's data as a new draft. The page stays where it is in the tree; its
+/// slug comes back with the data. The published copy is untouched until the next publish.
+pub async fn restore_entry_revision(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, id, rev)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let rev = parse_rev(&rev)?;
+    let api = collection_api(&state, &name)?;
+    let m = &api.model;
+    access.require(Action::Read { collection: &m.name })?;
+    let expected = if_match(&headers)?;
+    let current = load(&state, m, &id).await?;
+    access.require(Action::Update {
+        collection: &m.name,
+        owner: &current.created_by,
+    })?;
+    if let Some(e) = expected
+        && e != current.rev
+    {
+        return Err(ApiError::conflict(admin_entry(m, &current)));
+    }
+    let r = one(&state, m, &current, rev).await?;
+    let mut data = r.data;
+    let slug = ensure_slug(m, &mut data)?;
+    // The model may have changed since: the old data must still be valid.
+    check(m, &data)?;
+    let e = state
+        .store()
+        .update_entry(EntryUpdate {
+            collection: m.name.clone(),
+            id,
+            expected_rev: Some(current.rev),
+            data,
+            slug,
+            tree: m.is_tree(),
+            parent_id: None,
+            by: access.id.clone(),
+            at: sintera_core::time::now(),
+            revision: state.revision_meta(&access),
+        })
+        .await
+        .map_err(|e| store_error(m, e))?;
+    state
+        .audit(
+            &access.id,
+            "entry.restore",
+            Some(&m.name),
+            Some(&e.id),
+            Some(json!({ "from": rev, "rev": e.rev })),
+        )
+        .await;
+    Ok(entry_response(StatusCode::OK, m, &e, None))
+}
+
+pub async fn list_singleton_revisions(
+    State(state): State<AppState>,
+    access: Access,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Result<Json<Value>, ApiError> {
+    let api = singleton_api(&state, &name)?;
+    access.require(Action::Read {
+        collection: &api.model.name,
+    })?;
+    let current = load_singleton(&state, &api.model).await?;
+    list(&state, &api.model, &current, query.as_deref()).await
+}
+
+pub async fn get_singleton_revision(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, rev)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let rev = parse_rev(&rev)?;
+    let api = singleton_api(&state, &name)?;
+    access.require(Action::Read {
+        collection: &api.model.name,
+    })?;
+    let current = load_singleton(&state, &api.model).await?;
+    let r = one(&state, &api.model, &current, rev).await?;
+    Ok(Json(full(&api.model, &r, &current)))
+}
+
+pub async fn restore_singleton_revision(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, rev)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let rev = parse_rev(&rev)?;
+    let api = singleton_api(&state, &name)?;
+    let m = &api.model;
+    access.require(Action::EditSingleton { collection: &m.name })?;
+    let expected = if_match(&headers)?;
+    let current = load_singleton(&state, m).await?;
+    if let Some(e) = expected
+        && e != current.rev
+    {
+        return Err(ApiError::conflict(admin_entry(m, &current)));
+    }
+    let r = one(&state, m, &current, rev).await?;
+    check(m, &r.data)?;
+    let (e, _) = state
+        .store()
+        .put_singleton(SingletonPut {
+            collection: m.name.clone(),
+            expected_rev: Some(current.rev),
+            data: r.data,
+            by: access.id.clone(),
+            at: sintera_core::time::now(),
+            revision: state.revision_meta(&access),
+        })
+        .await
+        .map_err(|e| store_error(m, e))?;
+    state
+        .audit(
+            &access.id,
+            "singleton.restore",
+            Some(&m.name),
+            Some(&e.id),
+            Some(json!({ "from": rev, "rev": e.rev })),
+        )
+        .await;
+    Ok(entry_response(StatusCode::OK, m, &e, None))
+}

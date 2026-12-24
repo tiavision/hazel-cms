@@ -14,6 +14,7 @@ mod identity;
 mod listing;
 pub mod openapi;
 mod public;
+mod revisions;
 mod state;
 
 pub use admin_auth::issue_api_key;
@@ -83,6 +84,30 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/admin/api/collections/{collection}/entries/{id}/unpublish",
             post(admin::unpublish_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/revisions",
+            get(revisions::list_entry_revisions),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}",
+            get(revisions::get_entry_revision),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}/restore",
+            post(revisions::restore_entry_revision),
+        )
+        .route(
+            "/admin/api/singletons/{name}/revisions",
+            get(revisions::list_singleton_revisions),
+        )
+        .route(
+            "/admin/api/singletons/{name}/revisions/{rev}",
+            get(revisions::get_singleton_revision),
+        )
+        .route(
+            "/admin/api/singletons/{name}/revisions/{rev}/restore",
+            post(revisions::restore_singleton_revision),
         )
         .route(
             "/admin/api/singletons/{name}",

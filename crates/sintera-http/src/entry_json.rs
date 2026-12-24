@@ -43,15 +43,51 @@ pub fn public_entry(model: &Model, e: &Entry, fields: Option<&[String]>) -> Opti
     let mut o = Map::new();
     o.insert("id".into(), json!(e.id));
     o.insert("collection".into(), json!(e.collection));
+    // The slug, parent and path it was published with, not the draft's.
     if !model.is_singleton() {
-        o.insert("slug".into(), json!(e.slug));
+        o.insert("slug".into(), json!(e.published_slug));
     }
     o.insert("rev".into(), json!(e.published_rev.unwrap_or(e.rev)));
     o.insert("published_at".into(), json!(e.published_at));
     if model.is_tree() {
-        o.insert("parent_id".into(), json!(e.parent_id));
-        o.insert("path".into(), json!(e.path));
+        o.insert("parent_id".into(), json!(e.published_parent_id));
+        o.insert("path".into(), json!(e.published_path));
     }
     o.insert("data".into(), Value::Object(data));
     Some(Value::Object(o))
+}
+
+/// The relation ids in public entries' data, for [`drop_unpublished_relations`].
+pub fn relation_ids(model: &Model, entries: &[Value]) -> Vec<String> {
+    let fields: Vec<&str> = model.relation_targets().into_iter().map(|(f, _)| f).collect();
+    let mut ids = Vec::new();
+    for e in entries {
+        for f in &fields {
+            match e["data"].get(*f) {
+                Some(Value::String(id)) => ids.push(id.clone()),
+                Some(Value::Array(list)) => ids.extend(list.iter().filter_map(Value::as_str).map(str::to_owned)),
+                _ => {}
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Removes relations to entries that are not published: a single relation field is left out,
+/// a list keeps only the published ids.
+pub fn drop_unpublished_relations(model: &Model, entry: &mut Value, published: &std::collections::HashSet<String>) {
+    let Some(data) = entry.get_mut("data").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (f, _) in model.relation_targets() {
+        match data.get_mut(f) {
+            Some(Value::String(id)) if !published.contains(id.as_str()) => {
+                data.remove(f);
+            }
+            Some(Value::Array(list)) => list.retain(|v| v.as_str().is_some_and(|id| published.contains(id))),
+            _ => {}
+        }
+    }
 }

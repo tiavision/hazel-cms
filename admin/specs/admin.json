@@ -1062,6 +1062,202 @@
         }
       }
     },
+    "/admin/api/collections/{collection}/entries/{id}/revisions": {
+      "get": {
+        "operationId": "listEntryRevisions",
+        "summary": "List the revisions of an entry",
+        "description": "Newest first. Every save is a revision; old ones are pruned, except those that were published.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only revisions older than this one (the `next` of the previous page).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revisions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}": {
+      "get": {
+        "operationId": "getEntryRevision",
+        "summary": "Get one revision of an entry",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryRevision"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}/restore": {
+      "post": {
+        "operationId": "restoreEntryRevision",
+        "summary": "Restore a revision of an entry as the draft",
+        "description": "Saves the revision's data as a new draft revision. The published copy is unchanged until the next publish.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/admin/api/singletons/{name}": {
       "parameters": [
         {
@@ -1279,6 +1475,178 @@
           },
           "415": {
             "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/singletons/{name}/revisions": {
+      "get": {
+        "operationId": "listSingletonRevisions",
+        "summary": "List the revisions of a singleton",
+        "description": "Newest first. Every save is a revision; old ones are pruned, except those that were published.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only revisions older than this one (the `next` of the previous page).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revisions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/singletons/{name}/revisions/{rev}": {
+      "get": {
+        "operationId": "getSingletonRevision",
+        "summary": "Get one revision of a singleton",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingletonRevision"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/singletons/{name}/revisions/{rev}/restore": {
+      "post": {
+        "operationId": "restoreSingletonRevision",
+        "summary": "Restore a revision of a singleton as the draft",
+        "description": "Saves the revision's data as a new draft revision. The published copy is unchanged until the next publish.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -1782,6 +2150,82 @@
           }
         }
       },
+      "RevisionSummary": {
+        "type": "object",
+        "required": [
+          "rev",
+          "created_by",
+          "by_name",
+          "created_at",
+          "published",
+          "current",
+          "live",
+          "message"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Who saved it."
+          },
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their display name when they saved it."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Whether this revision was ever published. Published revisions are never pruned."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this is the current draft."
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Whether this is what the public API serves now."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The edit summary, if any."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevisionList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RevisionSummary"
+            }
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Pass as `before` for older revisions; null when there are none."
+          }
+        },
+        "additionalProperties": false
+      },
       "EntryData": {
         "type": "object",
         "description": "The entry data; its shape is the model's schema (`GET /admin/api/models/{name}`).",
@@ -2038,6 +2482,148 @@
           "data"
         ],
         "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EntryData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EntryRevision": {
+        "type": "object",
+        "required": [
+          "rev",
+          "created_by",
+          "by_name",
+          "created_at",
+          "published",
+          "current",
+          "live",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Who saved it."
+          },
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their display name when they saved it."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Whether this revision was ever published. Published revisions are never pruned."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this is the current draft."
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Whether this is what the public API serves now."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The edit summary, if any."
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Collections only."
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent at this revision. Restoring does not move the page."
+          },
+          "data": {
+            "$ref": "#/components/schemas/EntryData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SingletonRevision": {
+        "type": "object",
+        "required": [
+          "rev",
+          "created_by",
+          "by_name",
+          "created_at",
+          "published",
+          "current",
+          "live",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Who saved it."
+          },
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their display name when they saved it."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Whether this revision was ever published. Published revisions are never pruned."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this is the current draft."
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Whether this is what the public API serves now."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The edit summary, if any."
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Collections only."
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent at this revision. Restoring does not move the page."
+          },
           "data": {
             "$ref": "#/components/schemas/EntryData"
           }

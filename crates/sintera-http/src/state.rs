@@ -19,6 +19,8 @@ pub struct StateConfig {
     pub auth: AuthConfig,
     /// Serve the admin UI under `/admin/` (with the `admin-ui` feature).
     pub admin_ui: bool,
+    /// Revisions kept per entry, besides those that were published. `None` keeps all.
+    pub keep_revisions: Option<u32>,
 }
 
 /// Request validators derived from one model, compiled once.
@@ -115,6 +117,15 @@ impl AppState {
     /// Whether the built-in admin UI is served (see [`StateConfig::admin_ui`]).
     pub fn admin_ui(&self) -> bool {
         self.0.config.admin_ui
+    }
+
+    /// What a save by `access` records in the entry's history.
+    pub(crate) fn revision_meta(&self, access: &crate::auth::Access) -> sintera_store::RevisionMeta {
+        sintera_store::RevisionMeta {
+            by_name: access.name.clone(),
+            message: None,
+            keep: self.0.config.keep_revisions,
+        }
     }
 
     #[cfg_attr(not(feature = "oidc"), allow(dead_code))]

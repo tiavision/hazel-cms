@@ -55,6 +55,11 @@ pub struct Entry {
     pub created_at: String,
     pub updated_at: String,
     pub published_at: Option<String>,
+    /// The slug, parent and tree path as of the last publish: what the public API serves, so a
+    /// draft can be renamed or moved without changing the public URL until it is published.
+    pub published_slug: Option<String>,
+    pub published_parent_id: Option<String>,
+    pub published_path: Option<String>,
 }
 
 impl Entry {

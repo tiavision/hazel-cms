@@ -19,6 +19,7 @@ fn new_entry(collection: &str, slug: &str, data: Value, tree: bool, parent: Opti
         parent_id: parent.map(str::to_owned),
         by: "tester".into(),
         at: sintera_core::time::now(),
+        revision: RevisionMeta::default(),
     }
 }
 
@@ -33,6 +34,7 @@ fn update(e: &sintera_core::Entry, data: Value, slug: &str, parent: Option<Optio
         parent_id: parent.map(|p| p.map(str::to_owned)),
         by: "tester".into(),
         at: sintera_core::time::now(),
+        revision: RevisionMeta::default(),
     }
 }
 
@@ -388,6 +390,7 @@ async fn singletons(store: &dyn Store) {
         data: obj(data),
         by: "t".into(),
         at: sintera_core::time::now(),
+        revision: RevisionMeta::default(),
     };
     let (e, created) = store
         .put_singleton(put(json!({"site_title": "A"}), None))
@@ -405,6 +408,178 @@ async fn singletons(store: &dyn Store) {
         store.put_singleton(put(json!({}), Some(1))).await,
         Err(StoreError::Conflict(_))
     ));
+}
+
+async fn revisions(store: &dyn Store) {
+    let keep3 = RevisionMeta {
+        by_name: Some("Ana".into()),
+        message: None,
+        keep: Some(3),
+    };
+    let mut new = new_entry("posts", "r1", json!({"title": "v1"}), false, None);
+    new.revision = keep3.clone();
+    let mut e = store.create_entry(new).await.unwrap();
+    let first = store.get_revision("posts", &e.id, 1).await.unwrap().unwrap();
+    assert_eq!(
+        (first.data.clone(), first.by_name.as_deref(), first.published),
+        (obj(json!({"title": "v1"})), Some("Ana"), false)
+    );
+
+    // v2 is published; then v3..v6 are saved, keeping 3.
+    let mut u = update(&e, json!({"title": "v2"}), "r1", None);
+    u.revision = keep3.clone();
+    e = store.update_entry(u).await.unwrap();
+    e = store
+        .publish_entry("posts", &e.id, 2, "t", &sintera_core::time::now())
+        .await
+        .unwrap();
+    for i in 3..=6 {
+        let mut u = update(&e, json!({ "title": format!("v{i}") }), "r1", None);
+        u.revision = keep3.clone();
+        e = store.update_entry(u).await.unwrap();
+    }
+    let all = store.list_revisions("posts", &e.id, None, 50).await.unwrap();
+    let revs: Vec<(i64, bool)> = all.iter().map(|r| (r.rev, r.published)).collect();
+    assert_eq!(
+        revs,
+        [(6, false), (5, false), (4, false), (2, true)],
+        "3 newest plus the published one"
+    );
+    assert_eq!(all[0].data, e.data, "the newest revision is the current draft");
+
+    // Paging, and lookups that miss.
+    let older = store.list_revisions("posts", &e.id, Some(5), 2).await.unwrap();
+    assert_eq!(older.iter().map(|r| r.rev).collect::<Vec<_>>(), [4, 2]);
+    assert!(store.get_revision("posts", &e.id, 3).await.unwrap().is_none());
+    assert!(store.get_revision("pages", &e.id, 6).await.unwrap().is_none());
+
+    // Without a limit, everything stays.
+    let mut other = store
+        .create_entry(new_entry("posts", "r2", json!({"title": "a"}), false, None))
+        .await
+        .unwrap();
+    for i in 0..5 {
+        other = store
+            .update_entry(update(&other, json!({ "title": format!("b{i}") }), "r2", None))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.list_revisions("posts", &other.id, None, 50).await.unwrap().len(),
+        6
+    );
+
+    // Which ids are published.
+    let ids = vec![e.id.clone(), other.id.clone(), "nope".into()];
+    assert_eq!(
+        store.published_ids(&ids).await.unwrap(),
+        [e.id.clone()].into_iter().collect()
+    );
+    assert!(store.published_ids(&[]).await.unwrap().is_empty());
+
+    // Deleting the entry deletes its history.
+    store.delete_entry("posts", &other.id, None).await.unwrap();
+    assert!(
+        store
+            .list_revisions("posts", &other.id, None, 50)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// The public copy keeps the slug and path it was published with until the next publish.
+async fn published_places(store: &dyn Store) {
+    let now = sintera_core::time::now;
+    let flat = store
+        .create_entry(new_entry("posts", "hello", json!({}), false, None))
+        .await
+        .unwrap();
+    let flat = store.publish_entry("posts", &flat.id, 1, "t", &now()).await.unwrap();
+    let flat = store
+        .update_entry(update(&flat, json!({}), "hello-there", None))
+        .await
+        .unwrap();
+    assert_eq!(flat.published_slug.as_deref(), Some("hello"));
+    let by = |s| store.get_entry("posts", Lookup::PublishedSlug(s));
+    assert_eq!(by("hello").await.unwrap().unwrap().id, flat.id);
+    assert!(by("hello-there").await.unwrap().is_none());
+    store.publish_entry("posts", &flat.id, 2, "t", &now()).await.unwrap();
+    assert!(by("hello").await.unwrap().is_none());
+    assert_eq!(by("hello-there").await.unwrap().unwrap().id, flat.id);
+
+    // A tree: guides/setup, both published; guides is renamed to docs.
+    let guides = store
+        .create_entry(new_entry("pages", "guides", json!({}), true, None))
+        .await
+        .unwrap();
+    let setup = store
+        .create_entry(new_entry("pages", "setup", json!({}), true, Some(&guides.id)))
+        .await
+        .unwrap();
+    let guides = store.publish_entry("pages", &guides.id, 1, "t", &now()).await.unwrap();
+    let setup = store.publish_entry("pages", &setup.id, 1, "t", &now()).await.unwrap();
+    assert_eq!(setup.published_path.as_deref(), Some("guides/setup"));
+    let path = |p| store.get_entry("pages", Lookup::PublishedPath(p));
+    let guides = store
+        .update_entry(update(&guides, json!({}), "docs", None))
+        .await
+        .unwrap();
+    assert_eq!(guides.path.as_deref(), Some("docs"), "the draft moves");
+    assert_eq!(
+        path("guides/setup").await.unwrap().unwrap().id,
+        setup.id,
+        "the public path does not, yet"
+    );
+    assert!(path("docs/setup").await.unwrap().is_none());
+    store.publish_entry("pages", &guides.id, 2, "t", &now()).await.unwrap();
+    assert_eq!(
+        path("docs/setup").await.unwrap().unwrap().id,
+        setup.id,
+        "published children follow"
+    );
+    assert!(path("guides/setup").await.unwrap().is_none());
+
+    // A child of a never-published parent is public under the parent's draft path.
+    let drafts = store
+        .create_entry(new_entry("pages", "drafts", json!({}), true, None))
+        .await
+        .unwrap();
+    let note = store
+        .create_entry(new_entry("pages", "note", json!({}), true, Some(&drafts.id)))
+        .await
+        .unwrap();
+    let note = store.publish_entry("pages", &note.id, 1, "t", &now()).await.unwrap();
+    assert_eq!(note.published_path.as_deref(), Some("drafts/note"));
+
+    // Unpublishing frees the public URL.
+    let note = store.unpublish_entry("pages", &note.id, "t", &now()).await.unwrap();
+    assert_eq!((note.published_slug, note.published_path), (None, None));
+    assert!(path("drafts/note").await.unwrap().is_none());
+
+    // The published list sorts by the published path.
+    let mut q = ListQuery {
+        collection: "pages".into(),
+        source: Source::Published,
+        status: None,
+        filters: vec![],
+        search: None,
+        sort: Sort {
+            key: SortKey::Column("path".into()),
+            desc: false,
+        },
+        limit: 10,
+        after: None,
+    };
+    let paths = |p: Page| {
+        p.items
+            .into_iter()
+            .map(|e| e.published_path.unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(store.list_entries(&q).await.unwrap()), ["docs", "docs/setup"]);
+    q.sort.desc = true;
+    assert_eq!(paths(store.list_entries(&q).await.unwrap()), ["docs/setup", "docs"]);
 }
 
 async fn sqlite() -> SqliteStore {
@@ -426,6 +601,16 @@ async fn sqlite_tree() {
 #[tokio::test]
 async fn sqlite_lists() {
     lists(&sqlite().await).await;
+}
+
+#[tokio::test]
+async fn sqlite_revisions() {
+    revisions(&sqlite().await).await;
+}
+
+#[tokio::test]
+async fn sqlite_published_places() {
+    published_places(&sqlite().await).await;
 }
 
 #[tokio::test]

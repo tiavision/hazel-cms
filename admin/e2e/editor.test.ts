@@ -161,3 +161,58 @@ test('an author can save drafts but is not offered Publish', async () => {
   expect(await page.getByRole('button', { name: 'Publish' }).count()).toBe(0);
   done();
 });
+
+test('the history lists every save, shows an old revision and restores it as the draft', async () => {
+  const { page, done } = await signedIn('ana');
+  page.on('dialog', (d) => d.accept());
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  await page.getByLabel('Title').fill('History');
+  await page.getByLabel('Summary').fill('First.');
+  await save(page);
+  await page.waitForURL(/\/c\/pages\/(?!new)[A-Z0-9]+$/);
+  const id = page.url().split('/').pop()!;
+  const history = page.getByRole('region', { name: 'History' });
+  await expect.poll(() => history.getByRole('listitem').count()).toBe(1);
+
+  await page.getByLabel('Summary').fill('Second.');
+  await save(page);
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await expect.poll(async () => (await page.request.get(`${ORIGIN}/cms/api/v1/pages/${id}`)).status()).toBe(200);
+  await page.getByLabel('Summary').fill('Third, not published.');
+  await save(page);
+
+  // Newest first, with the live one marked.
+  await expect.poll(() => history.getByRole('listitem').count()).toBe(3);
+  const items = await history.getByRole('listitem').allInnerTexts();
+  expect(items[0]).toContain('Revision 3');
+  expect(items[0]).toContain('Current draft');
+  expect(items[0]).toContain('Ana Admin');
+  expect(items[1]).toContain('Live');
+
+  // An old revision's fields, as text.
+  await history.getByRole('button', { name: 'Show revision 1' }).click();
+  const shown = history.getByRole('article', { name: 'Revision 1' });
+  await expect.poll(() => shown.innerText()).toContain('First.');
+  await history.getByRole('button', { name: 'Hide revision 1' }).click();
+  await expect.poll(() => shown.count()).toBe(0);
+
+  // Not while there are unsaved edits.
+  await page.getByLabel('Summary').fill('Unsaved.');
+  expect(await history.getByRole('button', { name: 'Restore revision 1' }).isDisabled()).toBe(true);
+  await page.getByLabel('Summary').fill('Third, not published.');
+
+  // Restored: a new draft revision; the public copy waits for Publish.
+  await history.getByRole('button', { name: 'Restore revision 1' }).click();
+  await expect.poll(() => page.getByLabel('Summary').inputValue()).toBe('First.');
+  await expect.poll(() => history.getByRole('listitem').count()).toBe(4);
+  const entry = await api(page, `/collections/pages/entries/${id}`);
+  expect([entry.rev, entry.data.summary, entry.changed]).toEqual([4, 'First.', true]);
+  const pub = await (await page.request.get(`${ORIGIN}/cms/api/v1/pages/${id}`)).json();
+  expect(pub.data.summary).toBe('Second.');
+
+  // Unpublish: the buttons and the badge follow.
+  await page.getByRole('button', { name: 'Unpublish' }).click();
+  await expect.poll(() => page.getByRole('button', { name: 'Unpublish' }).count()).toBe(0);
+  await expect.poll(() => history.getByText('Live').count()).toBe(0);
+  done();
+});

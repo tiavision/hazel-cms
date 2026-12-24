@@ -1,7 +1,7 @@
 // Requests that need more than an action attribute gives: an `If-Match` header with the revision the
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
-import { createData, patchBody, putData, type Form, type Ref, type Titles } from './model';
+import { createData, patchBody, putData, type Form, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -64,6 +64,37 @@ export async function deleteEntry(collection: string, id: string, rev: number, c
   return null;
 }
 
+/** Where an entry's history is: `…/entries/{id}/revisions` or `…/singletons/{name}/revisions`. */
+const historyUrl = (model: string, id: string, singleton: boolean) =>
+  singleton ? `${API}/singletons/${enc(model)}/revisions` : `${API}/collections/${enc(model)}/entries/${enc(id)}/revisions`;
+
+/**
+ * The latest revisions of an entry, newest first. `rev` and `publishedAt` are the entry's: a save, a
+ * publish or an unpublish changes one of them and so reloads the list.
+ */
+export async function revisions(
+  model: string,
+  id: string,
+  singleton: boolean,
+  rev: number,
+  publishedAt: string | null,
+  ctx: Ctx,
+): Promise<RevisionInfo[]> {
+  void rev;
+  void publishedAt;
+  const body = (await ctx.request(`${historyUrl(model, id, singleton)}?limit=100`)) as { items: RevisionInfo[] };
+  return body.items;
+}
+
+/** One revision, with its data. */
+export async function revision(model: string, id: string, singleton: boolean, rev: number, ctx: Ctx): Promise<RevisionFull> {
+  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}`)) as RevisionFull;
+}
+
+/** Saves revision `rev` as the new draft; 409 when the draft is no longer at `current`. */
+export async function restore(model: string, id: string, singleton: boolean, rev: number, current: number, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}/restore`, { method: 'POST', headers: ifMatch(current) })) as Saved;
+}
 
 interface ListBody {
   items: { id: string; slug?: string | null; path?: string | null; data: { [k: string]: unknown } }[];

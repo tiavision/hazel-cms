@@ -16,7 +16,8 @@ use crate::{Result, Store, StoreError, json_object};
 pub const MIGRATIONS_TABLE: &str = "sintera_migrations";
 
 const COLUMNS: &str = "id, collection, slug, status, data, published, rev, published_rev, parent_id, position, path, \
-                       created_by, updated_by, created_at, updated_at, published_at";
+                       created_by, updated_by, created_at, updated_at, published_at, published_slug, \
+                       published_parent_id, published_path";
 
 /// The SQLite implementation of [`Store`].
 #[derive(Debug, Clone)]
@@ -42,6 +43,9 @@ struct Row {
     created_at: String,
     updated_at: String,
     published_at: Option<String>,
+    published_slug: Option<String>,
+    published_parent_id: Option<String>,
+    published_path: Option<String>,
 }
 
 impl TryFrom<Row> for Entry {
@@ -64,6 +68,9 @@ impl TryFrom<Row> for Entry {
             created_at: r.created_at,
             updated_at: r.updated_at,
             published_at: r.published_at,
+            published_slug: r.published_slug,
+            published_parent_id: r.published_parent_id,
+            published_path: r.published_path,
         })
     }
 }
@@ -170,6 +177,73 @@ fn join_path(parent: Option<&str>, slug: &str) -> String {
     }
 }
 
+const REVISION_COLUMNS: &str =
+    "entry_id, collection, rev, data, slug, parent_id, created_by, by_name, created_at, published, message";
+
+#[derive(sqlx::FromRow)]
+struct RevisionRow {
+    entry_id: String,
+    collection: String,
+    rev: i64,
+    data: String,
+    slug: Option<String>,
+    parent_id: Option<String>,
+    created_by: String,
+    by_name: Option<String>,
+    created_at: String,
+    published: bool,
+    message: Option<String>,
+}
+
+impl TryFrom<RevisionRow> for Revision {
+    type Error = StoreError;
+    fn try_from(r: RevisionRow) -> Result<Revision> {
+        Ok(Revision {
+            data: json_object(&r.data)?,
+            entry_id: r.entry_id,
+            collection: r.collection,
+            rev: r.rev,
+            slug: r.slug,
+            parent_id: r.parent_id,
+            created_by: r.created_by,
+            by_name: r.by_name,
+            created_at: r.created_at,
+            published: r.published,
+            message: r.message,
+        })
+    }
+}
+
+/// Records the entry's current draft as its revision `rev`, then drops the revisions beyond
+/// what `meta.keep` allows (never one that was published).
+async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &RevisionMeta) -> Result<()> {
+    let data = serde_json::to_string(&e.data).expect("JSON serializes");
+    sqlx::query(
+        "INSERT INTO sintera_revisions (entry_id, collection, rev, data, slug, parent_id, created_by, by_name, \
+         created_at, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&e.id)
+    .bind(&e.collection)
+    .bind(e.rev)
+    .bind(&data)
+    .bind(&e.slug)
+    .bind(&e.parent_id)
+    .bind(&e.updated_by)
+    .bind(&meta.by_name)
+    .bind(&e.updated_at)
+    .bind(&meta.message)
+    .execute(&mut *conn)
+    .await?;
+    if let Some(keep) = meta.keep {
+        sqlx::query("DELETE FROM sintera_revisions WHERE entry_id = ? AND published = 0 AND rev <= ?")
+            .bind(&e.id)
+            .bind(e.rev - i64::from(keep.max(1)))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Maps a unique-index violation to the field it concerns.
 fn map_unique(e: sqlx::Error, tree: bool) -> StoreError {
     if let sqlx::Error::Database(db) = &e
@@ -198,7 +272,12 @@ fn sort_expr(key: &SortKey, data_col: &str) -> String {
     match key {
         SortKey::Column(c) => {
             debug_assert!(SYSTEM_COLUMNS.contains(&c.as_str()));
-            format!("COALESCE({c}, '')")
+            // The published copy lists by the slug and path it was published with.
+            let col = match (data_col, c.as_str()) {
+                ("published", "slug" | "path") => format!("published_{c}"),
+                _ => c.clone(),
+            };
+            format!("COALESCE({col}, '')")
         }
         SortKey::Field { name, missing } => {
             let fallback = match missing {
@@ -272,6 +351,7 @@ impl Store for SqliteStore {
         let entry = fetch_one_entry(&mut tx, &new.collection, &new.id)
             .await?
             .ok_or(StoreError::NotFound)?;
+        record_revision(&mut tx, &entry, &new.revision).await?;
         tx.commit().await?;
         Ok(entry)
     }
@@ -281,6 +361,11 @@ impl Store for SqliteStore {
             Lookup::Id(id) => ("id = ?", Some(id)),
             Lookup::Slug(s) => ("slug = ? AND path IS NULL", Some(s)),
             Lookup::Path(p) => ("path = ?", Some(p)),
+            Lookup::PublishedSlug(s) => (
+                "published_slug = ? AND published_path IS NULL AND published IS NOT NULL",
+                Some(s),
+            ),
+            Lookup::PublishedPath(p) => ("published_path = ? AND published IS NOT NULL", Some(p)),
             Lookup::Singleton => ("1 = 1", None),
         };
         let sql = format!(
@@ -448,6 +533,7 @@ impl Store for SqliteStore {
         let entry = fetch_one_entry(&mut tx, &u.collection, &u.id)
             .await?
             .ok_or(StoreError::NotFound)?;
+        record_revision(&mut tx, &entry, &u.revision).await?;
         tx.commit().await?;
         Ok(entry)
     }
@@ -507,6 +593,7 @@ impl Store for SqliteStore {
         let entry = fetch_one_entry(&mut tx, &put.collection, &id)
             .await?
             .ok_or(StoreError::NotFound)?;
+        record_revision(&mut tx, &entry, &put.revision).await?;
         tx.commit().await?;
         Ok((entry, created))
     }
@@ -548,15 +635,65 @@ impl Store for SqliteStore {
         if current.rev != expected_rev {
             return Err(StoreError::Conflict(Box::new(current)));
         }
+        let tree = current.path.is_some();
+        // A tree page's public path: under its parent's public path (its draft path while the
+        // parent was never published).
+        let published_path = match (&current.path, &current.slug) {
+            (Some(_), Some(slug)) => {
+                let parent = match &current.parent_id {
+                    Some(p) => {
+                        let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+                            "SELECT published_path, path FROM sintera_entries WHERE collection = ? AND id = ?",
+                        )
+                        .bind(collection)
+                        .bind(p)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                        let (pp, path) = row.ok_or(StoreError::ParentNotFound)?;
+                        Some(
+                            pp.or(path)
+                                .ok_or(StoreError::Corrupt(format!("tree entry {p} has no path")))?,
+                        )
+                    }
+                    None => None,
+                };
+                Some(join_path(parent.as_deref(), slug))
+            }
+            _ => None,
+        };
         sqlx::query(
             "UPDATE sintera_entries SET published = data, published_rev = rev, status = 'published', \
-             published_at = ?, updated_by = ? WHERE id = ?",
+             published_at = ?, updated_by = ?, published_slug = slug, published_parent_id = parent_id, \
+             published_path = ? WHERE id = ?",
         )
         .bind(at)
         .bind(by)
+        .bind(&published_path)
         .bind(id)
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|e| map_unique(e, tree))?;
+        // Published descendants follow a renamed or moved page.
+        if let (Some(old), Some(new)) = (&current.published_path, &published_path)
+            && old != new
+        {
+            sqlx::query(
+                "UPDATE sintera_entries SET published_path = ? || substr(published_path, ?) \
+                 WHERE collection = ? AND published_path LIKE ? || '/%'",
+            )
+            .bind(new)
+            .bind(old.len() as i64 + 1)
+            .bind(collection)
+            .bind(old)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| map_unique(e, true))?;
+        }
+        sqlx::query("UPDATE sintera_revisions SET published = 1 WHERE entry_id = ? AND rev = ?")
+            .bind(id)
+            .bind(current.rev)
+            .execute(&mut *tx)
+            .await?;
         let entry = fetch_one_entry(&mut tx, collection, id)
             .await?
             .ok_or(StoreError::NotFound)?;
@@ -564,11 +701,61 @@ impl Store for SqliteStore {
         Ok(entry)
     }
 
+    async fn list_revisions(
+        &self,
+        collection: &str,
+        entry_id: &str,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<Revision>> {
+        let rows: Vec<RevisionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {REVISION_COLUMNS} FROM sintera_revisions WHERE collection = ? AND entry_id = ? AND rev < ? \
+             ORDER BY rev DESC LIMIT ?"
+        )))
+        .bind(collection)
+        .bind(entry_id)
+        .bind(before.unwrap_or(i64::MAX))
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(Revision::try_from).collect()
+    }
+
+    async fn get_revision(&self, collection: &str, entry_id: &str, rev: i64) -> Result<Option<Revision>> {
+        let row: Option<RevisionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {REVISION_COLUMNS} FROM sintera_revisions WHERE collection = ? AND entry_id = ? AND rev = ?"
+        )))
+        .bind(collection)
+        .bind(entry_id)
+        .bind(rev)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(Revision::try_from).transpose()
+    }
+
+    async fn published_ids(&self, ids: &[String]) -> Result<std::collections::HashSet<String>> {
+        let mut out = std::collections::HashSet::new();
+        // Bounded batches keep under SQLite's variable limit.
+        for chunk in ids.chunks(500) {
+            let mut qb: QueryBuilder<Sqlite> =
+                QueryBuilder::new("SELECT id FROM sintera_entries WHERE published IS NOT NULL AND id IN (");
+            let mut sep = qb.separated(", ");
+            for id in chunk {
+                sep.push_bind(id.clone());
+            }
+            qb.push(")");
+            let found: Vec<String> = qb.build_query_scalar().fetch_all(&self.pool).await?;
+            out.extend(found);
+        }
+        Ok(out)
+    }
+
     async fn unpublish_entry(&self, collection: &str, id: &str, by: &str, _at: &str) -> Result<Entry> {
         let mut tx = self.begin_write().await?;
         let done = sqlx::query(
             "UPDATE sintera_entries SET published = NULL, published_rev = NULL, status = 'draft', \
-             published_at = NULL, updated_by = ? WHERE collection = ? AND id = ?",
+             published_at = NULL, published_slug = NULL, published_parent_id = NULL, published_path = NULL, \
+             updated_by = ? WHERE collection = ? AND id = ?",
         )
         .bind(by)
         .bind(collection)

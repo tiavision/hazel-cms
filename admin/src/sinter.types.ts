@@ -12,6 +12,8 @@ export type {
   Ref as CmsRef,
   Titles as CmsTitles,
   SavedLike as CmsEntryLike,
+  RevisionInfo as CmsRevision,
+  RevisionFull as CmsRevisionFull,
 } from './model';
 export type { Saved as CmsSaved } from './api';
 

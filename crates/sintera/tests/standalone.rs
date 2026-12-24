@@ -449,3 +449,201 @@ async fn build_reports_bad_models() {
         .expect("broken model fails the build");
     assert!(err.to_string().contains("slug_field"), "{err}");
 }
+
+/// M4's promise: edits to a published entry stay out of the public API until published, and
+/// any revision can be restored as the draft.
+#[tokio::test]
+async fn drafts_stay_private_and_revisions_restore() {
+    let (_cms, app, _dir) = cms().await;
+    let patch = |id: &str, rev: i64, data: serde_json::Value| {
+        let app = app.clone();
+        let uri = format!("{PAGES}/{id}");
+        async move {
+            let etag = format!("\"{rev}\"");
+            send(
+                &app,
+                Method::PATCH,
+                &uri,
+                Some(json!({ "data": data })),
+                &[("if-match", etag.as_str())],
+            )
+            .await
+        }
+    };
+    let e = post(&app, PAGES, json!({ "data": { "title": "Guides", "summary": "v1" } }))
+        .await
+        .body;
+    let id = e["id"].as_str().unwrap().to_owned();
+    let child = post(&app, PAGES, json!({ "data": { "title": "Setup" }, "parent_id": id }))
+        .await
+        .body;
+    let cid = child["id"].as_str().unwrap().to_owned();
+    let r = post(&app, &format!("{PAGES}/{id}/publish"), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    post(&app, &format!("{PAGES}/{cid}/publish"), json!({})).await;
+
+    // A published page is edited, renamed and its draft is no longer public.
+    let r = patch(&id, 1, json!({ "summary": "v2", "slug": "docs" })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        (r.body["rev"].clone(), r.body["changed"].clone()),
+        (json!(2), json!(true))
+    );
+    let public = get(&app, &format!("/api/v1/pages/{id}")).await.body;
+    assert_eq!(public["data"]["summary"], "v1");
+    assert_eq!(
+        (public["slug"].clone(), public["path"].clone()),
+        (json!("guides"), json!("guides"))
+    );
+    assert_eq!(
+        get(&app, "/api/v1/pages/by-path?path=guides/setup").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&app, "/api/v1/pages/by-path?path=docs/setup").await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Published: the new text and the new URLs, the child's included.
+    let r = post(&app, &format!("{PAGES}/{id}/publish"), json!({})).await;
+    assert_eq!(r.body["changed"], false);
+    assert_eq!(
+        get(&app, &format!("/api/v1/pages/{id}")).await.body["data"]["summary"],
+        "v2"
+    );
+    let setup = get(&app, "/api/v1/pages/by-path?path=docs/setup").await;
+    assert_eq!(setup.status, StatusCode::OK);
+    assert_eq!(setup.body["path"], "docs/setup");
+
+    // History: newest first, with who and which one is live.
+    patch(&id, 2, json!({ "summary": "v3" })).await;
+    let list = get(&app, &format!("{PAGES}/{id}/revisions")).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    let revs: Vec<(i64, bool, bool, bool)> = list.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["rev"].as_i64().unwrap(),
+                r["published"].as_bool().unwrap(),
+                r["current"].as_bool().unwrap(),
+                r["live"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        revs,
+        [(3, false, true, false), (2, true, false, true), (1, true, false, false)]
+    );
+    assert_eq!(list.body["items"][0]["created_by"], "tester");
+    assert!(list.body["items"][0].get("data").is_none(), "lists leave the data out");
+    let page = get(&app, &format!("{PAGES}/{id}/revisions?limit=2")).await.body;
+    assert_eq!(page["next"], 2);
+    let older = get(&app, &format!("{PAGES}/{id}/revisions?limit=2&before=2"))
+        .await
+        .body;
+    assert_eq!(older["items"][0]["rev"], 1);
+    assert_eq!(older["next"], json!(null));
+    let one = get(&app, &format!("{PAGES}/{id}/revisions/1")).await.body;
+    assert_eq!(
+        (one["data"]["summary"].clone(), one["slug"].clone()),
+        (json!("v1"), json!("guides"))
+    );
+    assert_eq!(
+        get(&app, &format!("{PAGES}/{id}/revisions/9")).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(&app, &format!("{PAGES}/{id}/revisions/x")).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Restore rev 1 as the draft: a new revision, the slug back, the public copy untouched.
+    let stale = send(
+        &app,
+        Method::POST,
+        &format!("{PAGES}/{id}/revisions/1/restore"),
+        None,
+        &[("if-match", "2")],
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::CONFLICT);
+    let r = send(
+        &app,
+        Method::POST,
+        &format!("{PAGES}/{id}/revisions/1/restore"),
+        None,
+        &[("if-match", "3")],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["rev"], 4);
+    assert_eq!(r.body["data"]["summary"], "v1");
+    assert_eq!(
+        (r.body["slug"].clone(), r.body["path"].clone()),
+        (json!("guides"), json!("guides"))
+    );
+    assert_eq!(
+        get(&app, &format!("/api/v1/pages/{id}")).await.body["data"]["summary"],
+        "v2"
+    );
+    let child = get(&app, &format!("{PAGES}/{cid}")).await.body;
+    assert_eq!(
+        child["path"], "guides/setup",
+        "the draft subtree follows the restored slug"
+    );
+    assert_eq!(
+        get(&app, "/api/v1/pages/by-path?path=docs/setup").await.status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn singleton_revisions_and_unpublished_relations() {
+    let (_cms, app, _dir) = cms().await;
+    let page = post(&app, PAGES, json!({ "data": { "title": "Home" } })).await.body;
+    let pid = page["id"].as_str().unwrap().to_owned();
+    let put = |data: serde_json::Value| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                Method::PUT,
+                "/admin/api/singletons/settings",
+                Some(json!({ "data": data })),
+                &[],
+            )
+            .await
+        }
+    };
+    put(json!({ "site_title": "One", "home_page": pid })).await;
+    put(json!({ "site_title": "Two", "home_page": pid })).await;
+    post(&app, "/admin/api/singletons/settings/publish", json!({})).await;
+
+    // The page is a draft: the public settings leave the relation out.
+    let public = get(&app, "/api/v1/settings").await.body;
+    assert_eq!(public["data"], json!({ "site_title": "Two" }));
+    post(&app, &format!("{PAGES}/{pid}/publish"), json!({})).await;
+    assert_eq!(
+        get(&app, "/api/v1/settings").await.body["data"]["home_page"],
+        pid.as_str()
+    );
+
+    let list = get(&app, "/admin/api/singletons/settings/revisions").await.body;
+    assert_eq!(list["items"].as_array().unwrap().len(), 2);
+    let r = send(
+        &app,
+        Method::POST,
+        "/admin/api/singletons/settings/revisions/1/restore",
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        (r.body["rev"].clone(), r.body["data"]["site_title"].clone()),
+        (json!(3), json!("One"))
+    );
+    assert_eq!(get(&app, "/api/v1/settings").await.body["data"]["site_title"], "Two");
+}

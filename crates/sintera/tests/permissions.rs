@@ -297,6 +297,48 @@ fn cases() -> Vec<Case> {
             None,
             settings_editors,
         ),
+        c(
+            Method::GET,
+            "/admin/api/collections/pages/entries/{admin_page}/revisions",
+            None,
+            readers,
+        ),
+        c(
+            Method::GET,
+            "/admin/api/collections/pages/entries/{admin_page}/revisions/1",
+            None,
+            readers,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{admin_page}/revisions/1/restore",
+            None,
+            page_writers,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{author_page}/revisions/1/restore",
+            None,
+            &[Admin, Editor, Author, KeyWritePages],
+        ),
+        c(
+            Method::GET,
+            "/admin/api/singletons/settings/revisions",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts],
+        ),
+        c(
+            Method::GET,
+            "/admin/api/singletons/settings/revisions/1",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/singletons/settings/revisions/1/restore",
+            None,
+            settings_editors,
+        ),
         c(Method::GET, "/admin/api/users", None, &[Admin]),
         c(
             Method::PATCH,
@@ -374,7 +416,8 @@ async fn matrix_covers_every_admin_operation() {
                 .replace("{admin_page}", "{id}")
                 .replace("{author_page}", "{id}")
                 .replace("{user}", "{id}")
-                .replace("{key}", "{id}");
+                .replace("{key}", "{id}")
+                .replace("/revisions/1", "/revisions/{rev}");
             format!("{} {}", c.method, p)
         })
         .collect();

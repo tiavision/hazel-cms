@@ -67,6 +67,7 @@ pub mod openapi {
             public_url: config.public_url.clone(),
             auth: config.auth.clone(),
             admin_ui: false,
+            keep_revisions: None,
         })
     }
 }

@@ -76,6 +76,17 @@ pub fn inline_data(m: &Model) -> Value {
     s
 }
 
+/// The data of a published entry: relations to unpublished entries are dropped, so relation
+/// fields are never required.
+fn public_data(m: &Model) -> Value {
+    let mut s = inline_data(m);
+    let relations: Vec<&str> = m.relation_targets().into_iter().map(|(f, _)| f).collect();
+    if let Some(Value::Array(req)) = s.get_mut("required") {
+        req.retain(|f| !f.as_str().is_some_and(|f| relations.contains(&f)));
+    }
+    s
+}
+
 /// The data schema with nothing required, for list items that `fields` may trim.
 fn partial_data(m: &Model) -> Value {
     let mut s = inline_data(m);
@@ -395,7 +406,7 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
     for m in models.iter().filter(|m| m.public) {
         let t = m.type_name();
         let schemas = &mut schemas;
-        schemas[format!("{t}Data")] = inline_data(m);
+        schemas[format!("{t}Data")] = public_data(m);
         schemas[&t] = public_entry_schema(m, schema_ref(&format!("{t}Data")));
         let base = format!("/api/v1/{}", m.name);
         let paths = &mut paths;
@@ -493,6 +504,17 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
         });
         spec["components"]["securitySchemes"]["apiKey"] = api_key_scheme();
         spec["security"] = json!([{ "session": [] }, { "apiKey": [] }]);
+        let sc = &mut spec["components"]["schemas"];
+        sc["RevisionSummary"] = revision_summary_schema();
+        sc["RevisionList"] = json!({
+            "type": "object",
+            "required": ["items", "next"],
+            "properties": {
+                "items": { "type": "array", "items": schema_ref("RevisionSummary") },
+                "next": { "type": ["integer", "null"], "description": "Pass as `before` for older revisions; null when there are none." },
+            },
+            "additionalProperties": false,
+        });
         spec["components"]["parameters"]["IfMatch"] = json!({
             "name": "If-Match", "in": "header",
             "description": "The `rev` you last read. The write fails with 409 if the entry changed since.",
@@ -543,6 +565,8 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
                 },
             });
             publish_ops(paths, &base, &t, &m.label, &entry, &tags, false);
+            schemas[format!("{t}Revision")] = revision_schema(m.is_singleton(), m.is_tree(), data_ref.clone());
+            revision_ops(paths, &base, &t, &m.label, vec![], &entry, &tags);
             continue;
         }
 
@@ -629,11 +653,92 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig) -> Value {
             },
         });
         publish_ops(paths, &item, &t, &m.label, &entry, &tags, true);
+        schemas[format!("{t}Revision")] = revision_schema(false, m.is_tree(), data_ref.clone());
+        revision_ops(paths, &item, &t, &m.label, vec![id_param()], &entry, &tags);
     }
     spec["components"]["schemas"] = schemas;
     add_auth_responses(&mut paths);
     spec["paths"] = paths;
     spec
+}
+
+fn revision_summary_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["rev", "created_by", "by_name", "created_at", "published", "current", "live", "message"],
+        "properties": {
+            "rev": { "type": "integer" },
+            "created_by": { "type": "string", "description": "Who saved it." },
+            "by_name": { "type": ["string", "null"], "description": "Their display name when they saved it." },
+            "created_at": timestamp(false),
+            "published": { "type": "boolean", "description": "Whether this revision was ever published. Published revisions are never pruned." },
+            "current": { "type": "boolean", "description": "Whether this is the current draft." },
+            "live": { "type": "boolean", "description": "Whether this is what the public API serves now." },
+            "message": { "type": ["string", "null"], "description": "The edit summary, if any." },
+        },
+        "additionalProperties": false,
+    })
+}
+
+/// A revision with its data.
+fn revision_schema(singleton: bool, tree: bool, data: Value) -> Value {
+    let mut s = revision_summary_schema();
+    let p = &mut s["properties"];
+    if !singleton {
+        p["slug"] = json!({ "type": ["string", "null"] });
+    }
+    if tree {
+        p["parent_id"] = json!({ "type": ["string", "null"], "description": "The parent at this revision. Restoring does not move the page." });
+    }
+    p["data"] = data;
+    let keys: Vec<Value> = p.as_object().expect("object").keys().map(|k| json!(k)).collect();
+    s["required"] = Value::Array(keys);
+    s
+}
+
+/// `…/revisions`, `…/revisions/{rev}` and `…/revisions/{rev}/restore` under `base`.
+fn revision_ops(paths: &mut Value, base: &str, t: &str, label: &str, params: Vec<Value>, entry: &Value, tags: &Value) {
+    let rev = json!({ "name": "rev", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } });
+    let with = |extra: Vec<Value>| Value::Array(params.iter().cloned().chain(extra).collect());
+    paths[format!("{base}/revisions")]["get"] = json!({
+        "operationId": format!("list{t}Revisions"),
+        "summary": format!("List the revisions of {label}"),
+        "description": "Newest first. Every save is a revision; old ones are pruned, except those that were published.",
+        "tags": tags,
+        "parameters": with(vec![
+            param_ref("Limit"),
+            json!({ "name": "before", "in": "query", "description": "Only revisions older than this one (the `next` of the previous page).", "schema": { "type": "integer", "minimum": 1 } }),
+        ]),
+        "responses": {
+            "200": ok_json("Revisions", schema_ref("RevisionList"), false),
+            "400": resp_ref("BadRequest"),
+            "404": resp_ref("NotFound"),
+        },
+    });
+    paths[format!("{base}/revisions/{{rev}}")]["get"] = json!({
+        "operationId": format!("get{t}Revision"),
+        "summary": format!("Get one revision of {label}"),
+        "tags": tags,
+        "parameters": with(vec![rev.clone()]),
+        "responses": {
+            "200": ok_json("The revision", schema_ref(&format!("{t}Revision")), false),
+            "404": resp_ref("NotFound"),
+        },
+    });
+    paths[format!("{base}/revisions/{{rev}}/restore")]["post"] = json!({
+        "operationId": format!("restore{t}Revision"),
+        "summary": format!("Restore a revision of {label} as the draft"),
+        "description": "Saves the revision's data as a new draft revision. The published copy is unchanged until the next publish.",
+        "tags": tags,
+        "parameters": with(vec![rev, param_ref("IfMatch")]),
+        "responses": {
+            "200": ok_json("Restored", entry.clone(), true),
+            "400": resp_ref("BadRequest"),
+            "404": resp_ref("NotFound"),
+            "409": resp_ref("Conflict"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
 }
 
 fn api_key_scheme() -> Value {
@@ -756,6 +861,13 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         },
     });
     schemas["SingletonPut"] = put_body_schema(schema_ref("EntryData"));
+    let mut revision = revision_schema(false, true, schema_ref("EntryData"));
+    if let Some(Value::Array(req)) = revision.get_mut("required") {
+        req.retain(|k| k != "slug" && k != "parent_id");
+    }
+    revision["properties"]["slug"]["description"] = json!("Collections only.");
+    schemas["EntryRevision"] = revision.clone();
+    schemas["SingletonRevision"] = revision;
 
     let coll = json!({ "name": "collection", "in": "path", "required": true, "schema": { "type": "string" } });
     let name = json!({ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } });
@@ -833,6 +945,15 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
             "responses": write(ok_json(summary, entry_ref.clone(), false)),
         });
     }
+    revision_ops(
+        paths,
+        item,
+        "Entry",
+        "an entry",
+        vec![coll.clone(), id_param()],
+        &entry_ref,
+        &tags,
+    );
     let single = "/admin/api/singletons/{name}";
     paths[single]["parameters"] = json!([name]);
     paths[single]["get"] = json!({
@@ -859,6 +980,15 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
             "responses": write(ok_json(summary, entry_ref.clone(), false)),
         });
     }
+    revision_ops(
+        paths,
+        single,
+        "Singleton",
+        "a singleton",
+        vec![name.clone()],
+        &entry_ref,
+        &tags,
+    );
     add_auth_responses(paths);
     spec
 }

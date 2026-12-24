@@ -488,6 +488,12 @@ export function oursOver(form: Form, current: SavedLike): Form {
   return { ...form, entry: current, base: draftOf(current) };
 }
 
+/**
+ * The form after a publish or unpublish, which change the entry's state but not its draft: the
+ * entry as returned, keeping anything typed while the request was out.
+ */
+export const rebased = oursOver;
+
 /** The errors without one field's, once it is edited. */
 export function withoutError(errors: FormErrors, name: string): FormErrors {
   if (!errors.fields[name]) return errors;
@@ -513,3 +519,56 @@ export type Titles = { [id: string]: string };
 export const noConflict = (): SavedLike | null => null;
 export const noRefs = (): Ref[] => [];
 export const noTitles = (): Titles => ({});
+
+// ---- History ----
+
+/** One revision in an entry's history (`GET …/revisions`). */
+export interface RevisionInfo {
+  rev: number;
+  created_by: string;
+  by_name: string | null;
+  created_at: string;
+  /** Ever published. */
+  published: boolean;
+  /** The current draft. */
+  current: boolean;
+  /** What the public API serves now. */
+  live: boolean;
+  message: string | null;
+}
+
+/** A revision with its data (`GET …/revisions/{rev}`). */
+export interface RevisionFull extends RevisionInfo {
+  slug?: string | null;
+  data: Draft;
+}
+
+export const noRevisions = (): RevisionInfo[] => [];
+export const noRevision = (): RevisionFull | null => null;
+
+/** Who saved a revision, for the history list. */
+export function authorOf(r: RevisionInfo): string {
+  return r.by_name || (r.created_by.startsWith('key:') ? 'API key' : r.created_by);
+}
+
+/** The tags after a revision's number: current, live, once published. */
+export function revisionTags(r: RevisionInfo): string[] {
+  const tags: string[] = [];
+  if (r.current) tags.push('Current draft');
+  if (r.live) tags.push('Live');
+  else if (r.published) tags.push('Was published');
+  return tags;
+}
+
+/** A field's value as text, for showing an old revision. Long text is cut. */
+export function valueText(field: Field, value: unknown, titles: Titles = {}): string {
+  if (value == null || value === '' || (Array.isArray(value) && value.length == 0)) return '—';
+  const cut = (s: string) => (s.length > 300 ? `${s.slice(0, 300)}…` : s);
+  if (field.widget == 'relation') return listOf(value).map((id) => titles[id] ?? id).join(', ');
+  if (field.widget == 'select') return listOf(value).map((v) => field.choices.find((c) => c.value == v)?.label ?? v).join(', ');
+  if (field.widget == 'datetime' && typeof value == 'string') return shortDate(value);
+  if (Array.isArray(value)) return cut(value.map(String).join(', '));
+  if (typeof value == 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value == 'object') return cut(JSON.stringify(value));
+  return cut(String(value));
+}

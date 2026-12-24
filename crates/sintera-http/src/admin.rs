@@ -125,14 +125,14 @@ pub async fn get_model(
     Ok(Json(model_info(m)))
 }
 
-fn collection_api<'a>(state: &'a AppState, name: &str) -> Result<&'a ModelApi, ApiError> {
+pub(crate) fn collection_api<'a>(state: &'a AppState, name: &str) -> Result<&'a ModelApi, ApiError> {
     state
         .api(name)
         .filter(|a| !a.model.is_singleton())
         .ok_or_else(|| ApiError::not_found(format!("no collection `{name}`")))
 }
 
-fn singleton_api<'a>(state: &'a AppState, name: &str) -> Result<&'a ModelApi, ApiError> {
+pub(crate) fn singleton_api<'a>(state: &'a AppState, name: &str) -> Result<&'a ModelApi, ApiError> {
     state
         .api(name)
         .filter(|a| a.model.is_singleton())
@@ -140,7 +140,7 @@ fn singleton_api<'a>(state: &'a AppState, name: &str) -> Result<&'a ModelApi, Ap
 }
 
 /// An entry response with `ETag: "<rev>"`, so it can be sent back as `If-Match`.
-fn entry_response(status: StatusCode, m: &Model, e: &Entry, location: Option<String>) -> Response {
+pub(crate) fn entry_response(status: StatusCode, m: &Model, e: &Entry, location: Option<String>) -> Response {
     let mut res = (status, Json(admin_entry(m, e))).into_response();
     let h = res.headers_mut();
     h.insert(
@@ -155,7 +155,7 @@ fn entry_response(status: StatusCode, m: &Model, e: &Entry, location: Option<Str
     res
 }
 
-fn store_error(m: &Model, e: StoreError) -> ApiError {
+pub(crate) fn store_error(m: &Model, e: StoreError) -> ApiError {
     match e {
         StoreError::Conflict(current) => ApiError::conflict(admin_entry(m, &current)),
         StoreError::Duplicate(_) => {
@@ -172,7 +172,7 @@ fn store_error(m: &Model, e: StoreError) -> ApiError {
 }
 
 /// Fills an empty slug from the title, and reads the slug back.
-fn ensure_slug(m: &Model, data: &mut Map<String, Value>) -> Result<Option<String>, ApiError> {
+pub(crate) fn ensure_slug(m: &Model, data: &mut Map<String, Value>) -> Result<Option<String>, ApiError> {
     let Some(slug_field) = &m.slug_field else {
         return Ok(None);
     };
@@ -196,7 +196,7 @@ fn ensure_slug(m: &Model, data: &mut Map<String, Value>) -> Result<Option<String
     Ok(data.get(slug_field).and_then(Value::as_str).map(str::to_owned))
 }
 
-fn check(m: &Model, data: &Map<String, Value>) -> Result<(), ApiError> {
+pub(crate) fn check(m: &Model, data: &Map<String, Value>) -> Result<(), ApiError> {
     let errors: Vec<FieldError> = m.validate(&Value::Object(data.clone()), "/data");
     if errors.is_empty() {
         Ok(())
@@ -281,6 +281,7 @@ pub async fn create_entry(
             parent_id,
             by: access.id.clone(),
             at: sintera_core::time::now(),
+            revision: state.revision_meta(&access),
         })
         .await
         .map_err(|e| store_error(m, e))?;
@@ -291,7 +292,7 @@ pub async fn create_entry(
     Ok(entry_response(StatusCode::CREATED, m, &e, Some(location)))
 }
 
-async fn load(state: &AppState, m: &Model, id: &str) -> Result<Entry, ApiError> {
+pub(crate) async fn load(state: &AppState, m: &Model, id: &str) -> Result<Entry, ApiError> {
     state
         .store()
         .get_entry(&m.name, Lookup::Id(id))
@@ -362,6 +363,7 @@ pub async fn update_entry(
             parent_id,
             by: access.id.clone(),
             at: sintera_core::time::now(),
+            revision: state.revision_meta(&access),
         })
         .await
         .map_err(|e| store_error(m, e))?;
@@ -465,7 +467,7 @@ pub async fn unpublish_entry(
     unpublish(&state, &api.model, &id, &access.id).await
 }
 
-async fn load_singleton(state: &AppState, m: &Model) -> Result<Entry, ApiError> {
+pub(crate) async fn load_singleton(state: &AppState, m: &Model) -> Result<Entry, ApiError> {
     state
         .store()
         .get_entry(&m.name, Lookup::Singleton)
@@ -512,6 +514,7 @@ pub async fn put_singleton(
             data,
             by: access.id.clone(),
             at: sintera_core::time::now(),
+            revision: state.revision_meta(&access),
         })
         .await
         .map_err(|e| store_error(m, e))?;

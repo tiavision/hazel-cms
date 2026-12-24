@@ -82,13 +82,13 @@
           <button type="button" data-tm-variant="secondary"
                   data-sn-attr="{ disabled: cms.formDirty(form), title: cms.formDirty(form) ? 'Save your changes first' : null }"
                   data-sn-call="cmsApi.publish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.rev ?? 0)"
-                  data-sn-then="form = cms.savedForm($result)"
+                  data-sn-then="form = cms.rebased(form, $result)"
                   data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Publish</button>
         </template>
         <template data-sn-if="form.entry?.status == 'published' && cmsMe?.role != 'author'">
           <button type="button" data-tm-variant="ghost"
                   data-sn-call="cmsApi.unpublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '')"
-                  data-sn-then="form = cms.loadedForm(form, $result)">Unpublish</button>
+                  data-sn-then="form = cms.rebased(form, $result)">Unpublish</button>
         </template>
         <span data-tm-grow></span>
         <template data-sn-if="form.entry && !singleton">
@@ -103,5 +103,8 @@
         <small data-tm-muted data-sn-text="'Last saved ' + cms.shortDate(form.entry.updated_at ?? '') + (form.entry.published_at ? ' · published ' + cms.shortDate(form.entry.published_at) : '')"></small>
       </template>
     </form>
+
+    <cms-history data-sn-with="{ model, id: form.entry?.id ?? '', singleton: singleton ?? false, rev: form.entry?.rev ?? 0, publishedAt: form.entry?.published_at ?? null, dirty: cms.formDirty(form), fields: cms.fieldsOf(cmsModel), titles: cmsRefs ?? {} }"
+                 data-sn-on-restored="form = cms.savedForm($event.detail); errors = cms.NO_ERRORS; conflict = null"></cms-history>
   </div>
 </template>

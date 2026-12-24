@@ -1,0 +1,65 @@
+<!-- An entry's history: who saved each revision and when, which one is live, a look at any of them, and
+     "Restore" to make one the draft again (a new revision; the published copy waits for Publish).
+     `rev` and `publishedAt` are the entry's: a save, publish or unpublish reloads the list. Restoring needs a saved form (`dirty`
+     false), so no edits are lost; it emits `restored` with the entry as saved. Hidden while `id` is
+     empty (an entry not saved yet). -->
+<template data-sn-props="{ model: string; id: string; singleton: boolean; rev: number; publishedAt: string | null; dirty: boolean; fields: CmsField[]; titles: CmsTitles }"
+          data-sn-emits="{ restored: CmsSaved }">
+  <section aria-labelledby="cms-history-title" data-tm-layout="stack" data-tm-gap="sm"
+           data-sn-attr="{ hidden: !id }" data-sn-state="{ shown: cms.noRevision(), error: '' }">
+    <sn-resource name="cmsRevisions" type="CmsRevision[]" call="cmsApi.revisions(model, id, singleton, rev, publishedAt)" when="id"></sn-resource>
+    <h2 id="cms-history-title">History</h2>
+
+    <div role="status">
+      <template data-sn-if="error">
+        <div data-tm-callout data-tm-tone="danger" data-sn-text="error"></div>
+      </template>
+    </div>
+    <template data-sn-if="$meta.cmsRevisions.error">
+      <p data-tm-muted data-sn-text="'Could not load the history: ' + $meta.cmsRevisions.error.message"></p>
+    </template>
+
+    <ol data-tm-layout="stack" data-tm-gap="xs" role="list">
+      <template data-sn-for="r in cmsRevisions ?? []" data-sn-key="r.rev">
+        <li data-tm-layout="stack" data-tm-gap="xs">
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+            <strong data-sn-text="'Revision ' + r.rev"></strong>
+            <span data-tm-muted data-sn-text="cms.authorOf(r) + ' · ' + cms.shortDate(r.created_at)"></span>
+            <template data-sn-for="t in cms.revisionTags(r)">
+              <span data-tm-badge data-sn-attr="{ 'data-tm-tone': t == 'Live' ? 'success' : 'neutral' }" data-sn-text="t"></span>
+            </template>
+            <span data-tm-grow></span>
+            <template data-sn-if="shown?.rev == r.rev">
+              <button type="button" data-tm-variant="ghost" aria-expanded="true"
+                      data-sn-attr="{ 'aria-label': 'Hide revision ' + r.rev }"
+                      data-sn-on-click="shown = null">Hide</button>
+            </template>
+            <template data-sn-else>
+              <button type="button" data-tm-variant="ghost" aria-expanded="false"
+                      data-sn-attr="{ 'aria-label': 'Show revision ' + r.rev }"
+                      data-sn-call="cmsApi.revision(model, id, singleton, r.rev)"
+                      data-sn-then="shown = $result; error = ''"
+                      data-sn-catch="error = $error.detail ?? $error.message">Show</button>
+            </template>
+            <template data-sn-if="!r.current">
+              <button type="button" data-tm-variant="secondary"
+                      data-sn-attr="{ disabled: dirty, title: dirty ? 'Save or undo your changes first' : null, 'aria-label': 'Restore revision ' + r.rev }"
+                      data-sn-confirm="'Make revision ' + r.rev + ' the draft? The current draft stays in the history.'"
+                      data-sn-call="cmsApi.restore(model, id, singleton, r.rev, rev)"
+                      data-sn-then="shown = null; error = ''; emit('restored', $result)"
+                      data-sn-catch="error = $error.status == 409 ? 'Someone else saved meanwhile. Reload the page to see their version.' : ($error.detail ?? $error.message)">Restore</button>
+            </template>
+          </div>
+          <template data-sn-if="shown?.rev == r.rev">
+            <article data-sn-attr="{ 'aria-label': 'Revision ' + r.rev }"><dl data-tm-pairs>
+              <template data-sn-for="f in fields">
+                <dt data-sn-text="f.label"></dt>
+                <dd data-sn-text="cms.valueText(f, shown?.data[f.name], titles)"></dd>
+              </template>
+            </dl></article>
+          </template>
+        </li>
+      </template>
+    </ol>
+  </section>
+</template>
