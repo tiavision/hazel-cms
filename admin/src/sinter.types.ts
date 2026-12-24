@@ -30,6 +30,7 @@ export type {
   ModelLike as CmsModelLike,
   Comparison as CmsComparison,
   Change as CmsChange,
+  Space as CmsSpace,
 } from './model';
 export type { Saved as CmsSaved } from './api';
 export type { Move, DropMove } from '@tiavision/sinter-alloy';

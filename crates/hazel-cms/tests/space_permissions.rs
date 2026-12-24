@@ -1,0 +1,430 @@
+//! The permission matrix of shared spaces: every route of a space, called by everyone who could
+//! try. A new route must be added here; the last test fails otherwise.
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use axum::Router;
+use common::*;
+use http::{Method, StatusCode};
+use serde_json::{Value, json};
+
+/// The roles in the space belong to people with the lowest role in the CMS, and the admin of the
+/// CMS is not in the space: what one may do comes from the space alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Who {
+    Anonymous,
+    /// Signed in and a member, but without a role in the CMS.
+    NoRole,
+    Owner,
+    Editor,
+    Viewer,
+    /// An editor of the CMS.
+    NonMember,
+    Admin,
+    Key,
+}
+
+use Who::*;
+
+const EVERYONE: &[Who] = &[Anonymous, NoRole, Owner, Editor, Viewer, NonMember, Admin, Key];
+
+const WIKI: &str = "
+kind: tree
+spaces: true
+localized: true
+title_field: title
+slug_field: slug
+fields:
+  title: { type: string, required: true }
+  slug: { type: string }
+  body: { type: string, x-cms-widget: markdown }
+";
+
+struct Fixture {
+    app: Router,
+    space: String,
+    page: String,
+    media: String,
+    key: String,
+    _dir: tempfile::TempDir,
+}
+
+fn headers(who: Who, key: &str) -> Vec<(&'static str, String)> {
+    let person = |user: &str, role: &str| vec![("x-test-user", user.to_owned()), ("x-test-role", role.to_owned())];
+    match who {
+        Anonymous => vec![("x-test-anonymous", "1".into())],
+        NoRole => person("nobody", "table"),
+        Owner => person("owner", "viewer"),
+        Editor => person("editor", "viewer"),
+        Viewer => person("viewer", "viewer"),
+        NonMember => person("other", "editor"),
+        Admin => person("admin", "admin"),
+        Key => vec![("authorization", format!("Bearer {key}"))],
+    }
+}
+
+async fn call(f: &Fixture, who: Who, method: Method, uri: &str, body: Option<Value>) -> Res {
+    let h = headers(who, &f.key);
+    let mut h: Vec<(&str, &str)> = h.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    if method == Method::PATCH || uri.contains("/restore") {
+        h.push(("if-match", "1"));
+    }
+    send(&f.app, method, uri, body, &h).await
+}
+
+async fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let cms = hazel_cms::Cms::builder()
+        .models(vec![hazel_cms::Model::from_yaml("wiki", WIKI).unwrap()])
+        .locales(["en", "de"])
+        .database(hazel_cms::Database::path(dir.path().join("cms.db")))
+        .media(hazel_cms::Media::fs(dir.path().join("media")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
+    let app = cms.router();
+    let space = cms.create_space("Team", "owner", None).await.unwrap().id;
+    for (user, role) in [
+        ("editor", hazel_cms::SpaceRole::Editor),
+        ("viewer", hazel_cms::SpaceRole::Viewer),
+        ("nobody", hazel_cms::SpaceRole::Owner),
+    ] {
+        cms.add_space_member(&space, user, None, role, "test").await.unwrap();
+    }
+    let (_, key) = cms
+        .create_api_key("k", vec!["read:drafts".into(), "write:*".into()])
+        .await
+        .unwrap();
+    let owner = [("x-test-user", "owner"), ("x-test-role", "viewer")];
+    let page = send(
+        &app,
+        Method::POST,
+        &format!("/admin/api/spaces/{space}/collections/wiki/entries"),
+        Some(json!({ "data": { "title": "Plan" } })),
+        &owner,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::CREATED, "{}", page.body);
+    let media = upload_to(
+        &app,
+        &format!("/admin/api/media?space={space}"),
+        "a.png",
+        &png(1, 1, 0),
+        &owner,
+    )
+    .await;
+    assert_eq!(media.status, StatusCode::CREATED, "{}", media.body);
+    let id = |r: &Res| r.body["id"].as_str().unwrap().to_owned();
+    Fixture {
+        page: id(&page),
+        media: id(&media),
+        app,
+        space,
+        key,
+        _dir: dir,
+    }
+}
+
+struct Case {
+    method: Method,
+    path: String,
+    body: Option<Value>,
+    allowed: &'static [Who],
+}
+
+fn cases() -> Vec<Case> {
+    let c = |method: Method, path: &'static str, body: Option<Value>, allowed: &'static [Who]| Case {
+        method,
+        path: path.to_owned(),
+        body,
+        allowed,
+    };
+    const READ: &[Who] = &[Owner, Editor, Viewer];
+    const WRITE: &[Who] = &[Owner, Editor];
+    const OWN: &[Who] = &[Owner];
+    let title = || Some(json!({ "data": { "title": "New" } }));
+    vec![
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}",
+            None,
+            &[Owner, Editor, Viewer, Admin],
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/spaces/{space}",
+            Some(json!({ "name": "Crew" })),
+            OWN,
+        ),
+        c(Method::DELETE, "/admin/api/spaces/{space}", None, &[Owner, Admin]),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/members",
+            None,
+            &[Owner, Editor, Viewer, Admin],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/members",
+            Some(json!({ "email": "new@example.org", "role": "viewer" })),
+            OWN,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/members",
+            Some(json!({ "email": "new@example.org", "role": "owner" })),
+            &[Owner, Admin],
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/spaces/{space}/members/viewer",
+            Some(json!({ "role": "editor" })),
+            OWN,
+        ),
+        // The viewer may leave.
+        c(
+            Method::DELETE,
+            "/admin/api/spaces/{space}/members/viewer",
+            None,
+            &[Owner, Viewer],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/spaces/{space}/members/editor",
+            None,
+            &[Owner, Editor],
+        ),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/entries",
+            None,
+            READ,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries",
+            title(),
+            WRITE,
+        ),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/tree",
+            None,
+            READ,
+        ),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/by-path?path=plan",
+            None,
+            READ,
+        ),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}",
+            None,
+            READ,
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}",
+            title(),
+            WRITE,
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}",
+            None,
+            WRITE,
+        ),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/backlinks",
+            None,
+            READ,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/move",
+            Some(json!({ "parent_id": null })),
+            WRITE,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/translations",
+            Some(json!({ "locale": "de" })),
+            WRITE,
+        ),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/revisions",
+            None,
+            READ,
+        ),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/revisions/1",
+            None,
+            READ,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/revisions/1/restore",
+            None,
+            WRITE,
+        ),
+        // Nothing in a space is ever published or shown to outsiders.
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/publish",
+            None,
+            &[],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/unpublish",
+            None,
+            &[],
+        ),
+        c(
+            Method::PUT,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/schedule",
+            Some(json!({ "publish_at": "2999-01-01T00:00:00Z" })),
+            &[],
+        ),
+        c(Method::GET, "/admin/api/search?q=plan&space={space}", None, READ),
+        c(Method::GET, "/admin/api/changes?space={space}", None, READ),
+        c(Method::GET, "/admin/api/events?space={space}", None, READ),
+        c(Method::GET, "/admin/api/media?space={space}", None, READ),
+        // JSON is not an upload (400), but only after the permission check.
+        c(Method::POST, "/admin/api/media?space={space}", Some(json!({})), WRITE),
+        c(Method::GET, "/admin/api/media/{media}", None, READ),
+        c(Method::GET, "/admin/api/media/{media}/usage", None, READ),
+        c(
+            Method::PATCH,
+            "/admin/api/media/{media}",
+            Some(json!({ "alt": "A dot" })),
+            WRITE,
+        ),
+        c(Method::DELETE, "/admin/api/media/{media}", None, WRITE),
+        c(Method::GET, "/media/{media}", None, READ),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn space_permission_matrix() {
+    let mut rows = tokio::task::JoinSet::new();
+    for case in cases() {
+        // The same with the space in the query.
+        if let Some(rest) = case.path.strip_prefix("/admin/api/spaces/{space}/collections/") {
+            let sep = if rest.contains('?') { '&' } else { '?' };
+            rows.spawn(check(Case {
+                method: case.method.clone(),
+                path: format!("/admin/api/collections/{rest}{sep}space={{space}}"),
+                body: case.body.clone(),
+                allowed: case.allowed,
+            }));
+        }
+        rows.spawn(check(case));
+    }
+    let failures = rows.join_all().await.concat();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// One route, called by everyone.
+async fn check(case: Case) -> Vec<String> {
+    let mut failures = vec![];
+    for &who in EVERYONE {
+        let f = fixture().await;
+        let uri = case
+            .path
+            .replace("{space}", &f.space)
+            .replace("{page}", &f.page)
+            .replace("{media}", &f.media);
+        let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
+        let by_id = case.path.contains("/media/");
+        let member = matches!(who, Owner | Editor | Viewer);
+        let expected = if case.allowed.contains(&who) {
+            None
+        } else if case.path.starts_with("/media/") {
+            // A file's address tells nobody that there is a file.
+            Some(StatusCode::NOT_FOUND)
+        } else {
+            Some(match who {
+                Anonymous => StatusCode::UNAUTHORIZED,
+                _ if member => StatusCode::FORBIDDEN,
+                NoRole => StatusCode::FORBIDDEN,
+                Key if by_id => StatusCode::NOT_FOUND,
+                Key => StatusCode::FORBIDDEN,
+                // Admins manage the space itself; what is in it does not exist for them.
+                Admin if !case.path.contains("/collections/") && case.path.starts_with("/admin/api/spaces/") => {
+                    StatusCode::FORBIDDEN
+                }
+                _ => StatusCode::NOT_FOUND,
+            })
+        };
+        let ok = match expected {
+            Some(s) => r.status == s,
+            None => {
+                // An empty upload, and a space that is not empty.
+                let refused = [StatusCode::BAD_REQUEST, StatusCode::CONFLICT];
+                let fine = (case.path.starts_with("/admin/api/media?") && r.status == refused[0])
+                    || (case.path == "/admin/api/spaces/{space}" && r.status == refused[1]);
+                r.status.is_success() || fine
+            }
+        };
+        if !ok {
+            failures.push(format!(
+                "{} {} as {who:?}: got {} {}, expected {expected:?}",
+                case.method, case.path, r.status, r.body,
+            ));
+        }
+    }
+    failures
+}
+
+#[tokio::test]
+async fn space_matrix_covers_every_operation() {
+    let f = fixture().await;
+    let spec = get(&f.app, "/admin/api/openapi.json").await.body;
+    let mut in_spec = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    for (path, item) in spec["paths"].as_object().unwrap() {
+        for (method, op) in item.as_object().unwrap().iter().filter(|(m, _)| *m != "parameters") {
+            assert!(
+                ids.insert(op["operationId"].to_string()),
+                "{} is used twice",
+                op["operationId"]
+            );
+            let takes_space = op["parameters"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|p| p["name"] == "space" && p["in"] == "query"));
+            if path.contains("{space}") || takes_space || path.starts_with("/admin/api/media/") {
+                in_spec.insert(format!("{} {}", method.to_uppercase(), path));
+            }
+        }
+    }
+    assert!(in_spec.len() > 20, "{in_spec:?}");
+    let tested: BTreeSet<String> = cases()
+        .iter()
+        .map(|c| {
+            let p = c.path.split('?').next().unwrap();
+            let p = p
+                .replace("{page}", "{id}")
+                .replace("{media}", "{id}")
+                .replace("/members/viewer", "/members/{user}")
+                .replace("/revisions/1", "/revisions/{rev}");
+            // Backlinks are one generic operation, not one per model.
+            let p = if p.ends_with("/backlinks") {
+                p.replace("/wiki/", "/{collection}/")
+            } else {
+                p
+            };
+            format!("{} {}", c.method, p)
+        })
+        .collect();
+    let missing: Vec<_> = in_spec.difference(&tested).collect();
+    assert!(missing.is_empty(), "operations missing from the matrix: {missing:?}");
+}

@@ -280,6 +280,16 @@ runs every 30 seconds (`Cms::publish_due()` for hosts without the background tas
 - The same `by-path` for shared trees, published copies only, so that a site can show an internal wiki to
   signed-in people, and the role `viewer` for those who only read.
 
+## Spaces
+
+**Built**, at Tia's request: `spaces: true` keeps a collection in every person's personal space and in any
+number of shared ones, with owners, editors and viewers (README, "Personal collections and shared spaces").
+Entries of a space are stored under `<collection>~<scope>`, as those of personal collections were before:
+the scope is a person's id, or a random one for a shared space, which no API shows.
+
+Left for later: public spaces, links between spaces, moving pages to another space, API keys, webhooks and
+export for spaces, invitation links.
+
 ## Left out on purpose
 
 Trimmed by Tia as not core CMS features:

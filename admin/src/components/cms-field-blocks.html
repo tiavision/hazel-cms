@@ -5,7 +5,7 @@
      (`steps.2.title`), so errors, ids and the media and link pickers (`pick`, `linkto`, which bubble on to the
      editor) find them. A field's own `edit` stops at its wrapper, which emits the list from there (the wrapper
      skips that event, its own target, so it goes on to the editor). `errors` are the form's; `media`, `titles` and `models` feed media and relation fields. -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; errors: CmsFormErrors; media?: CmsMedia[]; titles?: CmsTitles; models?: CmsModelLike[] }"
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; errors: CmsFormErrors; media?: CmsMedia[]; titles?: CmsTitles; models?: CmsModelLike[]; space?: string }"
           data-sn-emits="{ edit: unknown }">
   <fieldset class="cms-blocks" data-tm-layout="stack" data-tm-gap="sm" data-sn-state="{ shut: cms.noKeys(), keys: cms.noKeys() }"
             data-sn-attr="{ id: 'cms-' + field.name, 'aria-describedby': cms.describedBy(field, error), 'aria-invalid': error ? 'true' : null }">
@@ -43,7 +43,7 @@
             <template data-sn-for="sf in cms.blockFields(field, r)" data-sn-key="sf.name">
               <div data-sn-on-edit="$event.target != $el && $event.preventDefault(); $event.target != $el && emit('edit', cms.blockSet(value, sf.name, $event.detail))">
                 <template data-sn-if="sf.widget == 'relation'">
-                  <cms-field-relation data-sn-with="{ field: sf, value: r.item[sf.name.split('.')[2] ?? ''], error: cms.errorFor(errors, sf.name), titles: titles ?? {}, titleField: cms.titleFieldOf(models ?? [], sf.relation) }"></cms-field-relation>
+                  <cms-field-relation data-sn-with="{ field: sf, value: r.item[sf.name.split('.')[2] ?? ''], error: cms.errorFor(errors, sf.name), titles: titles ?? {}, titleField: cms.titleFieldOf(models ?? [], sf.relation), space: cms.spaceFor(models ?? [], sf.relation, space) }"></cms-field-relation>
                 </template>
                 <template data-sn-else>
                   <template data-sn-if="sf.widget == 'media'">

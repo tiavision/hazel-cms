@@ -27,6 +27,14 @@ impl hazel_cms::Identity for TestIdentity {
         };
         Some(p)
     }
+
+    /// `ann@example.org` is `ann`.
+    async fn find_person(&self, email: &str) -> Option<hazel_cms::Principal> {
+        let email = email.to_lowercase();
+        let mut p = hazel_cms::Principal::new(email.strip_suffix("@example.org")?);
+        p.name = Some(format!("{} the Tester", p.id));
+        Some(p)
+    }
 }
 
 pub fn models_dir() -> PathBuf {
@@ -119,6 +127,23 @@ pub async fn upload(
     alt: Option<&str>,
     headers: &[(&str, &str)],
 ) -> Res {
+    upload_form(app, "/admin/api/media", filename, content_type, bytes, alt, headers).await
+}
+
+/// An image upload to `uri` (`/admin/api/media?space=…`).
+pub async fn upload_to(app: &Router, uri: &str, filename: &str, bytes: &[u8], headers: &[(&str, &str)]) -> Res {
+    upload_form(app, uri, filename, "image/png", bytes, None, headers).await
+}
+
+async fn upload_form(
+    app: &Router,
+    uri: &str,
+    filename: &str,
+    content_type: &str,
+    bytes: &[u8],
+    alt: Option<&str>,
+    headers: &[(&str, &str)],
+) -> Res {
     let boundary = "----hazel-cms-test-boundary";
     let mut body = Vec::new();
     body.extend_from_slice(
@@ -137,7 +162,7 @@ pub async fn upload(
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     let mut req = Request::builder()
         .method(Method::POST)
-        .uri("/admin/api/media")
+        .uri(uri)
         .header("x-cms-request", "1")
         .header("content-type", format!("multipart/form-data; boundary={boundary}"));
     for (k, v) in headers {

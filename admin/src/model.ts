@@ -72,6 +72,8 @@ export interface ModelLike {
   preview?: boolean;
   /** Whether everyone has entries of their own here, which nobody else sees and which are never published. */
   personal?: boolean;
+  /** Whether every space has entries of its own here: everyone's personal one, and the shared ones. Never published. */
+  spaces?: boolean;
   schema: { [k: string]: unknown };
 }
 
@@ -481,7 +483,7 @@ export interface FormErrors {
 
 export const NO_ERRORS: FormErrors = { fields: {}, general: [] };
 
-/** Where "Create and publish" goes on: the entry's own page, told when only its draft is there. `query` is its `localeQuery`. */
+/** Where "Create and publish" goes on: the entry's own page, told when only its draft is there. `query` is its `pageQuery`. */
 export function createdUrl(model: string, singleton: boolean, result: { id: string; unpublished?: boolean }, query: string): string {
   const to = singleton ? `/s/${model}` : `/c/${model}/${result.id}`;
   return to + query + (result.unpublished ? `${query ? '&' : '?'}unpublished=1` : '');
@@ -624,18 +626,26 @@ export function refTargets(model: ModelLike | null | undefined, models: readonly
     }
   }
   if (parentId) add(model.name, parentId);
-  return [...byTarget].map(([collection, ids]) => ({
-    collection,
-    titleField: models.find((m) => m.name == collection)?.title_field ?? null,
-    ids: [...ids],
-  }));
+  return [...byTarget].map(([collection, ids]) => {
+    const target = models.find((m) => m.name == collection);
+    return { collection, titleField: target?.title_field ?? null, ids: [...ids], inSpace: target?.spaces };
+  });
 }
 
-/** The collections a page of `model` may link to, as the search's `collections`: null (any) for a
- *  personal page; for a shared page only shared ones, as other people cannot open the rest. */
+/** Whether a model's entries are kept in spaces (a personal one, or also shared ones), so never published. */
+export function isKept(model: { personal?: boolean; spaces?: boolean } | null | undefined): boolean {
+  return !!(model?.personal || model?.spaces);
+}
+
+/** The shared collections, as the search's `collections`; null when there is none. */
+export function openCollections(models: readonly ModelLike[]): string | null {
+  return models.filter((m) => m.kind != 'singleton' && !isKept(m)).map((m) => m.name).join(',') || null;
+}
+
+/** The collections a page of `model` may link to, as the search's `collections`: null (any) for a page kept
+ *  in a space; for a shared page only shared ones, as other people cannot open the rest. */
 export function linkCollections(model: ModelLike | null | undefined, models: readonly ModelLike[]): string | null {
-  if (!model || model.personal || !models.some((m) => m.personal)) return null;
-  return models.filter((m) => m.kind != 'singleton' && !m.personal).map((m) => m.name).join(',') || null;
+  return !model || isKept(model) || !models.some(isKept) ? null : openCollections(models);
 }
 
 /** The title field of a model by name. */
@@ -824,6 +834,8 @@ export interface MediaItem {
   created_by?: string | null;
   /** Only the uploader sees it; shared entries cannot use it. */
   personal?: boolean | null;
+  /** The space it belongs to (`home`: the personal one); none for the shared library. */
+  space?: string | null;
   created_at: string;
 }
 
@@ -1279,10 +1291,13 @@ export function notTranslated(error: { status: number | null; body: unknown } | 
   return b.code == 'not_translated' && Array.isArray(b.locales) ? b.locales.filter((l): l is string => typeof l == 'string') : null;
 }
 
-/** `?locale=…` for links that keep the page's language, or `''` for the default one. */
-export function localeQuery(model: ModelLike | null | undefined, locale: string | null | undefined): string {
+/** `?locale=…&space=…` for links that keep the page's language and space, without what is the default. */
+export function pageQuery(model: ModelLike | null | undefined, locale: string | null | undefined, space?: string | null): string {
   const all = localesOf(model);
-  return locale && all.length && locale != all[0] ? `?locale=${encodeURIComponent(locale)}` : '';
+  const params = new URLSearchParams();
+  if (locale && all.length && locale != all[0]) params.set('locale', locale);
+  if (space) params.set('space', space);
+  return params.size ? `?${params}` : '';
 }
 
 export const noLocales = (): string[] => [];
@@ -1590,6 +1605,106 @@ export function roleLabel(role: string | null | undefined): string {
 /** Whether someone may change anything: a viewer only reads. The server decides; this hides what it would refuse. */
 export function canWrite(me: { role?: string | null } | null | undefined): boolean {
   return me?.role != 'viewer';
+}
+
+// Spaces ------------------------------------------------------------------------------------------
+
+/** A space as the server lists it; `home` is the personal one. `role` is null for an admin who is not in it. */
+export interface Space {
+  id: string;
+  name: string;
+  personal: boolean;
+  role?: string | null;
+  created_at?: string | null;
+  size?: { owners: { id: string; name?: string | null }[]; members: number; entries: number; media: number } | null;
+}
+
+/** The shared spaces of a list, by name. */
+export function sharedSpaces<T extends Space>(spaces: readonly T[] | null | undefined): T[] {
+  return (spaces ?? []).filter((s) => !s.personal).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The space with this id among those someone is in. */
+export function spaceOf(spaces: readonly Space[] | null | undefined, id: string | null | undefined): Space | null {
+  return (spaces ?? []).find((s) => s.id == id) ?? null;
+}
+
+/** The space to look in for the entries of the collection `name`: `space`, when it is kept in spaces. */
+export function spaceFor(models: readonly ModelLike[], name: string | null, space: string | null | undefined): string {
+  return space && models.find((m) => m.name == name)?.spaces ? space : '';
+}
+
+/** The collections every space has, for the rail. */
+export function spaceModels<T extends ModelLike>(models: readonly T[]): T[] {
+  return models.filter((m) => m.spaces);
+}
+
+/** Whether someone may change the entries of `model`: in a shared space its role decides, in their own space
+ *  everyone may who has a role at all, elsewhere their role in the CMS. */
+export function canEdit(
+  me: { role?: string | null } | null | undefined,
+  model: ModelLike | null | undefined,
+  spaces: readonly Space[] | null | undefined,
+  space: string | null | undefined,
+): boolean {
+  if (space && space != 'home') return canWriteIn(spaceOf(spaces, space));
+  return isKept(model) ? !me || !!me.role : canWrite(me);
+}
+
+/** Whether someone may change what is in a space they are in. */
+export function canWriteIn(space: Space | null | undefined): boolean {
+  return space?.role == 'owner' || space?.role == 'editor';
+}
+
+/** Whether someone may change a file: their own space's always, a shared space's with a role there that may. */
+export function canEditMedia(
+  me: { role?: string | null } | null | undefined,
+  media: MediaItem | null,
+  spaces: readonly Space[] | null | undefined,
+): boolean {
+  if (!media?.space) return canWrite(me);
+  return media.space == 'home' || canWriteIn(spaceOf(spaces, media.space));
+}
+
+export const SPACE_ROLES = [
+  { value: 'viewer', label: 'Viewer' },
+  { value: 'editor', label: 'Editor' },
+  { value: 'owner', label: 'Owner' },
+];
+
+/** The role in a space a select's value stands for. */
+export function spaceRole(value: string): 'viewer' | 'editor' | 'owner' {
+  return value == 'owner' || value == 'editor' ? value : 'viewer';
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n == 1 ? one : many}`;
+
+/** How much a space holds, for admins: "3 people · 12 pages · 1 file". */
+export function spaceSize(space: Space | null | undefined): string {
+  const s = space?.size;
+  return s ? [count(s.members, 'person', 'people'), count(s.entries, 'page', 'pages'), count(s.media, 'file', 'files')].join(' · ') : '';
+}
+
+/** What a refused delete of a space says it would take along, from a 409 `space_not_empty`; else null. */
+export function spaceContents(body: unknown): string | null {
+  const b = (body ?? {}) as { code?: unknown; entries?: unknown; media?: unknown };
+  if (b.code != 'space_not_empty') return null;
+  const parts: string[] = [];
+  if (Number(b.entries)) parts.push(count(Number(b.entries), 'page', 'pages'));
+  if (Number(b.media)) parts.push(count(Number(b.media), 'file', 'files'));
+  return parts.join(' and ');
+}
+
+export const noContents = (): string | null => null;
+
+/** What the page of a space is about to add and has to tell: empty, or with the outcome of the last change. */
+export function memberForm(saved = ''): { email: string; error: string; saved: string } {
+  return { email: '', error: '', saved };
+}
+
+/** What to call a member. */
+export function memberName(m: { id: string; name?: string | null }): string {
+  return m.name || m.id;
 }
 
 /** Whether someone may publish. */

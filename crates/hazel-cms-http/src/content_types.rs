@@ -228,11 +228,13 @@ pub async fn put_model(
         None => Migrate::default(),
         Some(v) => serde_json::from_value(v).map_err(|e| ApiError::field("/migrate", e.to_string()))?,
     };
-    if def.get("personal") == Some(&Value::Bool(true)) {
-        return Err(ApiError::field(
-            "/personal",
-            "personal content types can only be defined in a model file for now",
-        ));
+    for key in ["personal", "spaces"] {
+        if def.get(key) == Some(&Value::Bool(true)) {
+            return Err(ApiError::field(
+                format!("/{key}"),
+                "content types kept in people's spaces can only be defined in a model file for now",
+            ));
+        }
     }
 
     let guard = state.lock_model_changes().await;
@@ -569,6 +571,9 @@ fn structural_problems(old: &Model, new: &Model, migrate: &Migrate) -> Vec<Field
     }
     if old.personal != new.personal {
         not_yet("/personal", "whether the content type is personal");
+    }
+    if old.spaces != new.spaces {
+        not_yet("/spaces", "whether the content type is kept in spaces");
     }
     if old.default_type() != new.default_type() && old.has_types() {
         not_yet("/default_type", "the default page type");

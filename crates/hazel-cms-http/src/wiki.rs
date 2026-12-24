@@ -32,18 +32,20 @@ pub(crate) fn title_of(m: &Model, data: &Map<String, Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The models a page of `own` may link to, `own` first: every shared one, and for a personal page
-/// also its owner's personal ones. A shared page never picks up anything of a personal page.
+/// The models a page of `own` may link to, `own` first: every shared one, and for a page in a space
+/// also those of that space. A shared page never picks up anything of a page in a space.
 /// Collections that `reader` may not read are left out (`None`: the operator, on the command line).
 fn linkable(state: &AppState, reader: Option<&Access>, own: &Model) -> Vec<Arc<Model>> {
     let mut out: Vec<Arc<Model>> = state
         .models()
         .iter()
         .filter(|m| reader.is_none_or(|a| a.may_read(&m.name)))
-        .filter_map(|m| match (m.personal, own.owner()) {
-            (false, _) => Some(m.clone()),
-            (true, Some(owner)) => Some(Arc::new(m.for_owner(owner))),
-            (true, None) => None,
+        .filter_map(|m| {
+            if m.is_scoped() {
+                m.beside(own).map(Arc::new)
+            } else {
+                Some(m.clone())
+            }
         })
         .collect();
     out.sort_by_key(|m| m.name != own.name);
@@ -407,7 +409,7 @@ pub(crate) async fn published_variants(
 
 /// Link targets as the public sees them from a page in `locale`: published pages of public
 /// collections. For a signed-in `reader` also those of every other collection they may read, and
-/// from one of their personal pages, their other personal pages.
+/// from a page in a space, the other pages of that space.
 async fn link_targets(
     state: &AppState,
     reader: Option<&Access>,
@@ -454,8 +456,8 @@ async fn link_targets(
         .collect())
 }
 
-/// Of `ids`, the entries in personal collections of the owner of `source`, when `reader` may read
-/// them. Nothing for a shared `source`.
+/// Of `ids`, the entries in the space of `source`, when `reader` may read their collection. Nothing
+/// for a shared `source`.
 async fn own_targets(
     state: &AppState,
     reader: Option<&Access>,
@@ -463,13 +465,13 @@ async fn own_targets(
     ids: &[String],
     locale: &str,
 ) -> Result<HashMap<String, LinkInfo>, ApiError> {
-    if ids.is_empty() || source.owner().is_none() {
+    if ids.is_empty() || source.scope().is_none() {
         return Ok(HashMap::new());
     }
     let models = linkable(state, reader, source);
     let mut out = HashMap::new();
     for e in state.store().get_entries(ids, &state.locale_chain(locale)).await? {
-        if let Some(m) = models.iter().find(|m| m.personal && m.key() == e.collection) {
+        if let Some(m) = models.iter().find(|m| m.is_scoped() && m.key() == e.collection) {
             let info = LinkInfo {
                 url: m.entry_url(&e.id, e.slug.as_deref(), e.path.as_deref(), &e.locale),
                 title: title_of(m, &e.data),
@@ -1063,11 +1065,13 @@ pub async fn public_search(
         ("q" = String, Query, description = "Words to find; each matches as a prefix (or a stem, or a substring, as configured)."),
         ("collections" = Option<String>, Query, description = "Comma-separated collections; all readable ones when left out."),
         ("locale" = Option<String>, Query, description = "The language to search (localized models); the default language when left out."),
+        ("space" = Option<String>, Query, description = "Search this space only. Without it: the shared collections and the caller's personal space."),
         ("limit" = Option<u32>, Query, minimum = 1, maximum = 50),
         ("cursor" = Option<String>, Query, description = "The `next` of the previous page."),
     ),
     responses(
         (status = 200, description = "Drafts that match, best first", body = AdminSearchResults),
+        (status = 404, description = "No such space", body = crate::error::ErrorBody),
         (status = 400, description = "No query, or a bad parameter", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
@@ -1110,14 +1114,18 @@ pub async fn admin_search(
 
 // Reindexing ----------------------------------------------------------------------------------
 
-/// Every model as its entries are stored: a personal one once for each person with entries in it.
+/// Every model as its entries are stored: one kept in spaces once for each space with entries in it.
 pub async fn stored_models(state: &AppState) -> Result<Vec<Arc<Model>>, hazel_cms_store::StoreError> {
     let mut out = Vec::new();
     for m in state.models().iter() {
-        if m.personal {
-            let prefix = hazel_cms_core::personal_key_prefix(&m.name);
-            for key in state.store().personal_keys(&prefix).await? {
-                out.push(Arc::new(m.for_owner(&key[prefix.len()..])));
+        if m.is_scoped() {
+            let prefix = hazel_cms_core::space_key_prefix(&m.name);
+            for key in state.store().space_keys(&prefix).await? {
+                let scope = &key[prefix.len()..];
+                out.push(Arc::new(match state.store().space_by_scope(scope).await? {
+                    Some(space) => m.in_space(scope, &space.id),
+                    None => m.in_home_of(scope),
+                }));
             }
         } else {
             out.push(m.clone());

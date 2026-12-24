@@ -11,8 +11,8 @@ mod sqlite_auth;
 mod sqlite_changes;
 mod sqlite_media;
 mod sqlite_models;
-mod sqlite_personal;
 mod sqlite_search;
+mod sqlite_spaces;
 mod sqlite_tree;
 mod sqlite_webhooks;
 mod types;
@@ -48,6 +48,9 @@ pub enum StoreError {
     HasChildren,
     #[error("this would leave the CMS without an admin")]
     LastAdmin,
+    /// A shared space needs an owner while it has members.
+    #[error("the space would have no owner left; make someone else an owner first")]
+    LastOwner,
     #[error("media storage: {0}")]
     Blob(String),
     #[error("stored data is corrupt: {0}")]
@@ -87,16 +90,41 @@ pub trait Store: Send + Sync + 'static {
     /// default language's variants. Returns how many rows changed.
     async fn normalize_locales(&self, collection: &str, localized: bool, default_locale: &str) -> Result<u64>;
 
-    /// The stored collection keys that start with `prefix` (see `Model::key`): one per person
-    /// with entries in a personal model.
-    async fn personal_keys(&self, prefix: &str) -> Result<Vec<String>>;
+    /// The stored collection keys that start with `prefix` (see `Model::key`): one per space with
+    /// entries in a model kept in spaces.
+    async fn space_keys(&self, prefix: &str) -> Result<Vec<String>>;
 
-    /// How many personal entries and personal media `owner` has.
-    async fn count_personal(&self, owner: &str) -> Result<(u64, u64)>;
+    // --- Spaces ---
 
-    /// Deletes every personal entry (with its history, links and search text) and every personal
-    /// media item of `owner`. The files of media are the caller's to delete.
-    async fn delete_personal(&self, owner: &str) -> Result<PersonalData>;
+    /// Creates a space with its first owner.
+    async fn create_space(&self, space: &Space, owner: &SpaceMember) -> Result<()>;
+    async fn get_space(&self, id: &str) -> Result<Option<Space>>;
+    async fn space_by_scope(&self, scope: &str) -> Result<Option<Space>>;
+    /// The shared spaces `user` is in, by name.
+    async fn list_spaces(&self, user: &str) -> Result<Vec<(Space, hazel_cms_core::SpaceRole)>>;
+    /// Every space, for an operator.
+    async fn shared_spaces(&self) -> Result<Vec<SpaceOverview>>;
+    async fn rename_space(&self, id: &str, name: &str, at: &str) -> Result<Space>;
+    /// How many entries and files a space has.
+    async fn count_space(&self, scope: &str) -> Result<(u64, u64)>;
+    /// Deletes a space with its members, every entry (with its history, links and search text) and
+    /// every file's record. The files themselves are the caller's to delete.
+    async fn delete_space(&self, scope: &str) -> Result<SpaceData>;
+    async fn space_members(&self, id: &str) -> Result<Vec<SpaceMember>>;
+    async fn space_member(&self, id: &str, user: &str) -> Result<Option<SpaceMember>>;
+    /// `Duplicate` when they are in the space already.
+    async fn add_space_member(&self, id: &str, member: &SpaceMember) -> Result<()>;
+    /// Fails with `LastOwner` when no owner would be left.
+    async fn set_space_role(&self, id: &str, user: &str, role: hazel_cms_core::SpaceRole) -> Result<SpaceMember>;
+    /// Fails with `LastOwner` when no owner would be left.
+    async fn remove_space_member(&self, id: &str, user: &str) -> Result<()>;
+    /// The name the other members see for `user`.
+    async fn set_member_name(&self, user: &str, name: &str) -> Result<()>;
+    /// What [`Store::delete_person`] would delete, and what it would be refused for.
+    async fn person_spaces(&self, user: &str) -> Result<PersonSpaces>;
+    /// Removes a person from every space, and deletes their personal space and those nobody else
+    /// is in. `LastOwner` while others are in a space that only they own.
+    async fn delete_person(&self, user: &str) -> Result<SpaceData>;
 
     /// One page of a collection's entries.
     async fn list_entries(&self, query: &ListQuery) -> Result<Page>;
@@ -271,9 +299,12 @@ pub trait Store: Send + Sync + 'static {
         issuer: &str,
         subject: &str,
         email: Option<&str>,
+        email_verified: bool,
         name: Option<&str>,
         at: &str,
     ) -> Result<User>;
+    /// Whoever last signed in with this address, if their login provider has verified it.
+    async fn find_user_by_email(&self, email: &str) -> Result<Option<User>>;
     async fn get_user(&self, id: &str) -> Result<Option<User>>;
     async fn find_user(&self, issuer: &str, subject: &str) -> Result<Option<User>>;
     async fn list_users(&self) -> Result<Vec<User>>;

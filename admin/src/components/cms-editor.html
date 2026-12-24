@@ -3,26 +3,27 @@
      Shows the server's validation errors on their fields, offers a way out of a 409 (someone else
      saved meanwhile), and asks before leaving with unsaved changes. A localized model edits the version in
      the URL's `locale` (the default language without one), switches between languages, and starts a
-     missing language as a copy of another. A viewer gets the values to read, without the form. -->
+     missing language as a copy of another. A page kept in a space is in the URL's `space`, or the personal one
+     without it. A viewer (of the space, or of the CMS) gets the values to read, without the form. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
        data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef(), sched: cms.scheduleForm(null), asked: false }">
     <sn-resource name="cmsModel" src="/admin/api/models/{model}"
                  then="form = form.entry || form.type ? form : cms.newForm(form.parent, cms.newType($result, $url.type))"></sn-resource>
-    <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}?locale={$url.locale || null}" when="!singleton && id && id != 'new'"
+    <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}?locale={$url.locale || null}&space={$url.space || null}" when="!singleton && id && id != 'new'"
                  then="form = cms.loadedForm(form, $result)"></sn-resource>
     <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}?locale={$url.locale || null}" when="singleton"
                  then="form = cms.loadedForm(form, $result)"></sn-resource>
-    <sn-resource name="cmsRefs" type="CmsTitles" call="cmsApi.refTitles(cms.refTargets(cmsModel, cmsModels, form.base, form.baseParent))" when="cmsModel"></sn-resource>
-    <sn-resource name="cmsBacklinks" src="/admin/api/collections/{model}/entries/{id}/backlinks?locale={$url.locale || null}" select="items" key="id"
+    <sn-resource name="cmsRefs" type="CmsTitles" call="cmsApi.refTitles(cms.refTargets(cmsModel, cmsModels, form.base, form.baseParent), $url.space ?? '')" when="cmsModel"></sn-resource>
+    <sn-resource name="cmsBacklinks" src="/admin/api/collections/{model}/entries/{id}/backlinks?locale={$url.locale || null}&space={$url.space || null}" select="items" key="id"
                  when="!singleton && id && id != 'new' && cms.hasMarkdown(cmsModel)"></sn-resource>
     <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft))" when="cmsModel"></sn-resource>
     <cms-unsaved data-sn-with="{ dirty: cms.formDirty(form) }"></cms-unsaved>
     <!-- One media picker for every media and Markdown field: `pick` says which field asked, and how. -->
-    <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null, personal: cmsModel?.personal ?? false }"
+    <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null, space: cms.isKept(cmsModel) ? $url.space || 'home' : '' }"
                       data-sn-on-choose="chosen = $event.detail; form.draft = cms.draftWithMedia(form.draft, pick, $event.detail.id); pick?.into == 'markdown' && run('cms-insert-media')"></cms-media-picker>
     <!-- One link picker for every Markdown field: `linkField` says which field asked. -->
-    <cms-link-picker data-sn-with="{ collections: cms.linkCollections(cmsModel, cmsModels) }" data-sn-on-choose="linkTo = $event.detail; run('cms-insert-link')"></cms-link-picker>
+    <cms-link-picker data-sn-with="{ collections: cms.linkCollections(cmsModel, cmsModels), space: $url.space ?? '' }" data-sn-on-choose="linkTo = $event.detail; run('cms-insert-link')"></cms-link-picker>
     <span hidden id="cms-insert-link" data-sn-call="cmsApi.insertInline('cms-' + (linkField ?? ''), linkTo ? cms.entryLink(linkTo) : '')"
           data-sn-when="linkField && linkTo"></span>
     <span hidden id="cms-insert-media" data-sn-call="cmsApi.insertText('cms-' + (pick?.field ?? ''), chosen ? cms.mediaMarkdown(chosen) : '')"
@@ -31,13 +32,13 @@
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
       <template data-sn-if="!singleton">
-        <a data-sn-href="/__hazel__/admin/c/{model}" data-tm-icon="arrow-left" data-sn-text="cmsModel?.label ?? 'Back'"></a>
+        <a data-sn-href="/__hazel__/admin/c/{model}?space={$url.space || null}" data-tm-icon="arrow-left" data-sn-text="cmsModel?.label ?? 'Back'"></a>
       </template>
     </div>
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
       <h1 data-tm-grow data-sn-text="form.entry ? (singleton ? cmsModel?.label ?? '' : cms.titleOf(form.entry, cmsModel)) : 'New entry'"></h1>
-      <template data-sn-if="cmsModel?.personal">
-        <span data-tm-badge>Only you</span>
+      <template data-sn-if="cms.isKept(cmsModel)">
+        <span data-tm-badge data-sn-text="$url.space ? cms.spaceOf(cmsSpaces, $url.space)?.name ?? '' : 'Only you'"></span>
       </template>
       <template data-sn-else data-sn-if="form.entry">
         <span data-tm-badge data-sn-let="{ s: cms.statusOf(form.entry) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
@@ -54,7 +55,7 @@
                data-sn-attr="{ 'data-tm-tone': c.tone, 'aria-current': c.current ? 'page' : null, title: cms.localeName(c.locale) }" data-sn-text="c.label"></a>
           </template>
           <template data-sn-else>
-            <a data-tm-badge data-sn-href="/__hazel__/admin/c/{model}/{id ?? ''}?locale={c.locale}"
+            <a data-tm-badge data-sn-href="/__hazel__/admin/c/{model}/{id ?? ''}?locale={c.locale}&space={$url.space || null}"
                data-sn-attr="{ 'data-tm-tone': c.tone, 'aria-current': c.current ? 'page' : null, title: cms.localeName(c.locale) }" data-sn-text="c.label"></a>
           </template>
         </template>
@@ -64,13 +65,13 @@
     <template data-sn-if="cms.notTranslated($meta.cmsEntry.error)">
       <div data-tm-callout data-tm-layout="stack" data-tm-gap="sm">
         <strong data-sn-text="'There is no ' + cms.localeName(cms.localeOf(cmsModel, $url.locale)) + ' version yet.'"></strong>
-        <template data-sn-if="cms.canWrite(cmsMe)">
+        <template data-sn-if="cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
           <span>Start it as a copy of another language, then translate the copy. It stays a draft until you publish it.</span>
         </template>
-        <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-sn-attr="{ hidden: !cms.canWrite(cmsMe) }">
+        <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-sn-attr="{ hidden: !cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space) }">
           <template data-sn-for="l in cms.notTranslated($meta.cmsEntry.error) ?? []">
             <button type="button" data-tm-variant="secondary"
-                    data-sn-call="cmsApi.translate(model, id ?? '', cms.localeOf(cmsModel, $url.locale), l)"
+                    data-sn-call="cmsApi.translate(model, id ?? '', cms.localeOf(cmsModel, $url.locale), l, $url.space ?? '')"
                     data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; refresh(cmsEntry)"
                     data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel))"
                     data-sn-text="'Copy from ' + cms.localeName(l)"></button>
@@ -100,14 +101,14 @@
           <span>Deleting this entry breaks their links (they show as missing pages).</span>
           <ul>
             <template data-sn-for="b in linked">
-              <li><a data-sn-href="/__hazel__/admin/c/{b.collection}/{b.id}" data-sn-text="b.title ?? b.path ?? b.id"></a></li>
+              <li><a data-sn-href="/__hazel__/admin/c/{b.collection}/{b.id}?space={$url.space || null}" data-sn-text="b.title ?? b.path ?? b.id"></a></li>
             </template>
           </ul>
           <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
             <button type="button" data-tm-variant="secondary" data-sn-on-click="linked = null">Keep it</button>
             <button type="button" data-tm-variant="outline" data-tm-tone="danger"
-                    data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, true, form.entry?.locale ?? '')"
-                    data-sn-then="linked = null; form = cms.newForm(); navigate('/__hazel__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
+                    data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, true, form.entry?.locale ?? '', $url.space ?? '')"
+                    data-sn-then="linked = null; form = cms.newForm(); navigate('/__hazel__/admin/c/' + model + cms.pageQuery(cmsModel, $url.locale, $url.space))"
                     data-sn-catch="linked = null; errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Delete anyway</button>
           </div>
         </div>
@@ -141,16 +142,16 @@
       </template>
     </div>
 
-    <template data-sn-if="cms.canWrite(cmsMe)">
+    <template data-sn-if="cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
       <form id="cms-save" novalidate data-tm-layout="stack" data-tm-gap="md"
-            data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
+            data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale), $url.space ?? '')"
             data-sn-when="cmsModel && !conflict"
-            data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' ? navigate('/__hazel__/admin/c/' + model + '/' + $result.id + cms.localeQuery(cmsModel, $url.locale), { replace: true }) : (asked = !!$result.publish_at)"
+            data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' ? navigate('/__hazel__/admin/c/' + model + '/' + $result.id + cms.pageQuery(cmsModel, $url.locale, $url.space), { replace: true }) : (asked = !!$result.publish_at)"
             data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)"
             data-sn-attr="{ hidden: !!cms.notTranslated($meta.cmsEntry.error) }">
         <template data-sn-if="cmsModel?.kind == 'tree'">
           <div data-sn-on-edit="form.parent = String($event.detail ?? '')">
-            <cms-field-relation data-sn-with="{ field: cms.parentField(cmsModel), value: form.parent, error: cms.errorFor(errors, 'parent_id'), titles: cmsRefs ?? {}, titleField: cmsModel.title_field ?? null }"></cms-field-relation>
+            <cms-field-relation data-sn-with="{ field: cms.parentField(cmsModel), value: form.parent, error: cms.errorFor(errors, 'parent_id'), titles: cmsRefs ?? {}, titleField: cmsModel.title_field ?? null, space: $url.space ?? '' }"></cms-field-relation>
           </div>
         </template>
         <template data-sn-if="cms.hasTypes(cmsModel)">
@@ -163,14 +164,14 @@
                data-sn-on-pick="pick = $event.detail; openDialog('cms-media-picker')"
                data-sn-on-linkto="linkField = $event.detail; linkTo = null; openDialog('cms-link-picker')">
             <template data-sn-if="f.widget == 'relation'">
-              <cms-field-relation data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), titles: cmsRefs ?? {}, titleField: cms.titleFieldOf(cmsModels, f.relation) }"></cms-field-relation>
+              <cms-field-relation data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), titles: cmsRefs ?? {}, titleField: cms.titleFieldOf(cmsModels, f.relation), space: cms.spaceFor(cmsModels, f.relation, $url.space) }"></cms-field-relation>
             </template>
             <template data-sn-else>
               <template data-sn-if="f.widget == 'media'">
                 <cms-field-media data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), media: cmsFormMedia ?? [] }"></cms-field-media>
               </template>
               <template data-sn-else data-sn-if="f.widget == 'blocks'">
-                <cms-field-blocks data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), errors, media: cmsFormMedia ?? [], titles: cmsRefs ?? {}, models: cmsModels ?? [] }"></cms-field-blocks>
+                <cms-field-blocks data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), errors, media: cmsFormMedia ?? [], titles: cmsRefs ?? {}, models: cmsModels ?? [], space: $url.space ?? '' }"></cms-field-blocks>
               </template>
               <template data-sn-else>
                 <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', markdown: 'cms-field-markdown', tags: 'cms-field-tags', json: 'cms-field-json' }[f.widget]" data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name) }"></sn-component>
@@ -184,17 +185,17 @@
             <span data-tm-sr-only>What changed (optional, kept in the history)</span>
             <input type="text" maxlength="500" placeholder="What changed? (optional)" data-sn-model="message">
           </label>
-          <button data-sn-attr="{ 'data-tm-variant': !form.entry && cms.canPublish(cmsMe) && !cmsModel?.personal ? 'secondary' : null, disabled: !cmsModel || (!!form.entry && !cms.formDirty(form)) }" data-sn-text="cmsModel?.personal ? (form.entry ? 'Save' : 'Create') : form.entry ? 'Save draft' : 'Create draft'"></button>
-          <template data-sn-if="cmsModel && !form.entry && cms.canPublish(cmsMe) && !cmsModel.personal">
+          <button data-sn-attr="{ 'data-tm-variant': !form.entry && cms.canPublish(cmsMe) && !cms.isKept(cmsModel) ? 'secondary' : null, disabled: !cmsModel || (!!form.entry && !cms.formDirty(form)) }" data-sn-text="cms.isKept(cmsModel) ? (form.entry ? 'Save' : 'Create') : form.entry ? 'Save draft' : 'Create draft'"></button>
+          <template data-sn-if="cmsModel && !form.entry && cms.canPublish(cmsMe) && !cms.isKept(cmsModel)">
             <button type="button"
-                    data-sn-call="cmsApi.createAndPublish(model, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
-                    data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; navigate('/__hazel__/admin' + cms.createdUrl(model, singleton ?? false, $result, cms.localeQuery(cmsModel, $url.locale)), { replace: true })"
+                    data-sn-call="cmsApi.createAndPublish(model, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale), $url.space ?? '')"
+                    data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; navigate('/__hazel__/admin' + cms.createdUrl(model, singleton ?? false, $result, cms.pageQuery(cmsModel, $url.locale, $url.space)), { replace: true })"
                     data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Create and publish</button>
           </template>
-          <template data-sn-if="form.entry && cms.canPublish(cmsMe) && !cmsModel?.personal">
+          <template data-sn-if="form.entry && cms.canPublish(cmsMe) && !cms.isKept(cmsModel)">
             <button type="button" data-tm-variant="secondary"
                     data-sn-attr="{ title: cms.formDirty(form) ? 'Saves your changes and publishes them' : null }"
-                    data-sn-call="cmsApi.saveAndPublish(model, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale))"
+                    data-sn-call="cmsApi.saveAndPublish(model, singleton ?? false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale), $url.space ?? '')"
                     data-sn-then="form = cms.publishedForm(form, $result); errors = cms.NO_ERRORS; message = $result.saved ? '' : message"
                     data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Publish</button>
           </template>
@@ -203,7 +204,7 @@
                     data-sn-call="cmsApi.unpublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.locale ?? '')"
                     data-sn-then="form = cms.rebased(form, $result)">Unpublish</button>
           </template>
-          <template data-sn-if="form.entry && cms.canPublish(cmsMe) && !cmsModel?.personal">
+          <template data-sn-if="form.entry && cms.canPublish(cmsMe) && !cms.isKept(cmsModel)">
             <button type="button" data-tm-variant="ghost" data-tm-icon="clock"
                     data-sn-on-click="sched = cms.scheduleForm(form.entry); openDialog('cms-schedule')">Schedule…</button>
           </template>
@@ -217,8 +218,8 @@
           <template data-sn-if="form.entry && !singleton">
             <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
                     data-sn-confirm="'Delete ' + (form.entry?.locale ? 'the ' + cms.localeName(form.entry.locale) + ' version of ' : '') + '“' + cms.titleOf(form.entry, cmsModel) + '”? This cannot be undone.'"
-                    data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, false, form.entry?.locale ?? '')"
-                    data-sn-then="form = cms.newForm(); navigate('/__hazel__/admin/c/' + model + cms.localeQuery(cmsModel, $url.locale))"
+                    data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, false, form.entry?.locale ?? '', $url.space ?? '')"
+                    data-sn-then="form = cms.newForm(); navigate('/__hazel__/admin/c/' + model + cms.pageQuery(cmsModel, $url.locale, $url.space))"
                     data-sn-catch="linked = cms.linkedOf($error); errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Delete</button>
           </template>
         </div>
@@ -228,7 +229,7 @@
       </form>
     </template>
     <!-- Someone who only reads sees the entry's values instead of a form. -->
-    <template data-sn-if="!cms.canWrite(cmsMe) && !cms.notTranslated($meta.cmsEntry.error)">
+    <template data-sn-if="!cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space) && !cms.notTranslated($meta.cmsEntry.error)">
       <template data-sn-if="form.entry">
         <cms-entry-view data-sn-with="{ fields: cms.fieldsFor(cmsModel, form.type), data: form.draft, titles: cmsRefs ?? {}, media: cmsFormMedia ?? [] }"></cms-entry-view>
         <small data-tm-muted data-sn-text="'Last saved ' + cms.shortDate(form.entry.updated_at ?? '') + (form.entry.published_at ? ' · published ' + cms.shortDate(form.entry.published_at) : '')"></small>
@@ -267,7 +268,7 @@
     <template data-sn-if="form.entry && !singleton && cms.hasMarkdown(cmsModel) && !cms.notTranslated($meta.cmsEntry.error)">
       <cms-backlinks data-sn-with="{ items: cmsBacklinks, loaded: !!$meta.cmsBacklinks.loadedAt }"></cms-backlinks>
     </template>
-    <cms-history data-sn-with="{ model, id: cms.notTranslated($meta.cmsEntry.error) ? '' : form.entry?.id ?? '', locale: form.entry?.locale ?? '', singleton: singleton ?? false, rev: form.entry?.rev ?? 0, publishedAt: form.entry?.published_at ?? null, dirty: cms.formDirty(form), fields: cms.fieldsOf(cmsModel), titles: cmsRefs ?? {}, schema: cmsModel, models: cmsModels ?? [] }"
+    <cms-history data-sn-with="{ locked: !cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space), space: $url.space ?? '', model, id: cms.notTranslated($meta.cmsEntry.error) ? '' : form.entry?.id ?? '', locale: form.entry?.locale ?? '', singleton: singleton ?? false, rev: form.entry?.rev ?? 0, publishedAt: form.entry?.published_at ?? null, dirty: cms.formDirty(form), fields: cms.fieldsOf(cmsModel), titles: cmsRefs ?? {}, schema: cmsModel, models: cmsModels ?? [] }"
                  data-sn-on-restored="form = cms.savedForm($event.detail); errors = cms.NO_ERRORS; conflict = null"></cms-history>
   </div>
 </template>

@@ -1,0 +1,11 @@
+<!-- Under a collection's title: which shared space (the URL's `space`) its pages are in, and what one may do. -->
+<template>
+  <div data-sn-let="{ space: cms.spaceOf(cmsSpaces, $url.space) }">
+    <template data-sn-if="space">
+      <p data-tm-muted>In <a data-sn-href="/__hazel__/admin/spaces/{space?.id}" data-sn-text="space?.name"></a><template data-sn-text="cms.canWriteIn(space) ? '. Its members see what is here.' : '. You can read here, but not change anything.'"></template></p>
+    </template>
+    <template data-sn-if="!space && $meta.cmsSpaces.loadedAt">
+      <div data-tm-callout data-tm-tone="danger" role="alert">There is no such space, or you are not in it.</div>
+    </template>
+  </div>
+</template>

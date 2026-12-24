@@ -696,7 +696,7 @@ async fn affected(conn: &mut SqliteConnection, ev: &NewEvent<'_>) -> Result<Opti
         None
     };
     // Pages below it in the same language, and entries (of any language) linking to any of them.
-    // Personal entries (`~` in the key) are named only in events of their own collection.
+    // Entries of a space (`~` in the key) are named only in events of their own collection.
     let sql = format!(
         "WITH t(eid) AS (SELECT ?1 UNION SELECT entry_id FROM hazel_entries \
            WHERE ?2 IS NOT NULL AND collection = ?3 AND locale = ?5 AND substr({path_col}, 1, length(?2)) = ?2) \
@@ -1018,7 +1018,7 @@ impl Store for SqliteStore {
         q.fetch_optional(&self.pool).await?.map(Entry::try_from).transpose()
     }
 
-    async fn personal_keys(&self, prefix: &str) -> Result<Vec<String>> {
+    async fn space_keys(&self, prefix: &str) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "SELECT DISTINCT collection FROM hazel_entries WHERE collection >= ?1 \
              AND substr(collection, 1, length(?1)) = ?1 ORDER BY collection",
@@ -1028,12 +1028,68 @@ impl Store for SqliteStore {
         .await?)
     }
 
-    async fn count_personal(&self, owner: &str) -> Result<(u64, u64)> {
-        crate::sqlite_personal::count(&self.pool, owner).await
+    async fn create_space(&self, space: &Space, owner: &SpaceMember) -> Result<()> {
+        crate::sqlite_spaces::create(&self.pool, space, owner).await
     }
 
-    async fn delete_personal(&self, owner: &str) -> Result<PersonalData> {
-        crate::sqlite_personal::delete(&self.pool, owner).await
+    async fn get_space(&self, id: &str) -> Result<Option<Space>> {
+        crate::sqlite_spaces::get(&self.pool, id).await
+    }
+
+    async fn space_by_scope(&self, scope: &str) -> Result<Option<Space>> {
+        crate::sqlite_spaces::by_scope(&self.pool, scope).await
+    }
+
+    async fn list_spaces(&self, user: &str) -> Result<Vec<(Space, hazel_cms_core::SpaceRole)>> {
+        crate::sqlite_spaces::list(&self.pool, user).await
+    }
+
+    async fn shared_spaces(&self) -> Result<Vec<SpaceOverview>> {
+        crate::sqlite_spaces::shared(&self.pool).await
+    }
+
+    async fn rename_space(&self, id: &str, name: &str, at: &str) -> Result<Space> {
+        crate::sqlite_spaces::rename(&self.pool, id, name, at).await
+    }
+
+    async fn count_space(&self, scope: &str) -> Result<(u64, u64)> {
+        crate::sqlite_spaces::count(&self.pool, scope).await
+    }
+
+    async fn delete_space(&self, scope: &str) -> Result<SpaceData> {
+        crate::sqlite_spaces::delete_scope(&self.pool, scope).await
+    }
+
+    async fn space_members(&self, id: &str) -> Result<Vec<SpaceMember>> {
+        crate::sqlite_spaces::members(&self.pool, id).await
+    }
+
+    async fn space_member(&self, id: &str, user: &str) -> Result<Option<SpaceMember>> {
+        crate::sqlite_spaces::member(&self.pool, id, user).await
+    }
+
+    async fn add_space_member(&self, id: &str, member: &SpaceMember) -> Result<()> {
+        crate::sqlite_spaces::add_member(&self.pool, id, member).await
+    }
+
+    async fn set_space_role(&self, id: &str, user: &str, role: hazel_cms_core::SpaceRole) -> Result<SpaceMember> {
+        crate::sqlite_spaces::set_role(&self.pool, id, user, role).await
+    }
+
+    async fn remove_space_member(&self, id: &str, user: &str) -> Result<()> {
+        crate::sqlite_spaces::remove_member(&self.pool, id, user).await
+    }
+
+    async fn set_member_name(&self, user: &str, name: &str) -> Result<()> {
+        crate::sqlite_spaces::set_member_name(&self.pool, user, name).await
+    }
+
+    async fn person_spaces(&self, user: &str) -> Result<PersonSpaces> {
+        crate::sqlite_spaces::held_by(&self.pool, user).await
+    }
+
+    async fn delete_person(&self, user: &str) -> Result<SpaceData> {
+        crate::sqlite_spaces::delete_person(&self.pool, user).await
     }
 
     async fn list_entries(&self, query: &ListQuery) -> Result<Page> {
@@ -2173,10 +2229,15 @@ impl Store for SqliteStore {
         issuer: &str,
         subject: &str,
         email: Option<&str>,
+        email_verified: bool,
         name: Option<&str>,
         at: &str,
     ) -> Result<User> {
-        crate::sqlite_auth::upsert_user(&self.pool, issuer, subject, email, name, at).await
+        crate::sqlite_auth::upsert_user(&self.pool, issuer, subject, email, email_verified, name, at).await
+    }
+
+    async fn find_user_by_email(&self, email: &str) -> Result<Option<User>> {
+        crate::sqlite_auth::find_by_email(&self.pool, email).await
     }
 
     async fn get_user(&self, id: &str) -> Result<Option<User>> {

@@ -1,0 +1,66 @@
+<!-- The shared spaces someone is in, with a form to create one. Admins also find every other shared space here,
+     with its owners and size but without its pages, to help when nobody else can (cms-space.html). -->
+<template>
+  <div data-tm-layout="stack" data-tm-gap="lg" data-sn-state="{ name: '', error: '' }">
+    <sn-resource name="cmsSpaceList" src="/admin/api/spaces" when="cmsMe?.role"></sn-resource>
+    <sn-resource name="cmsAllSpaces" src="/admin/api/spaces?all=true" select="items" key="id" when="cmsMe?.role == 'admin'"></sn-resource>
+
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <h1 data-tm-grow>Spaces</h1>
+    </div>
+    <p data-tm-muted>A space has pages and files of its own, which only its members see.</p>
+
+    <template data-sn-if="cmsSpaceList">
+      <ul data-tm-list aria-label="Your spaces" data-sn-attr="{ hidden: !cms.sharedSpaces(cmsSpaceList?.items).length }">
+        <template data-sn-for="s in cms.sharedSpaces(cmsSpaceList?.items)" data-sn-key="s.id">
+          <li data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+            <a data-tm-grow data-sn-href="/__hazel__/admin/spaces/{s.id}" data-sn-text="s.name"></a>
+            <span data-tm-badge data-sn-text="s.role"></span>
+          </li>
+        </template>
+      </ul>
+      <template data-sn-if="!cms.sharedSpaces(cmsSpaceList?.items).length">
+        <p data-tm-muted>You are not in a shared space yet.</p>
+      </template>
+    </template>
+
+    <template data-sn-if="cmsSpaceList?.can_create">
+      <form data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-space-new"
+            data-sn-post="/admin/api/spaces" data-sn-body="{ name: name.trim() }" data-sn-when="name.trim()"
+            data-sn-then="refresh(cmsSpaces); navigate('/__hazel__/admin/spaces/' + $result.id)"
+            data-sn-catch="error = $error.detail ?? $error.message">
+        <h2 id="cms-space-new">New space</h2>
+        <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="end">
+          <label data-tm-grow><span>Name</span>
+            <input required maxlength="100" data-sn-model="name" data-sn-on-input="error = ''">
+          </label>
+          <button>Create space</button>
+        </div>
+        <small data-tm-muted>You become its owner, and add the others next.</small>
+        <div role="alert"><template data-sn-if="error"><p data-tm-tone="danger" data-sn-text="error"></p></template></div>
+      </form>
+    </template>
+
+    <template data-sn-if="cmsMe?.role == 'admin' && cms.sharedSpaces(cmsAllSpaces).length">
+      <section data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-spaces-all">
+        <h2 id="cms-spaces-all">Every shared space</h2>
+        <p data-tm-muted>As an admin you see who owns a space and how much is in it, not its pages.</p>
+        <div data-tm-scroll>
+          <table>
+            <thead><tr><th scope="col">Name</th><th scope="col">Owners</th><th scope="col">Size</th></tr></thead>
+            <tbody>
+              <template data-sn-for="s in cms.sharedSpaces(cmsAllSpaces)" data-sn-key="s.id">
+                <tr>
+                  <td><a data-sn-href="/__hazel__/admin/spaces/{s.id}" data-sn-text="s.name"></a></td>
+                  <td data-sn-text="(s.size?.owners ?? []).map((o) => cms.memberName(o)).join(', ')"></td>
+                  <td data-sn-text="cms.spaceSize(s)"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+  </div>
+</template>

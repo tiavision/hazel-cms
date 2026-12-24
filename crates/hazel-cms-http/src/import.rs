@@ -336,7 +336,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
     if let Some(name) = &opts.collection {
         let i = models
             .iter()
-            .position(|m| &m.name == name && !m.is_singleton() && !m.personal)
+            .position(|m| &m.name == name && !m.is_singleton() && !m.is_scoped())
             .ok_or_else(|| ImportError::Invalid(format!("there is no shared collection `{name}`")))?;
         let g = group_of(&mut groups, i, locale_of(models[i], None), String::new());
         groups[g].3 = files
@@ -374,7 +374,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             }
             match models
                 .iter()
-                .position(|m| m.name == head && !m.is_singleton() && !m.personal)
+                .position(|m| m.name == head && !m.is_singleton() && !m.is_scoped())
             {
                 Some(i) if folder.is_some() && !models[i].localized => report.skipped.push(ImportProblem {
                     file: f.clone(),
@@ -1073,7 +1073,7 @@ async fn add_media(
         bytes.into(),
         "",
         BY,
-        false,
+        None,
     )
     .await
     .map_err(|e| describe(&e))

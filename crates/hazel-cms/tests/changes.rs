@@ -156,7 +156,10 @@ async fn shows_only_what_the_caller_may_read_and_names_people() {
     // A person limited to posts, and one without a role.
     let store = cms.store();
     let at = "2026-01-01T00:00:00.000Z";
-    let kim = store.upsert_user("host", "kim", None, Some("Kim"), at).await.unwrap();
+    let kim = store
+        .upsert_user("host", "kim", None, false, Some("Kim"), at)
+        .await
+        .unwrap();
     store
         .set_user_role(&kim.id, Some(hazel_cms::Role::Editor), Some(vec!["posts".into()]))
         .await

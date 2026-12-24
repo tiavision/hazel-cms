@@ -278,6 +278,15 @@
             }
           },
           {
+            "name": "space",
+            "in": "query",
+            "description": "Changes in this space only. Without it: the shared collections and the caller's personal space.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "before",
             "in": "query",
             "description": "Only changes older than this `seq` (the `next` of the previous page).",
@@ -353,7 +362,7 @@
             }
           },
           "404": {
-            "description": "No such collection",
+            "description": "No such collection or space",
             "content": {
               "application/json": {
                 "schema": {
@@ -443,7 +452,17 @@
             "$ref": "#/components/responses/BadRequest"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/admin/api/events": {
       "get": {
@@ -458,6 +477,15 @@
             "name": "collections",
             "in": "query",
             "description": "Comma-separated collection or singleton names. Default: all the caller may read.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "space",
+            "in": "query",
+            "description": "Changes in this space only. Without it: the shared collections and the caller's personal space.",
             "required": false,
             "schema": {
               "type": "string"
@@ -620,6 +648,24 @@
             }
           },
           {
+            "name": "space",
+            "in": "query",
+            "description": "The files of this space only. Without it: the shared library, and the caller's personal files",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shared",
+            "in": "query",
+            "description": "With `space`: `true` adds the shared library, whose files entries of the space can use too",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -691,6 +737,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "No such space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -698,8 +754,19 @@
         "tags": [
           "Media"
         ],
-        "summary": "Upload a file into the media library.",
+        "summary": "Upload a file into the media library, or with `space` into a space.",
         "operationId": "uploadMedia",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "description": "The space the file is for: only those in it see it, and only its entries can use it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -751,6 +818,16 @@
           },
           "403": {
             "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such space",
             "content": {
               "application/json": {
                 "schema": {
@@ -1441,6 +1518,15 @@
             }
           },
           {
+            "name": "space",
+            "in": "query",
+            "description": "Search this space only. Without it: the shared collections and the caller's personal space.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -1501,6 +1587,778 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "No such space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/api/spaces": {
+      "get": {
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "The spaces the caller is in, their personal one first.",
+        "description": "With `all=true`, for admins: every shared space of the CMS, with its owners and size but nothing\nof what is in it.",
+        "operationId": "listSpaces",
+        "parameters": [
+          {
+            "name": "all",
+            "in": "query",
+            "description": "Every shared space (admins only)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spaces",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a person, no role, or not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "Create a shared space. The caller becomes its owner.",
+        "operationId": "createSpace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The new space"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a person, or a role that may not create spaces",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No content type is kept in shared spaces",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/api/spaces/{space}": {
+      "get": {
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "One space (`home`: the caller's personal space).",
+        "operationId": "getSpace",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a person, or no role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such space, or the caller is not in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "Delete a shared space with its entries, their history and its files (owners and admins). This\ncannot be undone.",
+        "description": "While there is anything in it, the request is refused with 409 `space_not_empty`, which says how\nmuch there is, unless `force=true`.",
+        "operationId": "deleteSpace",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "description": "Also delete what is in it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Neither an owner nor an admin, or a personal space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such space, or the caller is not in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It still has entries or files",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceNotEmptyBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "Rename a shared space (owners).",
+        "operationId": "updateSpace",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner, or a personal space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such space, or the caller is not in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/api/spaces/{space}/members": {
+      "get": {
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "Who is in a shared space. An admin who is not in it sees its owners only.",
+        "operationId": "listSpaceMembers",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Members, in the order they were added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A personal space, not a person, or no role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such space, or the caller is not in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "Add a person to a shared space by their email address (owners).",
+        "description": "The person must have signed in before, with an address that their login provider has verified.\nAn admin who is not in the space can only add an owner, for a space whose owner is gone; someone\nwho is in it already becomes an owner then.",
+        "operationId": "addSpaceMember",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner, or a personal space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such space (`not_found`), or nobody with this address (`person_not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "They are in the space already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/api/spaces/{space}/members/{user}": {
+      "delete": {
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "Take a person out of a shared space (owners), or leave it (everyone, with their own id). Their\npages stay. The last owner cannot leave.",
+        "operationId": "removeSpaceMember",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner, or a personal space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such space or member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The space would have no owner left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "Change what a member may do (owners). The last owner stays one.",
+        "operationId": "updateSpaceMember",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner, or a personal space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such space or member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The space would have no owner left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1552,7 +2410,7 @@
           "Access"
         ],
         "summary": "Remove a user and end their sessions. They can sign in again, without a role.",
-        "description": "Their entries in personal collections and their personal media go with them, which cannot be\nundone: while they have any, the request is refused with 409 `personal_entries` unless\n`force=true`.",
+        "description": "Their personal space and the shared spaces nobody else is in go with them, which cannot be\nundone: while there is anything in these, the request is refused with 409 `personal_entries`\nunless `force=true`. While they are the only owner of a space that others are in, it is refused\nwith 409 `owns_spaces`: give the space another owner first.",
         "operationId": "deleteUser",
         "parameters": [
           {
@@ -1566,7 +2424,7 @@
           {
             "name": "force",
             "in": "query",
-            "description": "Also delete the user's personal entries and media.",
+            "description": "Also delete the entries and files that only the user can see.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -1618,7 +2476,7 @@
             }
           },
           "409": {
-            "description": "It would leave the CMS without an admin, or the user has personal entries or media",
+            "description": "It would leave the CMS without an admin, the user is the only owner of a space others are in, or has personal entries or media",
             "content": {
               "application/json": {
                 "schema": {
@@ -2394,6 +3252,14 @@
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "get": {
@@ -2597,6 +3463,14 @@
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "get": {
@@ -2797,6 +3671,14 @@
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "post": {
@@ -2870,6 +3752,14 @@
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "post": {
@@ -2937,6 +3827,14 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
           "schema": {
             "type": "string"
           }
@@ -3018,6 +3916,14 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
           "schema": {
             "type": "string"
           }
@@ -3269,7 +4175,17 @@
             "$ref": "#/components/responses/Forbidden"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}": {
       "get": {
@@ -3337,7 +4253,17 @@
             "$ref": "#/components/responses/Forbidden"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}/restore": {
       "post": {
@@ -3420,7 +4346,17 @@
             "$ref": "#/components/responses/Forbidden"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/admin/api/collections/{collection}/tree": {
       "parameters": [
@@ -3428,6 +4364,14 @@
           "name": "collection",
           "in": "path",
           "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
           "schema": {
             "type": "string"
           }
@@ -3518,6 +4462,14 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
           "schema": {
             "type": "string"
           }
@@ -4074,6 +5026,14 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
           "schema": {
             "type": "string"
           }
@@ -5051,7 +6011,14 @@
               "boolean",
               "null"
             ],
-            "description": "Only the uploader sees it (admin API only)."
+            "description": "Only the uploader sees it: it is in their personal space (admin API only)."
+          },
+          "space": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The space it belongs to, `home` for the caller's personal one. Left out for the shared\nlibrary."
           },
           "created_at": {
             "type": "string"
@@ -5152,7 +6119,7 @@
               "string",
               "null"
             ],
-            "description": "`true` keeps the file to the uploader, for use in personal collections. It cannot be\nchanged later.",
+            "description": "`true` puts the file in the uploader's personal space, like `?space=home`. It cannot be\nmoved later.",
             "pattern": "^(true|false)$"
           }
         }
@@ -5183,6 +6150,13 @@
           "collection": {
             "type": "string"
           },
+          "space": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The space the entry is in, when it is in one."
+          },
           "id": {
             "type": "string"
           },
@@ -5198,6 +6172,79 @@
             "description": "Whether the published copy refers to it (else only the draft does)."
           }
         }
+      },
+      "MemberAdd": {
+        "type": "object",
+        "required": [
+          "email",
+          "role"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The whole address the person signs in with. Upper and lower case are the same.",
+            "maxLength": 320,
+            "minLength": 3
+          },
+          "role": {
+            "$ref": "#/components/schemas/SpaceRoleName"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MemberBody": {
+        "type": "object",
+        "description": "Someone in a space.",
+        "required": [
+          "id",
+          "role",
+          "added_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The person's id: `created_by` of what they write."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their name when they were last in the space, or were added to it."
+          },
+          "role": {
+            "$ref": "#/components/schemas/SpaceRoleName"
+          },
+          "added_at": {
+            "type": "string"
+          }
+        }
+      },
+      "MemberList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberBody"
+            }
+          }
+        }
+      },
+      "MemberUpdate": {
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/SpaceRoleName"
+          }
+        },
+        "additionalProperties": false
       },
       "Migrate": {
         "type": "object",
@@ -5278,6 +6325,7 @@
           "localized",
           "locales",
           "personal",
+          "spaces",
           "preview",
           "schema",
           "stored",
@@ -5325,6 +6373,10 @@
           "personal": {
             "type": "boolean",
             "description": "Whether each person has entries of their own that nobody else sees. They are never\npublished."
+          },
+          "spaces": {
+            "type": "boolean",
+            "description": "Whether each space has entries of its own: everyone's personal space and the shared ones.\nThey are never published either."
           },
           "preview": {
             "type": "boolean",
@@ -5426,6 +6478,162 @@
             "description": "Whether this part matched the query."
           }
         }
+      },
+      "SpaceBody": {
+        "type": "object",
+        "description": "A space.",
+        "required": [
+          "id",
+          "name",
+          "personal"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`home` for the caller's personal space."
+          },
+          "name": {
+            "type": "string",
+            "description": "Empty for the personal space."
+          },
+          "personal": {
+            "type": "boolean",
+            "description": "Whether it is the caller's personal space, which nobody can be added to."
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpaceRoleName",
+                "description": "What the caller may do: `viewer` reads, `editor` also changes entries and files, `owner`\nalso manages the space and its members. Null for an admin who is not in the space."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for the personal space."
+          },
+          "size": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpaceSize",
+                "description": "How many people are in it, who owns it and how much it holds. Only with `all=true`, and for\none space when an admin who is not in it asks."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SpaceList": {
+        "type": "object",
+        "required": [
+          "items",
+          "can_create"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceBody"
+            }
+          },
+          "can_create": {
+            "type": "boolean",
+            "description": "Whether the caller may create a space."
+          }
+        }
+      },
+      "SpaceNotEmptyBody": {
+        "type": "object",
+        "description": "409 on delete: the space still has entries or files.",
+        "required": [
+          "code",
+          "message",
+          "entries",
+          "media"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Always `space_not_empty`."
+          },
+          "message": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "media": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "SpaceRoleName": {
+        "type": "string",
+        "description": "A role in a space, for the specs.",
+        "enum": [
+          "owner",
+          "editor",
+          "viewer"
+        ]
+      },
+      "SpaceSize": {
+        "type": "object",
+        "description": "What an admin sees of a space they are not in.",
+        "required": [
+          "owners",
+          "members",
+          "entries",
+          "media"
+        ],
+        "properties": {
+          "owners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberBody"
+            }
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "media": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "SpaceWrite": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
       },
       "UnauthenticatedBody": {
         "type": "object",

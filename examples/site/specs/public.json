@@ -1313,7 +1313,14 @@
               "boolean",
               "null"
             ],
-            "description": "Only the uploader sees it (admin API only)."
+            "description": "Only the uploader sees it: it is in their personal space (admin API only)."
+          },
+          "space": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The space it belongs to, `home` for the caller's personal one. Left out for the shared\nlibrary."
           },
           "created_at": {
             "type": "string"

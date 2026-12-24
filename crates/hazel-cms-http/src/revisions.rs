@@ -171,6 +171,7 @@ pub async fn restore_entry_revision(
         collection: &m.name,
         owner: &current.created_by,
     })?;
+    crate::spaces::require_revision(m, expected)?;
     if let Some(e) = expected
         && e != current.rev
     {

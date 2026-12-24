@@ -1,5 +1,6 @@
-<!-- A link to another entry (or several): search the target collection by title as you type (sinter-alloy's combobox). -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; titles?: { [id: string]: string }; titleField?: string | null }"
+<!-- A link to another entry (or several): search the target collection by title as you type (sinter-alloy's combobox).
+     `space` is where a target collection kept in spaces is searched. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; titles?: { [id: string]: string }; titleField?: string | null; space?: string }"
           data-sn-emits="{ edit: unknown }">
   <div>
   <cms-label data-sn-with="{ field, error }">
@@ -15,7 +16,7 @@
         </template>
       </ul>
       <alloy-combobox data-sn-with="{ items: results, keyOf: (r) => r.id, nameOf: (r) => r.title, text: { list: field.label } }"
-                      data-sn-call="cmsApi.searchEntries(field.relation ?? '', titleField ?? null, $event.detail)" data-sn-trigger="query" data-sn-debounce="200"
+                      data-sn-call="cmsApi.searchEntries(field.relation ?? '', titleField ?? null, $event.detail, space ?? '')" data-sn-trigger="query" data-sn-debounce="200"
                       data-sn-concurrency="latest" data-sn-then="results = $result"
                       data-sn-on-pick="$event.preventDefault(); picked[$event.detail.id] = $event.detail.title; emit('edit', field.multiple ? cms.toggled(value, $event.detail.id, true) : $event.detail.id); q = ''">
         <input slot="field" type="search" autocomplete="off" placeholder="Search…" data-sn-model="q" data-sn-options

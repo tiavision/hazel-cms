@@ -23,11 +23,11 @@ mod mcp;
 mod media;
 pub mod openapi;
 mod page_types;
-mod personal;
 mod public;
 mod reading;
 mod revisions;
 mod schedule;
+pub mod spaces;
 mod state;
 mod tree;
 mod webhooks;
@@ -41,7 +41,6 @@ pub use export::{ExportError, ExportReport, export};
 pub use identity::{BackLink, Identity, Principal};
 pub use import::{ImportError, ImportOptions, ImportProblem, ImportReport, import};
 pub use media::{DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings};
-pub use personal::delete_personal;
 pub use schedule::{CHECK_EVERY, PREVIEW_SECONDS, publish_due, run as run_schedules};
 pub use state::{AppState, CurrentModels, StateConfig, server_url as state_server_url};
 pub use webhooks::{
@@ -53,7 +52,7 @@ pub use wiki::{reindex, stored_models};
 use axum::Router;
 use axum::extract::FromRequest;
 use axum::response::IntoResponse;
-use axum::routing::{get, post, put};
+use axum::routing::{any, get, post, put};
 
 /// The header every response from the CMS router carries, naming its configured base path.
 /// `hazel_cms::Cms::verify_mount` uses it to check that the router is nested where `base_path`
@@ -63,6 +62,16 @@ pub const BASE_PATH_HEADER: &str = "x-hazel-base-path";
 /// The CMS router: public API under `/api/v1`, admin API under `/admin/api`.
 pub fn router(state: AppState) -> Router {
     let base = state.base_path().to_owned();
+    // Lists that cover every collection take `?space=…`, and so do the routes of a collection.
+    let for_space = axum::middleware::from_fn_with_state(state.clone(), spaces::space_parameter);
+    let in_space = {
+        let state = state.clone();
+        let inner = collection_routes()
+            .fallback(error::fallback)
+            .method_not_allowed_fallback(error::method_not_allowed)
+            .with_state(state.clone());
+        any(move |req: axum::extract::Request| spaces::collections(state, inner, req))
+    };
     let router = Router::new();
     #[cfg(feature = "oidc")]
     let router = router
@@ -103,8 +112,11 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(admin_auth::revoke_api_key),
         )
         .route("/admin/api/audit", get(admin_auth::list_audit))
-        .route("/admin/api/changes", get(changes::list_changes))
-        .route("/admin/api/events", get(events::admin_events))
+        .route(
+            "/admin/api/changes",
+            get(changes::list_changes).layer(for_space.clone()),
+        )
+        .route("/admin/api/events", get(events::admin_events).layer(for_space.clone()))
         .route(
             "/admin/api/webhooks",
             get(webhooks::list_webhooks).post(webhooks::create_webhook),
@@ -131,7 +143,8 @@ pub fn router(state: AppState) -> Router {
                     usize::try_from(state.media_settings().max_bytes)
                         .unwrap_or(usize::MAX)
                         .saturating_add(64 * 1024),
-                )),
+                ))
+                .layer(for_space.clone()),
         )
         .route(
             "/admin/api/media/{id}",
@@ -147,47 +160,24 @@ pub fn router(state: AppState) -> Router {
                 .put(content_types::put_model)
                 .delete(content_types::delete_model),
         )
+        .merge(collection_routes().layer(for_space.clone()))
+        .route("/admin/api/spaces", get(spaces::list_spaces).post(spaces::create_space))
         .route(
-            "/admin/api/collections/{collection}/entries",
-            get(admin::list_entries).post(admin::create_entry),
+            "/admin/api/spaces/{space}",
+            get(spaces::get_space)
+                .patch(spaces::update_space)
+                .delete(spaces::delete_space),
         )
         .route(
-            "/admin/api/collections/{collection}/entries/{id}",
-            get(admin::get_entry)
-                .patch(admin::update_entry)
-                .delete(admin::delete_entry),
-        )
-        .route("/admin/api/search", get(wiki::admin_search))
-        .route("/admin/api/collections/{collection}/tree", get(tree::admin_tree))
-        .route("/admin/api/collections/{collection}/by-path", get(reading::by_path))
-        .route(
-            "/admin/api/collections/{collection}/entries/{id}/backlinks",
-            get(wiki::admin_backlinks),
+            "/admin/api/spaces/{space}/members",
+            get(spaces::list_members).post(spaces::add_space_member),
         )
         .route(
-            "/admin/api/collections/{collection}/entries/{id}/move",
-            post(tree::move_entry),
+            "/admin/api/spaces/{space}/members/{user}",
+            axum::routing::patch(spaces::update_member).delete(spaces::remove_space_member),
         )
-        .route(
-            "/admin/api/collections/{collection}/entries/{id}/translations",
-            post(admin::translate_entry),
-        )
-        .route(
-            "/admin/api/collections/{collection}/entries/{id}/publish",
-            post(admin::publish_entry),
-        )
-        .route(
-            "/admin/api/collections/{collection}/entries/{id}/unpublish",
-            post(admin::unpublish_entry),
-        )
-        .route(
-            "/admin/api/collections/{collection}/entries/{id}/schedule",
-            put(schedule::schedule_entry),
-        )
-        .route(
-            "/admin/api/collections/{collection}/entries/{id}/preview",
-            post(schedule::preview_entry),
-        )
+        .route("/admin/api/spaces/{space}/collections/{*rest}", in_space)
+        .route("/admin/api/search", get(wiki::admin_search).layer(for_space))
         .route(
             "/admin/api/singletons/{name}/schedule",
             put(schedule::schedule_singleton),
@@ -195,18 +185,6 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/admin/api/singletons/{name}/preview",
             post(schedule::preview_singleton),
-        )
-        .route(
-            "/admin/api/collections/{collection}/entries/{id}/revisions",
-            get(revisions::list_entry_revisions),
-        )
-        .route(
-            "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}",
-            get(revisions::get_entry_revision),
-        )
-        .route(
-            "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}/restore",
-            post(revisions::restore_entry_revision),
         )
         .route(
             "/admin/api/singletons/{name}/revisions",
@@ -264,6 +242,64 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// The entries of a collection. The same routes serve those of a space, below
+/// `/admin/api/spaces/{space}` (see [`spaces::collections`]).
+fn collection_routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/admin/api/collections/{collection}/entries",
+            get(admin::list_entries).post(admin::create_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}",
+            get(admin::get_entry)
+                .patch(admin::update_entry)
+                .delete(admin::delete_entry),
+        )
+        .route("/admin/api/collections/{collection}/tree", get(tree::admin_tree))
+        .route("/admin/api/collections/{collection}/by-path", get(reading::by_path))
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/backlinks",
+            get(wiki::admin_backlinks),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/move",
+            post(tree::move_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/translations",
+            post(admin::translate_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/publish",
+            post(admin::publish_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/unpublish",
+            post(admin::unpublish_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/schedule",
+            put(schedule::schedule_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/preview",
+            post(schedule::preview_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/revisions",
+            get(revisions::list_entry_revisions),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}",
+            get(revisions::get_entry_revision),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}/restore",
+            post(revisions::restore_entry_revision),
+        )
+}
+
 /// Requests that write content wait for a content type change to finish, and the other way
 /// round (see [`AppState::lock_content`]).
 async fn content_writes(
@@ -273,7 +309,9 @@ async fn content_writes(
 ) -> axum::response::Response {
     let path = req.uri().path();
     let writes = !req.method().is_safe()
-        && (path.starts_with("/admin/api/collections/") || path.starts_with("/admin/api/singletons/"));
+        && (path.starts_with("/admin/api/collections/")
+            || path.starts_with("/admin/api/singletons/")
+            || (path.starts_with("/admin/api/spaces/") && path.contains("/collections/")));
     if !writes {
         return next.run(req).await;
     }

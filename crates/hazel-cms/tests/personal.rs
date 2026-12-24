@@ -551,8 +551,8 @@ async fn deleting_a_user_asks_before_deleting_their_notes() {
     );
     let r = send(&f.app, Method::DELETE, &format!("{user}?force=true"), None, &EVE).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
-    assert_eq!(f.cms.store().count_personal("zed").await.unwrap(), (0, 0));
-    assert_eq!(f.cms.store().count_personal("ann").await.unwrap(), (1, 0));
+    assert_eq!(f.cms.store().count_space("zed").await.unwrap(), (0, 0));
+    assert_eq!(f.cms.store().count_space("ann").await.unwrap(), (1, 0));
     let log = f.cms.store().events_after(0, 100).await.unwrap();
     assert!(
         log.iter()

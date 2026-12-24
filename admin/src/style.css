@@ -33,6 +33,13 @@
 .cms-media-list .cms-thumb {
   max-block-size: 7.5rem;
 }
+/* The rail: what is in the open space, indented below its name. */
+.cms-rail-space {
+  display: contents;
+}
+.cms-rail-space > a {
+  padding-inline-start: 1.75rem;
+}
 /* The page tree: one row per page; groups below a page are indented (below). */
 .cms-tree {
   list-style: none;

@@ -9,7 +9,8 @@
       <h1 data-tm-grow>Users</h1>
     </div>
     <p data-tm-muted>Everyone who has signed in to the admin. Someone new can't do anything until you give them a
-      role: an admin can change everything, an editor any entry, an author only their own, and a viewer reads without changing anything.</p>
+      role: an admin can change everything, an editor any entry, an author only their own, and a viewer reads without changing anything. What they may do in a shared space is
+      decided there.</p>
 
     <div role="alert">
       <template data-sn-if="error">
@@ -17,8 +18,8 @@
       </template>
       <template data-sn-if="personal">
         <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="xs">
-          <strong data-sn-text="cms.userName(personal) + ' has personal content'"></strong>
-          <span>Their entries in personal collections and their personal files are deleted with them. This can't be undone.</span>
+          <strong data-sn-text="cms.userName(personal) + ' has pages or files of their own'"></strong>
+          <span>Those in their personal space, and in spaces nobody else is in, are deleted with them. This can't be undone.</span>
           <div data-tm-layout="row" data-tm-gap="sm">
             <button type="button" data-tm-tone="danger"
                     data-sn-delete="/admin/api/users/{personal?.id}?force=true" data-sn-when="personal"

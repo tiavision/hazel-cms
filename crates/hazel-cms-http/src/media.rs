@@ -10,8 +10,8 @@
 //! Someone limited to some collections has only a part of the library: what they uploaded, and
 //! what entries of those collections use.
 //!
-//! A personal file (for pages of a personal collection) is seen by its uploader only: it is not
-//! in anyone else's library, cannot be used in shared entries, and is never public.
+//! A file can belong to a space instead (for pages kept in spaces): then those in the space see it.
+//! It is not in the shared library, cannot be used outside its space, and is never public.
 
 use axum::Json;
 use axum::extract::{Multipart, Path, RawQuery, State};
@@ -165,15 +165,22 @@ pub struct MediaBody {
     pub sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
-    /// Only the uploader sees it (admin API only).
+    /// Only the uploader sees it: it is in their personal space (admin API only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub personal: Option<bool>,
+    /// The space it belongs to, `home` for the caller's personal one. Left out for the shared
+    /// library.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
 
 impl MediaBody {
-    fn new(state: &AppState, m: &Media, admin: bool) -> Self {
+    fn new(state: &AppState, m: &Media, access: Option<&Access>) -> Self {
+        let admin = access.is_some();
+        let home = m.space.is_some() && m.space.as_deref() == access.map(|a| a.id.as_str());
+        let entered = access.and_then(|a| a.space.as_ref());
         Self {
             id: m.id.clone(),
             filename: m.filename.clone(),
@@ -187,7 +194,14 @@ impl MediaBody {
             url: media_url(state, m),
             sha256: admin.then(|| m.hash.clone()),
             created_by: admin.then(|| m.created_by.clone()),
-            personal: admin.then_some(m.personal),
+            personal: admin.then_some(home),
+            space: if home {
+                Some(hazel_cms_core::HOME_SPACE.to_owned())
+            } else {
+                entered
+                    .filter(|s| m.space.as_deref() == Some(&s.scope))
+                    .map(|s| s.id.clone())
+            },
             created_at: m.created_at.clone(),
             updated_at: m.updated_at.clone(),
         }
@@ -209,6 +223,9 @@ pub struct MediaList {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MediaUseBody {
     pub collection: String,
+    /// The space the entry is in, when it is in one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
     pub id: String,
     /// The entry's title, when its model has a title field.
     pub title: Option<String>,
@@ -240,8 +257,8 @@ pub struct MediaUpload {
     /// Alt text for images.
     #[schema(max_length = 1000)]
     alt: Option<String>,
-    /// `true` keeps the file to the uploader, for use in personal collections. It cannot be
-    /// changed later.
+    /// `true` puts the file in the uploader's personal space, like `?space=home`. It cannot be
+    /// moved later.
     #[schema(pattern = "^(true|false)$")]
     personal: Option<String>,
 }
@@ -263,34 +280,40 @@ fn blobs(state: &AppState) -> Result<&std::sync::Arc<dyn hazel_cms_store::BlobSt
 }
 
 /// The part of the shared library `access` is limited to; `None` when it sees all of it.
-fn scope(state: &AppState, access: &Access) -> Option<MediaScope> {
-    (!access.sees_all_media()).then(|| MediaScope {
+async fn scope(state: &AppState, access: &Access) -> Result<Option<MediaScope>, ApiError> {
+    if access.sees_all_media() {
+        return Ok(None);
+    }
+    let mut models = state.readable_models(&access.outside());
+    models.extend(crate::spaces::models_of_all(state, access).await?);
+    let mut collections: Vec<String> = models.iter().map(|m| m.key().to_owned()).collect();
+    collections.sort();
+    collections.dedup();
+    Ok(Some(MediaScope {
         uploader: access.id.clone(),
-        collections: state
-            .readable_models(access)
-            .iter()
-            .map(|m| m.key().to_owned())
-            .collect(),
-    })
+        collections,
+    }))
 }
 
-/// Whether `m` is a file `access` may know of: their own personal ones, and the shared ones, for
-/// someone limited to some collections only those they uploaded or these collections use.
-async fn visible(state: &AppState, access: &Access, m: &Media) -> Result<bool, ApiError> {
-    if m.personal {
-        return Ok(access.owner() == Some(m.created_by.as_str()));
+/// `access` as it applies to `m`, when it is a file they may know of: those of the spaces they are
+/// in (with their role there), and the shared ones, for someone limited to some collections only
+/// those they uploaded or these collections use.
+async fn reach(state: &AppState, access: &Access, m: &Media) -> Result<Option<Access>, ApiError> {
+    if let Some(space) = &m.space {
+        return crate::spaces::enter_scope(state, access, space).await;
     }
-    match scope(state, access) {
-        None => Ok(true),
-        Some(s) if s.uploader == m.created_by => Ok(true),
-        Some(s) => Ok(state.store().media_is_used(&m.id, &s.collections).await?),
-    }
+    let sees = match scope(state, access).await? {
+        None => true,
+        Some(s) if s.uploader == m.created_by => true,
+        Some(s) => state.store().media_is_used(&m.id, &s.collections).await?,
+    };
+    Ok(sees.then(|| access.outside()))
 }
 
 /// Whether the caller, if any, may fetch the file of a media item that is not public.
 pub(crate) async fn may_fetch(state: &AppState, access: Result<Access, ApiError>, m: &Media) -> Result<bool, ApiError> {
     match access {
-        Ok(a) if a.check(Action::ReadMedia).is_ok() => visible(state, &a, m).await,
+        Ok(a) if a.check(Action::ReadMedia).is_ok() => Ok(reach(state, &a, m).await?.is_some()),
         _ => Ok(false),
     }
 }
@@ -316,7 +339,7 @@ pub(crate) async fn check_media_reach(
         hazel_cms_core::entry::collect_ids(&text, &mut ids);
         let ids: Vec<String> = ids.into_iter().collect();
         for m in state.store().get_media_many(&ids).await? {
-            if !visible(state, access, &m).await? && !is_public(state, &m.id).await? {
+            if m.space.is_none() && reach(state, access, &m).await?.is_none() && !is_public(state, &m.id).await? {
                 errors.push(FieldError::new(
                     format!("/data/{field}"),
                     format!("you have no file {} in your library", m.id),
@@ -331,21 +354,23 @@ pub(crate) async fn check_media_reach(
     }
 }
 
-async fn load(state: &AppState, access: &Access, id: &str) -> Result<Media, ApiError> {
+/// A media item, with [`reach`].
+async fn load(state: &AppState, access: &Access, id: &str) -> Result<(Media, Access), ApiError> {
     if let Some(m) = state.store().get_media(id).await?
-        && visible(state, access, &m).await?
+        && let Some(access) = reach(state, access, &m).await?
     {
-        return Ok(m);
+        return Ok((m, access));
     }
     Err(ApiError::not_found("no such media"))
 }
 
-/// Upload a file into the media library.
+/// Upload a file into the media library, or with `space` into a space.
 #[utoipa::path(
     post,
     path = "/admin/api/media",
     operation_id = "uploadMedia",
     tags = ["Media"],
+    params(("space" = Option<String>, Query, description = "The space the file is for: only those in it see it, and only its entries can use it.")),
     request_body(content = MediaUpload, content_type = "multipart/form-data"),
     responses(
         (status = 201, description = "Uploaded", body = MediaBody,
@@ -353,6 +378,7 @@ async fn load(state: &AppState, access: &Access, id: &str) -> Result<Media, ApiE
         (status = 400, description = "Not a multipart form with a `file`", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
+        (status = 404, description = "No such space", body = crate::error::ErrorBody),
         (status = 413, description = "Larger than the upload limit", body = crate::error::ErrorBody),
         (status = 415, description = "A file type that is not allowed", body = crate::error::ErrorBody),
         (status = 422, description = "Alt text too long", body = crate::error::ValidationErrorBody),
@@ -435,20 +461,29 @@ pub async fn upload_media(
     if bytes.is_empty() {
         return Err(ApiError::bad_request("the file is empty"));
     }
-    if personal && access.owner().is_none() {
-        return Err(ApiError::forbidden(
-            "personal",
-            "only a signed-in person can have personal files",
-        ));
-    }
-    let media = store_media(&state, &blobs, None, filename, bytes, &alt, &access.id, personal).await?;
-    if !personal {
+    let space = match &access.space {
+        Some(s) if personal && !s.is_home() => {
+            return Err(ApiError::bad_request(
+                "a personal file is not in a shared space; send either `personal` or `space`",
+            ));
+        }
+        Some(s) => Some(s.scope.clone()),
+        None if personal && !access.is_person() => {
+            return Err(ApiError::forbidden(
+                "personal",
+                "only a signed-in person can have personal files",
+            ));
+        }
+        None => personal.then(|| access.id.clone()),
+    };
+    let media = store_media(&state, &blobs, None, filename, bytes, &alt, &access.id, space).await?;
+    if media.space.is_none() {
         state
             .audit(&access.id, "media.upload", None, Some(&media.id), None)
             .await;
     }
     let location = state.url(&format!("/admin/api/media/{}", media.id));
-    let mut res = (StatusCode::CREATED, Json(MediaBody::new(&state, &media, true))).into_response();
+    let mut res = (StatusCode::CREATED, Json(MediaBody::new(&state, &media, Some(&access)))).into_response();
     if let Ok(v) = HeaderValue::from_str(&location) {
         res.headers_mut().insert(header::LOCATION, v);
     }
@@ -465,7 +500,7 @@ pub(crate) async fn store_media(
     bytes: Bytes,
     alt: &str,
     by: &str,
-    personal: bool,
+    space: Option<String>,
 ) -> Result<Media, ApiError> {
     let alt = alt.trim().to_owned();
     if alt.chars().count() > 1000 {
@@ -526,7 +561,7 @@ pub(crate) async fn store_media(
         kind: image.as_ref().map(|i| i.kind.clone()),
         color: image.as_ref().and_then(|i| i.color.clone()),
         alpha: image.as_ref().map(|i| i.alpha),
-        personal,
+        space,
     };
     state.store().create_media(media.clone()).await?;
     Ok(media)
@@ -543,6 +578,8 @@ pub(crate) async fn store_media(
         ("type" = Option<String>, Query, description = "A family such as `image`, or a whole type such as `application/pdf`", pattern = "^[a-z]+(/[a-z0-9.+-]+)?$"),
         ("mine" = Option<bool>, Query, description = "Only the caller's own uploads"),
         ("personal" = Option<bool>, Query, description = "`false` leaves out the caller's personal files, which shared entries cannot use"),
+        ("space" = Option<String>, Query, description = "The files of this space only. Without it: the shared library, and the caller's personal files"),
+        ("shared" = Option<bool>, Query, description = "With `space`: `true` adds the shared library, whose files entries of the space can use too"),
         ("limit" = Option<u32>, Query, minimum = 1, maximum = 100),
         ("cursor" = Option<String>, Query, description = "The `next` value of the previous page", pattern = "^[0-9A-Z]{26}$"),
         ("direction" = Option<String>, Query, description = "Sent by the admin UI's pager; lists only go forward, by `cursor`.", pattern = "^(first|next)$"),
@@ -552,6 +589,7 @@ pub(crate) async fn store_media(
         (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
+        (status = 404, description = "No such space", body = crate::error::ErrorBody),
     )
 )]
 pub async fn list_media(
@@ -564,8 +602,12 @@ pub async fn list_media(
         .map_err(|_| ApiError::bad_request("malformed query string"))?;
     let mut q = MediaQuery {
         limit: 50,
-        viewer: access.owner().map(str::to_owned),
-        scope: scope(&state, &access),
+        space: match &access.space {
+            Some(s) => Some(s.scope.clone()),
+            None => access.is_person().then(|| access.id.clone()),
+        },
+        space_only: access.space.is_some(),
+        scope: scope(&state, &access).await?,
         ..Default::default()
     };
     for (k, v) in pairs {
@@ -593,8 +635,13 @@ pub async fn list_media(
                 "false" => {}
                 _ => return Err(ApiError::bad_request("`mine` is true or false")),
             },
-            "personal" => match v.as_str() {
-                "false" => q.viewer = None,
+            "shared" if access.space.is_some() => match v.as_str() {
+                "true" => q.space_only = false,
+                "false" => {}
+                _ => return Err(ApiError::bad_request("`shared` is true or false")),
+            },
+            "personal" if access.space.is_none() => match v.as_str() {
+                "false" => q.space = None,
                 "true" => {}
                 _ => return Err(ApiError::bad_request("`personal` is true or false")),
             },
@@ -624,7 +671,7 @@ pub async fn list_media(
         rows.last().map(|m| m.id.clone())
     });
     Ok(Json(MediaList {
-        items: rows.iter().map(|m| MediaBody::new(&state, m, true)).collect(),
+        items: rows.iter().map(|m| MediaBody::new(&state, m, Some(&access))).collect(),
         next: next.flatten(),
     }))
 }
@@ -649,8 +696,8 @@ pub async fn get_media(
     Path(id): Path<String>,
 ) -> Result<Json<MediaBody>, ApiError> {
     access.require(Action::ReadMedia)?;
-    let m = load(&state, &access, &id).await?;
-    Ok(Json(MediaBody::new(&state, &m, true)))
+    let (m, access) = load(&state, &access, &id).await?;
+    Ok(Json(MediaBody::new(&state, &m, Some(&access))))
 }
 
 /// Change a media item's alt text or filename. The bytes never change: upload a new item.
@@ -679,7 +726,7 @@ pub async fn update_media(
     bytes: Bytes,
 ) -> Result<Json<MediaBody>, ApiError> {
     access.require(Action::ReadMedia)?;
-    let m = load(&state, &access, &id).await?;
+    let (m, access) = load(&state, &access, &id).await?;
     access.require(Action::EditMedia { owner: &m.created_by })?;
     let body = json_body(&headers, &bytes)?;
     let Value::Object(body) = body else {
@@ -706,27 +753,26 @@ pub async fn update_media(
         .store()
         .update_media(&id, &alt, &filename, &hazel_cms_core::time::now())
         .await?;
-    Ok(Json(MediaBody::new(&state, &m, true)))
+    Ok(Json(MediaBody::new(&state, &m, Some(&access))))
 }
 
 /// The uses with their entries' titles, which are left out for collections the caller may not
-/// read. Uses in other people's personal entries are not listed at all: they neither show nor keep
-/// a shared file from being deleted.
+/// read. Uses in spaces the caller is not in are not listed at all: they neither show nor keep a
+/// shared file from being deleted.
 async fn uses_with_titles(
     state: &AppState,
     access: &Access,
     uses: Vec<MediaUse>,
 ) -> Result<Vec<MediaUseBody>, ApiError> {
-    let own: Vec<std::sync::Arc<Model>> = state
-        .models()
-        .iter()
-        .filter(|m| m.personal)
-        .filter_map(|m| state.bind(m, access))
-        .collect();
+    let own = if uses.iter().any(|u| hazel_cms_core::is_space_key(&u.collection)) {
+        crate::spaces::models_of_all(state, access).await?
+    } else {
+        vec![]
+    };
     let mut out = Vec::with_capacity(uses.len());
     for u in uses {
         let mine = own.iter().find(|m| m.key() == u.collection);
-        if mine.is_none() && hazel_cms_core::is_personal_key(&u.collection) {
+        if mine.is_none() && hazel_cms_core::is_space_key(&u.collection) {
             continue;
         }
         let model = mine
@@ -749,6 +795,7 @@ async fn uses_with_titles(
             None => None,
         };
         out.push(MediaUseBody {
+            space: mine.and_then(|m| m.space()).map(str::to_owned),
             collection: mine.map_or(u.collection, |m| m.name.clone()),
             id: u.id,
             title,
@@ -783,7 +830,7 @@ pub async fn media_usage(
     Path(id): Path<String>,
 ) -> Result<Json<MediaUsage>, ApiError> {
     access.require(Action::ReadMedia)?;
-    let m = load(&state, &access, &id).await?;
+    let (m, access) = load(&state, &access, &id).await?;
     let uses = state.store().media_uses(&m.id).await?;
     Ok(Json(MediaUsage {
         items: uses_with_titles(&state, &access, uses).await?,
@@ -811,7 +858,7 @@ pub async fn delete_media(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     access.require(Action::ReadMedia)?;
-    let m = load(&state, &access, &id).await?;
+    let (m, access) = load(&state, &access, &id).await?;
     access.require(Action::DeleteMedia { owner: &m.created_by })?;
     let uses = state.store().media_uses(&m.id).await?;
     let uses = uses_with_titles(&state, &access, uses).await?;
@@ -840,7 +887,7 @@ pub async fn delete_media(
     if !shared {
         crate::images::delete_variants(&state, &m.hash).await;
     }
-    if !m.personal {
+    if m.space.is_none() {
         state.audit(&access.id, "media.delete", None, Some(&m.id), None).await;
     }
     Ok(StatusCode::NO_CONTENT)
@@ -871,7 +918,7 @@ pub async fn public_media(
     if !is_public(&state, &m.id).await? {
         return Err(ApiError::not_found("no such media"));
     }
-    Ok(Json(MediaBody::new(&state, &m, false)))
+    Ok(Json(MediaBody::new(&state, &m, None)))
 }
 
 /// Whether anyone may fetch a media file: a published entry the public API serves refers to it.
@@ -987,9 +1034,9 @@ pub(crate) async fn check_media_fields(state: &AppState, m: &Model, data: &Map<S
     for (path, id, accept) in wanted {
         match found.iter().find(|x| x.id == id) {
             None => errors.push(FieldError::new(path, "no such media")),
-            Some(x) if x.personal && m.owner() != Some(x.created_by.as_str()) => errors.push(FieldError::new(
+            Some(x) if x.space.is_some() && x.space.as_deref() != m.scope() => errors.push(FieldError::new(
                 path,
-                "no such file in the shared library; upload it there to use it here",
+                "no such file here; a file of a space can only be used in that space",
             )),
             Some(x) if !accepts(accept, &x.mime_type) => errors.push(FieldError::new(
                 path,

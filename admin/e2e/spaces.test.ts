@@ -1,0 +1,192 @@
+/**
+ * Shared spaces in a browser: create one, add people by email, write in it together, and what those who are not
+ * in it get to see.
+ *
+ * Runs against crates/hazel-cms/examples/host.rs like editor.test.ts, with a models folder of its own
+ * (a shared tree and one kept in spaces). Build it first:
+ *   cargo build -p hazel-cms --example host && npm run e2e
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { chromium, type Browser, type Page } from 'playwright';
+
+const BIN = join(import.meta.dirname, '../../target/debug/examples/host');
+const PORT = 22_000 + Math.floor(Math.random() * 1000);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+let host: ChildProcess;
+let browser: Browser;
+let dir: string;
+
+const WIKI = `kind: tree
+title_field: title
+slug_field: slug
+fields:
+  title: { type: string, minLength: 1, required: true }
+  slug: { type: string }
+  cover: { type: string, x-cms-media: image/* }
+  body: { type: string, x-cms-widget: markdown, x-cms-search: true }
+`;
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'hazel-cms-e2e-'));
+  mkdirSync(join(dir, 'models'));
+  writeFileSync(join(dir, 'models', 'pages.yaml'), `label: Pages\n${WIKI}`);
+  writeFileSync(join(dir, 'models', 'wiki.yaml'), `label: Wiki\nspaces: true\n${WIKI}`);
+  host = spawn(BIN, [`127.0.0.1:${PORT}`, join(dir, 'data'), join(dir, 'models')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise<void>((resolve, reject) => {
+    host.once('error', reject);
+    host.once('exit', (code) => reject(new Error(`host exited with ${code}`)));
+    host.stdout!.on('data', (d: Buffer) => d.toString().includes('listening') && resolve());
+  });
+  browser = await chromium.launch();
+});
+
+afterAll(async () => {
+  await browser?.close();
+  host?.kill();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** A tab of a browser profile of its own, signed in as `user`; fails the test on any script error. */
+async function signedIn(user: string): Promise<{ page: Page; done: () => void }> {
+  const page = await (await browser.newContext()).newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // Something the admin's Content-Security-Policy refused.
+  page.on('console', (m) => void (/Content Security Policy/.test(m.text()) && errors.push(m.text())));
+  await page.goto(`${ORIGIN}/login?as=${user}`);
+  await page.waitForURL(`${ORIGIN}/cms/admin/`);
+  return { page, done: () => expect(errors).toEqual([]) };
+}
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+const rail = (page: Page) => page.getByRole('navigation', { name: 'Content' });
+
+/** Creates a space as whoever is signed in and gives back its id. */
+async function newSpace(page: Page, name: string): Promise<string> {
+  await rail(page).getByRole('link', { name: 'All spaces' }).click();
+  await page.getByLabel('Name').fill(name);
+  await page.getByRole('button', { name: 'Create space' }).click();
+  await page.waitForURL(/\/spaces\/[^/?]+$/);
+  return page.url().split('/').pop()!;
+}
+
+async function add(page: Page, email: string, role: string): Promise<void> {
+  await page.getByLabel('Email address').fill(email);
+  await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption(role);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+}
+
+test('a space is shared by its members, each with a role of their own', async () => {
+  // Someone who only reads in the CMS makes a space, and writes in it.
+  const vi = await signedIn('vi');
+  const { page } = vi;
+  const space = await newSpace(page, 'Garden club');
+  await add(page, 'bo@example.com', 'viewer');
+  await expect.poll(() => page.getByText('Bo Author is now in the space.').isVisible()).toBe(true);
+  await add(page, 'nobody@example.com', 'viewer');
+  await expect.poll(() => page.getByRole('alert').getByText(/sign/).isVisible()).toBe(true);
+
+  await rail(page).getByRole('group', { name: 'Garden club' }).getByRole('link', { name: 'Wiki' }).click();
+  await expect.poll(() => page.getByText('Its members see what is here.').isVisible()).toBe(true);
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByLabel('Title').fill('Compost');
+  await page.getByRole('button', { name: /^Choose/ }).first().click();
+  await page.locator('#cms-media-picker input[type=file]').setInputFiles({ name: 'heap.png', mimeType: 'image/png', buffer: PNG });
+  await expect.poll(() => page.locator('#cms-media-picker').isVisible()).toBe(false);
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
+  const entry = page.url();
+  for (const name of ['Publish', 'Schedule…']) expect(await page.getByRole('button', { name, exact: true }).count()).toBe(0);
+  await expect.poll(() => page.getByRole('button', { name: 'Save', exact: true }).count()).toBe(1);
+  await page.getByLabel('Title').fill('Compost heap');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => page.getByText('Revision 2').isVisible()).toBe(true);
+
+  // A page below it, through the tree: it stays in the space.
+  await page.goto(`${ORIGIN}/cms/admin/c/wiki?space=${space}`);
+  await page.getByRole('button', { name: 'Add a page under Compost heap' }).click();
+  await page.getByLabel('Title').fill('Worms');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
+  await expect.poll(() => page.locator('li').getByText('Compost heap').count()).toBeGreaterThan(0);
+
+  // It is not in the personal wiki, and its file not in the library.
+  await rail(page).getByRole('link', { name: 'Wiki' }).first().click();
+  await expect.poll(() => page.getByText('Only you see what is here.').isVisible()).toBe(true);
+  await expect.poll(() => page.getByText('Nothing here yet.').isVisible()).toBe(true);
+  await rail(page).getByRole('link', { name: 'Media' }).click();
+  await expect.poll(() => page.getByText('No files yet.').isVisible()).toBe(true);
+  await page.getByRole('combobox', { name: 'Space', exact: true }).selectOption('Garden club');
+  await expect.poll(() => page.getByText('heap.png').isVisible()).toBe(true);
+  vi.done();
+
+  // A viewer of the space reads, whatever they may do elsewhere.
+  const bo = await signedIn('bo');
+  await rail(bo.page).getByRole('link', { name: 'Garden club' }).click();
+  await expect.poll(() => bo.page.getByRole('link', { name: 'Compost heap', exact: true }).count()).toBe(1);
+  await expect.poll(() => bo.page.getByText('You can read here, but not change anything.').isVisible()).toBe(true);
+  expect(await bo.page.getByRole('button', { name: 'New', exact: true }).count()).toBe(0);
+  await bo.page.getByRole('link', { name: 'Compost heap', exact: true }).click();
+  await expect.poll(() => bo.page.getByRole('heading', { name: 'Compost heap' }).isVisible()).toBe(true);
+  expect(await bo.page.getByRole('button', { name: 'Save', exact: true }).count()).toBe(0);
+  await bo.page.goto(`${ORIGIN}/cms/admin/search?q=compost&space=${space}`);
+  await expect.poll(() => bo.page.getByRole('link', { name: 'Compost heap' }).count()).toBe(1);
+  await bo.page.goto(`${ORIGIN}/cms/admin/changes?space=${space}`);
+  await expect.poll(() => bo.page.getByRole('link', { name: 'Worms' }).count()).toBeGreaterThan(0);
+
+  // An owner makes them an editor.
+  await page.goto(`${ORIGIN}/cms/admin/spaces/${space}`);
+  await page.getByLabel('Role of Bo Author').selectOption('editor');
+  await expect.poll(() => page.getByText('Bo Author is now an editor.').isVisible()).toBe(true);
+  await bo.page.goto(entry);
+  await expect.poll(() => bo.page.getByRole('button', { name: 'Save', exact: true }).count()).toBe(1);
+  bo.done();
+
+  // Someone else finds nothing.
+  const eli = await signedIn('eli');
+  await eli.page.goto(entry);
+  await expect.poll(() => eli.page.getByText('This entry does not exist, or was deleted.').isVisible()).toBe(true);
+  await eli.page.goto(`${ORIGIN}/cms/admin/c/wiki?space=${space}`);
+  await expect.poll(() => eli.page.getByText('There is no such space, or you are not in it.').isVisible()).toBe(true);
+  eli.done();
+});
+
+test('an admin helps a space without reading it, and its owner deletes it', async () => {
+  const bo = await signedIn('bo');
+  const space = await newSpace(bo.page, 'Book club');
+  await rail(bo.page).getByRole('group', { name: 'Book club' }).getByRole('link', { name: 'Wiki' }).click();
+  await bo.page.getByRole('button', { name: 'New', exact: true }).click();
+  await bo.page.getByLabel('Title').fill('Reading list');
+  await bo.page.getByRole('button', { name: 'Create', exact: true }).click();
+  await bo.page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
+
+  const ana = await signedIn('ana');
+  await rail(ana.page).getByRole('link', { name: 'All spaces' }).click();
+  const row = ana.page.getByRole('row', { name: /Book club/ });
+  await expect.poll(() => row.textContent()).toMatch(/Bo Author.*1 person · 1 page · 0 files/s);
+  await row.getByRole('link', { name: 'Book club' }).click();
+  await expect.poll(() => ana.page.getByText(/You are not in this space/).isVisible()).toBe(true);
+  expect(await ana.page.getByRole('button', { name: 'Open Wiki' }).count()).toBe(0);
+  await ana.page.getByLabel('Email address').fill('eli@example.com');
+  await ana.page.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect.poll(() => ana.page.locator('main li').getByText('Eli Editor').isVisible()).toBe(true);
+  ana.done();
+
+  await bo.page.goto(`${ORIGIN}/cms/admin/spaces/${space}`);
+  bo.page.on('dialog', (d) => void d.accept());
+  await bo.page.getByRole('button', { name: 'Delete space' }).click();
+  await expect.poll(() => bo.page.getByText('still has 1 page.').isVisible()).toBe(true);
+  await bo.page.getByRole('button', { name: 'Delete it with everything' }).click();
+  await bo.page.waitForURL(`${ORIGIN}/cms/admin/spaces`);
+  await expect.poll(() => bo.page.getByRole('button', { name: 'Create space' }).isVisible()).toBe(true);
+  await expect.poll(() => bo.page.getByRole('link', { name: 'Book club' }).count()).toBe(0);
+  bo.done();
+});

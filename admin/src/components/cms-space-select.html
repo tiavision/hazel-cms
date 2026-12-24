@@ -1,0 +1,15 @@
+<!-- Which space a list is about (the URL's `space`): the shared collections with the personal space, or one of the
+     shared spaces someone is in. Shown only to people who are in one. -->
+<template>
+  <template data-sn-if="cms.sharedSpaces(cmsSpaces).length">
+    <label>
+      <span data-tm-sr-only>Space</span>
+      <select data-sn-model="$url.space">
+        <option value="">Shared and personal</option>
+        <template data-sn-for="s in cms.sharedSpaces(cmsSpaces)" data-sn-key="s.id">
+          <option data-sn-attr="{ value: s.id }" data-sn-text="s.name"></option>
+        </template>
+      </select>
+    </label>
+  </template>
+</template>

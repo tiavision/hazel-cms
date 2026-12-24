@@ -31,6 +31,15 @@ const USERS: &[(&str, &str, Option<hazel_cms::Role>)] = &[
 /// Signed in when the request carries the `host_user` cookie of a known user.
 struct HostIdentity;
 
+fn principal(user: &str) -> Option<hazel_cms::Principal> {
+    let (id, name, role) = USERS.iter().find(|(id, ..)| *id == user)?;
+    Some(hazel_cms::Principal {
+        name: Some((*name).to_owned()),
+        roles: role.map(|r| vec![r]),
+        ..hazel_cms::Principal::new(format!("host|{id}"))
+    })
+}
+
 #[async_trait::async_trait]
 impl hazel_cms::Identity for HostIdentity {
     async fn principal(&self, parts: &http::request::Parts) -> Option<hazel_cms::Principal> {
@@ -39,12 +48,12 @@ impl hazel_cms::Identity for HostIdentity {
             .split(';')
             .filter_map(|c| c.trim().split_once('='))
             .find_map(|(k, v)| (k == "host_user").then_some(v))?;
-        let (id, name, role) = USERS.iter().find(|(id, ..)| *id == user)?;
-        Some(hazel_cms::Principal {
-            name: Some((*name).to_owned()),
-            roles: role.map(|r| vec![r]),
-            ..hazel_cms::Principal::new(format!("host|{id}"))
-        })
+        principal(user)
+    }
+
+    // To add someone to a space: ana is ana@example.com.
+    async fn find_person(&self, email: &str) -> Option<hazel_cms::Principal> {
+        principal(email.to_lowercase().strip_suffix("@example.com")?)
     }
 
     fn login_url(&self) -> Option<String> {

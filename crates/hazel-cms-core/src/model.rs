@@ -44,18 +44,21 @@ pub const RESERVED_NAMES: &[&str] = &[
     "singletons",
 ];
 
-/// Joins a personal model's name and its owner's id in [`Model::key`]. Not allowed in model names,
-/// so a personal key never collides with a model.
-const OWNER_SEPARATOR: char = '~';
+/// What a person's own space is called in URLs. Its scope is their user id.
+pub const HOME_SPACE: &str = "home";
 
-/// Whether a stored collection key (see [`Model::key`]) holds one person's entries.
-pub fn is_personal_key(key: &str) -> bool {
-    key.contains(OWNER_SEPARATOR)
+/// Joins a model's name and a space's scope in [`Model::key`]. Not allowed in model names, so the
+/// key of a space never collides with a model.
+const SCOPE_SEPARATOR: char = '~';
+
+/// Whether a stored collection key (see [`Model::key`]) holds the entries of a space.
+pub fn is_space_key(key: &str) -> bool {
+    key.contains(SCOPE_SEPARATOR)
 }
 
-/// What every stored collection key of the personal model `name` starts with.
-pub fn personal_key_prefix(name: &str) -> String {
-    format!("{name}{OWNER_SEPARATOR}")
+/// What every stored collection key of the model `name` starts with, when it is kept in spaces.
+pub fn space_key_prefix(name: &str) -> String {
+    format!("{name}{SCOPE_SEPARATOR}")
 }
 
 /// System columns a list can be sorted by.
@@ -174,8 +177,11 @@ pub struct Model {
     pub localized: bool,
     /// Whether each person has entries of their own that nobody else sees (`x-cms-personal`).
     pub personal: bool,
-    /// Whose entries this is about (see [`Model::for_owner`]), with the key they are stored under.
-    owner: Option<(String, String)>,
+    /// Whether every space has entries of its own: each person's personal space, and the spaces
+    /// people share (`x-cms-spaces`).
+    pub spaces: bool,
+    /// The space this is about (see [`Model::in_space`]).
+    place: Option<Place>,
     pub fields: Vec<Field>,
     /// The compiled JSON Schema of the entry data.
     pub schema: Value,
@@ -187,6 +193,15 @@ pub struct Model {
     /// The types allowed at the top level; `None` allows every type.
     pub root_types: Option<Vec<String>>,
     default_type: Option<String>,
+}
+
+/// The space a model is bound to.
+#[derive(Debug, Clone)]
+struct Place {
+    scope: String,
+    space: String,
+    /// `<model>~<scope>`.
+    key: String,
 }
 
 /// A value in entry data with its schema (see [`Model::field_values`]).
@@ -277,6 +292,11 @@ impl Model {
             None => None,
             Some(Value::Bool(b)) => Some(b),
             Some(_) => return Err(err("`personal` must be true or false".into())),
+        };
+        let spaces = match def.remove("spaces") {
+            None => None,
+            Some(Value::Bool(b)) => Some(b),
+            Some(_) => return Err(err("`spaces` must be true or false".into())),
         };
         let types_def = def.remove("types");
         let root_types = def.remove("root_types");
@@ -410,6 +430,9 @@ impl Model {
         if let Some(p) = personal {
             schema.insert("x-cms-personal".into(), json!(p));
         }
+        if let Some(s) = spaces {
+            schema.insert("x-cms-spaces".into(), json!(s));
+        }
         if let Some(l) = list {
             schema.insert("x-cms-list".into(), l);
         }
@@ -472,8 +495,27 @@ impl Model {
         if personal && kind == ModelKind::Singleton {
             return Err(err("a singleton cannot be personal; use a collection or a tree".into()));
         }
+        let spaces = match schema.get("x-cms-spaces") {
+            None => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err(err("`x-cms-spaces` must be true or false".into())),
+        };
+        if spaces && personal {
+            return Err(err(
+                "use `personal: true` (only in each person's own space) or `spaces: true` (in every space), not both"
+                    .into(),
+            ));
+        }
+        if spaces && kind == ModelKind::Singleton {
+            return Err(err(
+                "a singleton cannot be kept in spaces; use a collection or a tree".into()
+            ));
+        }
         let public = match schema.get("x-cms-public") {
-            None => !personal,
+            None => !personal && !spaces,
+            Some(Value::Bool(true)) if spaces => {
+                return Err(err("a model kept in spaces is not public; remove `public: true`".into()));
+            }
             Some(Value::Bool(true)) if personal => {
                 return Err(err("a personal model is never public; remove `public: true`".into()));
             }
@@ -497,6 +539,15 @@ impl Model {
             {
                 return Err(err(format!("`{key}` must be a URL pattern such as `/wiki/{{path}}`")));
             }
+        }
+        // Without it, the pages of two spaces would have the same address.
+        if spaces
+            && let Some(url) = schema.get("x-cms-url").and_then(Value::as_str)
+            && !url.contains("{space}")
+        {
+            return Err(err(
+                "`x-cms-url` of a model kept in spaces must name the space, such as `/wiki/{space}/{path}`".into(),
+            ));
         }
 
         let required: BTreeSet<String> = match schema.get("required") {
@@ -597,7 +648,8 @@ impl Model {
             public,
             localized,
             personal,
-            owner: None,
+            spaces,
+            place: None,
             fields,
             schema,
             source: None,
@@ -608,26 +660,56 @@ impl Model {
         })
     }
 
-    /// This model with `owner`'s entries, when it is personal. Reads and writes go through
-    /// [`Model::key`], so they reach that person's entries only.
-    pub fn for_owner(&self, owner: &str) -> Model {
+    /// Whether entries belong to a space (personal or shared) instead of the whole CMS. They are
+    /// never public or published, and only a model bound by [`Model::in_space`] finds them.
+    pub fn is_scoped(&self) -> bool {
+        self.personal || self.spaces
+    }
+
+    /// This model with the entries of one space, when it is kept in spaces. Reads and writes go
+    /// through [`Model::key`], so they reach that space only.
+    ///
+    /// `scope` is what the entries are stored under. It is internal: whoever could choose it could
+    /// open the space. `space` is how the space is named to the outside.
+    pub fn in_space(&self, scope: &str, space: &str) -> Model {
         let mut m = self.clone();
-        if self.personal {
-            m.owner = Some((owner.to_owned(), personal_key_prefix(&self.name) + owner));
+        if self.is_scoped() {
+            m.place = Some(Place {
+                key: space_key_prefix(&self.name) + scope,
+                scope: scope.to_owned(),
+                space: space.to_owned(),
+            });
         }
         m
     }
 
-    /// Whose entries this is about, for a personal model bound by [`Model::for_owner`].
-    pub fn owner(&self) -> Option<&str> {
-        self.owner.as_ref().map(|(o, _)| o.as_str())
+    /// [`Model::in_space`] for the personal space of `user`, whose id is its scope.
+    pub fn in_home_of(&self, user: &str) -> Model {
+        self.in_space(user, HOME_SPACE)
     }
 
-    /// The collection its entries are stored under: the name, or for a personal model
-    /// `<name>~<owner>`. A personal model bound to nobody has its bare name, under which nothing
-    /// is ever stored: code that forgets the owner finds no entries rather than everyone's.
+    /// This model in the space of `other`. `None` when that space does not have it: `other` is not
+    /// in one, or this is a personal model and the space is shared.
+    pub fn beside(&self, other: &Model) -> Option<Model> {
+        let p = other.place.as_ref()?;
+        (self.spaces || (self.personal && p.space == HOME_SPACE)).then(|| self.in_space(&p.scope, &p.space))
+    }
+
+    /// The scope of the space this is bound to (see [`Model::in_space`]).
+    pub fn scope(&self) -> Option<&str> {
+        self.place.as_ref().map(|p| p.scope.as_str())
+    }
+
+    /// The id of the space this is bound to; [`HOME_SPACE`] for a personal one.
+    pub fn space(&self) -> Option<&str> {
+        self.place.as_ref().map(|p| p.space.as_str())
+    }
+
+    /// The collection its entries are stored under: the name, or in a space `<name>~<scope>`. A
+    /// model kept in spaces but bound to none has its bare name, under which nothing is ever
+    /// stored: code that forgets the space finds no entries rather than everyone's.
     pub fn key(&self) -> &str {
-        self.owner.as_ref().map_or(&self.name, |(_, k)| k)
+        self.place.as_ref().map_or(&self.name, |p| &p.key)
     }
 
     /// Whether the model has page types.
@@ -879,10 +961,17 @@ impl Model {
     }
 
     /// The site URL of an entry (`x-cms-url`, e.g. `/wiki/{path}` or `/{locale}/wiki/{path}`),
-    /// with `{id}`, `{slug}`, `{path}` and `{locale}` filled in.
+    /// with `{id}`, `{slug}`, `{path}`, `{locale}` and `{space}` filled in.
     pub fn entry_url(&self, id: &str, slug: Option<&str>, path: Option<&str>, locale: &str) -> Option<String> {
         let pattern = self.schema.get("x-cms-url").and_then(Value::as_str)?;
-        Some(fill_url(pattern, id, slug, path, locale))
+        Some(self.fill_space(fill_url(pattern, id, slug, path, locale)))
+    }
+
+    fn fill_space(&self, url: String) -> String {
+        match self.space() {
+            Some(space) => url.replace("{space}", space),
+            None => url,
+        }
     }
 
     /// Whether the model has a preview page (`x-cms-preview-url`).
@@ -922,7 +1011,7 @@ impl Model {
     /// and `{locale}` (the linking page's language).
     pub fn missing_url(&self, id: &str, locale: &str) -> Option<String> {
         let pattern = self.schema.get("x-cms-missing-url").and_then(Value::as_str)?;
-        Some(fill_url(pattern, id, None, None, locale))
+        Some(self.fill_space(fill_url(pattern, id, None, None, locale)))
     }
 
     /// Revisions kept per entry: `x-cms-revisions: all` keeps every one (`Some(None)`), a
@@ -1111,11 +1200,19 @@ impl Models {
                             ),
                         });
                     }
-                    Some(t) if t.personal && !m.personal => {
+                    Some(t) if t.is_scoped() && !m.is_scoped() => {
                         return Err(ModelError::Invalid {
                             model: m.name.clone(),
                             message: format!(
-                                "field `{field}` relates to the personal model `{target}`, whose entries other people cannot see"
+                                "field `{field}` relates to `{target}`, whose entries are kept in spaces that not everyone can see"
+                            ),
+                        });
+                    }
+                    Some(t) if t.personal && m.spaces => {
+                        return Err(ModelError::Invalid {
+                            model: m.name.clone(),
+                            message: format!(
+                                "field `{field}` relates to the personal model `{target}`, which shared spaces do not have"
                             ),
                         });
                     }
@@ -1487,6 +1584,36 @@ default_type: page
             assert!(Model::from_yaml("x", yaml).is_err(), "{what} should fail");
         }
         assert!(Model::from_yaml("events", "title_field: t\nfields: { t: { type: string } }").is_err());
+    }
+
+    #[test]
+    fn spaces() {
+        let m = |extra: &str| {
+            Model::from_yaml(
+                "wiki",
+                &format!(
+                    "kind: tree\ntitle_field: t\nslug_field: s\nfields: {{ t: {{ type: string }}, s: {{ type: string }} }}\n{extra}"
+                ),
+            )
+        };
+        let wiki = m("spaces: true\nx-cms-url: '/w/{space}/{path}'").unwrap();
+        assert!(wiki.is_scoped() && !wiki.public && !wiki.personal);
+        assert_eq!(wiki.key(), "wiki");
+        let team = wiki.in_space("secret", "01A");
+        assert_eq!((team.key(), team.space()), ("wiki~secret", Some("01A")));
+        assert_eq!(team.entry_url("1", None, Some("a/b"), ""), Some("/w/01A/a/b".into()));
+        let own = m("personal: true").unwrap();
+        assert!(own.beside(&team).is_none(), "shared spaces have no personal models");
+        assert_eq!(own.beside(&wiki.in_home_of("ann")).unwrap().key(), "wiki~ann");
+        assert!(wiki.beside(&wiki).is_none());
+        for bad in [
+            "spaces: true\npersonal: true",
+            "spaces: true\npublic: true",
+            "spaces: 1",
+            "spaces: true\nx-cms-url: '/w/{path}'",
+        ] {
+            assert!(m(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

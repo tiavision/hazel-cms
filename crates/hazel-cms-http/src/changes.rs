@@ -1,8 +1,8 @@
 //! Recent changes (`GET /admin/api/changes`): what happened to content lately, across every
 //! collection the caller may read, newest first.
 //!
-//! Read from the event log, so it goes back as far as `event_retention_days`. People's own
-//! changes in their personal collections are in their list only.
+//! Read from the event log, so it goes back as far as `event_retention_days`. Changes in a
+//! space are in the lists of those in it only.
 
 use std::collections::HashMap;
 
@@ -121,6 +121,7 @@ fn parse(query: Option<&str>) -> Result<ChangesQuery, ApiError> {
     tags = ["Events"],
     params(
         ("collections" = Option<String>, Query, description = "Comma-separated collection or singleton names. Default: all the caller may read."),
+        ("space" = Option<String>, Query, description = "Changes in this space only. Without it: the shared collections and the caller's personal space."),
         ("before" = Option<i64>, Query, minimum = 1, description = "Only changes older than this `seq` (the `next` of the previous page)."),
         ("direction" = Option<String>, Query, description = "Sent by the admin UI's pager; the list only goes back, by `before`.", pattern = "^(first|next)$"),
         ("limit" = Option<u32>, Query, minimum = 1, maximum = 100, description = "Default 50."),
@@ -130,7 +131,7 @@ fn parse(query: Option<&str>) -> Result<ChangesQuery, ApiError> {
         (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "A named collection is not readable for the caller", body = crate::error::ErrorBody),
-        (status = 404, description = "No such collection", body = crate::error::ErrorBody),
+        (status = 404, description = "No such collection or space", body = crate::error::ErrorBody),
     )
 )]
 pub async fn list_changes(

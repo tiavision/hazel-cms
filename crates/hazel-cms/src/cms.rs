@@ -2,9 +2,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
-use hazel_cms_core::{Model, Models};
+use hazel_cms_core::{Model, Models, Role, SpaceRole};
+use hazel_cms_http::spaces::{self, SpaceError};
 use hazel_cms_http::{AppState, AuthConfig, BASE_PATH_HEADER, Identity, SecretKey, StateConfig};
-use hazel_cms_store::{ContentEvent, ListQuery, Sort, SortKey, Source, SqliteStore, Store};
+use hazel_cms_store::{
+    ContentEvent, ListQuery, Sort, SortKey, Source, Space, SpaceData, SpaceMember, SqliteStore, Store,
+};
 use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
 
@@ -203,6 +206,7 @@ pub struct CmsBuilder {
     secret_key: Option<SecretKeySource>,
     search_mode: Result<hazel_cms_core::search::SearchMode, String>,
     webhook_debounce: std::time::Duration,
+    space_creators: Role,
     mcp: bool,
     locales: Vec<String>,
     time_zone: Option<String>,
@@ -321,6 +325,13 @@ impl CmsBuilder {
         self
     }
 
+    /// The least role that may create shared spaces. Default: `Role::Viewer`, everyone with a
+    /// role.
+    pub fn space_creators(mut self, least: Role) -> Self {
+        self.space_creators = least;
+        self
+    }
+
     /// The content languages, the default first (e.g. `["en", "de"]`). Models with
     /// `localized: true` keep one version per language and need at least one here.
     pub fn locales<I, S>(mut self, locales: I) -> Self
@@ -362,6 +373,7 @@ impl CmsBuilder {
             .keep_revisions(config.keep_revisions)
             .event_retention_days(config.event_retention_days)
             .webhook_debounce(std::time::Duration::from_millis(config.webhooks.debounce_ms))
+            .space_creators(config.spaces.create)
             .mcp(config.mcp.enabled)
             .locales(config.locales.clone());
         b.time_zone = config.time_zone.clone();
@@ -451,6 +463,7 @@ impl CmsBuilder {
                 secret_key,
                 search_mode,
                 webhook_debounce: self.webhook_debounce,
+                space_creators: Some(self.space_creators),
                 mcp: self.mcp,
                 locales: self.locales,
                 time_zone: Some(time_zone),
@@ -527,14 +540,14 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
             limit: 500,
             after: None,
         };
-        if m.personal {
-            // Whether someone's personal entries are valid is not for the server log.
+        if m.is_scoped() {
+            // Whether people's entries in their spaces are valid is not for the server log.
             if store.list_entries(&query).await?.items.is_empty() {
                 continue;
             }
             tracing::warn!(
                 model = %m.name,
-                "this model is personal now, but has shared entries from before; nobody sees them until `personal` is removed"
+                "this model is kept in spaces now, but has shared entries from before; nobody sees them until `personal` or `spaces` is removed"
             );
             continue;
         }
@@ -601,6 +614,7 @@ impl Cms {
             secret_key: None,
             search_mode: Ok(Default::default()),
             webhook_debounce: std::time::Duration::from_secs(2),
+            space_creators: Role::Viewer,
             mcp: false,
             locales: Vec::new(),
             time_zone: None,
@@ -688,7 +702,7 @@ impl Cms {
                 Ok(batch) => {
                     for e in batch {
                         *cursor = e.seq;
-                        if hazel_cms_core::is_personal_key(&e.collection) {
+                        if hazel_cms_core::is_space_key(&e.collection) {
                             continue;
                         }
                         // No receivers is fine.
@@ -764,12 +778,78 @@ impl Cms {
         self.inner.state.models()
     }
 
-    /// Deletes everything personal of one person: their entries in personal collections and their
-    /// personal media. `owner` is the CMS user id, or for a host's own [`Identity`](crate::Identity) the
-    /// principal's id. For hosts that decide roles themselves, whose people the CMS has no list
-    /// of; otherwise `DELETE /admin/api/users/{id}?force=true` does it.
-    pub async fn delete_personal(&self, owner: &str) -> Result<hazel_cms_store::PersonalData, Error> {
-        Ok(hazel_cms_http::delete_personal(&self.inner.state, owner).await?)
+    /// Deletes the personal space of one person: their entries in personal collections and in
+    /// collections kept in spaces, and their personal media. They stay in shared spaces. A
+    /// person's id is the CMS user id, or for a host's own [`Identity`](crate::Identity) the
+    /// principal's id.
+    pub async fn delete_personal(&self, user: &str) -> Result<SpaceData, Error> {
+        Ok(spaces::delete_personal(&self.inner.state, user).await?)
+    }
+
+    /// Deletes what the CMS has of a person whose account is gone: their row in its role table,
+    /// their personal space, the shared spaces nobody else is in, and their place in the others.
+    /// What they wrote elsewhere stays. For hosts whose people the CMS has no list of; otherwise
+    /// `DELETE /admin/api/users/{id}?force=true` does the same.
+    ///
+    /// Refused with [`StoreError::LastOwner`](hazel_cms_store::StoreError) while others are in a
+    /// space that only this person owns.
+    pub async fn delete_user(&self, user: &str) -> Result<SpaceData, Error> {
+        Ok(spaces::delete_user(&self.inner.state, user).await?)
+    }
+
+    /// The shared spaces a person is in, with their role in each.
+    pub async fn spaces_of(&self, user: &str) -> Result<Vec<(Space, SpaceRole)>, SpaceError> {
+        Ok(self.store().list_spaces(user).await?)
+    }
+
+    /// Creates a shared space that `owner` owns. `owner_name` is what its members see until the
+    /// owner opens it.
+    pub async fn create_space(&self, name: &str, owner: &str, owner_name: Option<&str>) -> Result<Space, SpaceError> {
+        spaces::create(&self.inner.state, name, owner, owner_name).await
+    }
+
+    /// Gives a shared space another name.
+    pub async fn rename_space(&self, space: &str, name: &str) -> Result<Space, SpaceError> {
+        spaces::rename(&self.inner.state, space, name).await
+    }
+
+    /// Deletes a shared space with everything in it, for good. The audit log names `by`, here and
+    /// below.
+    pub async fn delete_space(&self, space: &str, by: &str) -> Result<SpaceData, SpaceError> {
+        spaces::delete(&self.inner.state, space, by).await
+    }
+
+    /// Who is in a shared space.
+    pub async fn space_members(&self, space: &str) -> Result<Vec<SpaceMember>, SpaceError> {
+        Ok(self.store().space_members(space).await?)
+    }
+
+    /// Adds a person to a shared space by their id.
+    pub async fn add_space_member(
+        &self,
+        space: &str,
+        user: &str,
+        name: Option<&str>,
+        role: SpaceRole,
+        by: &str,
+    ) -> Result<SpaceMember, SpaceError> {
+        spaces::add_member(&self.inner.state, space, user, name, role, by).await
+    }
+
+    /// Changes what a member may do. The last owner stays one.
+    pub async fn set_space_role(
+        &self,
+        space: &str,
+        user: &str,
+        role: SpaceRole,
+        by: &str,
+    ) -> Result<SpaceMember, SpaceError> {
+        spaces::set_role(&self.inner.state, space, user, role, by).await
+    }
+
+    /// Takes a person out of a shared space. Their pages stay. The last owner cannot leave.
+    pub async fn remove_space_member(&self, space: &str, user: &str, by: &str) -> Result<(), SpaceError> {
+        spaces::remove_member(&self.inner.state, space, user, by).await
     }
 
     /// The storage backend, for tools such as export and reindex.

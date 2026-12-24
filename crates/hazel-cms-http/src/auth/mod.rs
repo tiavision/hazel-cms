@@ -10,13 +10,17 @@ pub mod keys;
 #[cfg(feature = "oidc")]
 pub mod oidc;
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use axum::extract::FromRequestParts;
-use hazel_cms_core::Role;
+use hazel_cms_core::{Role, SpaceRole};
 use http::request::Parts;
 use http::{HeaderMap, Method};
 use serde_json::json;
 
 use crate::error::ApiError;
+use crate::spaces::{Entered, SpaceAccess};
 use crate::state::AppState;
 
 pub use config::{AuthConfig, OidcProviderConfig, RoleFromClaim};
@@ -60,6 +64,11 @@ pub struct Access {
     pub collections: Option<Vec<String>>,
     /// Scopes of an API key.
     pub scopes: Vec<String>,
+    /// The space this request is about, with the caller's role there. `None` outside of one, where
+    /// entries and files kept in spaces are those of the caller's personal space.
+    pub space: Option<SpaceAccess>,
+    /// The models kept in spaces, for which the role in the space decides.
+    pub(crate) in_spaces: Arc<HashSet<String>>,
 }
 
 /// Something a caller wants to do.
@@ -131,6 +140,23 @@ fn rank(r: Role) -> u8 {
     }
 }
 
+impl Action<'_> {
+    /// The collection or singleton it is about.
+    fn collection(&self) -> Option<&str> {
+        use Action::*;
+        match self {
+            Read { collection }
+            | Create { collection }
+            | Update { collection, .. }
+            | Delete { collection, .. }
+            | Publish { collection }
+            | EditSingleton { collection }
+            | Preview { collection } => Some(collection),
+            _ => None,
+        }
+    }
+}
+
 /// The highest of several roles.
 pub fn highest(roles: impl IntoIterator<Item = Role>) -> Option<Role> {
     roles.into_iter().max_by_key(|r| rank(*r))
@@ -149,6 +175,30 @@ impl Access {
 
     fn can_write_with_key(&self, collection: &str) -> bool {
         self.has_scope("write:*") || self.has_scope(&format!("write:{collection}"))
+    }
+
+    /// Whether the caller's role is `least` or above. `None`: any role does.
+    pub(crate) fn has_role(&self, least: Option<Role>) -> bool {
+        self.role.is_some_and(|r| rank(r) >= least.map_or(0, rank))
+    }
+
+    /// What decides in a space, for what is kept in spaces: the caller's role there. Their role in
+    /// the CMS is only the way in, so a viewer writes in their personal space, and an admin gets
+    /// nothing extra. `None`: this is not about a space.
+    fn check_in_space(&self, action: &Action<'_>) -> Option<bool> {
+        use Action::*;
+        let space_role = self.space.as_ref().map(|s| s.role);
+        match action {
+            ReadMedia => space_role.map(|_| true),
+            UploadMedia | EditMedia { .. } | DeleteMedia { .. } => space_role.map(|r| r >= SpaceRole::Editor),
+            other => {
+                let collection = other.collection().filter(|c| self.in_spaces.contains(*c))?;
+                let reach = self.role == Some(Role::Admin) || self.in_scope(collection);
+                // Without a space it is the personal one.
+                let role = space_role.unwrap_or(SpaceRole::Owner);
+                Some(reach && (matches!(other, Read { .. }) || role >= SpaceRole::Editor))
+            }
+        }
     }
 
     /// The permission rules.
@@ -178,6 +228,9 @@ impl Access {
         let Some(role) = self.role else {
             return Err(Denied::NoRole);
         };
+        if let Some(ok) = self.check_in_space(&action) {
+            return if ok { Ok(()) } else { Err(Denied::Forbidden) };
+        }
         if role == Role::Admin {
             return Ok(());
         }
@@ -213,14 +266,16 @@ impl Access {
     pub fn require(&self, action: Action<'_>) -> Result<(), ApiError> {
         self.check(action).map_err(|d| match d {
             Denied::NoRole => ApiError::forbidden("no_access", "you are signed in but have no role yet; ask an admin"),
+            Denied::Forbidden if self.space.is_some() => {
+                ApiError::forbidden("forbidden", "your role in this space does not allow this")
+            }
             Denied::Forbidden => ApiError::forbidden("forbidden", "your role does not allow this"),
         })
     }
 
-    /// Whose personal entries and media the caller has: a signed-in person's own, whatever their
-    /// role. `None` for an API key, which belongs to no person.
-    pub fn owner(&self) -> Option<&str> {
-        (self.via != Via::ApiKey).then_some(self.id.as_str())
+    /// Whether a person is calling, who can be in spaces. An API key belongs to nobody.
+    pub fn is_person(&self) -> bool {
+        self.via != Via::ApiKey
     }
 
     /// Whether the caller sees every shared file. Someone limited to some collections sees their
@@ -284,6 +339,8 @@ pub(crate) async fn key_access(state: &AppState, token: &str) -> Result<Access, 
         role: None,
         collections: None,
         scopes: key.scopes,
+        space: None,
+        in_spaces: state.space_models(),
     })
 }
 
@@ -309,6 +366,8 @@ async fn host_access(state: &AppState, principal: crate::Principal) -> Result<Ac
                             HOST_ISSUER,
                             &principal.id,
                             principal.email.as_deref(),
+                            // The host finds its people itself (`Identity::find_person`).
+                            false,
                             principal.name.as_deref(),
                             &hazel_cms_core::time::now(),
                         )
@@ -327,6 +386,8 @@ async fn host_access(state: &AppState, principal: crate::Principal) -> Result<Ac
         role,
         collections,
         scopes: Vec::new(),
+        space: None,
+        in_spaces: state.space_models(),
     })
 }
 
@@ -361,6 +422,8 @@ async fn session_access(state: &AppState, headers: &HeaderMap) -> Result<Option<
         role: user.role,
         collections: user.collections,
         scopes: Vec::new(),
+        space: None,
+        in_spaces: state.space_models(),
     }))
 }
 
@@ -372,6 +435,10 @@ impl FromRequestParts<AppState> for Access {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        // A route of a space has worked it out already.
+        if let Some(Entered(access)) = parts.extensions.get() {
+            return Ok(access.clone());
+        }
         if let Some(token) = bearer(&parts.headers) {
             return key_access(state, token).await;
         }
@@ -448,6 +515,8 @@ mod tests {
             role,
             collections: collections.map(|c| c.iter().map(|s| s.to_string()).collect()),
             scopes: vec![],
+            space: None,
+            in_spaces: Arc::new(HashSet::from(["wiki".to_owned()])),
         }
     }
 
@@ -552,5 +621,73 @@ mod tests {
             );
         }
         assert_eq!(person(None, None).check(ReadModels), Err(Denied::NoRole));
+    }
+
+    #[test]
+    fn rules_in_spaces() {
+        use Action::*;
+        let wiki = "wiki";
+        let at = |role: Option<Role>, limit: Option<&[&str]>, space: Option<SpaceRole>| Access {
+            space: space.map(|role| SpaceAccess {
+                id: "s".into(),
+                role,
+                scope: "x".into(),
+            }),
+            ..person(role, limit)
+        };
+        let read = Read { collection: wiki };
+        let write = Update {
+            collection: wiki,
+            owner: "you",
+        };
+        let cases = [
+            // The personal space, for every role.
+            (at(Some(Role::Viewer), None, None), write, true),
+            (at(Some(Role::Author), None, None), Create { collection: wiki }, true),
+            (at(Some(Role::Viewer), None, None), UploadMedia, false),
+            (at(Some(Role::Viewer), None, Some(SpaceRole::Owner)), UploadMedia, true),
+            // A shared one: the role there decides, not the one in the CMS.
+            (at(Some(Role::Admin), None, Some(SpaceRole::Viewer)), read, true),
+            (at(Some(Role::Admin), None, Some(SpaceRole::Viewer)), write, false),
+            (
+                at(Some(Role::Admin), None, Some(SpaceRole::Viewer)),
+                DeleteMedia { owner: "me" },
+                false,
+            ),
+            (at(Some(Role::Viewer), None, Some(SpaceRole::Editor)), write, true),
+            (
+                at(Some(Role::Viewer), None, Some(SpaceRole::Editor)),
+                Delete {
+                    collection: wiki,
+                    owner: "you",
+                    published: false,
+                },
+                true,
+            ),
+            // The limit to some collections stays.
+            (
+                at(Some(Role::Editor), Some(&["pages"]), Some(SpaceRole::Owner)),
+                read,
+                false,
+            ),
+            (at(Some(Role::Editor), Some(&["pages"]), None), read, false),
+            // Nothing else changes.
+            (
+                at(Some(Role::Viewer), None, None),
+                Create { collection: "pages" },
+                false,
+            ),
+            (at(Some(Role::Viewer), None, Some(SpaceRole::Owner)), ManageUsers, false),
+        ];
+        for (who, action, allowed) in cases {
+            assert_eq!(
+                who.check(action).is_ok(),
+                allowed,
+                "{:?} {:?} {action:?}",
+                who.role,
+                who.space
+            );
+        }
+        assert_eq!(at(None, None, None).check(read), Err(Denied::NoRole));
     }
 }

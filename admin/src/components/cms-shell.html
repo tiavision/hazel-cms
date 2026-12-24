@@ -4,6 +4,8 @@
   <div data-tm-shell>
     <sn-resource name="cmsMe" src="/admin/api/me"></sn-resource>
     <sn-resource name="cmsModels" src="/admin/api/models" select="items" key="name"></sn-resource>
+    <sn-resource name="cmsSpaces" src="/admin/api/spaces" select="items" key="id"
+                 when="cmsMe?.role && cmsMe.via != 'api_key' && cms.spaceModels(cmsModels).length"></sn-resource>
   
     <nav data-tm-rail popover id="rail" aria-label="Content">
       <header>
@@ -13,25 +15,48 @@
       <template data-sn-if="cmsMe?.back_link">
         <a data-tm-icon="arrow-left" data-sn-attr="{ href: cmsMe?.back_link?.url }"><span data-sn-text="cmsMe?.back_link?.label"></span></a>
       </template>
-      <a href="/__hazel__/admin/search" data-tm-icon="search"
+      <a data-sn-href="/__hazel__/admin/search?space={$url.space || null}" data-tm-icon="search"
          data-sn-attr="{ 'aria-current': current == '$search' ? 'page' : null }"><span>Search</span></a>
-      <a href="/__hazel__/admin/changes" data-tm-icon="clock"
+      <a data-sn-href="/__hazel__/admin/changes?space={$url.space || null}" data-tm-icon="clock"
          data-sn-attr="{ 'aria-current': current == '$changes' ? 'page' : null }"><span>Recent changes</span></a>
       <span data-tm-caption data-tm-rail-label>Collections</span>
-      <template data-sn-for="m in cmsModels.filter((x) => x.kind != 'singleton' && !x.personal)">
+      <template data-sn-for="m in cmsModels.filter((x) => x.kind != 'singleton' && !cms.isKept(x))">
         <a data-sn-href="/__hazel__/admin/c/{m.name}" data-tm-icon="folder"
            data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
       </template>
-      <template data-sn-if="cmsModels.some((x) => x.personal)">
+      <template data-sn-if="cmsModels.some((x) => cms.isKept(x))">
         <span data-tm-caption data-tm-rail-label>Personal</span>
       </template>
-      <template data-sn-for="m in cmsModels.filter((x) => x.personal)">
+      <template data-sn-for="m in cmsModels.filter((x) => cms.isKept(x))">
         <a data-sn-href="/__hazel__/admin/c/{m.name}" data-tm-icon="lock"
-           data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
+           data-sn-attr="{ 'aria-current': m.name == current && !$url.space ? 'page' : null }"><span data-sn-text="m.label"></span></a>
+      </template>
+      <!-- The shared spaces someone is in. The one the page is about (the URL's `space`) is open: its collections,
+           files and members. -->
+      <template data-sn-if="cms.spaceModels(cmsModels).length">
+        <span data-tm-caption data-tm-rail-label>Spaces</span>
+        <template data-sn-for="s in cms.sharedSpaces(cmsSpaces)" data-sn-key="s.id">
+          <a data-sn-href="/__hazel__/admin/c/{cms.spaceModels(cmsModels)[0]?.name}?space={s.id}"
+             data-sn-attr="{ 'data-tm-icon': s.id == $url.space ? 'chevron-down' : 'chevron-right' }"><span data-sn-text="s.name"></span></a>
+          <template data-sn-if="s.id == $url.space">
+            <div class="cms-rail-space" role="group" data-sn-attr="{ 'aria-label': s.name }">
+              <template data-sn-for="m in cms.spaceModels(cmsModels)" data-sn-key="m.name">
+                <a data-sn-href="/__hazel__/admin/c/{m.name}?space={s.id}" data-tm-icon="folder"
+                   data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
+              </template>
+              <a data-sn-href="/__hazel__/admin/media?space={s.id}" data-tm-icon="image"
+                 data-sn-attr="{ 'aria-current': current == '$media' ? 'page' : null }"><span>Files</span></a>
+              <a data-sn-href="/__hazel__/admin/spaces/{s.id}" data-tm-icon="users"
+                 data-sn-attr="{ 'aria-current': current == '$spaces' ? 'page' : null }"><span>Members</span></a>
+            </div>
+          </template>
+        </template>
+        <a href="/__hazel__/admin/spaces" data-tm-icon="ellipsis"
+           data-sn-attr="{ 'aria-current': current == '$spaces' && !$url.space ? 'page' : null }"><span>All spaces</span></a>
       </template>
       <span data-tm-caption data-tm-rail-label>Library</span>
       <a href="/__hazel__/admin/media" data-tm-icon="image"
-         data-sn-attr="{ 'aria-current': current == '$media' ? 'page' : null }"><span>Media</span></a>
+         data-sn-attr="{ 'aria-current': current == '$media' && !$url.space ? 'page' : null }"><span>Media</span></a>
       <template data-sn-if="cmsModels.some((x) => x.kind == 'singleton')">
         <span data-tm-caption data-tm-rail-label>Settings</span>
       </template>

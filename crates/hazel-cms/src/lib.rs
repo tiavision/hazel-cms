@@ -39,9 +39,10 @@ pub use config::Config;
 pub use hazel_cms_http::{ExportReport, ImportOptions, ImportProblem, ImportReport};
 pub use hazel_cms_http::{SecretKey, WebhookEvent, WebhookPayload, signature as webhook_signature};
 
-pub use hazel_cms_store::ContentEvent;
+pub use hazel_cms_http::spaces::SpaceError;
+pub use hazel_cms_store::{ContentEvent, Space, SpaceData, SpaceMember};
 
-pub use hazel_cms_core::{Model, ModelKind, Models, Role};
+pub use hazel_cms_core::{Model, ModelKind, Models, Role, SpaceRole};
 pub use hazel_cms_http::{
     AuthConfig, BASE_PATH_HEADER, BackLink, CurrentModels, Identity, OidcProviderConfig, Principal, RoleFromClaim,
 };
@@ -78,6 +79,7 @@ pub mod openapi {
             secret_key: None,
             search_mode: Default::default(),
             webhook_debounce: Default::default(),
+            space_creators: None,
             mcp: false,
             locales: Vec::new(),
             time_zone: Default::default(),

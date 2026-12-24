@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
 use hazel_cms_core::{Model, Models, SchemaValidator};
@@ -34,6 +34,8 @@ pub struct StateConfig {
     /// The content languages, the default first (e.g. `["en", "de"]`). Models with
     /// `localized: true` keep one variant per language; they need at least one here.
     pub locales: Vec<String>,
+    /// The least role that may create shared spaces. `None`: everyone with a role.
+    pub space_creators: Option<hazel_cms_core::Role>,
     /// What `today` means in list filters (`upcoming`, `past`, `filter[f][after]=today`).
     /// `None`: UTC.
     pub time_zone: Option<jiff::tz::TimeZone>,
@@ -91,6 +93,8 @@ struct Inner {
 pub(crate) struct Catalog {
     models: Models,
     apis: HashMap<String, ModelApi>,
+    /// The names of the models kept in spaces.
+    in_spaces: Arc<HashSet<String>>,
     public_spec: Arc<Spec>,
     admin_spec: Arc<Spec>,
     /// Models stored in the database (created through the admin API), with their definitions;
@@ -144,7 +148,9 @@ impl Catalog {
             openapi::admin_spec(&models, &server, &config.auth, &config.locales),
             "admin",
         );
+        let in_spaces = models.iter().filter(|m| m.is_scoped()).map(|m| m.name.clone());
         Ok(Catalog {
+            in_spaces: Arc::new(in_spaces.collect()),
             models,
             apis,
             public_spec,
@@ -412,20 +418,38 @@ impl AppState {
         self.catalog().apis.get(name).cloned()
     }
 
-    /// A model as `access` sees it: a personal one bound to the caller's own entries. `None` when
-    /// the caller has none of their own (an API key).
+    /// The names of the models kept in spaces.
+    pub(crate) fn space_models(&self) -> Arc<HashSet<String>> {
+        self.catalog().in_spaces.clone()
+    }
+
+    pub(crate) fn space_creators(&self) -> Option<hazel_cms_core::Role> {
+        self.0.config.space_creators
+    }
+
+    /// A model as `access` sees it: one kept in spaces bound to the space the request is about,
+    /// or else to the caller's personal one. `None` when there are no such entries: for an API
+    /// key, which is in no space, and in a shared space, for a personal model.
     pub(crate) fn bind(&self, m: &Arc<Model>, access: &crate::auth::Access) -> Option<Arc<Model>> {
-        if m.personal {
-            access.owner().map(|o| Arc::new(m.for_owner(o)))
-        } else {
-            Some(m.clone())
+        if !m.is_scoped() {
+            return Some(m.clone());
+        }
+        if !access.is_person() {
+            return None;
+        }
+        match &access.space {
+            Some(s) if m.personal && !s.is_home() => None,
+            Some(s) => Some(Arc::new(m.in_space(&s.scope, &s.id))),
+            None => Some(Arc::new(m.in_home_of(&access.id))),
         }
     }
 
-    /// The models `access` may read, each as [`AppState::bind`] gives it.
+    /// The models `access` may read, each as [`AppState::bind`] gives it. In a space, only those
+    /// it has.
     pub(crate) fn readable_models(&self, access: &crate::auth::Access) -> Vec<Arc<Model>> {
         self.models()
             .iter()
+            .filter(|m| access.space.is_none() || m.is_scoped())
             .filter(|m| access.may_read(&m.name))
             .filter_map(|m| self.bind(m, access))
             .collect()
@@ -444,8 +468,8 @@ impl AppState {
         format!("{}{}", self.0.config.base_path, path)
     }
 
-    /// Records an admin action, except in personal collections. Failures are logged, never returned: the action already
-    /// happened.
+    /// Records an admin action, except in collections kept in spaces. Failures are logged, never
+    /// returned: the action already happened.
     pub(crate) async fn audit(
         &self,
         actor: &str,
@@ -454,9 +478,8 @@ impl AppState {
         target: Option<&str>,
         detail: Option<serde_json::Value>,
     ) {
-        // Admins read the audit log; what people do in their personal collections is not theirs
-        // to see.
-        if collection.is_some_and(|c| self.models().get(c).is_some_and(|m| m.personal)) {
+        // Admins read the audit log; what people do in their spaces is not theirs to see.
+        if collection.is_some_and(|c| self.models().get(c).is_some_and(|m| m.is_scoped())) {
             return;
         }
         let entry = hazel_cms_store::AuditEntry {

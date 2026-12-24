@@ -34,19 +34,23 @@ export interface Saved {
 
 const enc = encodeURIComponent;
 const csrf = { 'X-CMS-Request': '1' };
-/** `?locale=…` (or `&locale=…` after `sep`), or nothing for the default language. */
-const lq = (locale: string, sep = '?') => (locale ? `${sep}locale=${enc(locale)}` : '');
+/** The parameters that are set, as `?a=…&b=…`, or nothing. `space` is that of a collection kept in spaces; without
+ *  it, such a collection means the personal space. */
+const query = (params: { [name: string]: string }) => {
+  const set = Object.entries(params).filter(([, v]) => v);
+  return set.length ? '?' + set.map(([k, v]) => `${k}=${enc(v)}`).join('&') : '';
+};
 const ifMatch = (rev: number | null) => (rev == null ? csrf : { ...csrf, 'If-Match': `"${rev}"` });
 
 /** Creates a draft. */
-export async function createEntry(collection: string, data: object, parentId: string | null, message: string, type: string, locale: string, ctx: Ctx): Promise<Saved> {
+export async function createEntry(collection: string, data: object, parentId: string | null, message: string, type: string, locale: string, space: string, ctx: Ctx): Promise<Saved> {
   const body = { data, ...(parentId ? { parent_id: parentId } : {}), ...(type ? { type } : {}), ...withMessage(message) };
-  return (await ctx.request(`${API}/collections/${enc(collection)}/entries${lq(locale)}`, { method: 'POST', body, headers: csrf })) as Saved;
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries${query({ locale, space })}`, { method: 'POST', body, headers: csrf })) as Saved;
 }
 
 /** Saves the changed fields of a draft (`{ data, parent_id? }`); 409 when someone saved since `rev`. */
-export async function updateEntry(collection: string, id: string, rev: number, body: object, locale: string, ctx: Ctx): Promise<Saved> {
-  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}${lq(locale)}`, {
+export async function updateEntry(collection: string, id: string, rev: number, body: object, locale: string, space: string, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}${query({ locale, space })}`, {
     method: 'PATCH',
     body,
     headers: ifMatch(rev),
@@ -56,7 +60,7 @@ export async function updateEntry(collection: string, id: string, rev: number, b
 /** Saves a singleton's whole draft. */
 export async function putSingleton(name: string, rev: number | null, data: object, message: string, locale: string, ctx: Ctx): Promise<Saved> {
   const body = { data, ...withMessage(message) };
-  return (await ctx.request(`${API}/singletons/${enc(name)}${lq(locale)}`, { method: 'PUT', body, headers: ifMatch(rev) })) as Saved;
+  return (await ctx.request(`${API}/singletons/${enc(name)}${query({ locale })}`, { method: 'PUT', body, headers: ifMatch(rev) })) as Saved;
 }
 
 /** An edit summary, when one was typed. */
@@ -65,27 +69,27 @@ const withMessage = (message: string) => (message.trim() ? { message: message.tr
 /** Publishes the draft as it was at `rev`. `collection` is null for a singleton. */
 export async function publish(collection: string | null, id: string, rev: number, locale: string, ctx: Ctx): Promise<Saved> {
   const url = collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/publish` : `${API}/singletons/${enc(id)}/publish`;
-  return (await ctx.request(url + lq(locale), { method: 'POST', headers: ifMatch(rev) })) as Saved;
+  return (await ctx.request(url + query({ locale }), { method: 'POST', headers: ifMatch(rev) })) as Saved;
 }
 
 export async function unpublish(collection: string | null, id: string, locale: string, ctx: Ctx): Promise<Saved> {
   const url = collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/unpublish` : `${API}/singletons/${enc(id)}/unpublish`;
-  return (await ctx.request(url + lq(locale), { method: 'POST', headers: csrf })) as Saved;
+  return (await ctx.request(url + query({ locale }), { method: 'POST', headers: csrf })) as Saved;
 }
 
 /**
  * Deletes an entry's version in `locale` (the whole entry when it is not localized); 409
  * `entry_linked` while other entries link to it, unless `force`.
  */
-export async function deleteEntry(collection: string, id: string, rev: number, force: boolean, locale: string, ctx: Ctx): Promise<null> {
-  const q = (force ? '?force=true' : '') + lq(locale, force ? '&' : '?');
+export async function deleteEntry(collection: string, id: string, rev: number, force: boolean, locale: string, space: string, ctx: Ctx): Promise<null> {
+  const q = query({ force: force ? 'true' : '', locale, space });
   await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}${q}`, { method: 'DELETE', headers: ifMatch(rev) });
   return null;
 }
 
 /** Moves a tree page under `parent` (`''` for the top level), after the sibling `after` (`''` for first). */
-export async function move(collection: string, id: string, parent: string, after: string, locale: string, ctx: Ctx): Promise<Saved> {
-  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/move${lq(locale)}`, {
+export async function move(collection: string, id: string, parent: string, after: string, locale: string, space: string, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/move${query({ locale, space })}`, {
     method: 'POST',
     body: { parent_id: parent || null, after: after || null },
     headers: csrf,
@@ -107,17 +111,18 @@ export async function revisions(
   rev: number,
   publishedAt: string | null,
   locale: string,
+  space: string,
   ctx: Ctx,
 ): Promise<RevisionInfo[]> {
   void rev;
   void publishedAt;
-  const body = (await ctx.request(`${historyUrl(model, id, singleton)}?limit=100${lq(locale, '&')}`)) as { items: RevisionInfo[] };
+  const body = (await ctx.request(`${historyUrl(model, id, singleton)}${query({ limit: '100', locale, space })}`)) as { items: RevisionInfo[] };
   return body.items;
 }
 
 /** One revision, with its data. */
-export async function revision(model: string, id: string, singleton: boolean, rev: number, locale: string, ctx: Ctx): Promise<RevisionFull> {
-  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}${lq(locale)}`)) as RevisionFull;
+export async function revision(model: string, id: string, singleton: boolean, rev: number, locale: string, space: string, ctx: Ctx): Promise<RevisionFull> {
+  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}${query({ locale, space })}`)) as RevisionFull;
 }
 
 /**
@@ -131,15 +136,16 @@ export async function compare(
   from: number,
   to: number,
   locale: string,
+  space: string,
   ctx: Ctx,
 ): Promise<Comparison> {
-  const get = (rev: number) => revision(model.name, id, model.kind == 'singleton', rev, locale, ctx);
+  const get = (rev: number) => revision(model.name, id, model.kind == 'singleton', rev, locale, space, ctx);
   const [a, b] = await Promise.all([get(from), get(to)]);
   const fields = fieldsOf(model);
   const files = [...new Set([a, b].flatMap((r) => mediaIdsOf(fields, r.data)))];
   const [ta, tb, media] = await Promise.all([
-    refTitles(refTargets(model, models, a.data, a.parent_id), ctx),
-    refTitles(refTargets(model, models, b.data, b.parent_id), ctx),
+    refTitles(refTargets(model, models, a.data, a.parent_id), space, ctx),
+    refTitles(refTargets(model, models, b.data, b.parent_id), space, ctx),
     mediaByIds(files, ctx),
   ]);
   return { from: a, to: b, titles: { ...ta, ...tb, ...Object.fromEntries(media.map((m) => [m.id, m.filename])) } };
@@ -155,8 +161,8 @@ export async function reveal(id: string, _ctx: Ctx): Promise<null> {
 }
 
 /** Saves revision `rev` as the new draft; 409 when the draft is no longer at `current`. */
-export async function restore(model: string, id: string, singleton: boolean, rev: number, current: number, locale: string, ctx: Ctx): Promise<Saved> {
-  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}/restore${lq(locale)}`, { method: 'POST', headers: ifMatch(current) })) as Saved;
+export async function restore(model: string, id: string, singleton: boolean, rev: number, current: number, locale: string, space: string, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}/restore${query({ locale, space })}`, { method: 'POST', headers: ifMatch(current) })) as Saved;
 }
 
 interface ListBody {
@@ -169,17 +175,20 @@ const refOf = (titleField: string | null) => (e: ListBody['items'][number]): Ref
 };
 
 /** Entries of a collection whose title contains `q` (the first ten when `q` is empty). */
-export async function searchEntries(collection: string, titleField: string | null, q: string, ctx: Ctx): Promise<Ref[]> {
+export async function searchEntries(collection: string, titleField: string | null, q: string, space: string, ctx: Ctx): Promise<Ref[]> {
   const params = new URLSearchParams({ limit: '10' });
   if (q.trim() && titleField) params.set('q', q.trim());
   if (titleField) params.set('fields', titleField);
+  if (space) params.set('space', space);
   const body = (await ctx.request(`${API}/collections/${enc(collection)}/entries?${params}`)) as ListBody;
   return body.items.map(refOf(titleField));
 }
 
-/** The titles of the entries a form's relation fields point to, by id. */
+/** The titles of the entries a form's relation fields point to, by id. `space` is where the targets kept in
+ *  spaces (`inSpace`) are. */
 export async function refTitles(
-  targets: { collection: string; titleField: string | null; ids: string[] }[],
+  targets: { collection: string; titleField: string | null; ids: string[]; inSpace?: boolean }[],
+  space: string,
   ctx: Ctx,
 ): Promise<Titles> {
   const out: Titles = {};
@@ -187,7 +196,7 @@ export async function refTitles(
     targets.flatMap((t) =>
       t.ids.map(async (id) => {
         try {
-          const e = (await ctx.request(`${API}/collections/${enc(t.collection)}/entries/${enc(id)}`)) as ListBody['items'][number];
+          const e = (await ctx.request(`${API}/collections/${enc(t.collection)}/entries/${enc(id)}${query({ space: t.inSpace ? space : '' })}`)) as ListBody['items'][number];
           out[id] = refOf(t.titleField)(e).title;
         } catch {
           out[id] = id;
@@ -202,19 +211,19 @@ export async function refTitles(
  * Saves an entry form: creates a new entry (`id` null), saves a draft's changes with the revision it
  * was loaded at, or (`singleton`) puts a singleton's whole data.
  */
-export async function save(model: string, id: string | null, singleton: boolean, form: Form, message: string, locale: string, ctx: Ctx): Promise<Saved> {
+export async function save(model: string, id: string | null, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<Saved> {
   if (singleton) return putSingleton(model, form.entry?.rev ?? null, putData(form.draft), message, locale, ctx);
-  if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, message, form.type, locale, ctx);
+  if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, message, form.type, locale, space, ctx);
   const body = { ...patchBody(form.draft, form.base, form.parent, form.baseParent, form.type, form.baseType), ...withMessage(message) };
-  return updateEntry(model, id, form.entry.rev, body, locale, ctx);
+  return updateEntry(model, id, form.entry.rev, body, locale, space, ctx);
 }
 
 /**
  * Creates an entry (or a singleton's record) and publishes it. When only the publishing fails, the draft is
  * there: it comes back with `unpublished`, so that the editor goes on with it instead of creating another.
  */
-export async function createAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, ctx: Ctx): Promise<Saved & { unpublished?: boolean }> {
-  const saved = await save(model, null, singleton, form, message, locale, ctx);
+export async function createAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<Saved & { unpublished?: boolean }> {
+  const saved = await save(model, null, singleton, form, message, locale, space, ctx);
   try {
     return await publish(singleton ? null : model, singleton ? model : saved.id, saved.rev, saved.locale ?? '', ctx);
   } catch {
@@ -226,12 +235,12 @@ export async function createAndPublish(model: string, singleton: boolean, form: 
  * Publishes an entry (or a singleton's record), saving the form's edits first. When only the publishing
  * fails after a save, the draft is kept: it comes back as not published.
  */
-export async function saveAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, ctx: Ctx): Promise<PublishResult> {
+export async function saveAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<PublishResult> {
   const loaded = form.entry;
   if (!loaded) throw new Error('nothing to publish yet');
   const publishIt = (e: SavedLike) => publish(singleton ? null : model, singleton ? model : e.id, e.rev, e.locale ?? '', ctx);
   if (!formDirty(form)) return { entry: await publishIt(loaded), saved: false, published: true };
-  const entry = await save(model, loaded.id, singleton, form, message, locale, ctx);
+  const entry = await save(model, loaded.id, singleton, form, message, locale, space, ctx);
   try {
     return { entry: await publishIt(entry), saved: true, published: true };
   } catch {
@@ -240,17 +249,16 @@ export async function saveAndPublish(model: string, singleton: boolean, form: Fo
 }
 
 /** Starts the `locale` version of an entry as a copy of its `from` version (or the default language's). */
-export async function translate(collection: string, id: string, locale: string, from: string, ctx: Ctx): Promise<Saved> {
-  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/translations`, { method: 'POST', body: { locale, ...(from ? { from } : {}) }, headers: csrf })) as Saved;
+export async function translate(collection: string, id: string, locale: string, from: string, space: string, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/translations${query({ space })}`, { method: 'POST', body: { locale, ...(from ? { from } : {}) }, headers: csrf })) as Saved;
 }
 
-/** Uploads a file into the media library; a `personal` one is seen by its uploader only. */
-export async function uploadMedia(file: File, alt: string, personal: boolean, ctx: Ctx): Promise<MediaItem> {
+/** Uploads a file into a space (`home`: only the uploader sees it), or with `''` into the shared library. */
+export async function uploadMedia(file: File, alt: string, space: string, ctx: Ctx): Promise<MediaItem> {
   const form = new FormData();
   form.append('file', file);
   if (alt.trim()) form.append('alt', alt.trim());
-  if (personal) form.append('personal', 'true');
-  return (await ctx.request(`${API}/media`, { method: 'POST', body: form, headers: csrf })) as MediaItem;
+  return (await ctx.request(`${API}/media${query({ space })}`, { method: 'POST', body: form, headers: csrf })) as MediaItem;
 }
 
 export async function updateMedia(id: string, alt: string, filename: string, ctx: Ctx): Promise<MediaItem> {
@@ -289,15 +297,15 @@ export async function insertInline(targetId: string, text: string, _ctx: Ctx): P
 }
 
 /** Uploads files one after the other; stops at the first that fails. */
-export async function uploadAll(files: File[], personal: boolean, ctx: Ctx): Promise<MediaItem[]> {
+export async function uploadAll(files: File[], space: string, ctx: Ctx): Promise<MediaItem[]> {
   const out: MediaItem[] = [];
-  for (const f of files) out.push(await uploadMedia(f, '', personal, ctx));
+  for (const f of files) out.push(await uploadMedia(f, '', space, ctx));
   return out;
 }
 
 /** Where a version's schedule and preview are: `…/entries/{id}/<what>` or `…/singletons/{name}/<what>`. */
 const versionUrl = (collection: string | null, id: string, what: string, locale: string) =>
-  (collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/${what}` : `${API}/singletons/${enc(id)}/${what}`) + lq(locale);
+  (collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/${what}` : `${API}/singletons/${enc(id)}/${what}`) + query({ locale });
 
 /**
  * Sets when a version is published and unpublished (`datetime-local` values; `''` for none).

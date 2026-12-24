@@ -151,7 +151,7 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
     // Published entries and where each goes.
     let mut entries: Vec<(&Model, Entry)> = Vec::new();
     let models = state.models();
-    for m in models.iter().filter(|m| !m.personal) {
+    for m in models.iter().filter(|m| !m.is_scoped()) {
         for e in all_entries(state, m).await? {
             if e.published.is_some() {
                 entries.push((m, e));
@@ -243,7 +243,8 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
                     mime_prefix: None,
                     created_by: None,
                     scope: None,
-                    viewer: None,
+                    space: None,
+                    space_only: false,
                     limit: 100,
                     before: before.clone(),
                 })

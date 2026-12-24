@@ -335,6 +335,8 @@ pub struct User {
     pub issuer: String,
     pub subject: String,
     pub email: Option<String>,
+    /// The login provider says that the address is theirs.
+    pub email_verified: bool,
     pub name: Option<String>,
     pub role: Option<hazel_cms_core::Role>,
     /// Limits an editor or author to these collections; `None` means all.
@@ -521,8 +523,8 @@ pub struct Media {
     pub color: Option<String>,
     /// Images: whether any pixel is see-through. None until analysed.
     pub alpha: Option<bool>,
-    /// Only its uploader (`created_by`) sees it, and it is never public.
-    pub personal: bool,
+    /// The scope of the space it belongs to; it is never public then. `None`: the shared library.
+    pub space: Option<String>,
 }
 
 /// What an image analysis found about a media file's bytes.
@@ -555,20 +557,66 @@ pub struct MediaQuery {
     pub created_by: Option<String>,
     /// Only media this caller may see; `None` for all.
     pub scope: Option<MediaScope>,
-    /// Whose personal media to list beside the shared ones; `None` lists only shared media.
-    pub viewer: Option<String>,
+    /// The scope of a space whose files to list beside the shared ones.
+    pub space: Option<String>,
+    /// Leaves out the shared library.
+    pub space_only: bool,
     pub limit: u32,
     /// The id of the last item of the previous page.
     pub before: Option<String>,
 }
 
-/// What [`crate::Store::delete_personal`] removed.
+/// What deleting spaces removed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PersonalData {
+pub struct SpaceData {
     pub entries: u64,
     pub media: u64,
     /// Hashes of files no media item uses any more.
     pub unused_hashes: Vec<String>,
+}
+
+/// A shared space: a set of entries and files with members of its own. (A personal space has no
+/// record; its scope is the person's id.)
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Space {
+    pub id: String,
+    /// What its entries and files are stored under (see `Model::in_space`). Not for the outside.
+    pub scope: String,
+    pub name: String,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceMember {
+    /// What the person's entries have as `created_by`.
+    pub user_id: String,
+    pub role: hazel_cms_core::SpaceRole,
+    /// Their display name when they were added or last opened a space.
+    pub name: Option<String>,
+    pub added_by: String,
+    pub added_at: String,
+}
+
+/// A space as an operator sees it: how big it is and who has it, not what is in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceOverview {
+    pub space: Space,
+    pub owners: Vec<SpaceMember>,
+    pub members: u64,
+    pub entries: u64,
+    pub media: u64,
+}
+
+/// What stands between a person and their account's deletion.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersonSpaces {
+    /// Spaces with other members that only they own.
+    pub blocking: Vec<Space>,
+    /// Entries in their personal space and in spaces they have to themselves.
+    pub entries: u64,
+    pub media: u64,
 }
 
 /// An entry that refers to a media item, in its draft or its published copy.
@@ -609,8 +657,8 @@ pub struct Webhook {
 impl Webhook {
     /// Whether this webhook delivers `event`.
     pub fn wants(&self, event: &ContentEvent) -> bool {
-        // Nobody but its owner hears about a personal entry.
-        !hazel_cms_core::is_personal_key(&event.collection)
+        // Nobody outside a space hears about its entries.
+        !hazel_cms_core::is_space_key(&event.collection)
             && (self.drafts || event.public)
             && (self.collections.is_empty() || self.collections.contains(&event.collection))
             && (self.ops.is_empty() || self.ops.contains(&event.op))

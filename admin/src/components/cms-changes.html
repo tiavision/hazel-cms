@@ -1,11 +1,11 @@
 <!-- Recent changes, newest first and by day: who did what to which entry, with the edit summary and a link
-     to what the change did. Covers every collection the user may read, or the URL's `collection`; follows
+     to what the change did. Covers every collection the user may read, or the URL's `collection`, and the URL's `space`; follows
      along live. -->
 <template>
   <div data-tm-layout="stack" data-tm-gap="lg">
-    <sn-resource name="cmsChanges" src="/admin/api/changes?collections={$url.collection || null}" select="items" key="seq"
+    <sn-resource name="cmsChanges" src="/admin/api/changes?collections={$url.collection || null}&space={$url.space || null}" select="items" key="seq"
                  paginate="{ append: { before: $item.seq }, size: 50, more: 'next' }"></sn-resource>
-    <sn-sync src="/admin/api/events" heartbeat="30s">
+    <sn-sync src="/admin/api/events?space={$url.space || null}" heartbeat="30s">
       <sn-event name="content" resource="cmsChanges" op="refresh"></sn-event>
       <sn-event name="reset" resource="cmsChanges" op="refresh"></sn-event>
     </sn-sync>
@@ -13,19 +13,20 @@
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
       <h1 data-tm-grow>Recent changes</h1>
     </div>
-    <search>
+    <search data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <cms-space-select></cms-space-select>
       <label>
         <span data-tm-sr-only>Collection</span>
         <select data-sn-model="$url.collection">
           <option value="">Everything</option>
-          <template data-sn-for="m in cmsModels">
+          <template data-sn-for="m in $url.space ? cms.spaceModels(cmsModels) : cmsModels">
             <option data-sn-attr="{ value: m.name }" data-sn-text="m.label"></option>
           </template>
         </select>
       </label>
     </search>
     <template data-sn-if="$meta.cmsChanges.error">
-      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="$meta.cmsChanges.error.status == 404 ? 'There is no collection with this name.' : $meta.cmsChanges.error.message"></div>
+      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="$meta.cmsChanges.error.status == 404 ? $url.space ? 'There is no such space, or you are not in it.' : 'There is no collection with this name.' : $meta.cmsChanges.error.message"></div>
     </template>
     <template data-sn-for="d in cms.changeDays(cmsChanges)" data-sn-key="d.day">
       <section data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ 'aria-label': d.day }">
@@ -39,7 +40,7 @@
                     <a data-sn-href="/__hazel__/admin/s/{c.collection}?locale={c.locale || null}" data-sn-text="cms.changeTitle(c, cmsModels)"></a>
                   </template>
                   <template data-sn-else>
-                    <a data-sn-href="/__hazel__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}" data-sn-text="cms.changeTitle(c, cmsModels)"></a>
+                    <a data-sn-href="/__hazel__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}&space={$url.space || null}" data-sn-text="cms.changeTitle(c, cmsModels)"></a>
                   </template>
                 </template>
                 <template data-sn-else><strong data-sn-text="cms.changeTitle(c, cmsModels)"></strong></template>
@@ -51,7 +52,7 @@
                     <a data-sn-href="/__hazel__/admin/s/{c.collection}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
                   </template>
                   <template data-sn-else>
-                    <a data-sn-href="/__hazel__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
+                    <a data-sn-href="/__hazel__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}&space={$url.space || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
                   </template>
                 </template>
               </div>

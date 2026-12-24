@@ -316,9 +316,10 @@ pub async fn update_user(
 
 /// Remove a user and end their sessions. They can sign in again, without a role.
 ///
-/// Their entries in personal collections and their personal media go with them, which cannot be
-/// undone: while they have any, the request is refused with 409 `personal_entries` unless
-/// `force=true`.
+/// Their personal space and the shared spaces nobody else is in go with them, which cannot be
+/// undone: while there is anything in these, the request is refused with 409 `personal_entries`
+/// unless `force=true`. While they are the only owner of a space that others are in, it is refused
+/// with 409 `owns_spaces`: give the space another owner first.
 #[utoipa::path(
     delete,
     path = "/admin/api/users/{id}",
@@ -326,7 +327,7 @@ pub async fn update_user(
     tags = ["Access"],
     params(
         ("id" = String, Path),
-        ("force" = Option<bool>, Query, description = "Also delete the user's personal entries and media."),
+        ("force" = Option<bool>, Query, description = "Also delete the entries and files that only the user can see."),
     ),
     responses(
         (status = 204, description = "Deleted"),
@@ -334,7 +335,7 @@ pub async fn update_user(
         (status = 401, description = "Not signed in", body = UnauthenticatedBody),
         (status = 403, description = "Admins only", body = ErrorBody),
         (status = 404, description = "No such user", body = ErrorBody),
-        (status = 409, description = "It would leave the CMS without an admin, or the user has personal entries or media", body = ErrorBody),
+        (status = 409, description = "It would leave the CMS without an admin, the user is the only owner of a space others are in, or has personal entries or media", body = ErrorBody),
     )
 )]
 pub async fn delete_user(
@@ -362,7 +363,11 @@ pub async fn delete_user(
     } else {
         &user.id
     };
-    let (entries, media) = state.store().count_personal(owner).await?;
+    let held = state.store().person_spaces(owner).await?;
+    if !held.blocking.is_empty() {
+        return Err(crate::spaces::owns_spaces(&held.blocking));
+    }
+    let (entries, media) = (held.entries, held.media);
     if entries + media > 0 && !force {
         return Err(ApiError {
             status: StatusCode::CONFLICT,
@@ -374,13 +379,10 @@ pub async fn delete_user(
             }),
         });
     }
-    state.store().delete_user(&id).await.map_err(|e| match e {
+    crate::spaces::delete_user(&state, owner).await.map_err(|e| match e {
         hazel_cms_store::StoreError::NotFound => ApiError::not_found("no such user"),
         other => other.into(),
     })?;
-    if entries + media > 0 {
-        crate::personal::delete_personal(&state, owner).await?;
-    }
     state.audit(&access.id, "user.delete", None, Some(&id), None).await;
     Ok(StatusCode::NO_CONTENT)
 }

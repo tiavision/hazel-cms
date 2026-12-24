@@ -164,6 +164,7 @@ pub async fn public_events(
     tags = ["Events"],
     params(
         ("collections" = Option<String>, Query, description = "Comma-separated collection or singleton names. Default: all the caller may read."),
+        ("space" = Option<String>, Query, description = "Changes in this space only. Without it: the shared collections and the caller's personal space."),
         ("after" = Option<String>, Query, description = "Resume after this `seq`, like `Last-Event-ID`.", pattern = "^[0-9]{1,18}$"),
         ("Last-Event-ID" = Option<String>, Header, description = "Resume after this `seq`; browsers send it when they reconnect."),
     ),
@@ -213,9 +214,12 @@ pub(crate) fn wanted_models(
         }
         access.require(Action::Read { collection: &n })?;
         let m = readable.iter().find(|m| m.name == n).ok_or_else(|| {
+            if access.space.is_some() {
+                return ApiError::not_found(format!("this space has no collection `{n}`"));
+            }
             ApiError::forbidden(
                 "personal",
-                format!("`{n}` is personal: only a signed-in person has entries there"),
+                format!("`{n}` is kept in people's spaces: only a signed-in person has entries there"),
             )
         })?;
         if !wanted.iter().any(|w| w.name == n) {

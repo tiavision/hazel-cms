@@ -9,7 +9,7 @@ use crate::types::*;
 use crate::{Result, StoreError};
 
 const COLUMNS: &str = "id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at, kind, color, alpha, \
-     personal";
+     space";
 
 /// `text` for a LIKE pattern, with `%`, `_` and `\` escaped (use `ESCAPE '\'`).
 fn like_escape(text: &str) -> String {
@@ -26,7 +26,7 @@ fn like_escape(text: &str) -> String {
 pub(crate) async fn create(pool: &SqlitePool, m: Media) -> Result<()> {
     sqlx::query(
         "INSERT INTO hazel_media (id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at, \
-         kind, color, alpha, personal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         kind, color, alpha, space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&m.id)
     .bind(&m.hash)
@@ -42,7 +42,7 @@ pub(crate) async fn create(pool: &SqlitePool, m: Media) -> Result<()> {
     .bind(&m.kind)
     .bind(&m.color)
     .bind(m.alpha)
-    .bind(m.personal)
+    .bind(&m.space)
     .execute(pool)
     .await?;
     Ok(())
@@ -59,7 +59,7 @@ pub(crate) async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Media>> {
 
 pub(crate) async fn find(pool: &SqlitePool, hash: &str, filename: &str) -> Result<Option<Media>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM hazel_media WHERE hash = ? AND filename = ? AND personal = 0 ORDER BY created_at, id LIMIT 1"
+        "SELECT {COLUMNS} FROM hazel_media WHERE hash = ? AND filename = ? AND space IS NULL ORDER BY created_at, id LIMIT 1"
     )))
     .bind(hash)
     .bind(filename)
@@ -81,9 +81,10 @@ pub(crate) async fn get_many(pool: &SqlitePool, ids: &[String]) -> Result<Vec<Me
 }
 
 pub(crate) async fn list(pool: &SqlitePool, query: &MediaQuery) -> Result<Vec<Media>> {
-    let mut q = QueryBuilder::<Sqlite>::new(format!("SELECT {COLUMNS} FROM hazel_media WHERE (personal = 0"));
-    if let Some(viewer) = &query.viewer {
-        q.push(" OR created_by = ").push_bind(viewer.clone());
+    let mut q = QueryBuilder::<Sqlite>::new(format!("SELECT {COLUMNS} FROM hazel_media WHERE ("));
+    q.push(if query.space_only { "1 = 0" } else { "space IS NULL" });
+    if let Some(space) = &query.space {
+        q.push(" OR space = ").push_bind(space.clone());
     }
     q.push(")");
     if let Some(s) = query.search.as_deref().filter(|s| !s.is_empty()) {
@@ -104,7 +105,7 @@ pub(crate) async fn list(pool: &SqlitePool, query: &MediaQuery) -> Result<Vec<Me
     }
     if let Some(scope) = &query.scope {
         let used = used_ids(pool, &scope.collections).await?;
-        q.push(" AND (created_by = ")
+        q.push(" AND (space IS NOT NULL OR created_by = ")
             .push_bind(scope.uploader.clone())
             .push(" OR id IN (SELECT value FROM json_each(")
             .push_bind(serde_json::to_string(&used).expect("strings serialize"))
@@ -201,8 +202,8 @@ pub(crate) async fn uses(pool: &SqlitePool, id: &str) -> Result<Vec<MediaUse>> {
         .collect())
 }
 
-/// Whether a published entry of `collections` refers to it. Never for personal media: an id written
-/// into someone's published page must not open the file.
+/// Whether a published entry of `collections` refers to it. Never for a file of a space: an id written
+/// into some published page must not open the file.
 pub(crate) async fn is_published(pool: &SqlitePool, id: &str, collections: &[&str]) -> Result<bool> {
     if collections.is_empty() {
         return Ok(false);
@@ -210,7 +211,7 @@ pub(crate) async fn is_published(pool: &SqlitePool, id: &str, collections: &[&st
     let marks = vec!["?"; collections.len()].join(", ");
     let sql = format!(
         "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE published LIKE ? ESCAPE '\\' AND collection IN ({marks})) \
-             AND NOT EXISTS (SELECT 1 FROM hazel_media WHERE id = ? AND personal = 1)"
+             AND NOT EXISTS (SELECT 1 FROM hazel_media WHERE id = ? AND space IS NOT NULL)"
     );
     let mut q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(format!("%{}%", like_escape(id)));
     for c in collections {

@@ -62,7 +62,7 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    fn plain(status: StatusCode, code: &str, message: impl Into<String>) -> Self {
+    pub(crate) fn plain(status: StatusCode, code: &str, message: impl Into<String>) -> Self {
         Self {
             status,
             body: json!({ "code": code, "message": message.into() }),
@@ -161,6 +161,7 @@ impl From<StoreError> for ApiError {
         match e {
             StoreError::NotFound => ApiError::not_found("no such entry"),
             StoreError::HasChildren => ApiError::has_children(),
+            StoreError::LastOwner => ApiError::plain(StatusCode::CONFLICT, "last_owner", e.to_string()),
             StoreError::LastAdmin => ApiError::last_admin(),
             StoreError::ParentNotFound => ApiError::field("/parent_id", "no such parent entry in this collection"),
             StoreError::Cycle => ApiError::field("/parent_id", "an entry cannot be moved below itself"),

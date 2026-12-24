@@ -333,6 +333,7 @@ pub async fn callback(
     let issuer = p.config.issuer.clone();
     let subject = claims.subject().as_str().to_owned();
     let email = claims.email().map(|e| e.as_str().to_owned());
+    let email_verified = claims.email_verified() == Some(true);
     let name = claims
         .name()
         .and_then(|n| n.get(None))
@@ -341,7 +342,14 @@ pub async fn callback(
     let store = state.store();
     let now = hazel_cms_core::time::now();
     let mut user = store
-        .upsert_user(&issuer, &subject, email.as_deref(), name.as_deref(), &now)
+        .upsert_user(
+            &issuer,
+            &subject,
+            email.as_deref(),
+            email_verified,
+            name.as_deref(),
+            &now,
+        )
         .await?;
     let bootstrap = is_bootstrap_admin(&state, &issuer, &subject, &raw);
     if user.role.is_none() && bootstrap {

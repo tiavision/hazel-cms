@@ -1,9 +1,10 @@
 <!-- Find a page to link to, as a dialog (one per page, id `cms-link-picker`): searches titles and text of
-     every collection (or those in `collections`, comma-separated), and emits the chosen entry as `choose`. Open it with openDialog('cms-link-picker'). -->
-<template data-sn-props="{ collections?: string | null }" data-sn-emits="{ choose: CmsRef }">
+     every collection (or those in `collections`, comma-separated), and emits the chosen entry as `choose`.
+     A page in a shared space (`space`) links to pages of that space, or to shared ones. Open it with openDialog('cms-link-picker'). -->
+<template data-sn-props="{ collections?: string | null; space?: string }" data-sn-emits="{ choose: CmsRef }">
   <dialog id="cms-link-picker" aria-labelledby="cms-link-picker-title" closedby="any" data-tm-layout="stack"
-          data-sn-state="{ q: '' }">
-    <sn-resource name="cmsLinkHits" src="/admin/api/search?q={q}&collections={collections ?? null}&limit=20" when="q.trim()" select="items" key="id"></sn-resource>
+          data-sn-state="{ q: '', shared: '' }">
+    <sn-resource name="cmsLinkHits" src="/admin/api/search?q={q}&collections={space && shared ? cms.openCollections(cmsModels) : collections ?? null}&space={shared ? null : space || null}&limit=20" when="q.trim()" select="items" key="id"></sn-resource>
     <header>
       <h2 id="cms-link-picker-title">Link to a page</h2>
       <button type="button" commandfor="cms-link-picker" command="close" aria-label="Close"></button>
@@ -12,6 +13,15 @@
       <span>Find a page</span>
       <input type="search" placeholder="Title or words in it" autofocus data-sn-model="q" data-sn-model-debounce="200">
     </label>
+    <template data-sn-if="space && cms.openCollections(cmsModels)">
+      <label>
+        <span>Look in</span>
+        <select data-sn-model="shared">
+          <option value="">This space</option>
+          <option value="1">Shared collections</option>
+        </select>
+      </label>
+    </template>
     <small data-tm-muted>You can also type [[Page title]] in the text: it becomes a link when you save.</small>
     <ul data-tm-list data-tm-scroll="y" aria-label="Pages">
       <template data-sn-if="q.trim()">

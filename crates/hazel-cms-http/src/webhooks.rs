@@ -358,7 +358,7 @@ fn check_fields(
     for (i, c) in collections.unwrap_or_default().iter().enumerate() {
         let problem = match state.models().get(c) {
             None => format!("there is no model `{c}`"),
-            Some(m) if m.personal => format!("`{c}` is personal; webhooks never hear about it"),
+            Some(m) if m.is_scoped() => format!("`{c}` is kept in people's spaces; webhooks never hear about it"),
             Some(_) => continue,
         };
         errors.push(FieldError::new(format!("/collections/{i}"), problem));

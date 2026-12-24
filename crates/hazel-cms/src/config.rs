@@ -46,6 +46,8 @@ pub struct Config {
     pub search: SearchConfig,
     /// Webhooks (`[cms.webhooks]`).
     pub webhooks: WebhooksConfig,
+    /// Shared spaces (`[cms.spaces]`).
+    pub spaces: SpacesConfig,
     /// The read-only MCP endpoint for AI agents (`[cms.mcp]`).
     pub mcp: McpConfig,
     /// The content languages, the default first, e.g. `["en", "de"]`. Models with
@@ -54,6 +56,23 @@ pub struct Config {
     /// The time zone list filters work out `today` in, e.g. `Europe/Berlin` (an event without an
     /// end time stays upcoming until the end of its day there). Default: the system's time zone.
     pub time_zone: Option<String>,
+}
+
+/// `[cms.spaces]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpacesConfig {
+    /// The least role that may create shared spaces: `viewer` (everyone with a role), `author`,
+    /// `editor` or `admin`.
+    pub create: hazel_cms_core::Role,
+}
+
+impl Default for SpacesConfig {
+    fn default() -> Self {
+        Self {
+            create: hazel_cms_core::Role::Viewer,
+        }
+    }
 }
 
 /// `[cms.mcp]`.
@@ -112,6 +131,7 @@ impl Default for Config {
             secret_key_file: None,
             search: SearchConfig::default(),
             webhooks: WebhooksConfig::default(),
+            spaces: SpacesConfig::default(),
             mcp: McpConfig::default(),
             locales: Vec::new(),
             time_zone: None,

@@ -21,8 +21,8 @@ use crate::wiki::{ViewOptions, decorate_for, md_trees};
 /// caller may read.
 ///
 /// Of a shared tree it is the published copy, as the public API shows one, and links lead to the
-/// published pages of every collection the caller may read. Of a personal tree it is the caller's
-/// own page as it is now, since those are never published.
+/// published pages of every collection the caller may read. Of a tree kept in spaces it is the
+/// page as it is now, since those are never published.
 pub async fn by_path(
     State(state): State<AppState>,
     access: Access,
@@ -38,8 +38,8 @@ pub async fn by_path(
     }
     let opts = ViewOptions::parse(query.as_deref())?;
     let path = path_param(query.as_deref())?;
-    let page = if m.personal {
-        own_page(&state, &access, m, &path, opts, &lp).await?
+    let page = if m.is_scoped() {
+        space_page(&state, &access, m, &path, opts, &lp).await?
     } else {
         published_page(&state, &access, m, &path, opts, &lp).await?
     };
@@ -75,7 +75,7 @@ async fn published_page(
     Ok(v)
 }
 
-async fn own_page(
+async fn space_page(
     state: &AppState,
     access: &Access,
     m: &Model,
@@ -90,8 +90,8 @@ async fn own_page(
             break;
         }
     }
-    let mut e = found.ok_or_else(|| ApiError::not_found("you have no page at this path"))?;
-    // Trees of the Markdown are stored on publish; a personal page is never published.
+    let mut e = found.ok_or_else(|| ApiError::not_found("no page at this path"))?;
+    // Trees of the Markdown are stored on publish; a page in a space is never published.
     e.published_md = opts.md.then(|| md_trees(m, &e.data)).flatten();
     let mut v = [admin_entry(m, &e)];
     decorate_for(state, Some(access), m, &[&e], &mut v, opts).await?;

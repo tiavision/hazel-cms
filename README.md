@@ -102,10 +102,13 @@ the claim no longer gives one; a role an admin gave stays.
 | `admin` | Everything, including users, API keys and the audit log. |
 | `editor` | Create, edit, publish and delete any entry, edit singletons. Optionally limited to some collections. |
 | `author` | Create entries, edit their own, delete their own unpublished ones. No publishing, no singletons. Cannot change an entry while it is scheduled to be published, nor what other people's language versions share with theirs (shared fields, type, place in the tree). |
-| `viewer` | Read what an author may read, drafts included, and change nothing: no uploads, no restoring, no preview links, no pages of their own in personal collections. |
+| `viewer` | Read what an author may read, drafts included, and change nothing: no uploads, no restoring, no preview links. |
 
 A role can be limited to some collections (`collections` on the user, or on a host's principal). Such a
 person sees nothing of the others, and only the [files](#media) theirs use.
+
+In [personal collections and shared spaces](#personal-collections-and-shared-spaces) these roles are only the
+way in: any role will do, and what someone may do there depends on the space.
 
 **API keys** (`Authorization: Bearer hazel_…`, only a hash is stored) carry scopes:
 `read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing),
@@ -139,8 +142,10 @@ revisions (`?compare=3..5` in the address).
 edit summaries and a link to what each save changed. It reads the event log, so it goes back
 `event_retention_days` (default 30).
 
-[Personal collections](#content-models) have a section of their own in the rail, and no Publish,
-Schedule, Preview or status.
+[Personal collections and shared spaces](#personal-collections-and-shared-spaces) have sections of their own
+in the rail, and no Publish, Schedule, Preview or status. The rail switches between the shared spaces you are
+in; "All spaces" creates new ones, and under "Members" owners add and remove people. Admins find every shared
+space there, without its pages. Search, Recent changes and Media can show one space.
 
 Tree collections list their pages as a tree: open and close a page's children, add a page under
 one, and move pages: drag a page's handle to reorder it among its siblings (or Space, the arrow
@@ -247,7 +252,7 @@ one transaction; saves, scheduled publishing and imports wait for it. Revision n
 stay, and no events or webhooks are sent. What no longer fits after that is refused with 422 and
 a sentence per field (`"1 entry would no longer fit `price`: …"`), as are, for now, changes to
 what a field links to, its media types, Markdown or search settings, the kind, `localized`,
-`personal`, and the page type rules of a tree. Personal types are defined in files only.
+`personal`, and the page type rules of a tree. Types kept in spaces (`personal`, `spaces`) are defined in files only.
 
 Restoring an older version leaves out fields the model no longer has.
 
@@ -308,6 +313,8 @@ on `type` (`PagesStepsBlock`), so in a sinter site `item.type == 'command'` narr
 A `*.schema.json` model writes the same shape directly: an array whose `items` are a `oneOf` of
 objects, each with a `type` constant.
 
+### Personal collections and shared spaces
+
 **Personal collections.** `personal: true` gives every signed-in user a collection of their own,
 under one name:
 
@@ -330,8 +337,8 @@ fields:
   audit log, webhooks, `Cms::subscribe`, `hazel-cms export` or MCP. An API key belongs to nobody, so
   it gets 403 `personal`, and so does MCP called with a key. They are not encrypted: whoever can
   read the database file can read them.
-- Any role but `viewer` can write in their own, authors included; a user limited to some collections needs the
-  model's name in that list.
+- Everyone with a role can write in their own, viewers included; a user limited to some collections needs
+  the model's name in that list.
 - They are never public, published, scheduled or previewed.
 - A site can show a signed-in person their own wiki: it reads the admin API with that person's
   session cookie, so it must share the CMS's host. `GET /admin/api/collections/notes/by-path?path=…`
@@ -345,10 +352,70 @@ fields:
 - Files uploaded from a personal page are [personal too](#media).
 - Deleting a user who has personal content is refused (409 `personal_entries`) unless
   `?force=true`, which deletes that content for good. A host with its own users calls
-  `cms.delete_personal(user_id)`.
+  `cms.delete_user(user_id)`.
 - `kind: singleton` and `public: true` cannot be combined with `personal`. Making an existing
-  model personal hides its shared entries (a warning at startup says how many) until
+  model personal hides its shared entries (a warning at startup says so) until
   `personal` is taken out again.
+
+**Shared spaces.** `spaces: true` instead of `personal: true` keeps a collection in every space: each person's
+personal space, and any number of spaces that people share. A team wiki, for example, with its own pages,
+files, search and members:
+
+```yaml
+# models/wiki.yaml
+label: Wiki
+kind: tree
+spaces: true
+title_field: title
+slug_field: slug
+x-cms-url: /wiki/{space}/{path}
+fields:
+  title: { type: string, required: true }
+  slug: { type: string }
+  body: { type: string, x-cms-widget: markdown, x-cms-search: true }
+```
+
+A model with `personal: true` can be changed to `spaces: true` later: everyone keeps their pages, in their
+personal space. What is said above about personal collections holds for spaces too, with their members in place
+of the one person: never public, and not in the audit log, webhooks, `Cms::subscribe`, export or MCP.
+
+| Role in the space | May |
+|---|---|
+| `viewer` | Read pages, their history and files. |
+| `editor` | Also create, change, move and delete them, whoever made them. |
+| `owner` | Also rename and delete the space, and add, change and remove members. |
+
+- A space can have several owners. The last one can neither leave nor get another role.
+- Everyone with a role in the CMS may create spaces. `[cms.spaces] create = "editor"` (or
+  `CmsBuilder::space_creators`) asks for at least that role.
+- Owners add people by their whole email address. It has to be one the login provider has verified, and the
+  person must have signed in since the CMS was updated to a version with spaces. A host with its own sign-in
+  implements `Identity::find_person`.
+- For everyone else the space does not exist (404), admins included. Admins do see the name, owners and size of
+  every shared space (`GET /admin/api/spaces?all=true`), and can delete one or give it a new owner. An admin
+  could also make themselves the owner; the audit log records every change of members.
+- Someone who is removed loses access at once; an event stream that is open ends within 5 minutes.
+- Pages link to pages of their own space and to shared collections. A link to a page of another space counts as
+  missing. A file belongs to one space or to the shared library, whose files every space can use.
+- Saves in a shared space must carry `If-Match` (428 `revision_required`), so that nobody overwrites someone
+  else's edit unasked.
+- Deleting a space deletes its pages and files for good. While it has any, that is refused with their number
+  (409 `space_not_empty`) unless `?force=true`.
+- Deleting a user is refused (409 `owns_spaces`) while they are the only owner of a space with other members.
+  Spaces that nobody else is in are deleted with the account.
+
+| Admin route | |
+|---|---|
+| `GET, POST /admin/api/spaces` | The spaces you are in, `home` (your personal one) first; create one with `{ "name" }`. |
+| `GET, PATCH, DELETE /admin/api/spaces/{space}` | One space: its name and your role; rename, delete. |
+| `GET, POST /admin/api/spaces/{space}/members` | Who is in it; add someone with `{ "email", "role" }`. |
+| `PATCH, DELETE /admin/api/spaces/{space}/members/{user}` | Change a role with `{ "role" }`; remove someone, or leave with your own id. |
+| `/admin/api/spaces/{space}/collections/{collection}/…` | Everything that is under `/admin/api/collections/{collection}/…`, for that space. |
+
+Search, recent changes, events and media take `?space={space}`, and so do the routes under
+`/admin/api/collections`. Without a space, collections kept in spaces mean your personal one. Creating a space
+changes no OpenAPI spec: the space is a parameter. A Rust host has the same as functions: `Cms::create_space`,
+`spaces_of`, `add_space_member` and so on.
 
 ## APIs
 
@@ -394,6 +461,7 @@ honour `If-None-Match`.
 | `GET /admin/api/models`, `/admin/api/models/{name}` | Models with their compiled schemas. |
 | `POST /admin/api/media` (multipart `file`, `alt`) | Upload into the media library. `GET` lists it (`q`, `type=image`, `mine=true`, `cursor`). |
 | `GET, PATCH, DELETE /admin/api/media/{id}`, `…/usage` | One file: alt text and filename, where it is used, delete (409 while entries use it). |
+| `/admin/api/spaces…` | [Shared spaces](#personal-collections-and-shared-spaces). |
 | `GET /admin/api/events?collections=a,b` | Server-sent events of every change, drafts included, for the collections the caller may read. |
 | `GET, POST /admin/api/webhooks`, `GET, PATCH, DELETE …/webhooks/{id}` | Webhooks (admins only). Create returns the signing secret once. |
 | `POST …/webhooks/{id}/test`, `…/secret`, `GET …/deliveries`, `POST …/deliveries/{d}/retry` | Send a test, replace the secret, the delivery log, send a delivery again. |
@@ -418,7 +486,8 @@ so it must share the CMS's host:
   (`x-cms-url`). Links lead to published pages of every collection the person may read; any other link
   counts as missing, and says nothing about its target. Pages that are not published are a 404.
 - `GET /admin/api/collections/{tree}/tree?published=true` lists the published pages for the navigation.
-- For a personal tree, both give the person's own pages ([Personal collections](#content-models)).
+- For a tree kept in spaces, they give the pages of the space (or of the personal one) as they are now
+  ([Personal collections and shared spaces](#personal-collections-and-shared-spaces)).
 
 The answers are `Cache-Control: private, no-store`.
 
@@ -516,7 +585,8 @@ off keeps the default language's versions (the others stay in the database, unus
 ## Wiki
 
 The `pages` model is a wiki: a tree with Markdown bodies that link to each other. With
-`personal: true` it is a private wiki for each person ([Personal collections](#content-models)).
+`personal: true` it is a private wiki for each person, and with `spaces: true` also one for each team
+([Personal collections and shared spaces](#personal-collections-and-shared-spaces)).
 
 - **Links.** In Markdown, a link to another entry is `[text](entry:<id>~slug)`. Only the id
   counts; the slug after `~` is a readable hint that the CMS refreshes on every save. Editors can
@@ -598,10 +668,10 @@ region = "eu-central-1"
   that entries of those collections use (in a draft or a published copy), and their own uploads. Any other
   file is a 404 for them, unless it is public, and a save that names one is refused. The same goes for an
   API key with only `write:<collection>` scopes. A new upload by someone else shows once an entry uses it.
-- **Personal files.** An upload with the form field `personal=true` (what the admin sends from a
-  [personal collection](#content-models)) is seen, fetched and deleted by its uploader only, and
-  shared entries cannot use it. A shared file used in someone's personal page can still be
-  deleted by others, who are not told about that use.
+- **Files of a space.** An upload to `/admin/api/media?space={space}` belongs to that space: its members see
+  and fetch it, its owners and editors change and delete it, and nothing outside the space can use it.
+  `space=home`, or the form field `personal=true`, keeps it to the uploader. A shared file used in a space can
+  still be deleted by others, who are not told about that use.
 
 The admin has a media library page (upload by choosing or dropping files, alt text, usage,
 delete) and a picker that media fields and Markdown fields open.

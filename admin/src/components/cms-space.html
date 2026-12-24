@@ -1,0 +1,134 @@
+<!-- One shared space: who is in it and as what. Owners rename and delete it, add people by email, change roles
+     and remove people; anyone may leave. An admin who is not in it sees its owners and size, may make someone
+     its owner, and may delete it. -->
+<template data-sn-props="{ id: string }">
+  <div data-tm-layout="stack" data-tm-gap="lg"
+       data-sn-state="{ name: '', role: 'viewer', form: cms.memberForm(), holds: cms.noContents() }">
+    <sn-resource name="cmsSpace" src="/admin/api/spaces/{id}" then="name = $result.name; role = $result.role ? role : 'owner'"></sn-resource>
+    <sn-resource name="cmsMembers" src="/admin/api/spaces/{id}/members" select="items" key="id"></sn-resource>
+
+    <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <a href="/__hazel__/admin/spaces" data-tm-icon="arrow-left">All spaces</a>
+    </div>
+    <template data-sn-if="$meta.cmsSpace.error">
+      <div data-tm-callout data-tm-tone="danger" role="alert"
+           data-sn-text="$meta.cmsSpace.error.status == 404 ? 'There is no such space, or you are not in it.' : $meta.cmsSpace.error.message"></div>
+    </template>
+
+    <template data-sn-if="cmsSpace">
+      <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+        <h1 data-tm-grow data-sn-text="cmsSpace?.name"></h1>
+        <template data-sn-if="cmsSpace?.role">
+          <template data-sn-for="m in cms.spaceModels(cmsModels)" data-sn-key="m.name">
+            <a role="button" data-tm-variant="secondary" data-sn-href="/__hazel__/admin/c/{m.name}?space={id}" data-sn-text="'Open ' + m.label"></a>
+          </template>
+        </template>
+      </div>
+      <template data-sn-if="!cmsSpace?.role">
+        <p data-tm-muted data-sn-text="'You are not in this space (' + cms.spaceSize(cmsSpace) + '). As an admin you can give it an owner or delete it.'"></p>
+      </template>
+    </template>
+
+    <div role="alert">
+      <template data-sn-if="form.error"><div data-tm-callout data-tm-tone="danger" data-sn-text="form.error"></div></template>
+      <template data-sn-if="holds">
+        <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="sm">
+          <strong data-sn-text="'“' + (cmsSpace?.name ?? '') + '” still has ' + holds + '.'"></strong>
+          <span>They are deleted with it, for everyone in the space. This cannot be undone.</span>
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+            <button type="button" data-tm-variant="secondary" data-sn-on-click="holds = null">Keep the space</button>
+            <button type="button" data-tm-variant="outline" data-tm-tone="danger"
+                    data-sn-delete="/admin/api/spaces/{id}?force=true"
+                    data-sn-then="refresh(cmsSpaces); navigate('/__hazel__/admin/spaces')"
+                    data-sn-catch="holds = null; form.error = $error.detail ?? $error.message">Delete it with everything</button>
+          </div>
+        </div>
+      </template>
+    </div>
+    <div role="status" data-tm-muted data-sn-text="form.saved"></div>
+
+    <template data-sn-if="cmsSpace">
+      <section data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-members">
+        <h2 id="cms-members" data-sn-text="cmsSpace?.role ? 'Members' : 'Owners'"></h2>
+        <ul data-tm-list>
+          <template data-sn-for="m in cmsMembers" data-sn-key="m.id">
+            <li data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+              <span data-tm-grow data-sn-text="cms.memberName(m) + (m.id == cmsMe?.id ? ' (you)' : '')"></span>
+              <template data-sn-if="cmsSpace?.role == 'owner'">
+                <label>
+                  <span data-tm-sr-only data-sn-text="'Role of ' + cms.memberName(m)"></span>
+                  <select data-sn-patch="/admin/api/spaces/{id}/members/{m.id}" data-sn-trigger="change"
+                          data-sn-body="{ role: cms.spaceRole($el.value) }"
+                          data-sn-then="form = cms.memberForm(cms.memberName($result) + ' is now ' + cms.roleLabel($result.role) + '.'); refresh(cmsMembers); refresh(cmsSpace); refresh(cmsSpaces)"
+                          data-sn-catch="form.error = $error.detail ?? $error.message; refresh(cmsMembers)">
+                    <template data-sn-for="r in cms.SPACE_ROLES">
+                      <option data-sn-attr="{ value: r.value, selected: m.role == r.value }" data-sn-text="r.label"></option>
+                    </template>
+                  </select>
+                </label>
+              </template>
+              <template data-sn-else><span data-tm-badge data-sn-text="m.role"></span></template>
+              <template data-sn-if="m.id == cmsMe?.id">
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger"
+                        data-sn-confirm="'Leave “' + (cmsSpace?.name ?? '') + '”? You can only come back when an owner adds you again.'"
+                        data-sn-delete="/admin/api/spaces/{id}/members/{m.id}"
+                        data-sn-then="refresh(cmsSpaces); navigate('/__hazel__/admin/spaces')"
+                        data-sn-catch="form.error = $error.detail ?? $error.message">Leave</button>
+              </template>
+              <template data-sn-else data-sn-if="cmsSpace?.role == 'owner'">
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2"
+                        data-sn-attr="{ 'aria-label': 'Remove ' + cms.memberName(m) }"
+                        data-sn-confirm="'Remove ' + cms.memberName(m) + ' from this space? What they wrote stays.'"
+                        data-sn-delete="/admin/api/spaces/{id}/members/{m.id}"
+                        data-sn-then="form = cms.memberForm(cms.memberName(m) + ' was removed.'); refresh(cmsMembers)"
+                        data-sn-catch="form.error = $error.detail ?? $error.message"></button>
+              </template>
+            </li>
+          </template>
+        </ul>
+      </section>
+
+      <template data-sn-if="cmsSpace?.role == 'owner' || !cmsSpace?.role">
+        <form data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-member-new"
+              data-sn-post="/admin/api/spaces/{id}/members" data-sn-body="{ email: form.email.trim(), role: cms.spaceRole(role) }" data-sn-when="form.email.trim()"
+              data-sn-then="form = cms.memberForm(cms.memberName($result) + ' is now in the space.'); refresh(cmsMembers); refresh(cmsSpace); refresh(cmsSpaces)"
+              data-sn-catch="form.error = $error.detail ?? $error.message">
+          <h2 id="cms-member-new" data-sn-text="cmsSpace?.role ? 'Add someone' : 'Give it an owner'"></h2>
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="end">
+            <label data-tm-grow><span>Email address</span>
+              <input type="email" required maxlength="320" autocomplete="off" data-sn-model="form.email">
+            </label>
+            <template data-sn-if="cmsSpace?.role">
+              <label><span>Role</span>
+                <select data-sn-model="role">
+                  <template data-sn-for="r in cms.SPACE_ROLES"><option data-sn-attr="{ value: r.value }" data-sn-text="r.label"></option></template>
+                </select>
+              </label>
+            </template>
+            <button>Add</button>
+          </div>
+          <small data-tm-muted>The whole address they sign in with. Someone new may have to sign in here once first. Viewers read, editors also change pages and files, owners also manage the space.</small>
+        </form>
+
+        <section data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-space-settings">
+          <h2 id="cms-space-settings">The space</h2>
+          <template data-sn-if="cmsSpace?.role">
+            <form data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="end"
+                  data-sn-patch="/admin/api/spaces/{id}" data-sn-body="{ name: name.trim() }" data-sn-when="name.trim()"
+                  data-sn-then="form = cms.memberForm('Renamed.'); refresh(cmsSpace); refresh(cmsSpaces)"
+                  data-sn-catch="form.error = $error.detail ?? $error.message">
+              <label data-tm-grow><span>Name</span><input required maxlength="100" data-sn-model="name"></label>
+              <button data-tm-variant="secondary" data-sn-attr="{ disabled: name.trim() == cmsSpace?.name }">Rename</button>
+            </form>
+          </template>
+          <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-self="start"
+                  data-sn-confirm="'Delete the space “' + (cmsSpace?.name ?? '') + '”?'"
+                  data-sn-delete="/admin/api/spaces/{id}"
+                  data-sn-then="refresh(cmsSpaces); navigate('/__hazel__/admin/spaces')"
+                  data-sn-catch="holds = cms.spaceContents($error.body); form.error = holds ? '' : ($error.detail ?? $error.message)">Delete space</button>
+        </section>
+      </template>
+    </template>
+  </div>
+</template>

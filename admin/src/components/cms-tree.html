@@ -2,9 +2,10 @@
      `locale`, a page without a version in it shows in the default language, marked): open and close a page's
      children, add a child page, and move a page: reorder a group by its handles (pointer or keyboard), drag a
      page's title onto another page or onto "Top level", or "Move…" (another parent and place, by keyboard).
-     Each move is one request to the move endpoint; after it the tree emits `moved`. `locked` is for someone who
+     Each move is one request to the move endpoint; after it the tree emits `moved`. `space` is the space the
+     pages are in (`''` for shared or personal ones). `locked` is for someone who
      only reads: nothing to add or move. -->
-<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; personal?: boolean; locked?: boolean }" data-sn-emits="{ moved: CmsSaved }">
+<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; personal?: boolean; space?: string; locked?: boolean }" data-sn-emits="{ moved: CmsSaved }">
   <div data-tm-layout="stack" data-tm-gap="sm"
        data-sn-state="{ closed: cms.noIds(), plan: cms.noMove(), error: '', dragged: cms.noDrag(), op: cms.noPlan() }">
 
@@ -34,11 +35,11 @@
            data-sn-on-flip="closed = cms.flipped(closed, $event.detail)"
            data-sn-on-plan="plan = cms.movePlan(items, $event.detail); error = ''; openDialog('cms-move')"
            data-sn-on-reorder="op = $event.detail; error = ''; run('cms-tree-move')">
-        <cms-tree-group data-sn-with="{ collection, items, parent: '', closed, types, roots, locale, dragged, personal, locked }"></cms-tree-group>
+        <cms-tree-group data-sn-with="{ collection, items, parent: '', closed, types, roots, locale, dragged, personal, space, locked }"></cms-tree-group>
       </div>
     </alloy-drop>
     <span hidden id="cms-tree-move" data-sn-when="op"
-          data-sn-call="cmsApi.move(collection, op?.id ?? '', op?.parent ?? '', op?.after ?? '', locale ?? '')"
+          data-sn-call="cmsApi.move(collection, op?.id ?? '', op?.parent ?? '', op?.after ?? '', locale ?? '', space ?? '')"
           data-sn-then="op = null; emit('moved', $result)"
           data-sn-catch="error = 'Could not move “' + (op?.title ?? '') + '”: ' + cms.errorText($error); op = null"></span>
 
@@ -49,7 +50,7 @@
       </header>
       <template data-sn-if="plan">
         <form data-tm-layout="stack" data-tm-gap="md"
-              data-sn-call="cmsApi.move(collection, plan?.id ?? '', plan?.parent ?? '', plan?.after ?? '', locale ?? '')"
+              data-sn-call="cmsApi.move(collection, plan?.id ?? '', plan?.parent ?? '', plan?.after ?? '', locale ?? '', space ?? '')"
               data-sn-then="closeDialog('cms-move'); plan = null; emit('moved', $result)"
               data-sn-catch="error = cms.errorText($error); closeDialog('cms-move')">
           <label>

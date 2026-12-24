@@ -46,6 +46,9 @@ pub struct ModelInfo {
     /// Whether each person has entries of their own that nobody else sees. They are never
     /// published.
     pub personal: bool,
+    /// Whether each space has entries of its own: everyone's personal space and the shared ones.
+    /// They are never published either.
+    pub spaces: bool,
     /// Whether the model has a preview page for drafts (`x-cms-preview-url`, public models).
     pub preview: bool,
     /// The compiled JSON Schema (draft 2020-12) of the entry data, with `x-cms-*` keywords.
@@ -77,6 +80,7 @@ pub(crate) fn model_info(m: &Model, locales: &[String], definition: Option<&Valu
         public: m.public,
         localized: m.localized,
         personal: m.personal,
+        spaces: m.spaces,
         locales: if m.localized { locales.to_vec() } else { Vec::new() },
         preview: m.public && m.has_preview(),
         schema: m.schema.clone(),
@@ -163,29 +167,37 @@ pub async fn get_model(
 fn personal_needs_person(name: &str) -> ApiError {
     ApiError::forbidden(
         "personal",
-        format!("`{name}` is personal: only a signed-in person has entries there"),
+        format!("`{name}` is kept in people's spaces: only a signed-in person has entries there"),
     )
 }
 
-/// A collection as `access` works on it. A personal one is bound to the caller, so everything
-/// done through its model reaches their own entries only.
+/// A collection as `access` works on it. One that is kept in spaces is bound to the space, so
+/// everything done through its model reaches the entries of that space only. In a space, there are
+/// no other collections.
 pub(crate) fn collection_api(state: &AppState, access: &Access, name: &str) -> Result<ModelApi, ApiError> {
     let mut api = state
         .api(name)
         .filter(|a| !a.model.is_singleton())
         .ok_or_else(|| ApiError::not_found(format!("no collection `{name}`")))?;
-    api.model = state
-        .bind(&api.model, access)
-        .ok_or_else(|| personal_needs_person(name))?;
+    let here = state.bind(&api.model, access);
+    api.model = match &access.space {
+        Some(_) => here
+            .filter(|m| m.is_scoped())
+            .ok_or_else(|| ApiError::not_found(format!("this space has no collection `{name}`")))?,
+        None => here.ok_or_else(|| personal_needs_person(name))?,
+    };
     Ok(api)
 }
 
-/// Personal entries have no published copy: nothing of them can become public by accident.
+/// Entries kept in spaces have no published copy: nothing of them can become public by accident.
 pub(crate) fn may_be_published(m: &Model) -> Result<(), ApiError> {
-    if m.personal {
+    if m.is_scoped() {
         return Err(ApiError::forbidden(
             "personal",
-            format!("entries of `{}` are personal and are never published", m.name),
+            format!(
+                "entries of `{}` are kept in people's spaces and are never published",
+                m.name
+            ),
         ));
     }
     Ok(())
@@ -446,7 +458,7 @@ pub async fn create_entry(
     state
         .audit(&access.id, "entry.create", Some(&m.name), Some(&e.id), None)
         .await;
-    let location = state.url(&format!("/admin/api/collections/{}/entries/{id}", m.name));
+    let location = state.url(&format!("{}/{id}", crate::spaces::entries_path(m)));
     entry_response(&state, StatusCode::CREATED, m, &e, Some(location)).await
 }
 
@@ -605,10 +617,7 @@ pub async fn translate_entry(
             Some(json!({ "locale": e.locale, "from": source.locale })),
         )
         .await;
-    let location = state.url(&format!(
-        "/admin/api/collections/{}/entries/{id}?locale={}",
-        m.name, e.locale
-    ));
+    let location = state.url(&format!("{}/{id}?locale={}", crate::spaces::entries_path(m), e.locale));
     entry_response(&state, StatusCode::CREATED, m, &e, Some(location)).await
 }
 
@@ -635,6 +644,7 @@ pub async fn update_entry(
         collection: &m.name,
         owner: &current.created_by,
     })?;
+    crate::spaces::require_revision(m, expected)?;
     if let Some(rev) = expected
         && rev != current.rev
     {

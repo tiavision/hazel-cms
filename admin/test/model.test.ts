@@ -352,8 +352,8 @@ describe('languages', () => {
     expect(cms.localeOf(docs, 'fr')).toBe('en');
     expect(cms.localeOf(docs, null)).toBe('en');
     expect(cms.localeOf(notes, 'de')).toBe('');
-    expect(cms.localeQuery(docs, 'de')).toBe('?locale=de');
-    expect(cms.localeQuery(docs, 'en')).toBe('');
+    expect(cms.pageQuery(docs, 'de')).toBe('?locale=de');
+    expect(cms.pageQuery(docs, 'en')).toBe('');
   });
 
   test('a badge per language, missing ones too', () => {
@@ -522,4 +522,41 @@ test('after "Create and publish", the entry\'s own page', () => {
   expect(cms.createdUrl('pages', false, { id: 'X' }, '')).toBe('/c/pages/X');
   expect(cms.createdUrl('pages', false, { id: 'X', unpublished: true }, '?locale=de')).toBe('/c/pages/X?locale=de&unpublished=1');
   expect(cms.createdUrl('settings', true, { id: 'X', unpublished: true }, '')).toBe('/s/settings?unpublished=1');
+});
+
+test('collections kept in spaces', () => {
+  const pages = { name: 'pages', label: 'Pages', kind: 'tree', schema: {} };
+  const wiki = { ...pages, name: 'wiki', spaces: true };
+  const notes = { ...pages, name: 'notes', personal: true };
+  const all = [pages, wiki, notes];
+  expect(all.map((m: cms.ModelLike) => cms.isKept(m))).toEqual([false, true, true]);
+  expect(cms.spaceModels(all)).toEqual([wiki]);
+  expect(cms.linkCollections(pages, all)).toBe('pages');
+  expect(cms.linkCollections(wiki, all)).toBeNull();
+  expect(cms.openCollections([wiki])).toBeNull();
+  expect([cms.spaceFor(all, 'wiki', 's1'), cms.spaceFor(all, 'pages', 's1'), cms.spaceFor(all, 'wiki', null)]).toEqual(['s1', '', '']);
+  expect(cms.pageQuery(wiki, null, 's1')).toBe('?space=s1');
+  expect(cms.createdUrl('wiki', false, { id: 'X' }, cms.pageQuery(wiki, null, 's1'))).toBe('/c/wiki/X?space=s1');
+});
+
+test('who may change what in a space', () => {
+  const wiki = { name: 'wiki', label: 'Wiki', kind: 'tree', spaces: true, schema: {} };
+  const spaces = ['owner', 'editor', 'viewer'].map((role) => ({ id: role, name: role, personal: false, role }));
+  const viewer = { role: 'viewer' };
+  const may = (space: string | null, me: { role: string | null } = viewer) => cms.canEdit(me, wiki, spaces, space);
+  expect(['owner', 'editor', 'viewer', 'other'].map((s) => may(s))).toEqual([true, true, false, false]);
+  expect(may('viewer', { role: 'admin' })).toBe(false);
+  expect(may(null)).toBe(true);
+  expect(may(null, { role: null })).toBe(false);
+  expect(cms.canEdit(viewer, { ...wiki, spaces: false }, spaces, null)).toBe(false);
+  const file = { id: 'm', filename: 'a.png', mime_type: 'image/png', size: 1, alt: '', url: '', created_at: '' };
+  expect([null, 'home', 'editor', 'viewer'].map((space) => cms.canEditMedia(viewer, { ...file, space }, spaces))).toEqual([false, true, true, false]);
+});
+
+test('what a space is said to hold', () => {
+  const size = { owners: [], members: 1, entries: 12, media: 0 };
+  expect(cms.spaceSize({ id: 's', name: 'S', personal: false, size })).toBe('1 person · 12 pages · 0 files');
+  expect(cms.spaceContents({ code: 'space_not_empty', entries: 1, media: 2 })).toBe('1 page and 2 files');
+  expect(cms.spaceContents({ code: 'space_not_empty', entries: 0, media: 1 })).toBe('1 file');
+  expect(cms.spaceContents({ code: 'forbidden' })).toBeNull();
 });

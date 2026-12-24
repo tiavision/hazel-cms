@@ -1,14 +1,15 @@
 <!-- Full-text search over every collection the user may read (drafts included). The words live in the
-     URL (`?q=`). -->
+     URL (`?q=`), and so does the space to search (`?space=`). -->
 <template>
   <div data-tm-layout="stack" data-tm-gap="lg">
-    <sn-resource name="cmsHits" src="/admin/api/search?q={$url.q}&limit=50" when="$url.q" select="items" key="id"></sn-resource>
+    <sn-resource name="cmsHits" src="/admin/api/search?q={$url.q}&limit=50&space={$url.space || null}" when="$url.q" select="items" key="id"></sn-resource>
     <div data-tm-layout="row" data-tm-gap="sm">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
       <h1 data-tm-grow>Search</h1>
     </div>
-    <search>
-      <label>
+    <search data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <cms-space-select></cms-space-select>
+      <label data-tm-grow>
         <span data-tm-sr-only>Search all content</span>
         <input type="search" placeholder="Words to find" autofocus data-sn-model="$url.q" data-sn-model-debounce="300">
       </label>
@@ -18,9 +19,9 @@
         <template data-sn-for="h in cmsHits">
           <li data-tm-layout="stack" data-tm-gap="xs">
             <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="wrap">
-              <a data-sn-href="/__hazel__/admin/c/{h.collection}/{h.id}" data-sn-text="h.title"></a>
+              <a data-sn-href="/__hazel__/admin/c/{h.collection}/{h.id}?space={$url.space || null}" data-sn-text="h.title"></a>
               <small data-tm-muted data-sn-text="(cms.modelLabels(cmsModels)[h.collection] ?? h.collection) + (h.path ? ' · /' + h.path : '')"></small>
-              <template data-sn-if="h.status != 'published' && !cmsModels.find((m) => m.name == h.collection)?.personal"><span data-tm-badge>Draft</span></template>
+              <template data-sn-if="h.status != 'published' && !cms.isKept(cmsModels.find((m) => m.name == h.collection))"><span data-tm-badge>Draft</span></template>
             </div>
             <p class="cms-snippet" data-tm-muted>
               <template data-sn-for="p in h.snippet.parts">

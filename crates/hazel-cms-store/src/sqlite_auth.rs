@@ -11,7 +11,7 @@ use crate::types::*;
 use crate::{Result, StoreError};
 
 const USER_COLUMNS: &str =
-    "id, issuer, subject, email, name, role, collections, role_from_claim, created_at, last_seen_at";
+    "id, issuer, subject, email, email_verified, name, role, collections, role_from_claim, created_at, last_seen_at";
 
 #[derive(sqlx::FromRow)]
 struct UserRow {
@@ -19,6 +19,7 @@ struct UserRow {
     issuer: String,
     subject: String,
     email: Option<String>,
+    email_verified: bool,
     name: Option<String>,
     role: Option<String>,
     collections: Option<String>,
@@ -48,6 +49,7 @@ impl TryFrom<UserRow> for User {
             issuer: r.issuer,
             subject: r.subject,
             email: r.email,
+            email_verified: r.email_verified,
             name: r.name,
             created_at: r.created_at,
             last_seen_at: r.last_seen_at,
@@ -69,21 +71,24 @@ pub async fn upsert_user(
     issuer: &str,
     subject: &str,
     email: Option<&str>,
+    email_verified: bool,
     name: Option<&str>,
     at: &str,
 ) -> Result<User> {
     let id = hazel_cms_core::entry::new_id();
     sqlx::query(
-        "INSERT INTO hazel_users (id, issuer, subject, email, name, created_at, last_seen_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?) \
+        "INSERT INTO hazel_users (id, issuer, subject, email, email_verified, name, created_at, last_seen_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT (issuer, subject) DO UPDATE SET \
          email = COALESCE(excluded.email, hazel_users.email), \
+         email_verified = CASE WHEN excluded.email IS NULL THEN hazel_users.email_verified ELSE excluded.email_verified END, \
          name = COALESCE(excluded.name, hazel_users.name), last_seen_at = excluded.last_seen_at",
     )
     .bind(&id)
     .bind(issuer)
     .bind(subject)
     .bind(email)
+    .bind(email.is_some() && email_verified)
     .bind(name)
     .bind(at)
     .bind(at)
@@ -98,6 +103,16 @@ pub async fn get_user(pool: &SqlitePool, id: &str) -> Result<Option<User>> {
 
 pub async fn find_user(pool: &SqlitePool, issuer: &str, subject: &str) -> Result<Option<User>> {
     user_where(pool, "issuer = ? AND subject = ?", &[issuer, subject]).await
+}
+
+/// The person who last signed in with `email`, if their provider says it is theirs.
+pub async fn find_by_email(pool: &SqlitePool, email: &str) -> Result<Option<User>> {
+    user_where(
+        pool,
+        "email_verified = 1 AND lower(email) = lower(?) ORDER BY last_seen_at DESC, id LIMIT 1",
+        &[email],
+    )
+    .await
 }
 
 pub async fn list_users(pool: &SqlitePool) -> Result<Vec<User>> {

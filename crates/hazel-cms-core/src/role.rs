@@ -34,3 +34,37 @@ impl std::str::FromStr for Role {
         }
     }
 }
+
+/// What a member may do in a space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpaceRole {
+    /// Reads its entries, history and files.
+    Viewer,
+    /// Also changes them.
+    Editor,
+    /// Also renames and deletes the space, and decides who is in it.
+    Owner,
+}
+
+impl SpaceRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SpaceRole::Viewer => "viewer",
+            SpaceRole::Editor => "editor",
+            SpaceRole::Owner => "owner",
+        }
+    }
+}
+
+impl std::str::FromStr for SpaceRole {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "viewer" => Ok(SpaceRole::Viewer),
+            "editor" => Ok(SpaceRole::Editor),
+            "owner" => Ok(SpaceRole::Owner),
+            other => Err(format!("unknown space role `{other}`")),
+        }
+    }
+}

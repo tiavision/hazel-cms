@@ -540,44 +540,52 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn permission_matrix() {
-    let mut failures = vec![];
+    let mut rows = tokio::task::JoinSet::new();
     for case in cases() {
-        for &who in EVERYONE {
-            let f = fixture().await;
-            let uri = case
-                .path
-                .replace("{admin_page}", &f.admin_page)
-                .replace("{author_page}", &f.author_page)
-                .replace("{user}", &f.victim_user)
-                .replace("{key}", &f.victim_key)
-                .replace("{media}", &f.media)
-                .replace("{hook}", &f.hook)
-                .replace("{delivery}", &f.delivery)
-                .replace("{name}", "pages");
-            let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
-            let allowed = case.allowed.contains(&who);
-            let ok = if allowed {
-                r.status != StatusCode::UNAUTHORIZED && r.status != StatusCode::FORBIDDEN && !r.status.is_server_error()
-            } else if who == Anonymous {
-                r.status == StatusCode::UNAUTHORIZED
-            } else {
-                r.status == StatusCode::FORBIDDEN
-            };
-            if !ok {
-                failures.push(format!(
-                    "{} {} as {who:?}: got {} {}, expected {}",
-                    case.method,
-                    case.path,
-                    r.status,
-                    r.body,
-                    if allowed { "allowed" } else { "refused" }
-                ));
-            }
+        rows.spawn(check(case));
+    }
+    let failures = rows.join_all().await.concat();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// One route, called by everyone.
+async fn check(case: Case) -> Vec<String> {
+    let mut failures = vec![];
+    for &who in EVERYONE {
+        let f = fixture().await;
+        let uri = case
+            .path
+            .replace("{admin_page}", &f.admin_page)
+            .replace("{author_page}", &f.author_page)
+            .replace("{user}", &f.victim_user)
+            .replace("{key}", &f.victim_key)
+            .replace("{media}", &f.media)
+            .replace("{hook}", &f.hook)
+            .replace("{delivery}", &f.delivery)
+            .replace("{name}", "pages");
+        let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
+        let allowed = case.allowed.contains(&who);
+        let ok = if allowed {
+            r.status != StatusCode::UNAUTHORIZED && r.status != StatusCode::FORBIDDEN && !r.status.is_server_error()
+        } else if who == Anonymous {
+            r.status == StatusCode::UNAUTHORIZED
+        } else {
+            r.status == StatusCode::FORBIDDEN
+        };
+        if !ok {
+            failures.push(format!(
+                "{} {} as {who:?}: got {} {}, expected {}",
+                case.method,
+                case.path,
+                r.status,
+                r.body,
+                if allowed { "allowed" } else { "refused" }
+            ));
         }
     }
-    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    failures
 }
 
 #[tokio::test]
@@ -588,6 +596,10 @@ async fn matrix_covers_every_admin_operation() {
         .body;
     let mut in_spec = BTreeSet::new();
     for (path, item) in spec["paths"].as_object().unwrap() {
+        // Spaces have roles of their own: `space_permissions.rs`.
+        if path.starts_with("/admin/api/spaces") {
+            continue;
+        }
         for method in item.as_object().unwrap().keys().filter(|m| *m != "parameters") {
             in_spec.insert(format!("{} {}", method.to_uppercase(), path));
         }

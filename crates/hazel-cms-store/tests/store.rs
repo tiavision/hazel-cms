@@ -842,11 +842,18 @@ async fn sqlite_migrations_use_their_own_table_and_are_idempotent() {
 async fn auth(store: &dyn Store) {
     use hazel_cms_core::Role;
     let a = store
-        .upsert_user("https://id", "a", Some("a@x"), Some("A"), "2026-01-01T00:00:00.000Z")
+        .upsert_user(
+            "https://id",
+            "a",
+            Some("a@x"),
+            true,
+            Some("A"),
+            "2026-01-01T00:00:00.000Z",
+        )
         .await
         .unwrap();
     let again = store
-        .upsert_user("https://id", "a", None, Some("A2"), "2026-01-02T00:00:00.000Z")
+        .upsert_user("https://id", "a", None, false, Some("A2"), "2026-01-02T00:00:00.000Z")
         .await
         .unwrap();
     assert_eq!(again.id, a.id);
@@ -866,7 +873,7 @@ async fn auth(store: &dyn Store) {
     ));
     assert!(matches!(store.delete_user(&a.id).await, Err(StoreError::LastAdmin)));
     let b = store
-        .upsert_user("https://id", "b", None, None, "2026-01-01T00:00:00.000Z")
+        .upsert_user("https://id", "b", None, false, None, "2026-01-01T00:00:00.000Z")
         .await
         .unwrap();
     let b = store

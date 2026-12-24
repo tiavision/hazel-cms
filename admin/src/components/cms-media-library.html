@@ -1,16 +1,17 @@
 <!-- The media library: upload by choosing or dropping files, search and filter, and per file its details:
-     alt text, filename, where it is used, and Delete (refused while entries use it). -->
+     alt text, filename, where it is used, and Delete (refused while entries use it). With the URL's
+     `space`, the files of that space. -->
 <template>
   <div data-tm-layout="stack" data-tm-gap="lg"
        data-sn-state="{ files: cms.noFiles(), dragging: false, error: '', sel: cms.noMedia(), edit: cms.mediaEdit(null), inUse: cms.noUses() }">
-    <sn-resource name="cmsMedia" src="/admin/api/media?q={$url.q || null}&type={$url.type || null}"
+    <sn-resource name="cmsMedia" src="/admin/api/media?q={$url.q || null}&type={$url.type || null}&space={$url.space || null}"
                  select="items" key="id" paginate="{ append: { cursor: $item.id }, size: 48, more: 'next' }"></sn-resource>
     <sn-resource name="cmsMediaUsage" src="/admin/api/media/{sel?.id}/usage" select="items" key="id" when="sel"></sn-resource>
 
     <div data-tm-layout="row" data-tm-gap="sm">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
       <h1 data-tm-grow>Media</h1>
-      <template data-sn-if="cms.canWrite(cmsMe)">
+      <template data-sn-if="$url.space ? cms.canWriteIn(cms.spaceOf(cmsSpaces, $url.space)) : cms.canWrite(cmsMe)">
         <label role="button" data-tm-icon="upload">
           <span>Upload</span>
           <input type="file" multiple data-tm-sr-only
@@ -18,11 +19,11 @@
         </label>
       </template>
     </div>
-    <span hidden id="cms-upload" data-sn-call="cmsApi.uploadAll(files, false)" data-sn-when="files.length > 0"
+    <span hidden id="cms-upload" data-sn-call="cmsApi.uploadAll(files, $url.space ?? '')" data-sn-when="files.length > 0"
           data-sn-then="files = cms.noFiles(); error = ''; refresh(cmsMedia)"
           data-sn-catch="files = cms.noFiles(); error = $error.detail ?? $error.message; refresh(cmsMedia)"></span>
 
-    <template data-sn-if="cms.canWrite(cmsMe)">
+    <template data-sn-if="$url.space ? cms.canWriteIn(cms.spaceOf(cmsSpaces, $url.space)) : cms.canWrite(cmsMe)">
       <div class="cms-drop" data-tm-pad="md" data-sn-attr="{ 'data-tm-drop': dragging ? 'inside' : null }"
            data-sn-on-dragover="$event.preventDefault(); dragging = true"
            data-sn-on-dragleave="dragging = false"
@@ -36,6 +37,7 @@
     <p data-sn-show="files.length > 0" aria-busy="true">Uploading…</p>
 
     <search data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <cms-space-select></cms-space-select>
       <label data-tm-grow>
         <span data-tm-sr-only>Search files</span>
         <input type="search" placeholder="Search by name or alt text" data-sn-model="$url.q" data-sn-model-debounce="250">
@@ -87,11 +89,11 @@
             <dt>Type</dt><dd data-sn-text="sel.mime_type"></dd>
             <dt>Size</dt><dd data-sn-text="cms.fileSize(sel.size) + (sel.width ? ' · ' + sel.width + '×' + sel.height + ' px' : '')"></dd>
             <template data-sn-if="sel.personal"><dt>Seen by</dt><dd>Only you</dd></template>
-            <template data-sn-if="!cms.canWrite(cmsMe) && sel.alt"><dt>Alt text</dt><dd data-sn-text="sel.alt"></dd></template>
+            <template data-sn-if="!cms.canEditMedia(cmsMe, sel, cmsSpaces) && sel.alt"><dt>Alt text</dt><dd data-sn-text="sel.alt"></dd></template>
             <dt>Uploaded</dt><dd data-sn-text="cms.shortDate(sel.created_at)"></dd>
             <dt>File</dt><dd><a data-sn-attr="{ href: cms.mediaSrc(sel) }" target="_blank" rel="noopener">Open</a></dd>
           </dl>
-          <template data-sn-if="cms.canWrite(cmsMe)">
+          <template data-sn-if="cms.canEditMedia(cmsMe, sel, cmsSpaces)">
             <form id="cms-media-save" data-tm-layout="stack" data-tm-gap="sm"
                   data-sn-call="cmsApi.updateMedia(sel?.id ?? '', edit.alt, edit.filename)" data-sn-when="sel"
                   data-sn-then="edit.saved = true; sel = $result; refresh(cmsMedia)" data-sn-catch="error = $error.message">
@@ -115,7 +117,7 @@
             <ul data-tm-list>
               <template data-sn-for="u in cmsMediaUsage ?? []">
                 <li data-tm-layout="row" data-tm-justify="between">
-                  <a data-sn-href="/__hazel__/admin/c/{u.collection}/{u.id}" data-sn-text="u.title ?? u.id"></a>
+                  <a data-sn-href="/__hazel__/admin/c/{u.collection}/{u.id}?space={!u.space || u.space == 'home' ? null : u.space}" data-sn-text="u.title ?? u.id"></a>
                   <span data-tm-badge data-sn-text="u.published ? 'Published' : 'Draft'"></span>
                 </li>
               </template>
@@ -128,7 +130,7 @@
           </div>
         </div>
       </template>
-      <template data-sn-if="cms.canWrite(cmsMe)">
+      <template data-sn-if="cms.canEditMedia(cmsMe, sel, cmsSpaces)">
         <footer>
           <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
                   data-sn-confirm="'Delete “' + (sel?.filename ?? '') + '”? This cannot be undone.'"

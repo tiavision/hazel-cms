@@ -76,6 +76,15 @@ struct PublicFixed;
         crate::webhooks::retry_delivery,
         crate::wiki::admin_backlinks,
         crate::wiki::admin_search,
+        crate::spaces::list_spaces,
+        crate::spaces::create_space,
+        crate::spaces::get_space,
+        crate::spaces::update_space,
+        crate::spaces::delete_space,
+        crate::spaces::list_members,
+        crate::spaces::add_space_member,
+        crate::spaces::update_member,
+        crate::spaces::remove_space_member,
     ),
     components(schemas(
         ErrorBody,
@@ -126,6 +135,16 @@ struct PublicFixed;
         crate::wiki::SnippetBody,
         crate::wiki::SnippetPartBody,
         crate::admin::EntryLinkedBody,
+        crate::spaces::SpaceBody,
+        crate::spaces::SpaceSize,
+        crate::spaces::SpaceList,
+        crate::spaces::SpaceWrite,
+        crate::spaces::SpaceRoleName,
+        crate::spaces::MemberBody,
+        crate::spaces::MemberList,
+        crate::spaces::MemberAdd,
+        crate::spaces::MemberUpdate,
+        crate::spaces::SpaceNotEmptyBody,
     ))
 )]
 struct AdminFixed;
@@ -478,8 +497,8 @@ fn with_view_schema(m: &Model, mut s: Value) -> Value {
     s
 }
 
-/// A personal page as `by-path` returns it: the entry, plus what a site needs to show it.
-fn personal_page_schema(m: &Model, data: Value) -> Value {
+/// A page kept in a space as `by-path` returns it: the entry, plus what a site needs to show it.
+fn space_page_schema(m: &Model, data: Value) -> Value {
     let mut s = with_view_schema(m, admin_entry_schema(m, data));
     s["properties"]["breadcrumbs"] = json!({
         "type": "array",
@@ -598,7 +617,7 @@ fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locale
         for (name, admin) in [
             (t.clone(), admin),
             (format!("{t}ListItem"), admin),
-            (format!("{t}Page"), admin && m.personal),
+            (format!("{t}Page"), admin && m.is_scoped()),
         ] {
             if let Some(s) = schemas.get_mut(&name) {
                 localize_entry(s, locales, admin);
@@ -1284,7 +1303,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             "Delete": { "operationId": format!("delete{t}"), "parameters": { "id": "$response.body#/id" } },
             "Publish": { "operationId": format!("publish{t}"), "parameters": { "id": "$response.body#/id" } },
         });
-        if m.personal
+        if m.is_scoped()
             && let Some(l) = links.as_object_mut()
         {
             l.remove("Publish");
@@ -1359,8 +1378,8 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 "409": linked_conflict(),
             },
         });
-        // Personal entries are never published.
-        if !m.personal {
+        // Entries kept in spaces are never published.
+        if !m.is_scoped() {
             publish_ops(paths, &item, &t, &m.label, &entry, &tags, true, m.public);
         }
         if m.is_tree() {
@@ -1375,9 +1394,9 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             );
         }
         if m.is_tree() {
-            let (summary, description) = if m.personal {
+            let (summary, description) = if m.is_scoped() {
                 schemas[format!("{t}Page")] =
-                    by_type(m, |ty| personal_page_schema(m, schema_ref(&data_name(m, ty, "Data"))));
+                    by_type(m, |ty| space_page_schema(m, schema_ref(&data_name(m, ty, "Data"))));
                 (
                     format!("Get one of your own {} by path, ready to show on a site", m.label),
                     "For a site that shows a signed-in person their own pages, with that person's session.",
@@ -1469,10 +1488,68 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
         });
     }
     localize(&mut paths, &mut schemas, models, locales, true);
+    let mut kept: Vec<String> = models
+        .iter()
+        .filter(|m| m.spaces)
+        .map(|m| format!("/admin/api/collections/{}/", m.name))
+        .collect();
+    if !kept.is_empty() {
+        // Backlinks are one operation for every collection.
+        kept.push("/admin/api/collections/{collection}/".into());
+        add_space_paths(&mut paths, &kept);
+    }
     spec["components"]["schemas"] = schemas;
     add_auth_responses(&mut paths);
     spec["paths"] = paths;
     spec
+}
+
+/// The operations below each of `bases` once more for one space, under
+/// `/admin/api/spaces/{space}`. The space is a parameter, so that creating one changes no spec.
+fn add_space_paths(paths: &mut Value, bases: &[String]) {
+    let Some(all) = paths.as_object_mut() else { return };
+    let space = json!({
+        "name": "space", "in": "path", "required": true,
+        "description": "The id of the space; `home` is the caller's personal space.",
+        "schema": { "type": "string" },
+    });
+    let copies: Vec<(String, Value)> = all
+        .iter()
+        .filter(|(path, _)| bases.iter().any(|b| path.starts_with(b.as_str())))
+        .map(|(path, item)| {
+            let rest = path.strip_prefix("/admin/api").unwrap_or(path);
+            let mut item = item.clone();
+            for (method, op) in item.as_object_mut().into_iter().flatten() {
+                if method == "parameters" {
+                    continue;
+                }
+                let id = |v: &Value| json!(format!("{}InSpace", v.as_str().unwrap_or_default()));
+                op["operationId"] = id(&op["operationId"]);
+                if let Some(s) = op["summary"].as_str() {
+                    op["summary"] = json!(format!("{s}, in a space"));
+                }
+                op["responses"]["404"] = resp_ref("NotFound");
+                if let Some(links) = op.pointer_mut("/responses/201/links").and_then(Value::as_object_mut) {
+                    for link in links.values_mut() {
+                        link["operationId"] = id(&link["operationId"]);
+                        link["parameters"]["space"] = json!("$request.path.space");
+                    }
+                }
+                if method == "patch" || path.ends_with("/restore") {
+                    op["responses"]["428"] = json!({
+                        "description": "In a shared space, `If-Match` is required.",
+                        "content": json_content(schema_ref("ErrorBody")),
+                    });
+                }
+            }
+            match item.get_mut("parameters").and_then(Value::as_array_mut) {
+                Some(p) => p.insert(0, space.clone()),
+                None => item["parameters"] = json!([space]),
+            }
+            (format!("/admin/api/spaces/{{space}}{rest}"), item)
+        })
+        .collect();
+    all.extend(copies);
 }
 
 /// The admin tree and the move operation of a tree collection under `base`
@@ -2020,6 +2097,20 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
                 }
                 op["responses"]["400"] = resp_ref("BadRequest");
             }
+        }
+    }
+    // The admin names the space of a collection kept in spaces in the query, so that one URL serves
+    // every collection.
+    for (path, item) in paths.as_object_mut().into_iter().flatten() {
+        if !path.starts_with("/admin/api/collections/{collection}/") {
+            continue;
+        }
+        let space = json!({ "name": "space", "in": "query",
+            "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+            "schema": { "type": "string" } });
+        match item.get_mut("parameters").and_then(Value::as_array_mut) {
+            Some(p) => p.push(space),
+            None => item["parameters"] = json!([space]),
         }
     }
     add_auth_responses(paths);

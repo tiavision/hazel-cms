@@ -55,6 +55,14 @@ pub trait Identity: Send + Sync + 'static {
         None
     }
 
+    /// The person who signs in with this email address, to add them to a space by it. Return
+    /// someone only if you know that the address is theirs: whoever it is can then read the space.
+    /// Upper and lower case should not matter. `None` (the default) finds nobody.
+    async fn find_person(&self, email: &str) -> Option<Principal> {
+        let _ = email;
+        None
+    }
+
     /// A link at the top of the admin's menu, back to the app that embeds it. `role` is the
     /// role of whoever is signed in, for a place that not everybody may go to. `None` (the
     /// default) shows no link.
