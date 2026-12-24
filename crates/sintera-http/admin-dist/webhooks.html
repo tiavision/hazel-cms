@@ -2,7 +2,7 @@
   <script src="/__sintera__/admin/assets/webhooks-head-HiFZZ_XW.js"></script>
   <script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":["/__sintera__/admin/changes\\?*#*","/__sintera__/admin/c/:collection\\?*#*","/__sintera__/admin/c/:collection/\\?*#*","/__sintera__/admin/c/:collection/:id\\?*#*","/__sintera__/admin/c/:collection/:id/\\?*#*","/__sintera__/admin/\\?*#*","/__sintera__/admin/login\\?*#*","/__sintera__/admin/media\\?*#*","/__sintera__/admin/search\\?*#*","/__sintera__/admin/s/:name\\?*#*","/__sintera__/admin/s/:name/\\?*#*","/__sintera__/admin/users\\?*#*","/__sintera__/admin/webhooks\\?*#*"]},{"not":{"selector_matches":"[download], [target]:not([target=\"_self\"]), [rel~=\"nofollow\"]"}}]},"eagerness":"moderate"}]}</script>
   <link rel="stylesheet" crossorigin href="/__sintera__/admin/assets/sinter-CWg34CUC.css">
-  <script type="module" crossorigin src="/__sintera__/admin/assets/webhooks-DyRKinBo.js" async></script>
+  <script type="module" crossorigin src="/__sintera__/admin/assets/webhooks-JoHM70_f.js" async></script>
   <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/sinter.config-DFl89BfP.js">
   <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/paginate-DFAC2mmG.js">
   <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/write-through-Dp2tf8Zx.js">
@@ -22,7 +22,8 @@
 <!--sn 8--><!--/sn-->
 <!--sn 9--><!--/sn-->
 <footer><span data-tm-caption="" data-tm-rail-label="" data-sn="10"></span>
-<!--sn 11--><!--/sn--><!--sn 12--><!--/sn--></footer>
+<!--sn 11--><!--/sn-->
+<!--sn 12--><!--/sn--></footer>
 </nav><main data-tm-layout="stack" data-tm-gap="lg" data-tm-pad="lg" data-tm-gutter=""><div role="status">
 <!--sn 13--><!--/sn--></div><div data-tm-layout="stack" data-tm-gap="lg" data-sn="14"><div data-tm-layout="row" data-tm-gap="sm"><button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button><h1 data-tm-grow="">Webhooks</h1><button type="button" data-tm-icon="plus" data-sn="15"><span>New webhook</span></button></div><p data-tm-muted="">A webhook POSTs content changes to a URL, for example to rebuild a static site. Each request is
 signed: <code>X-CMS-Signature</code> holds <code>sha256=</code> and the HMAC-SHA256 of the body with the webhook's secret.</p><div role="status">
@@ -46,7 +47,10 @@ signed: <code>X-CMS-Signature</code> holds <code>sha256=</code> and the HMAC-SHA
 <a href="/__sintera__/admin/webhooks" data-tm-icon="send" aria-current="page"><span>Webhooks</span></a>
 </template><template id="sn-t-6">
 <button type="button" data-tm-variant="ghost" data-tm-icon="log-out"><span>Sign out</span></button>
-</template><template id="sn-t-7"><form method="post"><button data-tm-variant="ghost" data-tm-icon="log-out"><span>Sign out</span></button></form></template><template id="sn-t-8"><div data-tm-callout="" data-tm-tone="warning"><strong>No access yet</strong>You are signed in, but an admin has not given you a role. Ask one to add you.</div></template><template id="sn-t-9"><div data-tm-callout="" data-tm-tone="success" data-tm-layout="stack" data-tm-gap="xs"><strong>Copy the signing secret now</strong><span>It is not shown again. Keep it where the receiving server can check signatures with it.</span><label><span data-tm-sr-only="">Signing secret</span>
+</template><template id="sn-t-7">
+<form id="cms-sign-out" method="post" hidden=""></form>
+<button form="cms-sign-out" data-tm-variant="ghost" data-tm-icon="log-out"><span>Sign out</span></button>
+</template><template id="sn-t-8"><div data-tm-callout="" data-tm-tone="warning"><strong>No access yet</strong>You are signed in, but an admin has not given you a role. Ask one to add you.</div></template><template id="sn-t-9"><div data-tm-callout="" data-tm-tone="success" data-tm-layout="stack" data-tm-gap="xs"><strong>Copy the signing secret now</strong><span>It is not shown again. Keep it where the receiving server can check signatures with it.</span><label><span data-tm-sr-only="">Signing secret</span>
 <input readonly="" id="cms-webhook-secret">
 </label><button type="button" data-tm-variant="secondary" data-tm-self="start">Done</button></div></template><template id="sn-t-10"><tr><td><div data-tm-layout="stack" data-tm-gap="xs"><strong></strong><small data-tm-muted="" data-tm-truncate=""></small></div></td><td></td><td><span data-tm-badge=""></span></td><td><button type="button" data-tm-variant="secondary" data-tm-size="sm">Details</button></td></tr></template><template id="sn-t-11"><p data-tm-muted="">No webhooks yet.</p></template><template id="sn-t-12"><div data-tm-callout="" data-tm-tone="danger"></div></template><template id="sn-t-13"><form id="cms-webhook-save" data-tm-layout="stack" data-tm-gap="sm"><div data-tm-layout="stack" data-tm-gap="sm"><label>Name
 <input required="" maxlength="100">

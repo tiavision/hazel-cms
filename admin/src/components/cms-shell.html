@@ -50,9 +50,8 @@
         </template>
         <!-- A host's own sign-in (Identity::logout_url): a plain form, so the host ends its session and redirects. -->
         <template data-sn-if="cmsMe?.via == 'host' && cmsMe?.sign_out_url">
-          <form method="post" data-sn-attr="{ action: cmsMe?.sign_out_url }">
-            <button data-tm-variant="ghost" data-tm-icon="log-out"><span>Sign out</span></button>
-          </form>
+          <form id="cms-sign-out" method="post" hidden data-sn-attr="{ action: cmsMe?.sign_out_url }"></form>
+          <button form="cms-sign-out" data-tm-variant="ghost" data-tm-icon="log-out"><span>Sign out</span></button>
         </template>
       </footer>
     </nav>
