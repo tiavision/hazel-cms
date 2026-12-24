@@ -354,6 +354,12 @@ commands.
 | ✅ M6 | Media on the filesystem or S3: library, picker, Markdown insert. |
 | M7 | Webhooks, container image and static binaries. |
 | M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, diffs, move events. |
+| M9 | Localization: a variant per locale, each with its own draft and publish. |
+| M10 | Content blocks: repeaters and page sections. |
+| M11 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
+| M12 | Preview links for drafts, scheduled publish and unpublish. |
+
+M9 to M12 are planned in [docs/roadmap-m9-m12.md](docs/roadmap-m9-m12.md).
 
 ## License
 
