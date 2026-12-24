@@ -22,8 +22,8 @@ models_dir = "models"
 # locales = ["en", "de"]
 # Revisions kept per entry besides every published one (0 keeps all).
 # keep_revisions = 50
-# Days the event log keeps changes for event streams that reconnect (0 = keep all).
-# event_retention_days = 7
+# Days the event log keeps changes, for "Recent changes" and event streams that reconnect (0 = keep all).
+# event_retention_days = 30
 # The key that encrypts webhook signing secrets: 32 bytes in base64 (openssl rand -base64 32).
 # Best set from the environment: SINTERA_CMS__SECRET_KEY. Without it, the key is kept in
 # secret_key_file (default: data_dir/sintera.key), created on first start.

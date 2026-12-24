@@ -31,10 +31,10 @@ pub(crate) async fn delete(pool: &SqlitePool, owner: &str) -> Result<PersonalDat
     .bind(owner)
     .fetch_one(&mut *tx)
     .await?;
-    // The event log keeps its rows (`seq` must not go backwards), without the pages' paths.
+    // The event log keeps its rows (`seq` must not go backwards), without the pages' paths and titles.
     for sql in [
         format!("DELETE FROM sintera_search WHERE {OWNED}"),
-        format!("UPDATE sintera_events SET path = NULL, old_path = NULL, affected = NULL WHERE {OWNED}"),
+        format!("UPDATE sintera_events SET path = NULL, old_path = NULL, affected = NULL, title = NULL WHERE {OWNED}"),
         // Named here too: a host's connection may not enforce foreign keys.
         format!("DELETE FROM sintera_revisions WHERE {OWNED}"),
         format!("DELETE FROM sintera_links WHERE source_id IN (SELECT id FROM sintera_entries WHERE {OWNED})"),

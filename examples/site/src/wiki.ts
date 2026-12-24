@@ -30,3 +30,8 @@ export function titleAt(pages: { path: string; data: { title?: string } }[], pat
 export function isMissing(url: string | null | undefined): boolean {
   return url == '#missing';
 }
+
+/** The address of one of the reader's own pages: `/my/ideas`, or `/my` for the list. */
+export function myHref(path: string): string {
+  return path ? `/my/${path}` : '/my';
+}

@@ -1,0 +1,57 @@
+<!-- The signed-in person's own wiki (models/notes.yaml, a personal collection): their top pages at /my, and
+     each page by its path. It reads the admin API with their session, as the public API never serves
+     personal pages; everyone sees only their own here. Signed out, it offers to sign in. -->
+<site-layout data-sn-path="/my /my/:a /my/:a/:b /my/:a/:b/:c /my/:a/:b/:c/:d" data-sn-with="{ title: mine?.data.title ?? 'My wiki' }">
+  <sn-resource name="myTree" src="/admin/api/collections/notes/tree" select="items" key="id"></sn-resource>
+  <sn-resource name="mine" src="/admin/api/collections/notes/by-path?path={wiki.pathOf($url.a, $url.b, $url.c, $url.d)}&md=tree" when="$url.a"></sn-resource>
+
+  <template data-sn-if="$meta.myTree.error">
+    <h1>My wiki</h1>
+    <div role="alert" data-tm-callout data-tm-layout="stack" data-tm-gap="xs">
+      <template data-sn-if="$meta.myTree.error.status == 401">
+        <span>Sign in to see your own pages. Nobody else can see them.</span>
+        <a data-sn-href="/auth/login?return_to={wiki.myHref(wiki.pathOf($url.a, $url.b, $url.c, $url.d))}">Sign in</a>
+      </template>
+      <template data-sn-else data-sn-if="$meta.myTree.error.status == 404">
+        <span>This wiki has no personal pages.</span>
+      </template>
+      <template data-sn-else><span data-sn-text="$meta.myTree.error.message"></span></template>
+    </div>
+  </template>
+  <template data-sn-else data-sn-if="!$url.a">
+    <h1>My wiki</h1>
+    <p data-tm-muted>Only you see these pages.</p>
+    <ul data-tm-list>
+      <template data-sn-for="p in myTree">
+        <li data-sn-style="{ '--depth': p.depth - 1 }" class="site-tree-link"><a data-sn-attr="{ href: wiki.myHref(p.path) }" data-sn-text="p.title ?? p.path"></a></li>
+      </template>
+    </ul>
+    <a href="/admin/c/notes/new">New page</a>
+  </template>
+  <template data-sn-else>
+    <nav aria-label="Breadcrumbs">
+      <ol data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap" role="list">
+        <li><a href="/my">My wiki</a></li>
+        <template data-sn-for="b in mine?.breadcrumbs ?? []">
+          <li>/ <a data-sn-attr="{ href: wiki.myHref(b.path) }" data-sn-text="b.title ?? b.path"></a></li>
+        </template>
+      </ol>
+    </nav>
+    <p data-sn-show="$meta.mine.loading && !mine" aria-busy="true">Loading…</p>
+    <template data-sn-if="$meta.mine.error">
+      <div role="alert" data-tm-callout data-tm-tone="warning">
+        <strong>Page not found</strong>
+        <span>You have no page at this address.</span>
+      </div>
+    </template>
+    <template data-sn-if="mine">
+      <article data-tm-prose>
+        <h1 data-sn-text="mine.data.title"></h1>
+        <md-doc data-sn-with="{ doc: mine.md?.body ?? null }">
+          <a slot="link" data-sn-attr="{ href: $slot.node.url, class: wiki.isMissing($slot.node.url) ? 'site-missing' : null, title: wiki.isMissing($slot.node.url) ? 'This page does not exist yet' : $slot.node.title }"><slot></slot></a>
+        </md-doc>
+      </article>
+      <a data-sn-href="/admin/c/notes/{mine.id}">Edit</a>
+    </template>
+  </template>
+</site-layout>

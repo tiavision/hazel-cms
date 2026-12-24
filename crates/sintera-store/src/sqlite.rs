@@ -756,7 +756,7 @@ async fn record_event(conn: &mut SqliteConnection, ev: NewEvent<'_>) -> Result<i
 }
 
 #[derive(sqlx::FromRow)]
-struct EventRow {
+pub(crate) struct EventRow {
     seq: i64,
     at: String,
     op: String,
@@ -1380,6 +1380,14 @@ impl Store for SqliteStore {
         if versions <= 1 && children > 0 {
             return Err(StoreError::HasChildren);
         }
+        // The recent changes name a deleted entry, in all it had, by its last title.
+        let title: Option<String> = sqlx::query_scalar(
+            "SELECT title FROM sintera_search WHERE entry_id = ? AND locale = ? AND state = 'draft' LIMIT 1",
+        )
+        .bind(id)
+        .bind(locale)
+        .fetch_optional(&mut *tx)
+        .await?;
         sqlx::query("DELETE FROM sintera_search WHERE entry_id = ? AND locale = ?")
             .bind(id)
             .bind(locale)
@@ -1421,6 +1429,13 @@ impl Store for SqliteStore {
             },
         )
         .await?;
+        sqlx::query("UPDATE sintera_events SET title = ? WHERE entry_id = ? AND locale = ? AND collection = ?")
+            .bind(title.filter(|t| !t.is_empty()))
+            .bind(id)
+            .bind(locale)
+            .bind(collection)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         self.committed(seq);
         Ok(())
@@ -2077,6 +2092,15 @@ impl Store for SqliteStore {
             .fetch_one(&self.pool)
             .await?;
         Ok(min.zip(max))
+    }
+
+    async fn recent_changes(
+        &self,
+        collections: &[ChangesOf<'_>],
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<RecentChange>> {
+        crate::sqlite_changes::recent(&self.pool, collections, before, limit).await
     }
 
     async fn prune_events(&self, before: &str) -> Result<u64> {

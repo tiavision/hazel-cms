@@ -265,12 +265,25 @@ editor and offers to cancel; the API does not ask. Due schedules are taken off t
 they run, so two processes never run one twice; a failed one is logged and dropped. The check
 runs every 30 seconds (`Cms::publish_due()` for hosts without the background tasks).
 
+## Wiki extras
+
+**Built**, at Tia's request:
+
+- Compare two revisions in an entry's history. The admin computes the difference (jsdiff) from the
+  revisions API; the server has no diff endpoint.
+- Recent changes (`GET /admin/api/changes`, `/admin/changes`), from the event log rather than the
+  revisions: it also knows publishes, moves and deletes, and the audit log is for admins only. The
+  log now keeps 30 days by default instead of 7. Deleting an entry writes its title on its events,
+  so the list can still name it.
+- Someone's own wiki on a site: `by-path` for personal trees in the admin API, read with that
+  person's session, and `/my` in the example site. The public API still never serves them.
+
 ## Left out on purpose
 
 Trimmed by Tia as not core CMS features:
 
 - HTML rendered on request for sites that don't use sinter. sintera is built around sinter, whose
   sites render the stored Markdown tree themselves. Add it only if someone asks.
-- Revision diffs and a recent-changes feed in M8. Keeping revisions is enough for the core; a wiki
-  site or a small add-on can build both on the revisions API.
+- Revision diffs and a recent-changes feed in M8. Tia brought both back, as pages of
+  the admin (see "Wiki extras").
 - Page building (block layouts, sections). See M12.

@@ -17,6 +17,7 @@
     <nav data-tm-rail popover id="rail" aria-label="Pages">
       <header><a href="/" data-tm-rail-label><strong data-sn-text="settings?.data.site_title ?? 'Wiki'"></strong></a></header>
       <a href="/search" data-tm-icon="search"><span>Search</span></a>
+      <a href="/my" data-tm-icon="lock"><span>My wiki</span></a>
       <template data-sn-for="p in tree">
         <a data-sn-href="/wiki/{p.path}" data-sn-style="{ '--depth': p.depth - 1 }" class="site-tree-link"
            data-sn-text="p.title ?? p.path"></a>

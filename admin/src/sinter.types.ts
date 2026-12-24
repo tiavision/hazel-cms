@@ -28,6 +28,8 @@ export type {
   MovePlan as CmsMovePlan,
   BlockRow as CmsBlockRow,
   ModelLike as CmsModelLike,
+  Comparison as CmsComparison,
+  Change as CmsChange,
 } from './model';
 export type { Saved as CmsSaved } from './api';
 export type { Move, DropMove } from '@tiavision/sinter-alloy';

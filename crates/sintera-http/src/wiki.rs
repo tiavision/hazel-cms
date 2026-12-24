@@ -406,8 +406,11 @@ pub(crate) async fn published_variants(
 }
 
 /// Link targets as the public sees them from a page in `locale`.
-async fn public_targets(
+///
+/// From a personal page `reader` has open, links to their other personal pages work too.
+async fn link_targets(
     state: &AppState,
+    reader: Option<&Access>,
     source: &Model,
     ids: Vec<String>,
     locale: &str,
@@ -417,9 +420,13 @@ async fn public_targets(
     } else {
         published_variants(state, &ids, locale).await?
     };
+    let own = own_targets(state, reader, source, &ids, locale).await?;
     Ok(ids
         .into_iter()
         .map(|id| {
+            if let Some(info) = own.get(&id) {
+                return (id, info.clone());
+            }
             let info = found
                 .get(&id)
                 .and_then(|e| {
@@ -446,11 +453,50 @@ async fn public_targets(
         .collect())
 }
 
+/// Of `ids`, the entries in personal collections of the owner of `source`, when `reader` may read
+/// them. Nothing for a shared `source`.
+async fn own_targets(
+    state: &AppState,
+    reader: Option<&Access>,
+    source: &Model,
+    ids: &[String],
+    locale: &str,
+) -> Result<HashMap<String, LinkInfo>, ApiError> {
+    if ids.is_empty() || source.owner().is_none() {
+        return Ok(HashMap::new());
+    }
+    let models = linkable(state, reader, source);
+    let mut out = HashMap::new();
+    for e in state.store().get_entries(ids, &state.locale_chain(locale)).await? {
+        if let Some(m) = models.iter().find(|m| m.personal && m.key() == e.collection) {
+            let info = LinkInfo {
+                url: m.entry_url(&e.id, e.slug.as_deref(), e.path.as_deref(), &e.locale),
+                title: title_of(m, &e.data),
+                exists: true,
+            };
+            out.insert(e.id, info);
+        }
+    }
+    Ok(out)
+}
+
 /// Adds `links` (and with `?md=tree`, `md`) to public entries of a model with Markdown fields,
 /// and rewrites `entry:` hrefs to site URLs unless `?links=raw`. `sources` are the entries the
 /// values were made from, in the same order.
 pub(crate) async fn decorate(
     state: &AppState,
+    m: &Model,
+    sources: &[&Entry],
+    values: &mut [Value],
+    opts: ViewOptions,
+) -> Result<(), ApiError> {
+    decorate_for(state, None, m, sources, values, opts).await
+}
+
+/// [`decorate`] for `reader`, whose personal pages (`m` bound to them) link to each other.
+pub(crate) async fn decorate_for(
+    state: &AppState,
+    reader: Option<&Access>,
     m: &Model,
     sources: &[&Entry],
     values: &mut [Value],
@@ -485,7 +531,7 @@ pub(crate) async fn decorate(
                 .filter(|(_, s)| s.locale == l)
                 .flat_map(|(ids, _)| ids.iter().cloned()),
         );
-        let targets = public_targets(state, m, ids, &l).await?;
+        let targets = link_targets(state, reader, m, ids, &l).await?;
         let key = sources.iter().find(|s| s.locale == l).map_or("", |s| s.locale.as_str());
         by_locale.insert(key, targets);
     }

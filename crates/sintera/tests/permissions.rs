@@ -255,6 +255,8 @@ fn cases() -> Vec<Case> {
             &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyWritePages],
         ),
         c(Method::GET, "/admin/api/events?collections=pages", None, readers),
+        c(Method::GET, "/admin/api/changes", None, media_readers),
+        c(Method::GET, "/admin/api/changes?collections=pages", None, readers),
         c(Method::GET, "/admin/api/media", None, media_readers),
         // JSON is not an upload (400), but only after the permission check.
         c(

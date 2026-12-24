@@ -8,6 +8,7 @@ mod admin_auth;
 pub mod admin_ui;
 pub mod auth;
 mod body;
+mod changes;
 mod entry_json;
 mod error;
 mod events;
@@ -98,6 +99,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(admin_auth::revoke_api_key),
         )
         .route("/admin/api/audit", get(admin_auth::list_audit))
+        .route("/admin/api/changes", get(changes::list_changes))
         .route("/admin/api/events", get(events::admin_events))
         .route(
             "/admin/api/webhooks",
@@ -148,6 +150,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/admin/api/search", get(wiki::admin_search))
         .route("/admin/api/collections/{collection}/tree", get(tree::admin_tree))
+        .route("/admin/api/collections/{collection}/by-path", get(personal::by_path))
         .route(
             "/admin/api/collections/{collection}/entries/{id}/backlinks",
             get(wiki::admin_backlinks),

@@ -562,6 +562,184 @@ async fn deleting_a_user_asks_before_deleting_their_notes() {
 }
 
 #[tokio::test]
+async fn recent_changes_show_you_your_own() {
+    let f = fixture().await;
+    create(&f.app, PAGES, json!({ "title": "Shared" }), &EVE).await;
+    let note = id(&create(&f.app, NOTES, json!({ "title": "Diary" }), &ANN).await);
+    let gone = id(&create(&f.app, NOTES, json!({ "title": "Burnt letter" }), &ANN).await);
+    send(&f.app, Method::DELETE, &format!("{NOTES}/{gone}"), None, &ANN).await;
+    let changes = "/admin/api/changes";
+
+    let r = send(&f.app, Method::GET, changes, None, &ANN).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let seen: Vec<_> = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["op"].as_str().unwrap(),
+                c["collection"].as_str().unwrap(),
+                c["title"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("delete", "notes", "Burnt letter"),
+            ("create", "notes", "Burnt letter"),
+            ("create", "notes", "Diary"),
+            ("create", "pages", "Shared"),
+        ]
+    );
+
+    // Nobody else, whatever their role, and no key.
+    let (_, key) = f.cms.create_api_key("k", vec!["read:drafts".into()]).await.unwrap();
+    let auth = format!("Bearer {key}");
+    let key = [("authorization", auth.as_str())];
+    for who in [&BEN[..], &EVE[..], &key[..]] {
+        let r = send(&f.app, Method::GET, changes, None, who).await;
+        assert_eq!(r.body["items"].as_array().unwrap().len(), 1, "{}", r.body);
+        let text = r.body.to_string();
+        assert!(
+            !text.contains("notes") && !text.contains(&note) && !text.contains("ann"),
+            "{text}"
+        );
+    }
+    let r = send(&f.app, Method::GET, "/admin/api/changes?collections=notes", None, &key).await;
+    assert_eq!((r.status, &r.body["code"]), (StatusCode::FORBIDDEN, &json!("personal")));
+
+    // Deleting what Ann owns takes the title of the deleted note with it.
+    f.cms.delete_personal("ann").await.unwrap();
+    let r = send(&f.app, Method::GET, "/admin/api/changes?collections=notes", None, &ANN).await;
+    assert!(!r.body.to_string().contains("letter"), "{}", r.body);
+}
+
+const MY_PAGE: &str = "/admin/api/collections/notes/by-path";
+
+/// The models with site URLs, as a site that shows both wikis sets them.
+async fn site() -> Fixture {
+    let with_urls = |name: &str, extra: &str, url: &str| {
+        let yaml = format!("{PAGES_YAML}\n{extra}\nx-cms-url: {url}\nx-cms-missing-url: '#missing'\n");
+        sintera::Model::from_yaml(name, &yaml).unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let models = vec![
+        with_urls("pages", "", "/wiki/{path}"),
+        with_urls("notes", "personal: true", "/my/{path}"),
+        with_urls("journal", "personal: true", "/journal/{path}"),
+    ];
+    let cms = build(dir.path(), models).await;
+    let app = cms.router();
+    Fixture { cms, app, _dir: dir }
+}
+
+#[tokio::test]
+async fn a_site_shows_you_your_own_page_by_path() {
+    let f = site().await;
+    let live = id(&create(&f.app, PAGES, json!({ "title": "Live" }), &EVE).await);
+    send(&f.app, Method::POST, &format!("{PAGES}/{live}/publish"), None, &EVE).await;
+    let draft = id(&create(&f.app, PAGES, json!({ "title": "Unannounced" }), &EVE).await);
+    let eves = id(&create(&f.app, NOTES, json!({ "title": "Eve's own" }), &EVE).await);
+    let trip = id(&create(&f.app, NOTES, json!({ "title": "Trip" }), &ANN).await);
+    let day = id(&create(
+        &f.app,
+        "/admin/api/collections/journal/entries",
+        json!({ "title": "Day" }),
+        &ANN,
+    )
+    .await);
+    let body = format!(
+        "[up](entry:{trip}#top) [day](entry:{day}) [live](entry:{live}) [draft](entry:{draft}) [eve](entry:{eves})"
+    );
+    let new = json!({ "data": { "title": "Packing", "body": body }, "parent_id": trip });
+    let r = send(&f.app, Method::POST, NOTES, Some(new), &ANN).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+
+    let uri = format!("{MY_PAGE}?path=/trip/packing/&md=tree");
+    let r = send(&f.app, Method::GET, &uri, None, &ANN).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers["cache-control"], "private, no-store");
+    let p = &r.body;
+    assert_eq!(
+        (&p["collection"], &p["path"]),
+        (&json!("notes"), &json!("trip/packing"))
+    );
+    assert_eq!(
+        p["breadcrumbs"],
+        json!([{ "id": trip, "title": "Trip", "path": "trip" }])
+    );
+    // Her own pages as they are now, shared ones as published, nothing of what she cannot see.
+    assert_eq!(
+        p["data"]["body"],
+        "[up](/my/trip#top) [day](/journal/day) [live](/wiki/live) [draft](#missing) [eve](#missing)"
+    );
+    assert_eq!(
+        p["links"][&trip],
+        json!({ "url": "/my/trip", "title": "Trip", "exists": true })
+    );
+    for hidden in [&draft, &eves] {
+        assert_eq!(
+            p["links"][hidden],
+            json!({ "url": "#missing", "title": null, "exists": false })
+        );
+    }
+    let md = p["md"]["body"].to_string();
+    assert!(md.contains("/my/trip#top") && !md.contains("entry:"), "{md}");
+
+    let r = send(
+        &f.app,
+        Method::GET,
+        &format!("{MY_PAGE}?path=trip/packing&links=raw"),
+        None,
+        &ANN,
+    )
+    .await;
+    assert!(
+        r.body["data"]["body"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("entry:{trip}"))
+    );
+    assert!(r.body.get("md").is_none());
+
+    // The same path is somebody else's own page, or none.
+    for (who, status) in [(&EVE, StatusCode::NOT_FOUND), (&BEN, StatusCode::NOT_FOUND)] {
+        assert_eq!(send(&f.app, Method::GET, &uri, None, who).await.status, status);
+    }
+    let anonymous = [("x-test-anonymous", "1")];
+    let r = send(&f.app, Method::GET, &uri, None, &anonymous).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let (_, key) = f.cms.create_api_key("k", vec!["write:*".into()]).await.unwrap();
+    let auth = format!("Bearer {key}");
+    let r = send(&f.app, Method::GET, &uri, None, &[("authorization", auth.as_str())]).await;
+    assert_eq!((r.status, &r.body["code"]), (StatusCode::FORBIDDEN, &json!("personal")));
+    // Shared pages have their lookup in the public API; without a path there is nothing to find.
+    let r = send(
+        &f.app,
+        Method::GET,
+        "/admin/api/collections/pages/by-path?path=live",
+        None,
+        &ANN,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(&f.app, Method::GET, MY_PAGE, None, &ANN).await.status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Only what the spec says, and only for personal trees.
+    let spec = get(&f.app, "/admin/api/openapi.json").await.body;
+    assert!(spec["paths"].get("/admin/api/collections/pages/by-path").is_none());
+    let schema = json!({ "$ref": "#/components/schemas/NotesPage", "components": spec["components"] });
+    let check = jsonschema::validator_for(&schema).unwrap();
+    let errors: Vec<String> = check.iter_errors(p).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[tokio::test]
 async fn making_a_model_personal_hides_its_old_entries() {
     let dir = tempfile::tempdir().unwrap();
     let shared = || vec![sintera::Model::from_yaml("notes", PAGES_YAML).unwrap()];
@@ -579,6 +757,15 @@ async fn making_a_model_personal_hides_its_old_entries() {
     let r = send(&app, Method::GET, NOTES, None, &EVE).await;
     let items = r.body["items"].as_array().unwrap();
     assert_eq!((items.len(), &items[0]["data"]["title"]), (1, &json!("Old")));
+}
+
+/// The model the example site's `/my` pages are written for.
+#[test]
+fn the_example_sites_model_is_a_personal_tree() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/site/models/notes.yaml");
+    let m = sintera::Model::from_yaml("notes", &std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(m.personal && m.is_tree() && !m.public);
+    assert_eq!(m.entry_url("1", Some("b"), Some("a/b"), "").as_deref(), Some("/my/a/b"));
 }
 
 #[test]

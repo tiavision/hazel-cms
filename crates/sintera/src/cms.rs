@@ -555,7 +555,7 @@ impl Cms {
             auth: AuthConfig::default(),
             admin_ui: true,
             keep_revisions: 50,
-            event_retention_days: 7,
+            event_retention_days: 30,
             media_settings: sintera_http::MediaSettings::default(),
             secret_key: None,
             search_mode: Ok(Default::default()),

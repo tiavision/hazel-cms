@@ -749,6 +749,9 @@ export interface RevisionInfo {
 
 /** A revision with its data (`GET …/revisions/{rev}`). */
 export interface RevisionFull extends RevisionInfo {
+  /** Trees: the parent at this revision, and the page type. */
+  parent_id?: string | null;
+  type?: string | null;
   slug?: string | null;
   data: Draft;
 }
@@ -1449,3 +1452,77 @@ export function scheduleForm(entry: EntryLike | null | undefined): ScheduleForm 
 export function nowLocal(): string {
   return toLocalInput(new Date().toISOString());
 }
+
+// ---- Recent changes ----
+
+/** A change, as `GET /admin/api/changes` returns it. */
+export interface Change {
+  seq: number;
+  at: string;
+  op: string;
+  collection: string;
+  id: string;
+  title?: string | null;
+  path?: string | null;
+  old_path?: string | null;
+  rev?: number | null;
+  by: string;
+  by_name?: string | null;
+  message?: string | null;
+  exists: boolean;
+  locale?: string | null;
+}
+
+/** The changes of one day. */
+export interface ChangeDay {
+  day: string;
+  items: Change[];
+}
+
+/** Changes (newest first) by day, in the reader's time zone. */
+export function changeDays(changes: readonly Change[] | null | undefined, now = new Date(), locale = 'en'): ChangeDay[] {
+  const nameOf = (d: Date) => d.toLocaleDateString(locale, { dateStyle: 'full' });
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const names: { [day: string]: string } = { [nameOf(now)]: 'Today', [nameOf(yesterday)]: 'Yesterday' };
+  const out: ChangeDay[] = [];
+  for (const c of changes ?? []) {
+    const name = nameOf(new Date(c.at));
+    const day = names[name] ?? name;
+    if (out.at(-1)?.day != day) out.push({ day, items: [] });
+    out.at(-1)!.items.push(c);
+  }
+  return out;
+}
+
+export function changeTime(at: string, locale = 'en'): string {
+  return new Date(at).toLocaleTimeString(locale, { timeStyle: 'short' });
+}
+
+/** What the change was about: the title, else the path, else the model (a singleton) or the id. */
+export function changeTitle(c: Change, models: readonly ModelLike[]): string {
+  const m = models.find((x) => x.name == c.collection);
+  return c.title || (c.path ? `/${c.path}` : m?.kind == 'singleton' ? m.label : c.id);
+}
+
+/** Whether a change saved something to compare with the revision before it. */
+export function hasDiff(c: Change): boolean {
+  return c.exists && (c.rev ?? 0) > 1 && (c.op == 'update' || (c.op == 'move' && c.path != c.old_path));
+}
+
+/** Who did what: `Ana edited this`, `Ana moved this from /a to /b`. */
+export function changeText(c: Change): string {
+  const who = c.by_name || (c.by.startsWith('key:') ? 'An API key' : c.by);
+  const did: { [op: string]: string } = {
+    create: 'created this', update: 'edited this', publish: 'published this', unpublish: 'unpublished this', delete: 'deleted this',
+    move: c.path == c.old_path ? 'changed its place among its siblings' : `moved this from /${c.old_path ?? ''} to /${c.path ?? ''}`,
+  };
+  return `${who} ${did[c.op] ?? c.op}`;
+}
+
+/** Whether a change was to a singleton, whose page is `/admin/s/<name>`. */
+export function isSingleton(c: Change, models: readonly ModelLike[]): boolean {
+  return models.some((m) => m.name == c.collection && m.kind == 'singleton');
+}
+
+export * from './diff';

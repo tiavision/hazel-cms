@@ -1,7 +1,7 @@
 // Requests that need more than an action attribute gives: an `If-Match` header with the revision the
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
-import { createData, fromLocalInput, patchBody, putData, type Form, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
+import { createData, fieldsOf, fromLocalInput, mediaIdsOf, patchBody, putData, refTargets, type Comparison, type Form, type ModelLike, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -117,6 +117,40 @@ export async function revisions(
 /** One revision, with its data. */
 export async function revision(model: string, id: string, singleton: boolean, rev: number, locale: string, ctx: Ctx): Promise<RevisionFull> {
   return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}${lq(locale)}`)) as RevisionFull;
+}
+
+/**
+ * Two revisions to compare, with the titles of the entries and the names of the files their fields
+ * hold. `model` is the entry's model, `models` all of them (for the title fields).
+ */
+export async function compare(
+  model: ModelLike,
+  models: ModelLike[],
+  id: string,
+  from: number,
+  to: number,
+  locale: string,
+  ctx: Ctx,
+): Promise<Comparison> {
+  const get = (rev: number) => revision(model.name, id, model.kind == 'singleton', rev, locale, ctx);
+  const [a, b] = await Promise.all([get(from), get(to)]);
+  const fields = fieldsOf(model);
+  const files = [...new Set([a, b].flatMap((r) => mediaIdsOf(fields, r.data)))];
+  const [ta, tb, media] = await Promise.all([
+    refTitles(refTargets(model, models, a.data, a.parent_id), ctx),
+    refTitles(refTargets(model, models, b.data, b.parent_id), ctx),
+    mediaByIds(files, ctx),
+  ]);
+  return { from: a, to: b, titles: { ...ta, ...tb, ...Object.fromEntries(media.map((m) => [m.id, m.filename])) } };
+}
+
+/** Scrolls to the element `#id` and focuses its heading, unless the focus is already in there. */
+export async function reveal(id: string, _ctx: Ctx): Promise<null> {
+  const el = document.getElementById(id);
+  if (!el || el.contains(document.activeElement)) return null;
+  el.scrollIntoView({ block: 'start' });
+  el.querySelector<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
+  return null;
 }
 
 /** Saves revision `rev` as the new draft; 409 when the draft is no longer at `current`. */

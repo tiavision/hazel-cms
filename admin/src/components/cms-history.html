@@ -2,12 +2,17 @@
      "Restore" to make one the draft again (a new revision; the published copy waits for Publish).
      `rev` and `publishedAt` are the entry's: a save, publish or unpublish reloads the list. Restoring needs a saved form (`dirty`
      false), so no edits are lost; it emits `restored` with the entry as saved. Hidden while `id` is
-     empty (an entry not saved yet). -->
-<template data-sn-props="{ model: string; id: string; locale: string; singleton: boolean; rev: number; publishedAt: string | null; dirty: boolean; fields: CmsField[]; titles: CmsTitles }"
+     empty (an entry not saved yet). The URL's `compare` (`3..5`, or `5` for 5 and the one before it) shows
+     what changed between two revisions; "Changes" and the two lists set it. -->
+<template data-sn-props="{ model: string; id: string; locale: string; singleton: boolean; rev: number; publishedAt: string | null; dirty: boolean; fields: CmsField[]; titles: CmsTitles; schema: CmsModelLike | null; models: CmsModelLike[] }"
           data-sn-emits="{ restored: CmsSaved }">
   <section aria-labelledby="cms-history-title" data-tm-layout="stack" data-tm-gap="sm"
            data-sn-attr="{ hidden: !id }" data-sn-state="{ shown: cms.noRevision(), error: '' }">
     <sn-resource name="cmsRevisions" type="CmsRevision[]" call="cmsApi.revisions(model, id, singleton, rev, publishedAt, locale)" when="id"></sn-resource>
+    <sn-resource name="cmsCompared" type="CmsComparison"
+                 call="cmsApi.compare(schema, models, id, cms.comparePair($url.compare, cmsRevisions)?.from ?? 0, cms.comparePair($url.compare, cmsRevisions)?.to ?? 0, locale)"
+                 when="id && schema && cms.comparePair($url.compare, cmsRevisions)" then="run('cms-reveal-compare')"></sn-resource>
+    <span hidden id="cms-reveal-compare" data-sn-call="cmsApi.reveal('cms-compare')"></span>
     <h2 id="cms-history-title">History</h2>
 
     <div role="status">
@@ -17,6 +22,59 @@
     </div>
     <template data-sn-if="$meta.cmsRevisions.error">
       <p data-tm-muted data-sn-text="'Could not load the history: ' + $meta.cmsRevisions.error.message"></p>
+    </template>
+
+    <template data-sn-if="$url.compare && cmsRevisions">
+      <article id="cms-compare" aria-labelledby="cms-compare-title" data-tm-layout="stack" data-tm-gap="sm"
+               data-sn-let="{ pair: cms.comparePair($url.compare, cmsRevisions) }">
+        <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="wrap">
+          <h3 id="cms-compare-title" tabindex="-1" data-tm-grow>What changed</h3>
+          <button type="button" data-tm-variant="ghost" data-sn-on-click="$url.compare = null">Close</button>
+        </div>
+        <template data-sn-if="pair">
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+            <label>
+              <span>From</span>
+              <select data-sn-on-change="$url.compare = $el.value + '..' + pair?.to">
+                <template data-sn-for="r in cmsRevisions ?? []" data-sn-key="r.rev">
+                  <option data-sn-attr="{ value: r.rev, selected: r.rev == pair?.from }" data-sn-text="cms.revisionName(r)"></option>
+                </template>
+              </select>
+            </label>
+            <label>
+              <span>To</span>
+              <select data-sn-on-change="$url.compare = pair?.from + '..' + $el.value">
+                <template data-sn-for="r in cmsRevisions ?? []" data-sn-key="r.rev">
+                  <option data-sn-attr="{ value: r.rev, selected: r.rev == pair?.to }" data-sn-text="cms.revisionName(r)"></option>
+                </template>
+              </select>
+            </label>
+          </div>
+          <p data-sn-show="$meta.cmsCompared.loading" aria-busy="true">Comparing…</p>
+          <template data-sn-if="$meta.cmsCompared.error">
+            <p data-tm-muted data-sn-text="$meta.cmsCompared.error.status == 404 ? 'One of these revisions is no longer kept.' : 'Could not compare: ' + $meta.cmsCompared.error.message"></p>
+          </template>
+          <template data-sn-else data-sn-if="cmsCompared">
+            <template data-sn-for="f in cms.compareFields(schema, cmsCompared)" data-sn-key="f.name">
+              <div data-tm-layout="stack" data-tm-gap="xs">
+                <h4 data-sn-text="f.label"></h4>
+                <div class="cms-diff" role="group" data-sn-attr="{ 'aria-label': 'Changes to ' + f.label }">
+                  <template data-sn-for="l in f.lines" data-sn-key="l.key">
+                    <!-- On one line: the text keeps its own spaces (pre-wrap), so the markup must add none. -->
+                    <div data-sn-attr="{ class: 'cms-diff-' + l.kind, 'data-tm-tone': l.kind == 'del' ? 'danger' : l.kind == 'add' ? 'success' : null }"><template data-sn-if="l.kind == 'del' || l.kind == 'add'"><span data-tm-sr-only data-sn-text="l.kind == 'del' ? 'Removed: ' : 'Added: '"></span></template><template data-sn-for="p in l.parts"><template data-sn-if="p.hit"><mark data-sn-text="p.text"></mark></template><template data-sn-else><template data-sn-text="p.text"></template></template></template></div>
+                  </template>
+                </div>
+              </div>
+            </template>
+            <template data-sn-if="!cms.compareFields(schema, cmsCompared).length">
+              <p data-tm-muted>These two revisions are the same.</p>
+            </template>
+          </template>
+        </template>
+        <template data-sn-else>
+          <p data-tm-muted>There is no older revision to compare with.</p>
+        </template>
+      </article>
     </template>
 
     <ol data-tm-layout="stack" data-tm-gap="xs" role="list">
@@ -29,6 +87,11 @@
               <span data-tm-badge data-sn-attr="{ 'data-tm-tone': t == 'Live' ? 'success' : 'neutral' }" data-sn-text="t"></span>
             </template>
             <span data-tm-grow></span>
+            <template data-sn-if="cms.hasOlder(cmsRevisions, r.rev)">
+              <button type="button" data-tm-variant="ghost"
+                      data-sn-attr="{ 'aria-label': 'Changes in revision ' + r.rev }"
+                      data-sn-on-click="$url.compare = String(r.rev)">Changes</button>
+            </template>
             <template data-sn-if="shown?.rev == r.rev">
               <button type="button" data-tm-variant="ghost" aria-expanded="true"
                       data-sn-attr="{ 'aria-label': 'Hide revision ' + r.rev }"

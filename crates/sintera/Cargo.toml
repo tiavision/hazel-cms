@@ -33,6 +33,7 @@ tower.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+jsonschema.workspace = true
 async-trait.workspace = true
 http.workspace = true
 http-body-util.workspace = true

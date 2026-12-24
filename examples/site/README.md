@@ -12,6 +12,8 @@ model change that breaks a page fails `sinter check` instead of the live site.
   (`x-cms-url: /wiki/{path}` in `models/pages.yaml`); links to pages that do not exist or are not
   published point at `#missing` (`x-cms-missing-url`) and show red.
 - `/search?q=` searches published pages (`/api/v1/search`) and marks the matching words.
+- `/my` and `/my/<path>` show the signed-in person their own private wiki, if the CMS has the
+  personal collection in `models/notes.yaml` here (below).
 - The page tree (`/api/v1/pages/tree`) and the open page reload when something is published,
   unpublished or deleted (server-sent events from `/api/v1/events`).
 
@@ -22,24 +24,40 @@ model change that breaks a page fails `sinter check` instead of the live site.
 cargo run -p sintera-server -- serve
 # here
 npm install
-npm run dev                 # http://localhost:5173, /api and /media forwarded to the CMS
+npm run dev                 # http://localhost:5173, with the CMS's paths forwarded to it
 SINTERA_URL=http://127.0.0.1:9000 npm run dev   # another CMS
 ```
 
 `npm run build` writes the site to `dist/`, with `_redirects` for the `/wiki/...` patterns. Serve
-it behind the same host as the CMS, with `/api` and `/media` forwarded to it, e.g. with Caddy:
+it behind the same host as the CMS, with its paths forwarded to it, e.g. with Caddy:
 
 ```
 wiki.example.com {
     handle /api/* { reverse_proxy 127.0.0.1:8080 }
     handle /media/* { reverse_proxy 127.0.0.1:8080 }
+    handle /admin/* { reverse_proxy 127.0.0.1:8080 }   # the admin, and people's own wikis
+    handle /auth/* { reverse_proxy 127.0.0.1:8080 }    # sign-in
     handle {
         root * /srv/wiki/dist
+        @my path /my /my/*
+        rewrite @my /my.html
         try_files {path} {path}.html /page.html
         file_server
     }
 }
 ```
+
+## Your own wiki
+
+Copy `models/notes.yaml` from here into the CMS's models folder and restart it. Everyone who signs
+in then has a private wiki, written in the admin ("Personal" in the rail) and shown by this site
+under `/my`. The site asks the admin API with the reader's session cookie
+(`/admin/api/collections/notes/by-path`), so it must be on the same host as the CMS. Signed out, the
+page links to `/auth/login?return_to=…`, which comes back to it; with several login providers, add
+`provider=<id>` to that link.
+
+These pages depend on a model that is not in the public spec, so the two requests are typed by hand
+in `src/sinter.types.ts`.
 
 ## When the models change
 

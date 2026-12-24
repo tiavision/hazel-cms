@@ -433,6 +433,29 @@ pub(crate) struct NewEvent<'a> {
     pub public: bool,
 }
 
+/// A collection whose recent changes to list.
+#[derive(Debug, Clone, Copy)]
+pub struct ChangesOf<'a> {
+    /// The key its entries are stored under (`Model::key`).
+    pub collection: &'a str,
+    /// The field its entries are titled by.
+    pub title_field: Option<&'a str>,
+}
+
+/// An event of the log as a list of recent changes shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecentChange {
+    pub event: ContentEvent,
+    /// The title of the draft as it is now; for a deleted entry, as it was then.
+    pub title: Option<String>,
+    /// Whether the entry (this language version) still exists.
+    pub exists: bool,
+    /// The display name of who made the change, when it is known.
+    pub by_name: Option<String>,
+    /// The edit summary of a save.
+    pub message: Option<String>,
+}
+
 /// An uploaded file's record. The bytes are in a [`crate::BlobStore`] under `hash`.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct Media {

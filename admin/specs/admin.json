@@ -259,6 +259,112 @@
         }
       }
     },
+    "/admin/api/changes": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Recent changes to content the caller may read, drafts included, newest first.",
+        "description": "Goes back as far as the event log (`event_retention_days`).",
+        "operationId": "listChanges",
+        "parameters": [
+          {
+            "name": "collections",
+            "in": "query",
+            "description": "Comma-separated collection or singleton names. Default: all the caller may read.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only changes older than this `seq` (the `next` of the previous page).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sent by the admin UI's pager; the list only goes back, by `before`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(first|next)$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Changes, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A named collection is not readable for the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such collection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/api/collections/{collection}/entries/{id}/backlinks": {
       "get": {
         "tags": [
@@ -4181,6 +4287,121 @@
               "null"
             ],
             "description": "Pass as `before` for older entries; null at the start of the log."
+          }
+        }
+      },
+      "ChangeBody": {
+        "type": "object",
+        "description": "One change to an entry.",
+        "required": [
+          "seq",
+          "at",
+          "op",
+          "collection",
+          "id",
+          "by",
+          "exists"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Increases with every change; also the `id` of the same change in `/admin/api/events`."
+          },
+          "at": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string",
+            "description": "`create`, `update`, `move` (another parent, slug or place among its siblings), `publish`,\n`unpublish` or `delete`.",
+            "pattern": "^(create|update|move|publish|unpublish|delete)$"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "The entry's id."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entry's title now; for a deleted entry, the title it had. Null when it has none."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page's path after the change."
+          },
+          "old_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the path before a `move`; the same as `path` when only its place among its\nsiblings changed."
+          },
+          "rev": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The revision the change saved or published."
+          },
+          "by": {
+            "type": "string",
+            "description": "Who made the change."
+          },
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their display name, when it is known."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The edit summary of a save."
+          },
+          "exists": {
+            "type": "boolean",
+            "description": "Whether the entry still exists."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Localized models: the language of the changed version. Left out otherwise."
+          }
+        }
+      },
+      "ChangeList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeBody"
+            }
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Pass as `before` for older changes; null when there are none."
           }
         }
       },

@@ -56,6 +56,7 @@ struct PublicFixed;
         crate::admin_auth::revoke_api_key,
         crate::admin_auth::list_audit,
         crate::events::admin_events,
+        crate::changes::list_changes,
         crate::media::upload_media,
         crate::media::list_media,
         crate::media::get_media,
@@ -93,6 +94,8 @@ struct PublicFixed;
         ApiKeyCreated,
         AuditEntryBody,
         AuditList,
+        crate::changes::ChangeBody,
+        crate::changes::ChangeList,
         ContentEventBody,
         MediaBody,
         MediaList,
@@ -412,7 +415,11 @@ fn admin_entry_schema(m: &Model, data: Value) -> Value {
 }
 
 fn public_entry_schema(m: &Model, data: Value, single: bool) -> Value {
-    let mut s = public_entry_schema_base(m, data, single);
+    with_view_schema(m, public_entry_schema_base(m, data, single))
+}
+
+/// Adds `links` and `md` ([`view_params`]) to the entry schema of a model with Markdown fields.
+fn with_view_schema(m: &Model, mut s: Value) -> Value {
     if m.has_markdown() {
         let p = &mut s["properties"];
         p["links"] = json!({
@@ -447,6 +454,25 @@ fn public_entry_schema(m: &Model, data: Value, single: bool) -> Value {
         }
     }
     s
+}
+
+/// A personal page as `by-path` returns it: the entry, plus what a site needs to show it.
+fn personal_page_schema(m: &Model, data: Value) -> Value {
+    let mut s = with_view_schema(m, admin_entry_schema(m, data));
+    s["properties"]["breadcrumbs"] = json!({
+        "type": "array",
+        "items": schema_ref("Breadcrumb"),
+        "description": "The pages above it, root first.",
+    });
+    if let Some(r) = s["required"].as_array_mut() {
+        r.push(json!("breadcrumbs"));
+    }
+    s
+}
+
+/// The schema of a type for `components.schemas`.
+fn component<T: utoipa::PartialSchema>() -> Value {
+    serde_json::to_value(T::schema()).expect("a schema serializes")
 }
 
 fn public_entry_schema_base(m: &Model, data: Value, single: bool) -> Value {
@@ -546,7 +572,7 @@ fn localize_entry(s: &mut Value, locales: &[String], admin: bool) {
 fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locales: &[String], admin: bool) {
     for m in models.iter().filter(|m| m.localized && (admin || m.public)) {
         let t = m.type_name();
-        for name in [t.clone(), format!("{t}ListItem")] {
+        for name in [t.clone(), format!("{t}ListItem"), format!("{t}Page")] {
             if let Some(s) = schemas.get_mut(&name) {
                 localize_entry(s, locales, admin);
             }
@@ -581,10 +607,12 @@ fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locale
                     "schema": { "type": "string", "enum": locales },
                 })];
                 let list = path.ends_with("/entries");
-                if method == "get" && (!admin || list) {
+                if method == "get" && (!admin || list || path.ends_with("/by-path")) {
                     extra.push(json!({
                         "name": "fallback", "in": "query",
-                        "description": if admin {
+                        "description": if admin && !list {
+                            "`true` serves the default language where the page has no version in the requested one."
+                        } else if admin {
                             "`true` lists the default language's version of entries missing in the requested one."
                         } else {
                             "`true` serves the default language where the requested one is not published."
@@ -1258,6 +1286,29 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 &tags,
             );
         }
+        if m.is_tree() && m.personal {
+            schemas[format!("{t}Page")] =
+                by_type(m, |ty| personal_page_schema(m, schema_ref(&data_name(m, ty, "Data"))));
+            let mut params = vec![json!({
+                "name": "path", "in": "query", "required": true,
+                "description": "Slugs from the root joined by `/`, e.g. `guides/setup/linux`.",
+                "schema": { "type": "string" },
+            })];
+            params.extend(view_params(m));
+            paths[format!("/admin/api/collections/{}/by-path", m.name)]["get"] = json!({
+                "operationId": format!("get{t}ByPath"),
+                "summary": format!("Get one of your own {} by path, ready to show on a site", m.label),
+                "description": "For a site that shows a signed-in person their own pages, with that person's session. `entry:` links come as site URLs unless `links=raw`, so do not save what this returns: edit the entry by its id.",
+                "tags": tags,
+                "parameters": params,
+                "responses": {
+                    "200": ok_json("The page", schema_ref(&format!("{t}Page")), false),
+                    "400": resp_ref("BadRequest"),
+                    "401": resp_ref("Unauthenticated"),
+                    "404": resp_ref("NotFound"),
+                },
+            });
+        }
         schemas[format!("{t}Revision")] = revision_schema(false, m.is_tree(), data_ref.clone());
         if m.has_types() {
             schemas[format!("{t}Revision")]["properties"]["type"] = type_schema(m, "The page type at this revision.");
@@ -1284,6 +1335,11 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 },
             });
         }
+    }
+    if models.iter().any(|m| m.personal && m.is_tree()) {
+        schemas["Breadcrumb"] = component::<crate::tree::Breadcrumb>();
+        schemas["LinkInfo"] = component::<crate::wiki::LinkInfo>();
+        md_schemas(&mut schemas);
     }
     if models.iter().any(|m| m.localized) {
         schemas["TranslateBody"] = json!({

@@ -1,0 +1,75 @@
+<!-- Recent changes, newest first and by day: who did what to which entry, with the edit summary and a link
+     to what the change did. Covers every collection the user may read, or the URL's `collection`; follows
+     along live. -->
+<template>
+  <div data-tm-layout="stack" data-tm-gap="lg">
+    <sn-resource name="cmsChanges" src="/admin/api/changes?collections={$url.collection || null}" select="items" key="seq"
+                 paginate="{ append: { before: $item.seq }, size: 50, more: 'next' }"></sn-resource>
+    <sn-sync src="/admin/api/events" heartbeat="30s">
+      <sn-event name="content" resource="cmsChanges" op="refresh"></sn-event>
+      <sn-event name="reset" resource="cmsChanges" op="refresh"></sn-event>
+    </sn-sync>
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <h1 data-tm-grow>Recent changes</h1>
+    </div>
+    <search>
+      <label>
+        <span data-tm-sr-only>Collection</span>
+        <select data-sn-model="$url.collection">
+          <option value="">Everything</option>
+          <template data-sn-for="m in cmsModels">
+            <option data-sn-attr="{ value: m.name }" data-sn-text="m.label"></option>
+          </template>
+        </select>
+      </label>
+    </search>
+    <template data-sn-if="$meta.cmsChanges.error">
+      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="$meta.cmsChanges.error.status == 404 ? 'There is no collection with this name.' : $meta.cmsChanges.error.message"></div>
+    </template>
+    <template data-sn-for="d in cms.changeDays(cmsChanges)" data-sn-key="d.day">
+      <section data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ 'aria-label': d.day }">
+        <h2 data-sn-text="d.day"></h2>
+        <ol data-tm-list>
+          <template data-sn-for="c in d.items" data-sn-key="c.seq">
+            <li data-tm-layout="stack" data-tm-gap="xs">
+              <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+                <template data-sn-if="c.exists">
+                  <template data-sn-if="cms.isSingleton(c, cmsModels)">
+                    <a data-sn-href="/__sintera__/admin/s/{c.collection}?locale={c.locale || null}" data-sn-text="cms.changeTitle(c, cmsModels)"></a>
+                  </template>
+                  <template data-sn-else>
+                    <a data-sn-href="/__sintera__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}" data-sn-text="cms.changeTitle(c, cmsModels)"></a>
+                  </template>
+                </template>
+                <template data-sn-else><strong data-sn-text="cms.changeTitle(c, cmsModels)"></strong></template>
+                <small data-tm-muted data-sn-text="cms.modelLabels(cmsModels)[c.collection] ?? c.collection"></small>
+                <template data-sn-if="c.locale"><span data-tm-badge data-sn-attr="{ title: cms.localeName(c.locale ?? '') }" data-sn-text="(c.locale ?? '').toUpperCase()"></span></template>
+                <span data-tm-grow></span>
+                <template data-sn-if="cms.hasDiff(c)">
+                  <template data-sn-if="cms.isSingleton(c, cmsModels)">
+                    <a data-sn-href="/__sintera__/admin/s/{c.collection}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
+                  </template>
+                  <template data-sn-else>
+                    <a data-sn-href="/__sintera__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
+                  </template>
+                </template>
+              </div>
+              <span data-tm-muted data-sn-text="cms.changeTime(c.at) + ' · ' + cms.changeText(c)"></span>
+              <template data-sn-if="c.message"><q data-sn-text="c.message"></q></template>
+            </li>
+          </template>
+        </ol>
+      </section>
+    </template>
+    <p data-sn-show="$meta.cmsChanges.loading && !cmsChanges.length" aria-busy="true">Loading…</p>
+    <template data-sn-if="$meta.cmsChanges.hasNext">
+      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsChanges, 'next')">Show more</button>
+    </template>
+    <div role="status">
+      <template data-sn-if="$meta.cmsChanges.loadedAt && !cmsChanges.length && !$meta.cmsChanges.loading">
+        <p data-tm-muted>No changes lately.</p>
+      </template>
+    </div>
+  </div>
+</template>

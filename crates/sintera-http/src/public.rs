@@ -234,13 +234,25 @@ pub async fn by_path(
     if !m.is_tree() {
         return Err(ApiError::not_found(format!("`{name}` is not a tree")));
     }
-    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query.as_deref().unwrap_or(""))
-        .map_err(|_| ApiError::bad_request("malformed query string"))?;
-    let path = pairs
+    let path = path_param(query.as_deref())?;
+    one(
+        &state,
+        &headers,
+        &m,
+        Lookup::PublishedPath(&path),
+        query.as_deref(),
+        &lp,
+    )
+    .await
+}
+
+/// The page path in `?path=`, without slashes around it.
+pub(crate) fn path_param(query: Option<&str>) -> Result<String, ApiError> {
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query.unwrap_or("")).map_err(|_| ApiError::bad_request("malformed query string"))?;
+    pairs
         .into_iter()
         .find(|(k, _)| k == "path")
-        .map(|(_, v)| v)
-        .ok_or_else(|| ApiError::bad_request("`path` is required, e.g. `?path=guides/setup`"))?;
-    let path = path.trim_matches('/');
-    one(&state, &headers, &m, Lookup::PublishedPath(path), query.as_deref(), &lp).await
+        .map(|(_, v)| v.trim_matches('/').to_owned())
+        .ok_or_else(|| ApiError::bad_request("`path` is required, e.g. `?path=guides/setup`"))
 }

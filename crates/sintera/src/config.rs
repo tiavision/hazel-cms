@@ -31,8 +31,8 @@ pub struct Config {
     pub admin_ui: bool,
     /// Revisions kept per entry, besides every revision that was published. 0 keeps all.
     pub keep_revisions: u32,
-    /// Days the event log keeps changes for clients that reconnect (the SSE streams resume
-    /// from it). 0 keeps all.
+    /// Days the event log keeps changes, for the admin's "Recent changes" and for clients that
+    /// reconnect (the SSE streams resume from it). 0 keeps all.
     pub event_retention_days: u32,
     /// The key that encrypts webhook signing secrets, 32 bytes in base64 (e.g. from
     /// `openssl rand -base64 32`). Best set from the environment (`SINTERA_CMS__SECRET_KEY`).
@@ -104,7 +104,7 @@ impl Default for Config {
             auth: sintera_http::AuthConfig::default(),
             admin_ui: true,
             keep_revisions: 50,
-            event_retention_days: 7,
+            event_retention_days: 30,
             secret_key: None,
             secret_key_file: None,
             search: SearchConfig::default(),

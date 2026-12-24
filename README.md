@@ -123,7 +123,13 @@ number, toggle, date, date-time, select, tags, Markdown with preview, relation p
 media arrives in M6). Validation errors appear at their fields and in a summary that links to
 them; a save over someone else's newer revision offers "Load their version" or "Save mine over
 it". Authors are not offered Publish. Under the form, the history lists each revision with its
-author, time and edit summary, shows an old one's fields, and restores it as the draft.
+author, time and edit summary, shows an old one's fields, and restores it as the draft. "Changes"
+shows what a save changed, line by line with the changed words marked, and compares any two
+revisions (`?compare=3..5` in the address).
+
+"Recent changes" lists who did what lately in every collection you may read, newest first, with
+edit summaries and a link to what each save changed. It reads the event log, so it goes back
+`event_retention_days` (default 30).
 
 [Personal collections](#content-models) have a section of their own in the rail, and no Publish,
 Schedule, Preview or status.
@@ -258,8 +264,14 @@ fields:
   read the database file can read them.
 - Any role can write in their own, authors included; a user limited to some collections needs the
   model's name in that list.
-- They are never public, published, scheduled or previewed. A site that shows someone their
-  personal wiki reads the admin API with that person's session.
+- They are never public, published, scheduled or previewed.
+- A site can show a signed-in person their own wiki: it reads the admin API with that person's
+  session cookie, so it must share the CMS's host. `GET /admin/api/collections/notes/by-path?path=…`
+  returns a page ready to show, with what the public API adds to a published one: `breadcrumbs`,
+  `links`, `?md=tree`, and `entry:` links as site URLs (`x-cms-url`, e.g. `/my/{path}`). Links to
+  shared pages lead to their published copies. `…/notes/tree` lists the pages. A 401 names the
+  sign-in page (`login_url`); `/auth/login?return_to=/my` comes back to the site. The
+  [example site](examples/site/README.md) does all this under `/my`.
 - Personal pages may link to shared ones, and the shared page's backlinks show such a link to its
   owner only. Shared pages cannot relate to personal ones.
 - Files uploaded from a personal page are [personal too](#media).
@@ -306,6 +318,8 @@ honour `If-None-Match`.
 | `POST …/entries/{id}/publish`, `…/unpublish` | Copy the draft to the published copy, or remove it. |
 | `GET, PUT /admin/api/singletons/{name}` and `…/publish`, `…/unpublish` | Singletons. |
 | `GET /admin/api/collections/{tree}/tree`, `POST …/entries/{id}/move` | The whole tree with drafts; move a page (`{ "parent_id", "after" }`). |
+| `GET /admin/api/collections/{personal tree}/by-path?path=` | One of the caller's own pages, ready to show on a site ([Personal collections](#content-models)). |
+| `GET /admin/api/changes?collections=a,b` (`limit`, `before`) | Recent changes, newest first: what was done to which entry, by whom, with the edit summary. Only collections the caller may read. |
 | `GET …/entries/{id}/backlinks`, `GET /admin/api/search?q=` | Drafts that link here; search drafts. The list also takes `links=broken\|orphans`. |
 | `GET /admin/api/models`, `/admin/api/models/{name}` | Models with their compiled schemas. |
 | `POST /admin/api/media` (multipart `file`, `alt`) | Upload into the media library. `GET` lists it (`q`, `type=image`, `mine=true`, `cursor`). |
@@ -581,7 +595,7 @@ data: {"seq":42,"at":"2026-01-21T10:00:00Z","op":"move","collection":"pages","id
 - **Resume.** A client that reconnects with `Last-Event-ID` (browsers send it on their own) or
   `?after=<seq>` gets every change after that id in order, then the live stream, with no gap
   and no duplicate.
-- **Reset.** The log keeps `event_retention_days` (default 7; 0 keeps all). A client resuming
+- **Reset.** The log keeps `event_retention_days` (default 30; 0 keeps all). A client resuming
   from an id older than that, or from an unknown id, first gets an `event: reset`: it should
   reload what it shows.
 - **Idle streams.** An idle stream sends `event: heartbeat` every 25 seconds.

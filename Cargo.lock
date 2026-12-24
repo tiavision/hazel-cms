@@ -3833,6 +3833,7 @@ dependencies = [
  "http",
  "http-body-util",
  "image",
+ "jsonschema",
  "openidconnect",
  "reqwest 0.12.28",
  "serde",

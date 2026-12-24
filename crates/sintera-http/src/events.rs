@@ -17,6 +17,7 @@ use axum::response::IntoResponse;
 use axum::response::sse::{Event, Sse};
 use serde::Serialize;
 use serde_json::json;
+use sintera_core::Model;
 use sintera_store::{ContentEvent, Store};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -181,32 +182,47 @@ pub async fn admin_events(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     let q = EventsQuery::parse(query.as_deref(), &headers)?;
-    let readable = state.readable_models(&access);
-    let wanted = match q.collections {
-        Some(names) => {
-            let mut wanted = Vec::new();
-            for n in names {
-                if state.models().get(&n).is_none() {
-                    return Err(ApiError::not_found(format!("no collection `{n}`")));
-                }
-                access.require(Action::Read { collection: &n })?;
-                let m = readable.iter().find(|m| m.name == n).ok_or_else(|| {
-                    ApiError::forbidden(
-                        "personal",
-                        format!("`{n}` is personal: only a signed-in person has entries there"),
-                    )
-                })?;
-                wanted.push(m.clone());
-            }
-            wanted
-        }
-        None => readable,
-    };
+    let wanted = wanted_models(&state, &access, q.collections)?;
     let allowed: HashMap<String, String> = wanted.iter().map(|m| (m.key().to_owned(), m.name.clone())).collect();
     if allowed.is_empty() {
         access.require(Action::ReadModels)?;
     }
     stream(&state, allowed, true, q.after).await
+}
+
+/// The names in a `collections=a,b` parameter.
+pub(crate) fn collection_names(v: &str) -> impl Iterator<Item = String> + '_ {
+    v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+/// The models `names` asks for (all readable ones without it), as `access` sees them: a name
+/// the caller may not read is an error, never left out silently.
+pub(crate) fn wanted_models(
+    state: &AppState,
+    access: &Access,
+    names: Option<Vec<String>>,
+) -> Result<Vec<Arc<Model>>, ApiError> {
+    let readable = state.readable_models(access);
+    let Some(names) = names else {
+        return Ok(readable);
+    };
+    let mut wanted: Vec<Arc<Model>> = Vec::new();
+    for n in names {
+        if state.models().get(&n).is_none() {
+            return Err(ApiError::not_found(format!("no collection `{n}`")));
+        }
+        access.require(Action::Read { collection: &n })?;
+        let m = readable.iter().find(|m| m.name == n).ok_or_else(|| {
+            ApiError::forbidden(
+                "personal",
+                format!("`{n}` is personal: only a signed-in person has entries there"),
+            )
+        })?;
+        if !wanted.iter().any(|w| w.name == n) {
+            wanted.push(m.clone());
+        }
+    }
+    Ok(wanted)
 }
 
 struct EventsQuery {
@@ -222,9 +238,7 @@ impl EventsQuery {
         let mut after = None;
         for (k, v) in pairs {
             match k.as_str() {
-                "collections" => collections
-                    .get_or_insert_default()
-                    .extend(v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)),
+                "collections" => collections.get_or_insert_default().extend(collection_names(&v)),
                 "after" => after = Some(parse_seq(&v, "after")?),
                 _ => return Err(ApiError::bad_request(format!("unknown query parameter `{k}`"))),
             }

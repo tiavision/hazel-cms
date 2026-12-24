@@ -8,6 +8,7 @@
 mod blobs;
 mod sqlite;
 mod sqlite_auth;
+mod sqlite_changes;
 mod sqlite_media;
 mod sqlite_personal;
 mod sqlite_search;
@@ -197,6 +198,15 @@ pub trait Store: Send + Sync + 'static {
 
     /// The oldest and newest `seq` in the event log; `None` while it is empty.
     async fn event_bounds(&self) -> Result<Option<(i64, i64)>>;
+
+    /// The newest events of `collections` first, older than the event `before` when given, each
+    /// with what people need to recognise it: the entry's title, who made it and why.
+    async fn recent_changes(
+        &self,
+        collections: &[ChangesOf<'_>],
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<RecentChange>>;
 
     /// Deletes events older than `before` (RFC 3339), always keeping the newest one.
     async fn prune_events(&self, before: &str) -> Result<u64>;

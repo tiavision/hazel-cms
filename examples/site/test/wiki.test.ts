@@ -7,4 +7,5 @@ test('paths from URL segments', () => {
   expect(wiki.ancestors('a/b/c')).toEqual(['a', 'a/b']);
   expect(wiki.titleAt([{ path: 'a', data: { title: 'A' } }], 'a')).toBe('A');
   expect(wiki.titleAt([], 'a/b')).toBe('b');
+  expect([wiki.myHref('a/b'), wiki.myHref('')]).toEqual(['/my/a/b', '/my']);
 });

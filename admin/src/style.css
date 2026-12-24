@@ -101,3 +101,44 @@
 .cms-tree-title[data-al-drag] {
   cursor: grab;
 }
+/* What changed between two revisions: a line per line of text, the changed words marked. */
+.cms-diff {
+  border: 1px solid color-mix(in oklab, currentColor 15%, transparent);
+  border-radius: var(--tm-radius);
+  overflow: hidden;
+}
+.cms-diff > div {
+  position: relative;
+  min-block-size: 1lh;
+  padding-inline: 1.75rem var(--tm-space-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cms-diff > div::before {
+  position: absolute;
+  inset-inline-start: 0.625rem;
+}
+/* The tone (danger, success) is set on the line. */
+.cms-diff > :is(.cms-diff-del, .cms-diff-add) {
+  background: var(--tm-tone-soft);
+}
+.cms-diff > .cms-diff-del::before {
+  content: '−' / '';
+}
+.cms-diff > .cms-diff-add::before {
+  content: '+' / '';
+}
+.cms-diff mark {
+  color: inherit;
+  background: color-mix(in oklab, var(--tm-tone) 30%, transparent);
+  border-radius: 2px;
+}
+.cms-diff > .cms-diff-gap {
+  font-size: 0.875em;
+  opacity: 0.7;
+  background: color-mix(in oklab, currentColor 5%, transparent);
+}
+/* Focused from a link to it, for screen readers; nothing to act on. */
+#cms-compare-title:focus {
+  outline: none;
+}
