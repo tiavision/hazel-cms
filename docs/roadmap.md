@@ -169,6 +169,22 @@ written to every variant in the same transaction.
 - Events, webhooks and `entry:` links carry the locale; a link resolves to the same locale, then
   to the default.
 
+**Built**. Differences from the plan above:
+- Each language's version is a row of its own (`id` is the row, `entry_id` the shared id, the
+  first version's row id equals the entry id). Revisions and links are keyed by the row.
+- Tree structure is per language too: a parent must exist in the same language, and a move
+  changes only that language. Page types are per version as well; a copy keeps the type.
+- "Translate from …" is `POST …/entries/{id}/translations` (`{ locale, from? }`), a copy that
+  stays a draft. A missing version is a 404 `not_translated` naming the languages it has.
+- A shared field written into another language records a revision there ("Shared fields changed
+  in the `de` version") and an `update` event; that version's links and search rows are not
+  recomputed (shared fields are meant for dates, owners, media).
+- The admin's list falls back to the default language for entries missing in the chosen one and
+  shows a badge per language; relation pickers and titles stay in the default language.
+- Search covers one language at a time. Export writes `<locale>/<model>/…`; import reads it back
+  (`--locale` for loose files). MCP tools take `locale`; MCP resources stay default-language only.
+- Startup moves rows when `localized` is switched on (to the default language) or off.
+
 **What the milestones before M11 leave room for:** webhook payloads, the links table and the search index get a
 `locale` field or column from the start (always the default until M11), so M11 changes no public
 shape and needs no table rebuild beyond the entries' unique indexes.

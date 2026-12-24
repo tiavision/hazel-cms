@@ -18,6 +18,8 @@ data_dir = "data"
 models_dir = "models"
 # Serve the admin UI at {base_path}/admin/.
 # admin_ui = true
+# Content languages, the default first. Models with `localized: true` keep a version per language.
+# locales = ["en", "de"]
 # Revisions kept per entry besides every published one (0 keeps all).
 # keep_revisions = 50
 # Days the event log keeps changes for event streams that reconnect (0 = keep all).

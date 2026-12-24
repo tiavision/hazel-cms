@@ -267,6 +267,50 @@ own: `x-cms-revisions: all` (a wiki keeps its whole history) or a number. Restor
 revision saves its data as a new draft; the published copy waits for the next publish. The
 public API leaves out relations to entries that are not published.
 
+## Languages
+
+Configure the content languages, the default first, and let a model opt in:
+
+```toml
+[cms]
+locales = ["en", "de"]
+```
+
+```yaml
+# models/docs.yaml
+kind: tree
+localized: true
+x-cms-url: /{locale}/docs/{path}
+fields:
+  title: { type: string, required: true }
+  owner: { type: string, x-cms-localized: false }   # the same in every language
+```
+
+An entry keeps one id, and each language is a version of its own: its own draft, publish, slug,
+tree place and history. German can be published while English is still a draft. Fields with
+`x-cms-localized: false` are shared: a save writes them into every language's draft (as a new
+revision there, so a published version shows as changed).
+
+- Every entry route takes `?locale=de` (the default language without it). A version that does
+  not exist yet is a 404 with `code: not_translated` and the languages it has;
+  `POST …/entries/{id}/translations` with `{ "locale": "de", "from": "en" }` starts it as a copy.
+  New entries are created in the `?locale=` language.
+- The public API serves the published version in `?locale=`; `fallback=true` serves the default
+  language where that one is not published, on single entries and lists. Responses carry
+  `locale` and `locales` (the admin API: every language with its status).
+- Trees are per language: a page's parent must exist in the same language, and moving a page moves
+  only that language's version.
+- `entry:` links resolve to the same language, then to the default one. Search looks in one
+  language at a time (`?locale=`). Events and webhook payloads carry `locale`.
+- Export writes `<locale>/<model>/…` with `locale` in the front matter; `sintera import` reads
+  that layout back, and `--locale de` sets the language of a folder without one. MCP tools take
+  an optional `locale`.
+- The admin shows a badge per language on the entry (click to switch), offers "Copy from …" for
+  a missing language, and gives lists a language filter.
+
+Turning `localized` on for a model with entries moves them to the default language; turning it
+off keeps the default language's versions (the others stay in the database, unused).
+
 ## Wiki
 
 The `pages` model is a wiki: a tree with Markdown bodies that link to each other.
@@ -570,7 +614,7 @@ commands.
 | ✅ M8 | Wiki: tree navigation and breadcrumbs, `entry:` links and backlinks, FTS5 search, stored Markdown tree, move events, export. |
 | ✅ M9 | Page types for tree collections: one form per type, allowed child types, a template per type in sinter. `sintera import` (the other half of export). |
 | ✅ M10 | Read-only MCP endpoint: search, pages by path, tree, backlinks and models for AI agents, with the caller's permissions. |
-| M11 | Localization: a variant per locale, each with its own draft and publish. |
+| ✅ M11 | Localization: a version per language, each with its own draft and publish. |
 | M12 | Admin list widget for arrays of typed objects (no page builder). |
 | ✅ M13 | Image sizes and formats on request, shaped for sinter's `images.remote`. |
 | M14 | Preview links for drafts, scheduled publish and unpublish. |
