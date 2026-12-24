@@ -18,6 +18,8 @@ export type {
   Pick as CmsPick,
   WebhookForm as CmsWebhookForm,
   ModelChoice as CmsModelChoice,
+  TreeNode as CmsTreeNode,
+  Backlink as CmsBacklink,
 } from './model';
 export type { Saved as CmsSaved } from './api';
 

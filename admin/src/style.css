@@ -20,3 +20,37 @@
   border-radius: var(--tm-radius);
   text-align: center;
 }
+/* Media fields: small previews in a row, not full-width ones. */
+.cms-media-list > li {
+  inline-size: 10rem;
+}
+.cms-media-list .cms-thumb {
+  max-block-size: 7.5rem;
+}
+/* The page tree: one row per page, indented by depth. */
+.cms-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cms-tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--tm-space-sm);
+  padding-block: var(--tm-space-xs);
+  padding-inline-start: calc(var(--depth, 0) * 1.5rem);
+  border-block-end: 1px solid color-mix(in oklab, currentColor 10%, transparent);
+}
+.cms-tree-leaf {
+  inline-size: 2rem;
+  flex: none;
+}
+.cms-tree-title {
+  flex: 1;
+  min-inline-size: 0;
+}
+/* Search hits inside a snippet. */
+.cms-snippet mark {
+  background: color-mix(in oklab, var(--tm-accent, #fc0) 30%, transparent);
+  color: inherit;
+}

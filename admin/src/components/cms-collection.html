@@ -1,16 +1,22 @@
 <!-- A collection's cmsEntries: the model's list columns, a status badge, search on the title field, a status
-     filter, sorting by a column and "Show more". The search, filter and sort live in the URL. -->
+     filter, link filters (broken links, orphans), sorting by a column and "Show more". The search, filters
+     and sort live in the URL. A tree collection shows its pages as a tree until a search or filter is set;
+     then it lists the matches flat, with their paths. -->
 <template data-sn-props="{ collection: string }">
   <div data-tm-layout="stack" data-tm-gap="lg">
   <sn-resource name="cmsModel" src="/admin/api/models/{collection}"></sn-resource>
     <sn-resource name="cmsEntries"
-                 src="/admin/api/collections/{collection}/entries?q={$url.q || null}&status={$url.status || null}&sort={$url.sort || null}&fields={cms.listFields(cmsModel)}"
-                 when="cmsModel" select="items" key="id"
+                 src="/admin/api/collections/{collection}/entries?q={$url.q || null}&status={$url.status || null}&links={$url.links || null}&sort={$url.sort || null}&fields={cms.listFields(cmsModel)}"
+                 when="cmsModel && !cms.showTree(cmsModel, $url)" select="items" key="id"
                  paginate="{ append: { cursor: $item.cursor }, size: 25, more: 'next' }"></sn-resource>
+    <sn-resource name="cmsTree" src="/admin/api/collections/{collection}/tree" select="items" key="id"
+                 when="cms.showTree(cmsModel, $url)"></sn-resource>
     <!-- Live: any change in this collection, by anyone, reloads the list; so does a reset (missed events). -->
     <sn-sync src="/admin/api/events?collections={collection}" heartbeat="30s">
       <sn-event name="content" resource="cmsEntries" op="refresh"></sn-event>
       <sn-event name="reset" resource="cmsEntries" op="refresh"></sn-event>
+      <sn-event name="content" resource="cmsTree" op="refresh"></sn-event>
+      <sn-event name="reset" resource="cmsTree" op="refresh"></sn-event>
     </sn-sync>
 
     <div data-tm-layout="row" data-tm-gap="sm">
@@ -36,8 +42,23 @@
           <option value="published">Published</option>
         </select>
       </label>
+      <template data-sn-if="cms.hasMarkdown(cmsModel)">
+        <label>
+          <span data-tm-sr-only>Links</span>
+          <select data-sn-model="$url.links">
+            <option value="">Any links</option>
+            <option value="broken">Broken links</option>
+            <option value="orphans">Not linked from anywhere</option>
+          </select>
+        </label>
+      </template>
     </search>
 
+    <template data-sn-if="cms.showTree(cmsModel, $url)">
+      <cms-tree data-sn-with="{ collection, items: cmsTree }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
+    </template>
+    <template data-sn-else>
+    <div data-tm-scroll>
     <table>
       <thead>
         <tr>
@@ -69,14 +90,16 @@
         </template>
       </tbody>
     </table>
-    <div role="status">
-      <template data-sn-if="$meta.cmsEntries.loadedAt && !cmsEntries.length && !$meta.cmsEntries.loading">
-        <p data-tm-muted data-sn-text="$url.q || $url.status ? 'Nothing matches.' : 'Nothing here yet.'"></p>
-      </template>
     </div>
     <p data-sn-show="$meta.cmsEntries.loading" aria-busy="true">Loading…</p>
     <template data-sn-if="$meta.cmsEntries.hasNext">
       <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsEntries, 'next')">Show more</button>
     </template>
+    </template>
+    <div role="status">
+      <template data-sn-if="cms.showTree(cmsModel, $url) ? $meta.cmsTree.loadedAt && !cmsTree.length : $meta.cmsEntries.loadedAt && !cmsEntries.length && !$meta.cmsEntries.loading">
+        <p data-tm-muted data-sn-text="$url.q || $url.status || $url.links ? 'Nothing matches.' : 'Nothing here yet.'"></p>
+      </template>
+    </div>
   </div>
 </template>

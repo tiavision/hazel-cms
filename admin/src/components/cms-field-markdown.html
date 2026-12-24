@@ -1,12 +1,16 @@
 <!-- Markdown, edited with sinter-richtext's <rt-editor>; the preview is drawn the way the site draws it.
      "Insert file" asks the editor for the media picker (`pick`); the chosen file goes in at the cursor.
+     "Link page" asks for the link picker (`linkto`, with the field's name); the link goes in at the cursor.
      The textarea's own native `change` (on blur) bubbles through the tag too and carries no detail: only
      the editor's event, with the text, is passed on. -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown; pick: CmsPick }">
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown; pick: CmsPick; linkto: string }">
   <div data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }">
     <!-- rt-editor names its textarea itself (label); the label above it is only visible text. -->
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-align="center">
-      <label data-sn-text="field.label"></label>
+      <label data-tm-grow data-sn-text="field.label"></label>
+      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="link"
+              data-sn-attr="{ 'aria-label': 'Link to a page from ' + field.label }"
+              data-sn-on-click="emit('linkto', field.name)">Link page</button>
       <!-- The picker inserts the chosen file at the cursor: an image, or a link to any other file. -->
       <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="image"
               data-sn-attr="{ 'aria-label': 'Insert an image or file into ' + field.label }"

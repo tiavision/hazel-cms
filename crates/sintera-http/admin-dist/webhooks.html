@@ -1,32 +1,33 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="robots" content="noindex"><title>Webhooks · sintera</title><link rel="icon" href="data:,">  <script src="/__sintera__/admin/assets/sinter-head-l2pXQel1.js"></script>
   <script src="/__sintera__/admin/assets/webhooks-head-HiFZZ_XW.js"></script>
-  <script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":["/__sintera__/admin/c/:collection\\?*#*","/__sintera__/admin/c/:collection/\\?*#*","/__sintera__/admin/c/:collection/:id\\?*#*","/__sintera__/admin/c/:collection/:id/\\?*#*","/__sintera__/admin/\\?*#*","/__sintera__/admin/login\\?*#*","/__sintera__/admin/media\\?*#*","/__sintera__/admin/s/:name\\?*#*","/__sintera__/admin/s/:name/\\?*#*","/__sintera__/admin/webhooks\\?*#*"]},{"not":{"selector_matches":"[download], [target]:not([target=\"_self\"]), [rel~=\"nofollow\"]"}}]},"eagerness":"moderate"}]}</script>
-  <link rel="stylesheet" crossorigin href="/__sintera__/admin/assets/sinter-DmvIZ4et.css">
-  <script type="module" crossorigin src="/__sintera__/admin/assets/webhooks-cBjbcuF1.js" async></script>
-  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/sinter.config-B3p2xHA2.js">
-  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/paginate-BB3vJ8GT.js">
-  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/write-through-DAnlN9EW.js">
-  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/confirm-ywQE3OPk.js">
-  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/model-CVTxa4qD.js">
+  <script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":["/__sintera__/admin/c/:collection\\?*#*","/__sintera__/admin/c/:collection/\\?*#*","/__sintera__/admin/c/:collection/:id\\?*#*","/__sintera__/admin/c/:collection/:id/\\?*#*","/__sintera__/admin/\\?*#*","/__sintera__/admin/login\\?*#*","/__sintera__/admin/media\\?*#*","/__sintera__/admin/search\\?*#*","/__sintera__/admin/s/:name\\?*#*","/__sintera__/admin/s/:name/\\?*#*","/__sintera__/admin/webhooks\\?*#*"]},{"not":{"selector_matches":"[download], [target]:not([target=\"_self\"]), [rel~=\"nofollow\"]"}}]},"eagerness":"moderate"}]}</script>
+  <link rel="stylesheet" crossorigin href="/__sintera__/admin/assets/sinter-CXz2nf_1.css">
+  <script type="module" crossorigin src="/__sintera__/admin/assets/webhooks-CS-aH9tj.js" async></script>
+  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/sinter.config-CtXO4MOd.js">
+  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/paginate-Q9q0-oCK.js">
+  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/write-through-DdLTARjj.js">
+  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/confirm-Dux6HhI3.js">
+  <link rel="modulepreload" crossorigin href="/__sintera__/admin/assets/model-DVHPJiob.js">
   </head><body><div data-tm-shell=""><nav data-tm-rail="" popover="" id="rail" aria-label="Content">
 <header><a href="/__sintera__/admin/" data-tm-rail-label=""><strong>sintera</strong></a></header>
+<a href="/__sintera__/admin/search" data-tm-icon="search"><span>Search</span></a>
 <span data-tm-caption="" data-tm-rail-label="">Collections</span>
-<!--sn 1--><!--/sn-->
+<!--sn 2--><!--/sn-->
 <span data-tm-caption="" data-tm-rail-label="">Library</span>
 <a href="/__sintera__/admin/media" data-tm-icon="image"><span>Media</span></a>
-<!--sn 3--><!--/sn-->
 <!--sn 4--><!--/sn-->
 <!--sn 5--><!--/sn-->
-<footer><span data-tm-caption="" data-tm-rail-label="" data-sn="6"></span>
-<!--sn 7--><!--/sn--></footer>
+<!--sn 6--><!--/sn-->
+<footer><span data-tm-caption="" data-tm-rail-label="" data-sn="7"></span>
+<!--sn 8--><!--/sn--></footer>
 </nav><main data-tm-layout="stack" data-tm-gap="lg" data-tm-pad="lg" data-tm-gutter=""><div role="status">
-<!--sn 8--><!--/sn--></div><div data-tm-layout="stack" data-tm-gap="lg" data-sn="9"><div data-tm-layout="row" data-tm-gap="sm"><button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button><h1 data-tm-grow="">Webhooks</h1><button type="button" data-tm-icon="plus" data-sn="10"><span>New webhook</span></button></div><p data-tm-muted="">A webhook POSTs content changes to a URL, for example to rebuild a static site. Each request is
+<!--sn 9--><!--/sn--></div><div data-tm-layout="stack" data-tm-gap="lg" data-sn="10"><div data-tm-layout="row" data-tm-gap="sm"><button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button><h1 data-tm-grow="">Webhooks</h1><button type="button" data-tm-icon="plus" data-sn="11"><span>New webhook</span></button></div><p data-tm-muted="">A webhook POSTs content changes to a URL, for example to rebuild a static site. Each request is
 signed: <code>X-CMS-Signature</code> holds <code>sha256=</code> and the HMAC-SHA256 of the body with the webhook's secret.</p><div role="status">
-<!--sn 11--><!--/sn--></div><table><thead><tr><th scope="col">Name</th><th scope="col">Sends</th><th scope="col">Status</th><th scope="col"><span data-tm-sr-only="">Actions</span></th></tr></thead><tbody>
-<!--sn 12--><!--/sn--></tbody></table><div role="status">
-<!--sn 13--><!--/sn--></div><dialog id="cms-webhook" aria-labelledby="cms-webhook-title" closedby="any" data-sn="14"><header><h2 id="cms-webhook-title" data-sn="15">New webhook</h2><button type="button" commandfor="cms-webhook" command="close" aria-label="Close"></button></header><div data-tm-layout="stack" data-tm-gap="md"><div role="alert">
-<!--sn 16--><!--/sn--></div><!--sn 17--><!--/sn--><!--sn 19--><!--/sn--></div><footer>
-<!--sn 20--><!--/sn--></footer></dialog></div></main></div><template id="sn-t-0">
+<!--sn 12--><!--/sn--></div><table><thead><tr><th scope="col">Name</th><th scope="col">Sends</th><th scope="col">Status</th><th scope="col"><span data-tm-sr-only="">Actions</span></th></tr></thead><tbody>
+<!--sn 13--><!--/sn--></tbody></table><div role="status">
+<!--sn 14--><!--/sn--></div><dialog id="cms-webhook" aria-labelledby="cms-webhook-title" closedby="any" data-sn="15"><header><h2 id="cms-webhook-title" data-sn="16">New webhook</h2><button type="button" commandfor="cms-webhook" command="close" aria-label="Close"></button></header><div data-tm-layout="stack" data-tm-gap="md"><div role="alert">
+<!--sn 17--><!--/sn--></div><!--sn 18--><!--/sn--><!--sn 20--><!--/sn--></div><footer>
+<!--sn 21--><!--/sn--></footer></dialog></div></main></div><template id="sn-t-0">
 <a data-tm-icon="folder"><span></span></a>
 </template><template id="sn-t-1">
 <span data-tm-caption="" data-tm-rail-label="">Settings</span>
@@ -88,4 +89,4 @@ Active
 </template><template id="sn-t-16"><section data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-deliveries-title"><div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="wrap"><h3 id="cms-deliveries-title" data-tm-grow="">Deliveries</h3><button type="button" data-tm-variant="secondary" data-tm-size="sm" data-tm-icon="send"><span>Send test</span></button>
 <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="refresh-cw"><span>Refresh</span></button></div><p aria-busy="true">Loading…</p><ol data-tm-layout="stack" data-tm-gap="xs" role="list" aria-label="Deliveries">
 <!--sn--><!--/sn--></ol><!--sn--><!--/sn--><!--sn--><!--/sn--></section></template><template id="sn-t-17"><li data-tm-layout="stack" data-tm-gap="xs"><div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center"><span data-tm-badge=""></span><span></span><span data-tm-muted="" data-tm-grow=""></span><!--sn--><!--/sn--></div><!--sn--><!--/sn--><details><summary>Payload</summary><pre><code></code></pre></details></li></template><template id="sn-t-18"><button type="button" data-tm-variant="secondary" data-tm-size="sm">Retry now</button></template><template id="sn-t-19"><small data-tm-tone="danger"></small></template><template id="sn-t-20"><p data-tm-muted="">Nothing sent yet.</p></template><template id="sn-t-21"><button type="button" data-tm-variant="secondary" data-tm-self="start">Show more</button></template><template id="sn-t-22"><div data-tm-layout="row" data-tm-gap="sm"><button type="button" data-tm-variant="ghost" data-tm-icon="lock">New secret</button>
-<button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2">Delete</button></div></template><script type="application/json" data-sn="21">null</script><script type="application/json" data-sn="22">{"name":"","url":"","collections":[],"ops":["publish","unpublish","delete"],"drafts":false,"active":true,"saved":false}</script></body></html>
+<button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2">Delete</button></div></template><script type="application/json" data-sn="22">null</script><script type="application/json" data-sn="23">{"name":"","url":"","collections":[],"ops":["publish","unpublish","delete"],"drafts":false,"active":true,"saved":false}</script></body></html>

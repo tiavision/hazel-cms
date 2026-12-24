@@ -4,18 +4,24 @@
      saved meanwhile), and asks before leaving with unsaved changes. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
-       data-sn-state="{ form: cms.newForm(), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia() }">
+       data-sn-state="{ form: cms.newForm($url.parent), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef() }">
     <sn-resource name="cmsModel" src="/admin/api/models/{model}"></sn-resource>
     <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}" when="!singleton && id && id != 'new'"
                  then="form = cms.loadedForm(form, $result)"></sn-resource>
     <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}" when="singleton"
                  then="form = cms.loadedForm(form, $result)"></sn-resource>
     <sn-resource name="cmsRefs" type="CmsTitles" call="cmsApi.refTitles(cms.refTargets(cmsModel, cmsModels, form.base, form.baseParent))" when="cmsModel"></sn-resource>
+    <sn-resource name="cmsBacklinks" src="/admin/api/collections/{model}/entries/{id}/backlinks" select="items" key="id"
+                 when="!singleton && id && id != 'new' && cms.hasMarkdown(cmsModel)"></sn-resource>
     <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsOf(cmsModel), form.draft))" when="cmsModel"></sn-resource>
     <cms-unsaved data-sn-with="{ dirty: cms.formDirty(form) }"></cms-unsaved>
     <!-- One media picker for every media and Markdown field: `pick` says which field asked, and how. -->
     <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null }"
                       data-sn-on-choose="chosen = $event.detail; form.draft = cms.draftWithMedia(form.draft, pick, $event.detail.id); pick?.into == 'markdown' && run('cms-insert-media')"></cms-media-picker>
+    <!-- One link picker for every Markdown field: `linkField` says which field asked. -->
+    <cms-link-picker data-sn-on-choose="linkTo = $event.detail; run('cms-insert-link')"></cms-link-picker>
+    <span hidden id="cms-insert-link" data-sn-call="cmsApi.insertInline('cms-' + (linkField ?? ''), linkTo ? cms.entryLink(linkTo) : '')"
+          data-sn-when="linkField && linkTo"></span>
     <span hidden id="cms-insert-media" data-sn-call="cmsApi.insertText('cms-' + (pick?.field ?? ''), chosen ? cms.mediaMarkdown(chosen) : '')"
           data-sn-when="pick && chosen"></span>
 
@@ -48,6 +54,24 @@
           </div>
         </div>
       </template>
+      <template data-sn-if="linked">
+        <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="sm">
+          <strong data-sn-text="linked.length == 1 ? 'One page links here.' : linked.length + ' pages link here.'"></strong>
+          <span>Deleting this entry breaks their links (they show as missing pages).</span>
+          <ul>
+            <template data-sn-for="b in linked">
+              <li><a data-sn-href="/__sintera__/admin/c/{b.collection}/{b.id}" data-sn-text="b.title ?? b.path ?? b.id"></a></li>
+            </template>
+          </ul>
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+            <button type="button" data-tm-variant="secondary" data-sn-on-click="linked = null">Keep it</button>
+            <button type="button" data-tm-variant="outline" data-tm-tone="danger"
+                    data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, true)"
+                    data-sn-then="linked = null; form = cms.newForm(); navigate('/__sintera__/admin/c/' + model)"
+                    data-sn-catch="linked = null; errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Delete anyway</button>
+          </div>
+        </div>
+      </template>
       <template data-sn-if="cms.hasErrors(errors)">
         <div data-tm-callout data-tm-tone="danger" data-tm-layout="stack" data-tm-gap="xs">
           <strong>Not saved. Please check:</strong>
@@ -62,9 +86,9 @@
     </div>
 
     <form id="cms-save" novalidate data-tm-layout="stack" data-tm-gap="md"
-          data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, form)"
+          data-sn-call="cmsApi.save(model, id == 'new' ? null : id, singleton ?? false, form, message)"
           data-sn-when="cmsModel && !conflict"
-          data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; id == 'new' && navigate('/__sintera__/admin/c/' + model + '/' + $result.id, { replace: true })"
+          data-sn-then="form = cms.savedForm($result); errors = cms.NO_ERRORS; message = ''; id == 'new' && navigate('/__sintera__/admin/c/' + model + '/' + $result.id, { replace: true })"
           data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">
       <template data-sn-if="cmsModel?.kind == 'tree'">
         <div data-sn-on-edit="form.parent = String($event.detail ?? '')">
@@ -73,7 +97,8 @@
       </template>
       <template data-sn-for="f in cms.fieldsOf(cmsModel)">
         <div data-sn-on-edit="form.draft[f.name] = $event.detail; errors = cms.withoutError(errors, f.name)"
-             data-sn-on-pick="pick = $event.detail; openDialog('cms-media-picker')">
+             data-sn-on-pick="pick = $event.detail; openDialog('cms-media-picker')"
+             data-sn-on-linkto="linkField = $event.detail; linkTo = null; openDialog('cms-link-picker')">
           <template data-sn-if="f.widget == 'relation'">
             <cms-field-relation data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), titles: cmsRefs ?? {}, titleField: cms.titleFieldOf(cmsModels, f.relation) }"></cms-field-relation>
           </template>
@@ -88,7 +113,11 @@
         </div>
       </template>
 
-      <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-sticky="bottom" data-tm-pad="sm">
+      <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-sticky="bottom" data-tm-pad="sm" data-tm-align="center">
+        <label data-tm-grow>
+          <span data-tm-sr-only>What changed (optional, kept in the history)</span>
+          <input type="text" maxlength="500" placeholder="What changed? (optional)" data-sn-model="message">
+        </label>
         <button data-sn-attr="{ disabled: !cmsModel || (!!form.entry && !cms.formDirty(form)) }" data-sn-text="form.entry ? 'Save draft' : 'Create draft'"></button>
         <template data-sn-if="form.entry && cmsMe?.role != 'author'">
           <button type="button" data-tm-variant="secondary"
@@ -106,9 +135,9 @@
         <template data-sn-if="form.entry && !singleton">
           <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
                   data-sn-confirm="'Delete “' + cms.titleOf(form.entry, cmsModel) + '”? This cannot be undone.'"
-                  data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0)"
+                  data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, false)"
                   data-sn-then="form = cms.newForm(); navigate('/__sintera__/admin/c/' + model)"
-                  data-sn-catch="errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Delete</button>
+                  data-sn-catch="linked = cms.linkedOf($error); errors = cms.formErrors($error); conflict = cms.conflictOf($error)">Delete</button>
         </template>
       </div>
       <template data-sn-if="form.entry">
@@ -116,6 +145,9 @@
       </template>
     </form>
 
+    <template data-sn-if="form.entry && !singleton && cms.hasMarkdown(cmsModel)">
+      <cms-backlinks data-sn-with="{ items: cmsBacklinks, loaded: !!$meta.cmsBacklinks.loadedAt }"></cms-backlinks>
+    </template>
     <cms-history data-sn-with="{ model, id: form.entry?.id ?? '', singleton: singleton ?? false, rev: form.entry?.rev ?? 0, publishedAt: form.entry?.published_at ?? null, dirty: cms.formDirty(form), fields: cms.fieldsOf(cmsModel), titles: cmsRefs ?? {} }"
                  data-sn-on-restored="form = cms.savedForm($event.detail); errors = cms.NO_ERRORS; conflict = null"></cms-history>
   </div>

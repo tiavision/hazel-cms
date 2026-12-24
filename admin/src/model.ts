@@ -462,8 +462,10 @@ export interface SavedLike extends EntryLike {
   parent_id?: string | null;
 }
 
-export function newForm(): Form {
-  return { entry: null, draft: {}, base: {}, parent: '', baseParent: '' };
+/** A new entry's form; `parent` places a new tree page under that page. */
+export function newForm(parent?: string | null): Form {
+  const p = parent ?? '';
+  return { entry: null, draft: {}, base: {}, parent: p, baseParent: p };
 }
 
 /** The form for an entry as saved. */
@@ -815,3 +817,152 @@ export interface ModelChoice {
   name: string;
   label: string;
 }
+
+// Wiki: the page tree, moves, links and search -------------------------------------------------
+
+/** A page in the admin tree (`GET …/tree`), in tree order. */
+export interface TreeNode {
+  id: string;
+  parent_id?: string | null;
+  title?: string | null;
+  slug: string;
+  path: string;
+  position: string;
+  depth: number;
+  children: number;
+  status: string;
+  published: boolean;
+}
+
+/** A row of the tree view: the node, whether it is open, and the label to show. */
+export interface TreeRow {
+  node: TreeNode;
+  open: boolean;
+  label: string;
+}
+
+/** The rows to show: every page whose ancestors are all open (`closed` lists the closed ones). */
+export function treeRows(items: readonly TreeNode[] | null | undefined, closed: readonly string[]): TreeRow[] {
+  const shut = new Set(closed);
+  const out: TreeRow[] = [];
+  // Depth of the closed page whose subtree is being skipped, or 0.
+  let skipBelow = 0;
+  for (const node of items ?? []) {
+    if (skipBelow && node.depth > skipBelow) continue;
+    skipBelow = 0;
+    const open = !shut.has(node.id);
+    out.push({ node, open, label: node.title || node.slug || node.id });
+    if (!open && node.children > 0) skipBelow = node.depth;
+  }
+  return out;
+}
+
+export function noIds(): string[] {
+  return [];
+}
+
+/** `closed` with `id` opened or closed. */
+export function flipped(closed: readonly string[], id: string): string[] {
+  return closed.includes(id) ? closed.filter((x) => x != id) : [...closed, id];
+}
+
+/** Every page with children closed, or none. */
+export function allClosed(items: readonly TreeNode[] | null | undefined): string[] {
+  return (items ?? []).filter((n) => n.children > 0).map((n) => n.id);
+}
+
+/** The ids of a page and every page below it. */
+function subtree(items: readonly TreeNode[], id: string): Set<string> {
+  const out = new Set<string>([id]);
+  for (const n of items) if (n.parent_id && out.has(n.parent_id)) out.add(n.id);
+  return out;
+}
+
+/** Where a page can move: the top level, or any page that is not the page itself or below it. */
+export function moveParents(items: readonly TreeNode[] | null | undefined, id: string): Choice[] {
+  const all = items ?? [];
+  const below = subtree(all, id);
+  return [
+    { value: '', label: 'Top level' },
+    ...all.filter((n) => !below.has(n.id)).map((n) => ({ value: n.id, label: `${'\u2003'.repeat(n.depth - 1)}${n.title || n.slug}` })),
+  ];
+}
+
+/** The places among the new parent's children: first, or after one of them (not the page itself). */
+export function movePlaces(items: readonly TreeNode[] | null | undefined, id: string, parent: string): Choice[] {
+  const siblings = (items ?? []).filter((n) => (n.parent_id ?? '') == parent && n.id != id);
+  return [{ value: '', label: 'First' }, ...siblings.map((n) => ({ value: n.id, label: `After “${n.title || n.slug}”` }))];
+}
+
+/** Where a page is now: its parent and the sibling before it, as the move dialog starts. */
+export interface MovePlan {
+  id: string;
+  title: string;
+  parent: string;
+  after: string;
+}
+
+export function noMove(): MovePlan | null {
+  return null;
+}
+
+export function movePlan(items: readonly TreeNode[] | null | undefined, node: TreeNode): MovePlan {
+  const parent = node.parent_id ?? '';
+  const siblings = (items ?? []).filter((n) => (n.parent_id ?? '') == parent);
+  const i = siblings.findIndex((n) => n.id == node.id);
+  return { id: node.id, title: node.title || node.slug, parent, after: i > 0 ? siblings[i - 1]!.id : '' };
+}
+
+/** The plan with another parent: placed first among its new siblings. */
+export function moveTo(plan: MovePlan, parent: string): MovePlan {
+  return { ...plan, parent, after: '' };
+}
+
+/** A page that links to another (`GET …/backlinks`). */
+export interface Backlink {
+  id: string;
+  collection: string;
+  title?: string | null;
+  path?: string | null;
+  fields: string[];
+  status: string;
+}
+
+/** The entries that still link here, from a refused delete (409 `entry_linked`); else null. */
+export function linkedOf(error: { status: number | null; body: unknown } | null): Backlink[] | null {
+  if (!error || error.status != 409) return null;
+  const body = error.body as { code?: string; backlinks?: Backlink[] } | null;
+  return body?.code == 'entry_linked' ? (body.backlinks ?? []) : null;
+}
+
+export function noLinked(): Backlink[] | null {
+  return null;
+}
+
+/** A Markdown link to an entry, as the link picker inserts it. */
+export function entryLink(ref: { id: string; title: string }): string {
+  const label = ref.title.replace(/([\\[\]])/g, '\\$1');
+  return `[${label}](entry:${ref.id})`;
+}
+
+/** Which Markdown field asked for a link, or null. */
+export function noLinkPick(): string | null {
+  return null;
+}
+
+/** A search result's snippet, cut at the matches. */
+export interface SnippetPart {
+  text: string;
+  hit: boolean;
+}
+
+/** Whether a model has a Markdown field (and so links between entries). */
+export function hasMarkdown(model: ModelLike | null | undefined): boolean {
+  return fieldsOf(model).some((f) => f.widget == 'markdown');
+}
+
+/** Whether a collection's list shows the page tree: a tree, with no search or filter set. */
+export function showTree(model: { kind: string } | null | undefined, url: { q?: string | null; status?: string | null; links?: string | null }): boolean {
+  return model?.kind == 'tree' && !url.q && !url.status && !url.links;
+}
+export const noRef = (): Ref | null => null;

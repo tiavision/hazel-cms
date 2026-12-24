@@ -137,7 +137,7 @@ test('an editor creates, edits and saves a page, with validation errors and a co
 
   // The list: both, then the one a search finds.
   await page.goto(`${ORIGIN}/cms/admin/c/pages`);
-  await expect.poll(() => page.locator('tbody tr').count()).toBe(2);
+  await expect.poll(() => page.getByRole('list', { name: 'Pages' }).getByRole('listitem').count()).toBe(2);
   await page.getByRole('searchbox', { name: /search/i }).fill('inst');
   await expect.poll(() => page.locator('tbody tr').allInnerTexts()).toEqual([expect.stringContaining('Install')]);
 
@@ -222,7 +222,8 @@ test('the list follows changes made by someone else, without a reload', async ()
   const eli = await signedIn('eli');
   await ana.page.goto(`${ORIGIN}/cms/admin/c/pages`);
   await expect.poll(() => ana.page.getByRole('heading', { level: 1 }).textContent()).toBe('Pages');
-  const rows = ana.page.getByRole('row').filter({ hasText: 'Made elsewhere' });
+  // Pages are a tree: one list item per page.
+  const rows = ana.page.getByRole('listitem').filter({ hasText: 'Made elsewhere' });
   expect(await rows.count()).toBe(0);
 
   const write = (method: 'post' | 'patch', path: string, data: unknown) =>

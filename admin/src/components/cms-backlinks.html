@@ -1,0 +1,20 @@
+<!-- The entries whose drafts link to this one (`items`, from `GET …/backlinks`). -->
+<template data-sn-props="{ items: CmsBacklink[]; loaded: boolean }">
+  <section data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-backlinks-title">
+    <h2 id="cms-backlinks-title" data-tm-caption>Linked from</h2>
+    <template data-sn-if="items.length">
+      <ul data-tm-list>
+        <template data-sn-for="b in items">
+          <li data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+            <a data-tm-grow data-sn-href="/__sintera__/admin/c/{b.collection}/{b.id}" data-sn-text="b.title ?? b.path ?? b.id"></a>
+            <template data-sn-if="b.path"><small data-tm-muted data-sn-text="'/' + b.path"></small></template>
+            <template data-sn-if="b.status != 'published'"><span data-tm-badge>Draft</span></template>
+          </li>
+        </template>
+      </ul>
+    </template>
+    <template data-sn-if="loaded && !items.length">
+      <p data-tm-muted>No other page links here.</p>
+    </template>
+  </section>
+</template>

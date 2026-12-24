@@ -1,0 +1,79 @@
+<!-- A tree collection's pages (`items`, from `GET …/tree`) as an indented tree: open and close a page's
+     children, add a child page, and move a page under another parent or among its siblings ("Move…"),
+     after which it emits `moved`. -->
+<template data-sn-props="{ collection: string; items: CmsTreeNode[] }" data-sn-emits="{ moved: CmsSaved }">
+  <div data-tm-layout="stack" data-tm-gap="sm"
+       data-sn-state="{ closed: cms.noIds(), plan: cms.noMove(), error: '' }">
+
+    <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="minus"
+              data-sn-on-click="closed = cms.allClosed(items)">Collapse all</button>
+      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
+              data-sn-on-click="closed = []">Expand all</button>
+    </div>
+
+    <div role="alert">
+      <template data-sn-if="error"><p data-tm-tone="danger" data-sn-text="error"></p></template>
+    </div>
+
+    <ul class="cms-tree" role="list" aria-label="Pages">
+      <template data-sn-for="r in cms.treeRows(items, closed)">
+        <li class="cms-tree-row" data-sn-style="{ '--depth': String(r.node.depth - 1) }">
+          <template data-sn-if="r.node.children > 0">
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm"
+                    data-sn-attr="{ 'data-tm-icon': r.open ? 'chevron-down' : 'chevron-right', 'aria-expanded': String(r.open), 'aria-label': (r.open ? 'Close ' : 'Open ') + r.label }"
+                    data-sn-on-click="closed = cms.flipped(closed, r.node.id)"></button>
+          </template>
+          <template data-sn-else><span class="cms-tree-leaf" aria-hidden="true"></span></template>
+          <span class="cms-tree-title" data-tm-layout="stack" data-tm-gap="none">
+            <a data-sn-href="/__sintera__/admin/c/{collection}/{r.node.id}" data-sn-text="r.label"></a>
+            <small data-tm-muted data-tm-truncate data-sn-text="'/' + r.node.path"></small>
+          </span>
+          <span data-tm-badge data-sn-let="{ s: cms.statusOf({ status: r.node.status, changed: false }) }"
+                data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
+          <a role="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
+             data-sn-href="/__sintera__/admin/c/{collection}/new?parent={r.node.id}"
+             data-sn-attr="{ 'aria-label': 'Add a page under ' + r.label, title: 'Add a page under ' + r.label }"></a>
+          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="arrow-right"
+                  data-sn-attr="{ 'aria-label': 'Move ' + r.label, title: 'Move ' + r.label }"
+                  data-sn-on-click="plan = cms.movePlan(items, r.node); error = ''; openDialog('cms-move')"></button>
+        </li>
+      </template>
+    </ul>
+
+    <dialog id="cms-move" aria-labelledby="cms-move-title" closedby="any" data-tm-layout="stack">
+      <header>
+        <h2 id="cms-move-title" data-sn-text="plan ? 'Move “' + plan.title + '”' : 'Move'"></h2>
+        <button type="button" commandfor="cms-move" command="close" aria-label="Close"></button>
+      </header>
+      <template data-sn-if="plan">
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-call="cmsApi.move(collection, plan?.id ?? '', plan?.parent ?? '', plan?.after ?? '')"
+              data-sn-then="closeDialog('cms-move'); plan = null; emit('moved', $result)"
+              data-sn-catch="error = $error.detail ?? $error.message; closeDialog('cms-move')">
+          <label>
+            <span>Parent page</span>
+            <select data-sn-on-change="plan = plan ? cms.moveTo(plan, $el.value) : null">
+              <template data-sn-for="c in cms.moveParents(items, plan?.id ?? '')">
+                <option data-sn-attr="{ value: c.value, selected: c.value == (plan?.parent ?? '') }" data-sn-text="c.label"></option>
+              </template>
+            </select>
+          </label>
+          <label>
+            <span>Place</span>
+            <select data-sn-on-change="plan = plan ? { ...plan, after: $el.value } : null">
+              <template data-sn-for="c in cms.movePlaces(items, plan?.id ?? '', plan?.parent ?? '')">
+                <option data-sn-attr="{ value: c.value, selected: c.value == (plan?.after ?? '') }" data-sn-text="c.label"></option>
+              </template>
+            </select>
+          </label>
+          <small data-tm-muted>A new parent changes the page's address. Links to it keep working; publish it to move the live page.</small>
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end">
+            <button type="button" data-tm-variant="ghost" commandfor="cms-move" command="close">Cancel</button>
+            <button>Move</button>
+          </div>
+        </form>
+      </template>
+    </dialog>
+  </div>
+</template>

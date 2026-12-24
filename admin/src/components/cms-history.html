@@ -50,6 +50,7 @@
                       data-sn-catch="error = $error.status == 409 ? 'Someone else saved meanwhile. Reload the page to see their version.' : ($error.detail ?? $error.message)">Restore</button>
             </template>
           </div>
+          <template data-sn-if="r.message"><q data-sn-text="r.message"></q></template>
           <template data-sn-if="shown?.rev == r.rev">
             <article data-sn-attr="{ 'aria-label': 'Revision ' + r.rev }"><dl data-tm-pairs>
               <template data-sn-for="f in fields">

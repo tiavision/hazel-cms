@@ -257,3 +257,27 @@ describe('webhooks', () => {
     expect(cms.deliveryWhat({ event_count: 3, payload: {} })).toBe('3 events');
   });
 });
+
+describe('page tree', () => {
+  const node = (id: string, parent: string | null, depth: number, children = 0) =>
+    ({ id, parent_id: parent, title: id.toUpperCase(), slug: id, path: id, position: 'a', depth, children, status: 'draft', published: false });
+  const items = [node('a', null, 1, 2), node('b', 'a', 2, 1), node('c', 'b', 3), node('d', 'a', 2), node('e', null, 1)];
+
+  test('hides the pages below a closed one', () => {
+    expect(cms.treeRows(items, []).map((r) => r.node.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(cms.treeRows(items, ['b']).map((r) => r.node.id)).toEqual(['a', 'b', 'd', 'e']);
+    expect(cms.treeRows(items, ['a']).map((r) => r.node.id)).toEqual(['a', 'e']);
+    expect(cms.flipped(cms.flipped([], 'a'), 'a')).toEqual([]);
+    expect(cms.allClosed(items)).toEqual(['a', 'b']);
+  });
+
+  test('offers every parent but the page and those below it', () => {
+    expect(cms.moveParents(items, 'b').map((c) => c.value)).toEqual(['', 'a', 'd', 'e']);
+    expect(cms.movePlaces(items, 'd', 'a').map((c) => c.value)).toEqual(['', 'b']);
+    expect(cms.movePlan(items, items[3]!)).toEqual({ id: 'd', title: 'D', parent: 'a', after: 'b' });
+  });
+
+  test('writes link labels safely', () => {
+    expect(cms.entryLink({ id: 'X', title: 'A [b]' })).toBe('[A \\[b\\]](entry:X)');
+  });
+});

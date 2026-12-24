@@ -29,8 +29,8 @@ const csrf = { 'X-CMS-Request': '1' };
 const ifMatch = (rev: number | null) => (rev == null ? csrf : { ...csrf, 'If-Match': `"${rev}"` });
 
 /** Creates a draft. */
-export async function createEntry(collection: string, data: object, parentId: string | null, ctx: Ctx): Promise<Saved> {
-  const body = parentId ? { data, parent_id: parentId } : { data };
+export async function createEntry(collection: string, data: object, parentId: string | null, message: string, ctx: Ctx): Promise<Saved> {
+  const body = { data, ...(parentId ? { parent_id: parentId } : {}), ...withMessage(message) };
   return (await ctx.request(`${API}/collections/${enc(collection)}/entries`, { method: 'POST', body, headers: csrf })) as Saved;
 }
 
@@ -44,9 +44,13 @@ export async function updateEntry(collection: string, id: string, rev: number, b
 }
 
 /** Saves a singleton's whole draft. */
-export async function putSingleton(name: string, rev: number | null, data: object, ctx: Ctx): Promise<Saved> {
-  return (await ctx.request(`${API}/singletons/${enc(name)}`, { method: 'PUT', body: { data }, headers: ifMatch(rev) })) as Saved;
+export async function putSingleton(name: string, rev: number | null, data: object, message: string, ctx: Ctx): Promise<Saved> {
+  const body = { data, ...withMessage(message) };
+  return (await ctx.request(`${API}/singletons/${enc(name)}`, { method: 'PUT', body, headers: ifMatch(rev) })) as Saved;
 }
+
+/** An edit summary, when one was typed. */
+const withMessage = (message: string) => (message.trim() ? { message: message.trim() } : {});
 
 /** Publishes the draft as it was at `rev`. `collection` is null for a singleton. */
 export async function publish(collection: string | null, id: string, rev: number, ctx: Ctx): Promise<Saved> {
@@ -59,9 +63,20 @@ export async function unpublish(collection: string | null, id: string, ctx: Ctx)
   return (await ctx.request(url, { method: 'POST', headers: csrf })) as Saved;
 }
 
-export async function deleteEntry(collection: string, id: string, rev: number, ctx: Ctx): Promise<null> {
-  await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}`, { method: 'DELETE', headers: ifMatch(rev) });
+/** Deletes an entry; 409 `entry_linked` while other entries link to it, unless `force`. */
+export async function deleteEntry(collection: string, id: string, rev: number, force: boolean, ctx: Ctx): Promise<null> {
+  const q = force ? '?force=true' : '';
+  await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}${q}`, { method: 'DELETE', headers: ifMatch(rev) });
   return null;
+}
+
+/** Moves a tree page under `parent` (`''` for the top level), after the sibling `after` (`''` for first). */
+export async function move(collection: string, id: string, parent: string, after: string, ctx: Ctx): Promise<Saved> {
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}/move`, {
+    method: 'POST',
+    body: { parent_id: parent || null, after: after || null },
+    headers: csrf,
+  })) as Saved;
 }
 
 /** Where an entry's history is: `…/entries/{id}/revisions` or `…/singletons/{name}/revisions`. */
@@ -139,10 +154,11 @@ export async function refTitles(
  * Saves an entry form: creates a new entry (`id` null), saves a draft's changes with the revision it
  * was loaded at, or (`singleton`) puts a singleton's whole data.
  */
-export async function save(model: string, id: string | null, singleton: boolean, form: Form, ctx: Ctx): Promise<Saved> {
-  if (singleton) return putSingleton(model, form.entry?.rev ?? null, putData(form.draft), ctx);
-  if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, ctx);
-  return updateEntry(model, id, form.entry.rev, patchBody(form.draft, form.base, form.parent, form.baseParent), ctx);
+export async function save(model: string, id: string | null, singleton: boolean, form: Form, message: string, ctx: Ctx): Promise<Saved> {
+  if (singleton) return putSingleton(model, form.entry?.rev ?? null, putData(form.draft), message, ctx);
+  if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, message, ctx);
+  const body = { ...patchBody(form.draft, form.base, form.parent, form.baseParent), ...withMessage(message) };
+  return updateEntry(model, id, form.entry.rev, body, ctx);
 }
 
 /** Uploads a file into the media library. */
@@ -189,11 +205,28 @@ export async function insertText(targetId: string, text: string, _ctx: Ctx): Pro
   const before = start == 0 ? '' : '\n'.repeat(2 - newlines([...value.slice(Math.max(0, start - 2), start)].reverse().join('')));
   const after = end == value.length ? '' : '\n'.repeat(2 - newlines(value.slice(end, end + 2)));
   const insert = before + text + after;
-  const visible = el.offsetParent != null;
-  if (visible) el.focus();
-  if (!visible || !document.execCommand('insertText', false, insert)) {
+  if (el.offsetParent != null) el.focus();
+  // Only typed into the textarea when it has the focus (not while a dialog holds it).
+  if (document.activeElement !== el || !document.execCommand('insertText', false, insert)) {
     el.setRangeText(insert, start, end, 'end');
     el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: insert }));
+  }
+  return null;
+}
+
+/**
+ * Inserts `text` at the cursor of the textarea inside `#targetId`, within the line (a link), as
+ * typing would.
+ */
+export async function insertInline(targetId: string, text: string, _ctx: Ctx): Promise<null> {
+  const el = document.getElementById(targetId)?.querySelector('textarea');
+  if (!el) return null;
+  const { selectionStart: start, selectionEnd: end } = el;
+  if (el.offsetParent != null) el.focus();
+  // Only typed into the textarea when it has the focus (not while a dialog holds it).
+  if (document.activeElement !== el || !document.execCommand('insertText', false, text)) {
+    el.setRangeText(text, start, end, 'end');
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
   }
   return null;
 }

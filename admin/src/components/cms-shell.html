@@ -9,6 +9,8 @@
       <header>
         <a href="/__sintera__/admin/" data-tm-rail-label><strong>sintera</strong></a>
       </header>
+      <a href="/__sintera__/admin/search" data-tm-icon="search"
+         data-sn-attr="{ 'aria-current': current == '$search' ? 'page' : null }"><span>Search</span></a>
       <span data-tm-caption data-tm-rail-label>Collections</span>
       <template data-sn-for="m in cmsModels.filter((x) => x.kind != 'singleton')">
         <a data-sn-href="/__sintera__/admin/c/{m.name}" data-tm-icon="folder"

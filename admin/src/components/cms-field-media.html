@@ -5,7 +5,7 @@
   <div>
   <cms-label data-sn-with="{ field, error }">
     <div data-tm-layout="stack" data-tm-gap="xs">
-      <ul data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-sn-attr="{ 'aria-label': field.label }">
+      <ul class="cms-media-list" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-sn-attr="{ 'aria-label': field.label }">
         <template data-sn-for="id in cms.listOf(value)">
           <li data-tm-layout="stack" data-tm-gap="xs" data-sn-let="{ m: (media ?? []).find((x) => x.id == id) ?? null }">
             <template data-sn-if="m">

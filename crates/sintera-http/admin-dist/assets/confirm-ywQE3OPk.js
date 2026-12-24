@@ -1,1 +1,0 @@
-import{v as e}from"./sinter.config-B3p2xHA2.js";var t={name:`confirm`,install(t){t.ext.confirm=(t,n)=>{if(!t)return n();let r=(e.confirm??(e=>globalThis.confirm(e)))(String(t));r instanceof Promise?r.then(e=>e&&n()):r&&n()}}};export{t};

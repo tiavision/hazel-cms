@@ -1,0 +1,42 @@
+<!-- Full-text search over every collection the user may read (drafts included). The words live in the
+     URL (`?q=`). -->
+<template>
+  <div data-tm-layout="stack" data-tm-gap="lg">
+    <sn-resource name="cmsHits" src="/admin/api/search?q={$url.q}&limit=50" when="$url.q" select="items" key="id"></sn-resource>
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <h1 data-tm-grow>Search</h1>
+    </div>
+    <search>
+      <label>
+        <span data-tm-sr-only>Search all content</span>
+        <input type="search" placeholder="Words to find" autofocus data-sn-model="$url.q" data-sn-model-debounce="300">
+      </label>
+    </search>
+    <ol data-tm-list aria-label="Results">
+      <template data-sn-if="$url.q">
+        <template data-sn-for="h in cmsHits">
+          <li data-tm-layout="stack" data-tm-gap="xs">
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="wrap">
+              <a data-sn-href="/__sintera__/admin/c/{h.collection}/{h.id}" data-sn-text="h.title"></a>
+              <small data-tm-muted data-sn-text="(cms.modelLabels(cmsModels)[h.collection] ?? h.collection) + (h.path ? ' · /' + h.path : '')"></small>
+              <template data-sn-if="h.status != 'published'"><span data-tm-badge>Draft</span></template>
+            </div>
+            <p class="cms-snippet" data-tm-muted>
+              <template data-sn-for="p in h.snippet.parts">
+                <template data-sn-if="p.hit"><mark data-sn-text="p.text"></mark></template>
+                <template data-sn-else><template data-sn-text="p.text"></template></template>
+              </template>
+            </p>
+          </li>
+        </template>
+      </template>
+    </ol>
+    <p data-sn-show="$meta.cmsHits.loading" aria-busy="true">Searching…</p>
+    <div role="status">
+      <template data-sn-if="$url.q && $meta.cmsHits.loadedAt && !cmsHits.length && !$meta.cmsHits.loading">
+        <p data-tm-muted>Nothing matches.</p>
+      </template>
+    </div>
+  </div>
+</template>
