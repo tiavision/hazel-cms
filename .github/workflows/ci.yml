@@ -12,6 +12,11 @@ jobs:
   rust:
     name: fmt, clippy, tests
     runs-on: ubuntu-latest
+    env:
+      # Full debug info made target/ outgrow the runner's disk (the linker died with a bus
+      # error); line tables keep file and line numbers in backtraces.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
