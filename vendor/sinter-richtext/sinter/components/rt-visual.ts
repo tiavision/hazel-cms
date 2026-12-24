@@ -13,7 +13,7 @@ import { address } from '../visual/address.js';
 import { formats, insertDivider, insertNodes, leaveCode, linkAt, listAt, mark, plainAtStart, replaceBlocks, rules, setLink, setStyle, styleAt, toggleList, toggleQuote, tidy, unlink } from '../visual/commands.js';
 import { MarkdownText } from '../visual/document.js';
 import { readBlocks, Unsupported } from '../visual/read.js';
-import { pasted, schemaFor } from '../visual/schema.js';
+import { levelOf, pasted, schemaFor } from '../visual/schema.js';
 import { RtVisualComponent } from './rt-visual.html';
 
 export class RtVisual extends RtVisualComponent {
@@ -33,7 +33,7 @@ export class RtVisual extends RtVisualComponent {
   connected() {
     const signal = this.#stop.signal;
     const { host, panel, check } = this.refs;
-    this.#allow = JSON.stringify(this.props.allow ?? null);
+    this.#allow = JSON.stringify([this.props.allow, this.props.levels]);
     this.#view = new EditorView(host, {
       state: this.#fresh(this.props.value),
       editable: () => !this.props.disabled,
@@ -95,7 +95,7 @@ export class RtVisual extends RtVisualComponent {
   }
 
   propsChanged() {
-    const allow = JSON.stringify(this.props.allow ?? null);
+    const allow = JSON.stringify([this.props.allow, this.props.levels]);
     if (allow !== this.#allow) {
       this.#allow = allow;
       this.#view.updateState(this.#fresh(this.props.value));
@@ -117,7 +117,7 @@ export class RtVisual extends RtVisualComponent {
 
   /** The editor's state for `value`, with nothing to undo. */
   #fresh(value: string): EditorState {
-    this.#text = new MarkdownText(schemaFor(this.props.allow));
+    this.#text = new MarkdownText(schemaFor(this.props.allow, this.props.levels));
     this.#value = value;
     const s = this.#schema;
     const li = s.nodes.list_item;
@@ -212,7 +212,8 @@ export class RtVisual extends RtVisualComponent {
 
   #press(name: string) {
     const s = this.#schema;
-    const level = /^h([1-6])$/.exec(name)?.[1] ?? (name === 'heading' ? '2' : undefined);
+    const wanted = /^h([1-6])$/.exec(name)?.[1] ?? (name === 'heading' ? '2' : undefined);
+    const level = wanted && String(levelOf(s, Number(wanted)));
     if (level) this.#run(setStyle(s, styleAt(this.#view.state) === level ? 'p' : level));
     else if (name === 'bold' || name === 'italic' || name === 'strikethrough' || name === 'code') this.#run(mark(s, name));
     else if (name === 'bulletList' || name === 'orderedList' || name === 'taskList') this.#run(toggleList(s, name));

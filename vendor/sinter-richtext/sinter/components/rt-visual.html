@@ -14,6 +14,7 @@
   - fixed: no button for the markdown.
   - allow: the formats a text may have (RtFormat); the buttons, the keys and a paste know no others, and a block
     that has one is its markdown.
+  - levels: the headings one can make, of 1 to 6; typing `# ` and a paste get the nearest. 1 to 4 are offered without it.
   - links: places a link can lead to, offered beside an address of one's own.
   - complete: links lead to complete addresses only (https, mailto, tel) or to one of `links`.
   - layout, rows: <rt-editor>'s, for the markdown.
@@ -23,7 +24,7 @@
   - slot toolbar: replaces the buttons. An element with `data-rt-command` runs that command and gets `aria-pressed`;
     a <select data-rt-command="style"> with the values p, 1 to 6 and code says what the line is.
 -->
-<template data-sn-props="{ value: string; label: string; mode?: 'visual' | 'markdown'; fixed?: boolean; allow?: RtFormat[]; links?: RtLink[]; complete?: boolean; layout?: 'tabs' | 'split'; placeholder?: string; rows?: number; required?: boolean; disabled?: boolean; maxlength?: number; describedby?: string; invalid?: boolean }" data-sn-emits="{ change: string; mode: 'visual' | 'markdown' }">
+<template data-sn-props="{ value: string; label: string; mode?: 'visual' | 'markdown'; fixed?: boolean; allow?: RtFormat[]; levels?: number[]; links?: RtLink[]; complete?: boolean; layout?: 'tabs' | 'split'; placeholder?: string; rows?: number; required?: boolean; disabled?: boolean; maxlength?: number; describedby?: string; invalid?: boolean }" data-sn-emits="{ change: string; mode: 'visual' | 'markdown' }">
   <div class="rv" data-rt-editor data-sn-state="{ chosen: '', linking: false, inLink: false, to: '', href: '', wrong: false, over: 0 }">
     <div class="field" data-sn-show="(chosen || mode) !== 'markdown'" data-sn-class="{ off: disabled }">
       <div class="bar">
@@ -31,17 +32,8 @@
           <slot name="toolbar">
             <select data-rt-command="style" aria-label="Kind of text">
               <option value="p">Text</option>
-              <template data-sn-if="!allow || allow.includes('heading')">
-                <option value="1">Heading 1</option>
-              </template>
-              <template data-sn-if="!allow || allow.includes('heading')">
-                <option value="2">Heading 2</option>
-              </template>
-              <template data-sn-if="!allow || allow.includes('heading')">
-                <option value="3">Heading 3</option>
-              </template>
-              <template data-sn-if="!allow || allow.includes('heading')">
-                <option value="4">Heading 4</option>
+              <template data-sn-for="n in !allow || allow.includes('heading') ? levels ?? [1, 2, 3, 4] : []" data-sn-key="n">
+                <option data-sn-attr="{ value: n }" data-sn-text="'Heading ' + n"></option>
               </template>
               <template data-sn-if="!allow || allow.includes('codeBlock')">
                 <option value="code">Code</option>

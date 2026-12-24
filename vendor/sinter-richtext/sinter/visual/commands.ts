@@ -5,6 +5,7 @@ import { Fragment, Slice, type Mark, type Node, type NodeType, type ResolvedPos,
 import { liftListItem, wrapInList } from 'prosemirror-schema-list';
 import { NodeSelection, Selection, TextSelection, Plugin, type Command, type EditorState } from 'prosemirror-state';
 import { address } from './address.js';
+import { levelOf } from './schema.js';
 import { firstOf } from './write.js';
 
 /** The innermost list a position is in, and its item. */
@@ -50,7 +51,7 @@ const oneLine: Command = (state, dispatch) => {
 export function setStyle(s: Schema, value: string): Command {
   const type = value === 'p' ? s.nodes.paragraph! : value === 'code' ? s.nodes.code_block : s.nodes.heading;
   if (!type) return () => false;
-  const set = setBlockType(type, type.name === 'heading' ? { level: Number(value) } : null);
+  const set = setBlockType(type, type.name === 'heading' ? { level: levelOf(s, Number(value)) } : null);
   // a heading stands on its own: out of the list first
   return type.name === 'heading' ? chain(oneLine, repeat(liftListItem(s.nodes.list_item ?? s.nodes.paragraph!)), set) : set;
 }
@@ -246,7 +247,7 @@ export function rules(s: Schema, complete: boolean): Plugin {
     }));
   }
   if (quote) list.push(wrappingInputRule(/^\s*>\s$/, quote));
-  if (heading) list.push(textblockTypeInputRule(/^(#{1,6})\s$/, heading, (m) => ({ level: m[1]!.length })));
+  if (heading) list.push(textblockTypeInputRule(/^(#{1,6})\s$/, heading, (m) => ({ level: levelOf(s, m[1]!.length) })));
   if (pre) list.push(textblockTypeInputRule(/^```$/, pre));
   if (divider) list.push(new InputRule(/^---$/, (state, _, from) => {
     const $at = state.doc.resolve(from);

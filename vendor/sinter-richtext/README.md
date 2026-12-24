@@ -61,6 +61,7 @@ sinter's build puts it in the `vendor` chunk that every page loads. A chunk of i
 | `mode` / `mode` | `'visual'` (the default) or `'markdown'`: what it starts with. The event of the same name says what the writer switched to, for an app that remembers it. |
 | `fixed` | No button for the markdown. |
 | `allow` | The formats a text may have, of `heading`, `bold`, `italic`, `strikethrough`, `code`, `link`, `bulletList`, `orderedList`, `taskList`, `quote`, `codeBlock`, `divider`, `image` (the type `RtFormat`). Buttons, keys and pastes know no others. All of them without it. |
+| `levels` | The headings a writer can make, such as `[2, 3]`: the ones offered, and what `# ` and a paste become. A text that has others keeps them. Without it 1 to 4 are offered. |
 | `links` | Places a link can lead to (`{ value, label }[]`, the type `RtLink`), offered beside an address of one's own. |
 | `complete` | Links lead to complete addresses only (`https:`, `mailto:`, `tel:`; `example.com` becomes `https://example.com`) or to one of `links`. |
 | `layout`, `rows` | `<rt-editor>`'s, for the markdown. |

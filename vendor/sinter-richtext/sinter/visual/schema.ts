@@ -95,15 +95,23 @@ const NEEDS: Record<string, RtFormat[]> = {
   list_item: ['bulletList', 'taskList', 'orderedList'], image: ['image'], link: ['link'], bold: ['bold'], italic: ['italic'], strikethrough: ['strikethrough'], code: ['code'],
 };
 
+/** The heading a new one of `level` becomes: the nearest of those the text may have. */
+export const levelOf = (s: Schema, level: number): number => nearest((s.nodes.heading?.spec.levels as number[] | undefined) ?? [], level);
+const nearest = (levels: readonly number[], n: number) => levels.reduce((a, b) => (Math.abs(b - n) < Math.abs(a - n) ? b : a), levels[0] ?? n);
+
 const made = new Map<string, Schema>();
-/** The schema with the formats of `allow` (all of them when it is not given). */
-export function schemaFor(allow?: readonly RtFormat[] | null): Schema {
-  const key = FORMATS.filter((f) => !allow || allow.includes(f)).join();
+/** The schema with the formats of `allow` (all of them when it is not given), and headings made only of `levels`. */
+export function schemaFor(allow?: readonly RtFormat[] | null, levels?: readonly number[] | null): Schema {
+  const formats = FORMATS.filter((f) => !allow || allow.includes(f));
+  const key = `${formats.join()} ${levels?.join() ?? ''}`;
   let s = made.get(key);
   if (!s) {
-    const has = (name: string) => !NEEDS[name] || NEEDS[name].some((f) => key.split(',').includes(f));
+    const has = (name: string) => !NEEDS[name] || NEEDS[name].some((f) => formats.includes(f));
     const pick = <T>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([name]) => has(name)));
     const kept = pick(nodes);
+    if (kept.heading && levels?.length) {
+      kept.heading = { ...kept.heading, levels, parseDOM: [1, 2, 3, 4, 5, 6].map((n) => ({ tag: `h${n}`, attrs: { level: nearest(levels, n) } })) };
+    }
     if (kept.heading && !kept.image) kept.heading = { ...kept.heading, content: '(text | raw)*' };
     made.set(key, (s = new Schema({ nodes: kept, marks: pick(marks) })));
   }
