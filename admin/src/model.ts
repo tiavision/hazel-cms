@@ -1,5 +1,6 @@
 // What the admin reads out of a model's compiled JSON Schema: the fields and how to edit them, the
 // list's columns, and the shapes the API's errors take. Pure functions, tested in test/model.test.ts.
+import { mergeText } from '@tiavision/sinter-richtext';
 
 export type Widget =
   | 'text'
@@ -486,9 +487,9 @@ export interface FormErrors {
 export const NO_ERRORS: FormErrors = { fields: {}, general: [] };
 
 /** Where "Create and publish" goes on: the entry's own page, told when only its draft is there. `query` is its `pageQuery`. */
-export function createdUrl(model: string, singleton: boolean, result: { id: string; unpublished?: boolean }, query: string): string {
-  const to = singleton ? `/s/${model}` : `/c/${model}/${result.id}`;
-  return to + query + (result.unpublished ? `${query ? '&' : '?'}unpublished=1` : '');
+export function createdUrl(model: string, singleton: boolean, result: { entry: { id: string }; published: boolean }, query: string): string {
+  const to = singleton ? `/s/${model}` : `/c/${model}/${result.entry.id}`;
+  return to + query + (!result.published ? `${query ? '&' : '?'}unpublished=1` : '');
 }
 
 /** The messages of a failed save, by field, from `$error`. */
@@ -536,8 +537,14 @@ export function errorText(error: { body: unknown; detail?: string | null; messag
   return msgs.length ? msgs.join('; ') : error.detail || error.message;
 }
 
+/** What a failed request says. */
+export interface Failure {
+  status: number | null;
+  body: unknown;
+}
+
 /** The entry as the server has it now, from a 409. */
-export function conflictOf(error: { status: number | null; body: unknown } | null): SavedLike | null {
+export function conflictOf(error: Failure | null): SavedLike | null {
   if (!error || error.status != 409) return null;
   const current = (error.body as { current?: SavedLike | null } | null)?.current;
   return current ?? null;
@@ -687,6 +694,18 @@ export interface Form {
   baseType: string;
   /** "Publish" saved the edits, but could not publish them. */
   unpublished?: boolean;
+  /** What both this person and someone else changed, until this person has chosen. */
+  conflicts: Clash[];
+  /** Someone else's changes were put into the form: `again` when what this person asked for has to be asked again. */
+  arrived: '' | 'added' | 'again';
+  /** A draft with a scheduled publish was saved: ask whether the schedule stands. */
+  ask?: boolean;
+}
+
+/** A field two people changed. `both`: a long text, which now has both versions of the words in question. */
+export interface Clash {
+  name: string;
+  both: boolean;
 }
 
 /** The parts of a saved entry the form reads. */
@@ -700,52 +719,153 @@ export interface SavedLike extends EntryLike {
 export function newForm(parent?: string | null, type?: string | null): Form {
   const p = parent ?? '';
   const t = type ?? '';
-  return { entry: null, draft: {}, base: {}, parent: p, baseParent: p, type: t, baseType: t };
+  return { entry: null, draft: {}, base: {}, parent: p, baseParent: p, type: t, baseType: t, conflicts: [], arrived: '' };
 }
 
 /** The form for an entry as saved. */
 export function savedForm(entry: SavedLike): Form {
   const parent = entry.parent_id ?? '';
   const type = entry.type ?? '';
-  return { entry, draft: draftOf(entry), base: draftOf(entry), parent, baseParent: parent, type, baseType: type };
+  return { entry, draft: draftOf(entry), base: draftOf(entry), parent, baseParent: parent, type, baseType: type, conflicts: [], arrived: '' };
 }
 
 /**
- * The form after the entry (re)loads: a fresh one, unless the form already holds this entry, whose
- * edits stay (a reload after going back online must not throw them away).
+ * The form after someone else saved `current`: their changes and the edits here together. A long text is merged by
+ * its words, any other field is one value. What both changed differently is a clash, for the person to settle.
  */
-export function loadedForm(form: Form, entry: SavedLike): Form {
-  return form.entry?.id == entry.id && (form.entry.locale ?? '') == (entry.locale ?? '') ? form : savedForm(entry);
+export function mergeForm(form: Form, current: SavedLike, model: ModelLike | null | undefined): Form {
+  const long = new Set(fieldsOf(model).filter((f) => f.widget == 'markdown' || f.widget == 'textarea').map((f) => f.name));
+  const theirs = savedForm(current);
+  const draft: Draft = {};
+  const conflicts: Clash[] = [];
+  let added = false;
+  const merge = (name: string, base: unknown, mine: unknown, other: unknown): unknown => {
+    const [b, m, t] = [clean(base), clean(mine), clean(other)];
+    const before = form.conflicts.find((c) => c.name == name);
+    if (same(m, t)) return mine;
+    if (same(b, t)) {
+      if (before) conflicts.push(before);
+      return mine;
+    }
+    added = true;
+    if (same(b, m)) return other;
+    if (long.has(name) && [b, m, t].every((v) => v === null || typeof v == 'string')) {
+      const { text, conflict } = mergeText(String(b ?? ''), String(m ?? ''), String(t ?? ''));
+      if (conflict || before) conflicts.push({ name, both: true });
+      return text;
+    }
+    conflicts.push({ name, both: false });
+    return mine;
+  };
+  for (const k of new Set([...Object.keys(form.draft), ...Object.keys(theirs.draft)])) {
+    const v = merge(k, form.base[k], form.draft[k], theirs.draft[k]);
+    if (v !== undefined) draft[k] = v;
+  }
+  const parent = String(merge('parent_id', form.baseParent, form.parent, theirs.parent) ?? '');
+  const type = String(merge('type', form.baseType, form.type, theirs.type) ?? '');
+  return { ...theirs, draft, parent, type, unpublished: form.unpublished, ask: form.ask, conflicts, arrived: added ? 'added' : form.arrived };
+}
+
+/**
+ * The form after the entry (re)loads: a fresh one, unless the form already holds this entry. Then the edits stay and
+ * what someone else saved meanwhile comes in. An answer no newer than the form is passed over: it can be older in
+ * what a revision does not count, such as whether it is published.
+ */
+export function loadedForm(form: Form, entry: SavedLike, model: ModelLike | null | undefined): Form {
+  if (!sameEntry(form.entry, entry)) return savedForm(entry);
+  return entry.rev <= form.entry!.rev ? form : mergeForm(form, entry, model);
+}
+
+const sameEntry = (a: SavedLike | null, b: SavedLike) => a?.id == b.id && (a.locale ?? '') == (b.locale ?? '');
+
+/** The form after a publish, unpublish, share or schedule, which change the entry's state and not its draft. */
+export function restatedForm(form: Form, entry: SavedLike, model: ModelLike | null | undefined): Form {
+  return entry.rev < (form.entry?.rev ?? 0) ? form : mergeForm(form, entry, model);
+}
+
+/** The form after a save: the entry as the server has it now, and what was typed since it was sent. */
+export function sentForm(form: Form, { entry, sent, merged }: SaveResult, model: ModelLike | null | undefined): Form {
+  const since = typedForm({ ...form, base: sent.draft, baseParent: sent.parent, baseType: sent.type, conflicts: [] }, model);
+  return { ...mergeForm(since, entry, model), unpublished: false, ask: !!entry.publish_at, conflicts: [], arrived: merged ? 'added' : '' };
+}
+
+/** The form after a 409 (someone else saved first): their version merged in, to look at before trying again. */
+export function refusedForm(form: Form, error: Failure | null, model: ModelLike | null | undefined): Form {
+  const current = conflictOf(error);
+  return current ? { ...mergeForm(form, current, model), arrived: 'again' } : form;
+}
+
+/** Settles the clashes with what the form shows. */
+export function keptForm(form: Form): Form {
+  return { ...form, conflicts: [], arrived: '' };
+}
+
+/** Settles the clashes with the other person's values; the other edits stay. */
+export function yieldedForm(form: Form): Form {
+  const out = { ...keptForm(form), draft: { ...form.draft } };
+  for (const { name } of form.conflicts) {
+    if (name == 'parent_id') out.parent = form.baseParent;
+    else if (name == 'type') out.type = form.baseType;
+    else if (form.base[name] === undefined) delete out.draft[name];
+    else out.draft[name] = JSON.parse(JSON.stringify(form.base[name])) as unknown;
+  }
+  return out;
+}
+
+/** The clashes in words: the field, and what the form shows of it. */
+export function clashLines(form: Form, model: ModelLike | null | undefined, titles: Titles = {}): { name: string; label: string; text: string }[] {
+  const fields = formFields(model, form.type);
+  return form.conflicts.map(({ name, both }) => {
+    const field = fields.find((f) => f.name == name);
+    const theirs = name == 'parent_id' ? form.baseParent : name == 'type' ? form.baseType : form.base[name];
+    return {
+      name,
+      label: field?.label ?? name,
+      text: both
+        ? 'you both changed the same words. The text has both versions now, one after the other.'
+        : `yours is in the form. Theirs: ${field && field.widget != 'blocks' && field.widget != 'json' ? valueText(field, theirs, titles, 120) : 'another value'}`,
+    };
+  });
 }
 
 export function formDirty(form: Form): boolean {
   return isDirty(form.draft, form.base) || form.parent != form.baseParent || form.type != form.baseType;
 }
 
-/** The form after the user chose the server's version in a conflict. */
-export const theirs = savedForm;
+/** A copy of the form that later edits leave alone. */
+export const copyOf = (form: Form): Form => JSON.parse(JSON.stringify(form)) as Form;
 
-/** The revision to save over after a conflict: the server's, keeping the edits. */
-export function oursOver(form: Form, current: SavedLike): Form {
-  return { ...form, entry: current, base: draftOf(current), baseParent: current.parent_id ?? '', baseType: current.type ?? '' };
+let saves = 0;
+/** Whether a save is out: what the server tells of the entry meanwhile may be this very save. */
+export const isSaving = () => saves > 0;
+export async function whileSaving<T>(run: () => Promise<T>): Promise<T> {
+  saves++;
+  try {
+    return await run();
+  } finally {
+    saves--;
+  }
 }
 
-/**
- * The form after a publish or unpublish, which change the entry's state but not its draft: the
- * entry as returned, keeping anything typed while the request was out.
- */
-export const rebased = oursOver;
-
-/** What `saveAndPublish` did: the entry, whether edits were saved first, and whether it is published now. */
-export interface PublishResult {
+/** What a save did. */
+export interface SaveResult {
   entry: SavedLike;
+  /** The form when it was sent. */
+  sent: Form;
+  /** Someone else had saved first, and the entry has their changes too. */
+  merged: boolean;
+}
+
+/** What a save and publish did; the entry is a draft when only the publishing failed. */
+export interface PublishResult extends SaveResult {
+  /** Whether edits were saved first. */
   saved: boolean;
   published: boolean;
 }
 
 /** The form after "Publish". Edits that were saved but not published are marked, to say so. */
-export function publishedForm(form: Form, r: PublishResult): Form {
-  return { ...(r.saved ? savedForm(r.entry) : rebased(form, r.entry)), unpublished: !r.published };
+export function publishedForm(form: Form, r: PublishResult, model: ModelLike | null | undefined): Form {
+  return { ...sentForm(form, r, model), unpublished: !r.published, ask: false };
 }
 
 /** The errors without one field's, once it is edited. */
@@ -774,7 +894,6 @@ export interface Ref {
 export type Titles = { [id: string]: string };
 
 // Typed empty values for `data-sn-state`, which takes expressions, not type assertions.
-export const noConflict = (): SavedLike | null => null;
 export const noRefs = (): Ref[] => [];
 export const noTitles = (): Titles => ({});
 

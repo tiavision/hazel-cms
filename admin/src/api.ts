@@ -2,7 +2,7 @@
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
 import { insertMarkdown } from '@tiavision/sinter-richtext';
-import { createData, fieldsOf, formDirty, fromLocalInput, mediaIdsOf, patchBody, putData, refTargets, type Comparison, type Form, type ModelLike, type PublishResult, type SavedLike, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
+import { conflictOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Comparison, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -215,11 +215,10 @@ export async function refTitles(
   return out;
 }
 
-/**
- * Saves an entry form: creates a new entry (`id` null), saves a draft's changes with the revision it
- * was loaded at, or (`singleton`) puts a singleton's whole data.
- */
-export async function save(model: string, id: string | null, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<Saved> {
+/** How often a save starts again because someone else saved first. */
+const TRIES = 5;
+
+async function send(model: string, id: string | null, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<Saved> {
   if (singleton) return putSingleton(model, form.entry?.rev ?? null, putData(form.draft), message, locale, ctx);
   if (!id || !form.entry) return createEntry(model, createData(form.draft), form.parent || null, message, form.type, locale, space, ctx);
   const body = { ...patchBody(form.draft, form.base, form.parent, form.baseParent, form.type, form.baseType), ...withMessage(message) };
@@ -227,33 +226,67 @@ export async function save(model: string, id: string | null, singleton: boolean,
 }
 
 /**
- * Creates an entry (or a singleton's record) and publishes it. When only the publishing fails, the draft is
- * there: it comes back with `unpublished`, so that the editor goes on with it instead of creating another.
+ * Saves an entry form: creates a new entry (`id` null), saves a draft's changes with the revision it
+ * was loaded at, or (`singleton`) puts a singleton's whole data. When someone else saved first, their
+ * changes are merged in and it is saved again; it fails with the 409 when both changed the same.
  */
-export async function createAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<Saved & { unpublished?: boolean }> {
-  const saved = await save(model, null, singleton, form, message, locale, space, ctx);
-  try {
-    return await publish(singleton ? null : model, singleton ? model : saved.id, saved.rev, saved.locale ?? '', space, ctx);
-  } catch {
-    return { ...saved, unpublished: true };
-  }
+export async function save(model: ModelLike | null | undefined, id: string | null, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<SaveResult> {
+  // a copy: the form goes on changing while the request is out
+  if (!model) throw new Error('The model is not loaded yet.');
+  const sent = typedForm(copyOf(form), model);
+  let now = sent;
+  return whileSaving(async () => {
+    for (let i = 1; ; i++) {
+      try {
+        return { entry: await send(model.name, id, singleton, now, message, locale, space, ctx), sent, merged: now != sent };
+      } catch (e) {
+        const current = conflictOf(e as Failure);
+        if (!current || i == TRIES) throw e;
+        const merged = typedForm(mergeForm(now, current, model), model);
+        if (merged.conflicts.length) throw e;
+        now = merged;
+      }
+    }
+  });
 }
 
 /**
- * Publishes an entry (or a singleton's record), saving the form's edits first. When only the publishing
- * fails after a save, the draft is kept: it comes back as not published.
+ * Creates an entry (or a singleton's record) and publishes it. When only the publishing fails, the draft is
+ * there: the editor goes on with it instead of creating another.
  */
-export async function saveAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<PublishResult> {
-  const loaded = form.entry;
-  if (!loaded) throw new Error('nothing to publish yet');
-  const publishIt = (e: SavedLike) => publish(singleton ? null : model, singleton ? model : e.id, e.rev, e.locale ?? '', space, ctx);
-  if (!formDirty(form)) return { entry: await publishIt(loaded), saved: false, published: true };
-  const entry = await save(model, loaded.id, singleton, form, message, locale, space, ctx);
+export async function createAndPublish(model: ModelLike | null | undefined, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<PublishResult> {
+  if (!model) throw new Error('The model is not loaded yet.');
+  const sent = typedForm(copyOf(form), model);
+  const entry = await send(model.name, null, singleton, sent, message, locale, space, ctx);
+  return publishSaved(model.name, singleton, entry, sent, space, ctx);
+}
+
+async function publishSaved(model: string, singleton: boolean, entry: SavedLike, sent: Form, space: string, ctx: Ctx): Promise<PublishResult> {
   try {
-    return { entry: await publishIt(entry), saved: true, published: true };
+    return { entry: await publishRev(model, singleton, entry, space, ctx), sent, merged: false, saved: true, published: true };
   } catch {
-    return { entry, saved: true, published: false };
+    return { entry, sent, merged: false, saved: true, published: false };
   }
+}
+
+const publishRev = (model: string, singleton: boolean, e: SavedLike, space: string, ctx: Ctx) =>
+  publish(singleton ? null : model, singleton ? model : e.id, e.rev, e.locale ?? '', space, ctx);
+
+/**
+ * Publishes an entry (or a singleton's record), saving the form's edits first. When only the publishing
+ * fails after a save, the draft is kept: it comes back as not published. It fails with a 409 when someone
+ * else saved first, as nobody publishes what they have not seen.
+ */
+export async function saveAndPublish(model: ModelLike | null | undefined, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<PublishResult> {
+  if (!model) throw new Error('The model is not loaded yet.');
+  const sent = typedForm(copyOf(form), model);
+  const loaded = sent.entry;
+  if (!loaded) throw new Error('nothing to publish yet');
+  return whileSaving(async () => {
+    if (!formDirty(sent)) return { entry: await publishRev(model.name, singleton, loaded, space, ctx), sent, merged: false, saved: false, published: true };
+    const entry = await send(model.name, loaded.id, singleton, sent, message, locale, space, ctx);
+    return publishSaved(model.name, singleton, entry, sent, space, ctx);
+  });
 }
 
 /** Starts the `locale` version of an entry as a copy of its `from` version (or the default language's). */

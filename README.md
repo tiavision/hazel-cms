@@ -132,8 +132,9 @@ temper that reads the models at runtime: a list per collection (search by title,
 sortable columns, "show more"), and a form per entry with a widget per field (text, textarea,
 number, toggle, date, date-time, select, tags, Markdown with preview, relation picker, media
 picker, JSON). Validation errors appear at their fields and in a summary that links to
-them; a save over someone else's newer revision offers "Load their version" or "Save mine over
-it". Authors are not offered Publish. Under the form, the history lists each revision with its
+them. What someone else saves while you edit comes into your form and your edits stay; where you both
+changed the same words or the same field, you choose before anything is saved. Publish asks you to look first when
+someone else saved just before. Authors are not offered Publish. Under the form, the history lists each revision with its
 author, time and edit summary, shows an old one's fields, and restores it as the draft. "Changes"
 shows what a save changed, line by line with the changed words marked, and compares any two
 revisions (`?compare=3..5` in the address).

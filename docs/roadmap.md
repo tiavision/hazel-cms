@@ -294,6 +294,15 @@ pages"). An app that does not want to bother people with publishing does it for 
 Left for later: public spaces, public links that expire or can be replaced, publishing a page with those below it, links between spaces, moving pages to another space, API keys, webhooks and
 export for spaces, invitation links.
 
+## Live collaboration
+
+Several people edit one page at the same time. What someone else saves comes into the open form beside the edits
+there, and saves at the same time are merged; the person is asked only where both changed the same words or the same
+field.
+
+Left for later, at Tia's request: live editing inside content blocks. A field of content blocks is merged as one
+value, so two people who both change it are asked which one to keep.
+
 ## Left out on purpose
 
 Trimmed by Tia as not core CMS features:

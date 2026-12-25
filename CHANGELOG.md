@@ -20,6 +20,8 @@ section here says what to do. Patch versions do not.
   single published pages readable by everyone, and stop it again. Visitors read them at
   `GET /api/v1/<collection>/<id>`; nothing lists them. Without the setting no page can be made public. See "Public
   pages" in the README. New for Rust hosts: `Cms::stop_sharing`.
+- Two people can edit the same page: what one saves appears in the other's form beside their edits, and saves at the
+  same time are merged. The admin asks only where both changed the same words or the same field.
 - `published=true` on the admin API's search and backlinks leaves drafts out.
 - Deleting a user is refused (409 `owns_spaces`) while they are the only owner of a space with other members.
 - A fourth role, `viewer`: reads drafts and published content, changes nothing outside of their personal

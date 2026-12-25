@@ -104,28 +104,38 @@ test('an editor creates, edits and saves a page, with validation errors and a co
   await expect.poll(async () => (await api(page, `/collections/pages/entries/${id}`)).data.summary).toBe('First steps, edited.');
   entry = await api(page, `/collections/pages/entries/${id}`);
 
-  // Someone else saves meanwhile: 409, and a choice.
-  const other = await page.request.patch(`${ORIGIN}/cms/admin/api/collections/pages/entries/${id}`, {
-    headers: { 'If-Match': `"${entry.rev}"`, 'X-CMS-Request': '1' },
-    data: { data: { summary: 'Theirs.' } },
-  });
-  expect(other.status()).toBe(200);
+  // Someone else saves another field meanwhile: it comes into the form, and both are saved.
+  const theirs = async (data: object) => {
+    const { rev } = await api(page, `/collections/pages/entries/${id}`);
+    const r = await page.request.patch(`${ORIGIN}/cms/admin/api/collections/pages/entries/${id}`, {
+      headers: { 'If-Match': `"${rev}"`, 'X-CMS-Request': '1' },
+      data: { data },
+    });
+    expect(r.status()).toBe(200);
+  };
+  const summary = page.getByLabel('Summary');
   await title.fill('Getting started, mine');
+  await theirs({ summary: 'Theirs.' });
+  await expect.poll(() => summary.inputValue()).toBe('Theirs.');
+  expect(await title.inputValue()).toBe('Getting started, mine');
+  await expect.poll(() => page.getByText('Their changes were added to the form.').count()).toBe(1);
   await save(page);
-  await page.getByRole('button', { name: 'Save mine over it' }).click();
   await expect.poll(async () => (await api(page, `/collections/pages/entries/${id}`)).data.title).toBe('Getting started, mine');
-  entry = await api(page, `/collections/pages/entries/${id}`);
-  expect(entry.data.summary).toBe('First steps, edited.');
+  expect((await api(page, `/collections/pages/entries/${id}`)).data.summary).toBe('Theirs.');
 
-  // And again, this time taking theirs.
-  await page.request.patch(`${ORIGIN}/cms/admin/api/collections/pages/entries/${id}`, {
-    headers: { 'If-Match': `"${entry.rev}"`, 'X-CMS-Request': '1' },
-    data: { data: { summary: 'Theirs again.' } },
-  });
-  await page.getByLabel('Summary').fill('Mine again.');
+  // Both change the same field: asked once, with both ways out.
+  const form = page.getByRole('alert').first();
+  await title.fill('Mine again');
+  await theirs({ title: 'Theirs again', summary: 'And this.' });
+  await expect.poll(() => form.innerText()).toContain('Title: yours is in the form. Theirs: Theirs again');
+  expect([await title.inputValue(), await summary.inputValue()]).toEqual(['Mine again', 'And this.']);
+  await page.getByRole('button', { name: 'Use theirs there' }).click();
+  await expect.poll(() => title.inputValue()).toBe('Theirs again');
+  await title.fill('Mine at last');
+  await theirs({ title: 'Theirs at last' });
+  await page.getByRole('button', { name: 'Keep what the form shows' }).click();
   await save(page);
-  await page.getByRole('button', { name: 'Load their version' }).click();
-  await expect.poll(() => page.getByLabel('Summary').inputValue()).toBe('Theirs again.');
+  await expect.poll(async () => (await api(page, `/collections/pages/entries/${id}`)).data.title).toBe('Mine at last');
 
   // Published, it is on the public API.
   await page.getByRole('button', { name: 'Publish' }).click();
@@ -159,15 +169,12 @@ test('an editor creates, edits and saves a page, with validation errors and a co
   await expect.poll(live).toBe('Second try.');
   await expect.poll(() => page.getByRole('alert').first().innerText()).toBe('');
 
-  // Someone else's save meanwhile is not overwritten.
-  entry = await api(page, `/collections/pages/entries/${id}`);
-  await page.request.patch(`${ORIGIN}/cms/admin/api/collections/pages/entries/${id}`, {
-    headers: { 'If-Match': `"${entry.rev}"`, 'X-CMS-Request': '1' },
-    data: { data: { summary: 'Theirs, once more.' } },
-  });
-  await page.getByLabel('Summary').fill('Mine, once more.');
+  // Where both changed the same words, nothing goes out until the person has chosen.
+  await summary.fill('Mine, once more.');
+  await theirs({ summary: 'Theirs, once more.' });
+  await expect.poll(() => form.innerText()).toContain('Summary: you both changed the same words.');
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
-  await page.getByRole('button', { name: 'Load their version' }).click();
+  await page.getByRole('button', { name: 'Use theirs there' }).click();
   await expect.poll(() => page.getByLabel('Summary').inputValue()).toBe('Theirs, once more.');
   expect(await live()).toBe('Second try.');
 
@@ -239,6 +246,64 @@ test('an editor creates, edits and saves a page, with validation errors and a co
   await save(page);
   await expect.poll(async () => (await api(page, '/singletons/settings')).data).toEqual({ site_title: 'My wiki', home_page: id });
   done();
+});
+
+test('two people edit one page: what each saves reaches the other, and saves at the same time are merged', async () => {
+  const eli = await signedIn('eli');
+  const ana = await signedIn('ana');
+  const made = await eli.page.request.post(`${ORIGIN}/cms/admin/api/collections/pages/entries`, {
+    headers: { 'X-CMS-Request': '1' },
+    data: { data: { title: 'Shared', slug: 'shared-page', body: 'The first part.\n\nThe second part.' } },
+  });
+  expect(made.status()).toBe(201);
+  const { id } = await made.json();
+  const saved = async () => (await api(eli.page, `/collections/pages/entries/${id}`)).data;
+  for (const { page } of [eli, ana]) await page.goto(`${ORIGIN}/cms/admin/c/pages/${id}`);
+  const text = (page: Page) => page.getByRole('textbox', { name: 'Body' });
+  for (const { page } of [eli, ana]) await expect.poll(() => text(page).innerText()).toContain('The second part.');
+
+  // Ana's save shows up in Eli's text, where Eli is writing.
+  await text(eli.page).getByText('The second part.').click();
+  await eli.page.keyboard.press('End');
+  await eli.page.keyboard.type(' By Eli');
+  await text(ana.page).getByText('The first part.').click();
+  await ana.page.keyboard.press('End');
+  await ana.page.keyboard.type(' By Ana.');
+  await save(ana.page);
+  await expect.poll(() => text(eli.page).innerText()).toContain('The first part. By Ana.');
+  await eli.page.keyboard.type(', still writing.');
+  await save(eli.page);
+  await expect.poll(async () => (await saved()).body).toBe('The first part. By Ana.\n\nThe second part. By Eli, still writing.');
+  await expect.poll(() => text(ana.page).innerText()).toContain('By Eli, still writing.');
+
+  // Saved at once, with no news of each other: the later save takes the earlier in.
+  for (const { page } of [eli, ana]) await page.route(/\/collections\/pages\/entries\/[A-Z0-9]+$/, (r) => (r.request().method() == 'GET' ? r.abort() : r.continue()));
+  await eli.page.getByLabel('Summary').fill('By Eli');
+  await ana.page.getByLabel('Title').fill('Shared by Ana');
+  await save(ana.page);
+  await expect.poll(async () => (await saved()).title).toBe('Shared by Ana');
+  await save(eli.page);
+  await expect.poll(async () => (await saved()).summary).toBe('By Eli');
+  expect((await saved()).title).toBe('Shared by Ana');
+  await expect.poll(() => eli.page.getByLabel('Title').inputValue()).toBe('Shared by Ana');
+
+  // Publish does not send out what Eli has not seen.
+  await ana.page.unroute(/\/collections\/pages\/entries\/[A-Z0-9]+$/);
+  await ana.page.reload();
+  await expect.poll(() => ana.page.getByLabel('Summary').inputValue()).toBe('By Eli');
+  await ana.page.getByLabel('Summary').fill('By Ana');
+  await save(ana.page);
+  await expect.poll(async () => (await saved()).summary).toBe('By Ana');
+  await eli.page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.poll(() => eli.page.getByText('Look at them, then try again.').count()).toBe(1);
+  expect(await eli.page.getByLabel('Summary').inputValue()).toBe('By Ana');
+  expect((await api(eli.page, `/collections/pages/entries/${id}`)).status).toBe('draft');
+  await eli.page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.poll(async () => (await api(eli.page, `/collections/pages/entries/${id}`)).status).toBe('published');
+  eli.done();
+  ana.done();
+  await eli.page.close();
+  await ana.page.close();
 });
 
 test('an author can save drafts but is not offered Publish', async () => {

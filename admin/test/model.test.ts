@@ -140,22 +140,62 @@ describe('errors', () => {
 describe('the form', () => {
   const saved = { id: 'e1', rev: 2, status: 'draft', changed: false, parent_id: null, data: { title: 'Mine' } };
 
-  test('a reload of the same entry keeps the edits', () => {
-    const form = cms.savedForm(saved);
-    form.draft.title = 'Edited';
-    expect(cms.formDirty(form)).toBe(true);
-    expect(cms.loadedForm(form, { ...saved, rev: 3 }).draft.title).toBe('Edited');
-    expect(cms.loadedForm(form, { ...saved, id: 'e2' }).draft.title).toBe('Mine');
+  /** The form of `saved`, edited. */
+  const edited = (data: cms.Draft, from: cms.SavedLike = saved) => ({ ...cms.savedForm(from), draft: { ...cms.draftOf(from), ...data } });
+  const names = (f: cms.Form) => f.conflicts.map((c) => c.name);
+
+  test('what someone else saved comes in, and the edits stay', () => {
+    const form = edited({ title: 'Edited' });
+    const both = cms.loadedForm(form, { ...saved, rev: 3, data: { title: 'Mine', kind: 'a' } }, pages);
+    expect([both.draft, names(both), both.entry!.rev, both.arrived]).toEqual([{ title: 'Edited', kind: 'a' }, [], 3, 'added']);
+    expect(cms.patchData(both.draft, both.base)).toEqual({ title: 'Edited' });
+    // another entry is another form, and an answer older than the form is passed over
+    expect(cms.loadedForm(form, { ...saved, id: 'e2' }, pages).draft.title).toBe('Mine');
+    expect(cms.loadedForm(both, saved, pages)).toBe(both);
   });
 
-  test('saving over a conflict sends the edits against their version', () => {
-    const form = cms.savedForm(saved);
-    form.draft = { title: 'Mine, edited', summary: 'Ours' };
-    const current = { ...saved, rev: 5, data: { title: 'Theirs', summary: 'Ours' } };
-    const over = cms.oursOver(form, current);
-    expect(over.entry!.rev).toBe(5);
-    expect(cms.patchData(over.draft, over.base)).toEqual({ title: 'Mine, edited' });
-    expect(cms.theirs(current).draft).toEqual({ title: 'Theirs', summary: 'Ours' });
+  test('a field someone else emptied goes, and one they left stays emptied', () => {
+    const from = { ...saved, data: { title: 'T', kind: 'a', tags: ['x'] } };
+    const form = cms.loadedForm(edited({ kind: '' }, from), { ...from, rev: 3, data: { title: 'T', kind: 'a' } }, pages);
+    expect(cms.createData(form.draft)).toEqual({ title: 'T' });
+    expect(names(form)).toEqual([]);
+  });
+
+  test('a long text is merged by its words', () => {
+    const from = { ...saved, data: { title: 'T', body: 'One two.\n\nThree four.' } };
+    const form = cms.loadedForm(edited({ body: 'One 2.\n\nThree four.' }, from), { ...from, rev: 3, data: { title: 'T', body: 'One two.\n\nThree 4.' } }, pages);
+    expect([form.draft['body'], names(form)]).toEqual(['One 2.\n\nThree 4.', []]);
+  });
+
+  test('what both changed differently is for the person to settle', () => {
+    const form = cms.loadedForm(edited({ title: 'Ours', kind: 'b' }), { ...saved, rev: 5, data: { title: 'Theirs' } }, pages);
+    expect([names(form), form.draft.title]).toEqual([['title'], 'Ours']);
+    expect(cms.clashLines(form, pages)).toEqual([{ name: 'title', label: 'Title', text: 'yours is in the form. Theirs: Theirs' }]);
+    // it stays open over a later save by someone else, unless that settles it
+    expect(names(cms.loadedForm(form, { ...saved, rev: 6, data: { title: 'Theirs', tags: ['x'] } }, pages))).toEqual(['title']);
+    expect(names(cms.loadedForm(form, { ...saved, rev: 6, data: { title: 'Ours' } }, pages))).toEqual([]);
+    expect(cms.patchData(cms.keptForm(form).draft, form.base)).toEqual({ title: 'Ours', kind: 'b' });
+    expect(cms.yieldedForm(form).draft).toEqual({ title: 'Theirs', kind: 'b' });
+  });
+
+  test('a refused request brings their version in', () => {
+    const body = { current: { ...saved, rev: 5, parent_id: 'p2', data: { title: 'Mine' } } };
+    const form = cms.refusedForm({ ...edited({}), parent: 'p1' }, { status: 409, body }, pages);
+    expect([names(form), form.arrived, form.parent]).toEqual([['parent_id'], 'again', 'p1']);
+    expect(cms.yieldedForm(form).parent).toBe('p2');
+    expect(cms.refusedForm(form, { status: 500, body: null }, pages)).toBe(form);
+  });
+
+  test('after a save, what was typed meanwhile is still an edit', () => {
+    const sent = edited({ title: 'Sent', body: '[[Page]]' });
+    const form = { ...sent, draft: { ...sent.draft, title: 'Sent, typing' } };
+    // the server made a link of the title in brackets
+    const after = cms.sentForm(form, { sent, merged: false, entry: { ...saved, rev: 3, data: { title: 'Sent', body: '[Page](entry:X)' } } }, pages);
+    expect(cms.patchData(after.draft, after.base)).toEqual({ title: 'Sent, typing' });
+    expect([after.draft['body'], after.arrived]).toEqual(['[Page](entry:X)', '']);
+    // what someone else had saved first is in the entry, and not an edit here
+    const joined = cms.sentForm(sent, { sent, merged: true, entry: { ...saved, rev: 4, data: { ...sent.draft, title: 'Sent', kind: 'a' } } }, pages);
+    expect([joined.draft['kind'], cms.formDirty(joined), joined.arrived]).toEqual(['a', false, 'added']);
   });
 
   test('moving a page is a change', () => {
@@ -187,7 +227,7 @@ describe('history', () => {
   test('a publish keeps what was typed meanwhile', () => {
     const form = cms.savedForm({ id: 'e1', rev: 2, status: 'draft', changed: false, data: { title: 'A' } });
     form.draft = { title: 'A, typing' };
-    const after = cms.rebased(form, { id: 'e1', rev: 2, status: 'published', changed: false, data: { title: 'A' } });
+    const after = cms.restatedForm(form, { id: 'e1', rev: 2, status: 'published', changed: false, data: { title: 'A' } }, pages);
     expect([after.entry!.status, after.draft.title, cms.formDirty(after)]).toEqual(['published', 'A, typing', true]);
   });
 
@@ -195,11 +235,12 @@ describe('history', () => {
     const form = cms.savedForm({ id: 'e1', rev: 2, status: 'draft', changed: false, data: { title: 'A' } });
     form.draft = { title: 'B' };
     const entry = { id: 'e1', rev: 3, status: 'draft', changed: false, data: { title: 'B' } };
-    const half = cms.publishedForm(form, { entry, saved: true, published: false });
+    const half = cms.publishedForm(form, { entry, sent: form, merged: false, saved: true, published: false }, pages);
     expect([cms.formDirty(half), half.entry!.rev, half.unpublished]).toEqual([false, 3, true]);
     expect(cms.savedForm(entry).unpublished).toBeUndefined();
+    const sent = cms.copyOf(half);
     half.draft = { title: 'B, typing' };
-    const done = cms.publishedForm(half, { entry: { ...entry, status: 'published' }, saved: false, published: true });
+    const done = cms.publishedForm(half, { entry: { ...entry, status: 'published' }, sent, merged: false, saved: false, published: true }, pages);
     expect([done.entry!.status, done.draft.title, done.unpublished]).toEqual(['published', 'B, typing', false]);
   });
 });
@@ -519,9 +560,9 @@ describe('users', () => {
 });
 
 test('after "Create and publish", the entry\'s own page', () => {
-  expect(cms.createdUrl('pages', false, { id: 'X' }, '')).toBe('/c/pages/X');
-  expect(cms.createdUrl('pages', false, { id: 'X', unpublished: true }, '?locale=de')).toBe('/c/pages/X?locale=de&unpublished=1');
-  expect(cms.createdUrl('settings', true, { id: 'X', unpublished: true }, '')).toBe('/s/settings?unpublished=1');
+  expect(cms.createdUrl('pages', false, { entry: { id: 'X' }, published: true }, '')).toBe('/c/pages/X');
+  expect(cms.createdUrl('pages', false, { entry: { id: 'X' }, published: false }, '?locale=de')).toBe('/c/pages/X?locale=de&unpublished=1');
+  expect(cms.createdUrl('settings', true, { entry: { id: 'X' }, published: false }, '')).toBe('/s/settings?unpublished=1');
 });
 
 test('collections kept in spaces', () => {
@@ -536,7 +577,7 @@ test('collections kept in spaces', () => {
   expect(cms.openCollections([wiki])).toBeNull();
   expect([cms.spaceFor(all, 'wiki', 's1'), cms.spaceFor(all, 'pages', 's1'), cms.spaceFor(all, 'wiki', null)]).toEqual(['s1', '', '']);
   expect(cms.pageQuery(wiki, null, 's1')).toBe('?space=s1');
-  expect(cms.createdUrl('wiki', false, { id: 'X' }, cms.pageQuery(wiki, null, 's1'))).toBe('/c/wiki/X?space=s1');
+  expect(cms.createdUrl('wiki', false, { entry: { id: 'X' }, published: true }, cms.pageQuery(wiki, null, 's1'))).toBe('/c/wiki/X?space=s1');
 });
 
 test('who may change what in a space', () => {
