@@ -143,11 +143,25 @@ Back up the data directory: the database, `media/` and `hazel-cms.key`.
 
 To restore, put the files back and start the server.
 
+## Size
+
+Two CPU cores and 1 GB of memory were enough, in a test with synthetic pages, for a company wiki of 100,000 pages in
+1,000 spaces: 300 requests a second (views, searches, saves), 1,000 open browser windows and 200 people typing in 100
+pages at once. Plan about 100 KB of fast local disk per page with five versions, and more for uploaded files.
+
+- **One server.** SQLite has one writer, and people who edit a page together meet in the memory of one process. A
+  bigger wiki needs a bigger server; a second one next to it does not work.
+- **No failover.** A restart is a short interruption: browsers connect again by themselves. If the server is lost,
+  restore the backup or the Litestream replica on another one.
+
 ## Upgrade
 
 Replace the binary (or pull the new image) and restart. Database migrations run on start, in
 order, and are recorded in `hazel_migrations`; take a backup first. Downgrading after a
 migration is not supported: restore the backup instead.
+
+Some updates rebuild the search index (the changelog says so). The server answers only once that is done, which takes
+a few minutes with many pages: give a health check that restarts the server enough time.
 
 ## Checks
 

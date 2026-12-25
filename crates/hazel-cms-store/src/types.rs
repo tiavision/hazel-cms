@@ -811,6 +811,8 @@ pub struct LinkRow {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchDoc {
     pub title: String,
+    /// The field `title` was read from; `None` when the entry has no title there.
+    pub title_field: Option<String>,
     pub lead: String,
     pub body: String,
     pub title_idx: String,

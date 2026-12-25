@@ -357,8 +357,14 @@ async fn an_update_publishes_what_people_could_read() {
     let url = format!("sqlite://{}", dir.path().join("cms.db").display());
     let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
     for sql in [
+        "DROP TABLE hazel_search_docs",
+        "DROP INDEX hazel_entries_tree",
+        "DROP INDEX hazel_entries_scope",
+        "DROP INDEX hazel_entries_published_parent",
+        "DROP INDEX hazel_entries_created",
+        "DROP INDEX hazel_events_collection",
         "ALTER TABLE hazel_entries DROP COLUMN is_public",
-        "DELETE FROM hazel_migrations WHERE version = 20",
+        "DELETE FROM hazel_migrations WHERE version IN (20, 22)",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }

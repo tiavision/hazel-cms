@@ -9,7 +9,8 @@ use sqlx::{SqliteConnection, SqlitePool};
 use crate::types::*;
 use crate::{Result, StoreError};
 
-/// The rows of `collection` keys that belong to the scope bound as `?1`.
+/// The rows of `collection` keys that belong to the scope bound as `?1`. The index `hazel_entries_scope` is on exactly
+/// this expression.
 const IN_SCOPE: &str = "instr(collection, '~') > 0 AND substr(collection, instr(collection, '~') + 1) = ?1";
 
 const SPACE: &str = "s.id, s.scope, s.name, s.created_by, s.created_at, s.updated_at";
@@ -294,12 +295,13 @@ async fn delete_scopes(tx: &mut SqliteConnection, scopes: &[String]) -> Result<S
         gone.entries += entries as u64;
         // The event log keeps its rows (`seq` must not go backwards), without the pages' paths and titles.
         for sql in [
-            format!("DELETE FROM hazel_search WHERE {IN_SCOPE}"),
+            format!("DELETE FROM hazel_search WHERE rowid IN (SELECT id FROM hazel_search_docs WHERE {IN_SCOPE})"),
+            format!("DELETE FROM hazel_search_docs WHERE {IN_SCOPE}"),
             format!(
                 "UPDATE hazel_events SET path = NULL, old_path = NULL, affected = NULL, title = NULL WHERE {IN_SCOPE}"
             ),
             // Named here too: a host's connection may not enforce foreign keys.
-            format!("DELETE FROM hazel_revisions WHERE {IN_SCOPE}"),
+            format!("DELETE FROM hazel_revisions WHERE entry_id IN (SELECT id FROM hazel_entries WHERE {IN_SCOPE})"),
             format!("DELETE FROM hazel_links WHERE source_id IN (SELECT id FROM hazel_entries WHERE {IN_SCOPE})"),
             format!("DELETE FROM hazel_entries WHERE {IN_SCOPE}"),
             "DELETE FROM hazel_space_members WHERE space_id IN (SELECT id FROM hazel_spaces WHERE scope = ?1)".into(),

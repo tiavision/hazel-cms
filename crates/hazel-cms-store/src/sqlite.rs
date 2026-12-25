@@ -18,6 +18,9 @@ pub const MIGRATIONS_TABLE: &str = "hazel_migrations";
 /// The columns of an entry. `id` is the shared entry id (parent ids are entry ids too); the
 /// row's own key is `row_id`. Only for queries whose
 /// `FROM` names `hazel_entries` without an alias.
+///
+/// Where a query names a collection and an entry or a parent, it says `+collection`: SQLite would otherwise look
+/// through the whole collection when it cannot tell which index is the better one.
 const COLUMNS: &str = "hazel_entries.id AS row_id, COALESCE(entry_id, hazel_entries.id) AS id, locale, collection, \
                        slug, status, data, published, rev, published_rev, \
                        parent_id, \
@@ -30,6 +33,9 @@ const COLUMNS: &str = "hazel_entries.id AS row_id, COALESCE(entry_id, hazel_entr
 pub struct SqliteStore {
     pool: SqlitePool,
     changes: std::sync::Arc<tokio::sync::watch::Sender<i64>>,
+    /// SQLite has one writer at a time. Writes wait for each other here, in order and without a connection:
+    /// waiting in SQLite, a few of them would hold every connection of the pool, and reads would wait too.
+    writer: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// The default language (set by [`Store::normalize_locales`]), whose slug a tree path uses
     /// for an ancestor without a version in a page's language.
     default_locale: std::sync::Arc<std::sync::RwLock<String>>,
@@ -143,6 +149,7 @@ impl SqliteStore {
         Ok(Self {
             pool,
             changes: changes_channel(),
+            writer: Default::default(),
             default_locale: Default::default(),
         })
     }
@@ -160,6 +167,7 @@ impl SqliteStore {
         Ok(Self {
             pool,
             changes: changes_channel(),
+            writer: Default::default(),
             default_locale: Default::default(),
         })
     }
@@ -170,6 +178,7 @@ impl SqliteStore {
         Self {
             pool,
             changes: changes_channel(),
+            writer: Default::default(),
             default_locale: Default::default(),
         }
     }
@@ -195,10 +204,47 @@ impl SqliteStore {
         });
     }
 
-    async fn begin_write(&self) -> Result<sqlx::Transaction<'static, Sqlite>> {
+    /// Waits until no other write of this process is under way. Every method that writes holds this meanwhile.
+    async fn turn(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.writer.clone().lock_owned().await
+    }
+
+    async fn begin_write(&self) -> Result<WriteTx> {
+        let turn = self.turn().await;
         // IMMEDIATE takes the write lock up front, so a read-then-write transaction never fails
         // with SQLITE_BUSY when another writer gets in between.
-        Ok(self.pool.begin_with("BEGIN IMMEDIATE").await?)
+        let tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        Ok(WriteTx { tx, _turn: turn })
+    }
+}
+
+/// A write transaction, and its turn among the writes of this process.
+struct WriteTx {
+    // Dropped (and so rolled back) before the turn ends.
+    tx: sqlx::Transaction<'static, Sqlite>,
+    _turn: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl WriteTx {
+    async fn commit(self) -> Result<()> {
+        Ok(self.tx.commit().await?)
+    }
+
+    async fn rollback(self) -> Result<()> {
+        Ok(self.tx.rollback().await?)
+    }
+}
+
+impl std::ops::Deref for WriteTx {
+    type Target = SqliteConnection;
+    fn deref(&self) -> &SqliteConnection {
+        &self.tx
+    }
+}
+
+impl std::ops::DerefMut for WriteTx {
+    fn deref_mut(&mut self) -> &mut SqliteConnection {
+        &mut self.tx
     }
 }
 
@@ -217,7 +263,7 @@ async fn fetch_one_entry(conn: &mut SqliteConnection, collection: &str, id: &str
 /// The row key of an entry's variant in `locale`.
 async fn row_of(conn: &mut SqliteConnection, collection: &str, entry_id: &str, locale: &str) -> Result<Option<String>> {
     Ok(
-        sqlx::query_scalar("SELECT id FROM hazel_entries WHERE collection = ? AND entry_id = ? AND locale = ?")
+        sqlx::query_scalar("SELECT id FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND locale = ?")
             .bind(collection)
             .bind(entry_id)
             .bind(locale)
@@ -363,29 +409,9 @@ async fn write_derived(conn: &mut SqliteConnection, e: &Entry, state: &str, deri
             .execute(&mut *conn)
             .await?;
     }
-    sqlx::query("DELETE FROM hazel_search WHERE entry_id = ? AND locale = ? AND state = ?")
-        .bind(entry_id)
-        .bind(&e.locale)
-        .bind(state)
-        .execute(&mut *conn)
-        .await?;
+    crate::sqlite_search::remove(conn, entry_id, &e.locale, Some(state)).await?;
     if let Some(d) = &derived.search {
-        sqlx::query(
-            "INSERT INTO hazel_search (entry_id, collection, state, locale, title, lead, body, title_idx, \
-             lead_idx, body_idx) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(entry_id)
-        .bind(collection)
-        .bind(state)
-        .bind(&e.locale)
-        .bind(&d.title)
-        .bind(&d.lead)
-        .bind(&d.body)
-        .bind(&d.title_idx)
-        .bind(&d.lead_idx)
-        .bind(&d.body_idx)
-        .execute(&mut *conn)
-        .await?;
+        crate::sqlite_search::add(conn, entry_id, collection, state, &e.locale, d).await?;
     }
     Ok(())
 }
@@ -509,7 +535,7 @@ async fn write_retyped(conn: &mut SqliteConnection, e: &Entry, retyped: &[Retype
 /// The other language versions of a tree page, with their draft paths (before a move).
 async fn other_versions(conn: &mut SqliteConnection, e: &Entry) -> Result<Vec<(String, Option<String>)>> {
     Ok(
-        sqlx::query_as("SELECT id, path FROM hazel_entries WHERE collection = ? AND entry_id = ? AND id <> ?")
+        sqlx::query_as("SELECT id, path FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND id <> ?")
             .bind(&e.collection)
             .bind(&e.id)
             .bind(&e.row_id)
@@ -532,7 +558,7 @@ async fn move_versions(
     let q = if reparent {
         sqlx::query(
             "UPDATE hazel_entries SET parent_id = ?, position = ?, rev = rev + 1, updated_by = ?, updated_at = ? \
-             WHERE collection = ? AND entry_id = ? AND id <> ?",
+             WHERE +collection = ? AND entry_id = ? AND id <> ?",
         )
         .bind(parent)
         .bind(position)
@@ -540,7 +566,7 @@ async fn move_versions(
         .bind(at)
     } else {
         sqlx::query(
-            "UPDATE hazel_entries SET parent_id = ?, position = ? WHERE collection = ? AND entry_id = ? AND id <> ?",
+            "UPDATE hazel_entries SET parent_id = ?, position = ? WHERE +collection = ? AND entry_id = ? AND id <> ?",
         )
         .bind(parent)
         .bind(position)
@@ -600,9 +626,9 @@ async fn followed_move(
 /// opens it to nobody who was not asked about.
 async fn close_unpublished(conn: &mut SqliteConnection, collection: &str, id: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE hazel_entries SET is_public = 0 WHERE collection = ?1 AND entry_id = ?2 AND is_public \
+        "UPDATE hazel_entries SET is_public = 0 WHERE +collection = ?1 AND entry_id = ?2 AND is_public \
          AND NOT EXISTS (SELECT 1 FROM hazel_entries o \
-           WHERE o.collection = ?1 AND o.entry_id = ?2 AND o.published IS NOT NULL)",
+           WHERE +o.collection = ?1 AND o.entry_id = ?2 AND o.published IS NOT NULL)",
     )
     .bind(collection)
     .bind(id)
@@ -616,7 +642,7 @@ async fn close_unpublished(conn: &mut SqliteConnection, collection: &str, id: &s
 /// the first by language. Revisions and links follow the moved version.
 async fn keep_first_row(conn: &mut SqliteConnection, collection: &str, id: &str, default_locale: &str) -> Result<()> {
     let other: String = sqlx::query_scalar(
-        "SELECT id FROM hazel_entries WHERE collection = ? AND entry_id = ? AND id <> ? \
+        "SELECT id FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND id <> ? \
          ORDER BY locale <> ?, locale LIMIT 1",
     )
     .bind(collection)
@@ -686,12 +712,7 @@ async fn clear_published(conn: &mut SqliteConnection, e: &Entry) -> Result<()> {
         .bind(&e.row_id)
         .execute(&mut *conn)
         .await?;
-    sqlx::query("DELETE FROM hazel_search WHERE entry_id = ? AND locale = ? AND state = 'published'")
-        .bind(&e.id)
-        .bind(&e.locale)
-        .execute(&mut *conn)
-        .await?;
-    Ok(())
+    crate::sqlite_search::remove(conn, &e.id, &e.locale, Some("published")).await
 }
 
 /// Above this many ids, `affected` is `"all"`.
@@ -712,16 +733,14 @@ async fn affected(conn: &mut SqliteConnection, ev: &NewEvent<'_>) -> Result<Opti
         // A reorder: only the order among siblings changes.
         return Ok(None);
     }
-    let prefix = if subtree {
-        ev.path.map(|p| format!("{p}/"))
-    } else {
-        None
-    };
+    // Every path below it is between `path/` and `path0`, as `0` comes right after `/`: a range of the index.
+    let below = ev.path.filter(|_| subtree).map(|p| (format!("{p}/"), format!("{p}0")));
+    let (from, to) = below.unzip();
     // Pages below it in the same language, and entries (of any language) linking to any of them.
     // Entries of a space (`~` in the key) are named only in events of their own collection.
     let sql = format!(
         "WITH t(eid) AS (SELECT ?1 UNION SELECT entry_id FROM hazel_entries \
-           WHERE ?2 IS NOT NULL AND collection = ?3 AND locale = ?5 AND substr({path_col}, 1, length(?2)) = ?2) \
+           WHERE collection = ?3 AND locale = ?5 AND {path_col} > ?2 AND {path_col} < ?6) \
          SELECT eid FROM t WHERE eid <> ?1 \
          UNION SELECT s.entry_id FROM hazel_links l JOIN hazel_entries s ON s.id = l.source_id \
            WHERE l.state = ?4 AND l.target_id IN (SELECT eid FROM t) AND s.entry_id <> ?1 \
@@ -731,10 +750,11 @@ async fn affected(conn: &mut SqliteConnection, ev: &NewEvent<'_>) -> Result<Opti
     );
     let mut ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(ev.entry_id)
-        .bind(prefix)
+        .bind(from)
         .bind(ev.collection)
         .bind(state)
         .bind(ev.locale)
+        .bind(to)
         .fetch_all(&mut *conn)
         .await?;
     Ok(match ids.len() {
@@ -884,7 +904,11 @@ fn sort_expr(key: &SortKey, data_col: &str) -> String {
                 ("published", "slug" | "path") => format!("published_{c}"),
                 _ => c.clone(),
             };
-            format!("COALESCE({col}, '')")
+            match c.as_str() {
+                // Never null: as they are, an index has them in order.
+                "created_at" | "updated_at" => col,
+                _ => format!("COALESCE({col}, '')"),
+            }
         }
         SortKey::Field { name, missing } => {
             let fallback = match missing {
@@ -930,7 +954,7 @@ impl Store for SqliteStore {
                 return Err(StoreError::Corrupt("a tree entry needs a slug".into()));
             }
             let place: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-                "SELECT parent_id, position FROM hazel_entries WHERE collection = ? AND entry_id = ? \
+                "SELECT parent_id, position FROM hazel_entries WHERE +collection = ? AND entry_id = ? \
                  AND path IS NOT NULL ORDER BY id LIMIT 1",
             )
             .bind(&new.collection)
@@ -958,7 +982,7 @@ impl Store for SqliteStore {
         };
         // A page has one type in every language: a new language version takes the entry's.
         let existing_type: Option<Option<String>> = sqlx::query_scalar(
-            "SELECT page_type FROM hazel_entries WHERE collection = ? AND entry_id = ? ORDER BY id LIMIT 1",
+            "SELECT page_type FROM hazel_entries WHERE +collection = ? AND entry_id = ? ORDER BY id LIMIT 1",
         )
         .bind(&new.collection)
         .bind(&new.id)
@@ -967,7 +991,7 @@ impl Store for SqliteStore {
         let page_type = existing_type.unwrap_or_else(|| new.page_type.clone());
         // Nor does it matter in which language someone made it public.
         let is_public: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE collection = ? AND entry_id = ? AND is_public)",
+            "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND is_public)",
         )
         .bind(&new.collection)
         .bind(&new.id)
@@ -1063,6 +1087,7 @@ impl Store for SqliteStore {
     }
 
     async fn create_space(&self, space: &Space, owner: &SpaceMember) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_spaces::create(&self.pool, space, owner).await
     }
 
@@ -1083,6 +1108,7 @@ impl Store for SqliteStore {
     }
 
     async fn rename_space(&self, id: &str, name: &str, at: &str) -> Result<Space> {
+        let _turn = self.turn().await;
         crate::sqlite_spaces::rename(&self.pool, id, name, at).await
     }
 
@@ -1091,6 +1117,7 @@ impl Store for SqliteStore {
     }
 
     async fn delete_space(&self, scope: &str) -> Result<SpaceData> {
+        let _turn = self.turn().await;
         crate::sqlite_spaces::delete_scope(&self.pool, scope).await
     }
 
@@ -1103,18 +1130,22 @@ impl Store for SqliteStore {
     }
 
     async fn add_space_member(&self, id: &str, member: &SpaceMember) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_spaces::add_member(&self.pool, id, member).await
     }
 
     async fn set_space_role(&self, id: &str, user: &str, role: hazel_cms_core::SpaceRole) -> Result<SpaceMember> {
+        let _turn = self.turn().await;
         crate::sqlite_spaces::set_role(&self.pool, id, user, role).await
     }
 
     async fn remove_space_member(&self, id: &str, user: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_spaces::remove_member(&self.pool, id, user).await
     }
 
     async fn set_member_name(&self, user: &str, name: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_spaces::set_member_name(&self.pool, user, name).await
     }
 
@@ -1123,6 +1154,7 @@ impl Store for SqliteStore {
     }
 
     async fn delete_person(&self, user: &str) -> Result<SpaceData> {
+        let _turn = self.turn().await;
         crate::sqlite_spaces::delete_person(&self.pool, user).await
     }
 
@@ -1131,8 +1163,12 @@ impl Store for SqliteStore {
             Source::Draft => "data",
             Source::Published => "published",
         };
-        let mut qb: QueryBuilder<Sqlite> =
-            QueryBuilder::new(format!("SELECT {COLUMNS} FROM hazel_entries WHERE collection = "));
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {COLUMNS} FROM hazel_entries WHERE "));
+        qb.push(if query.parent.is_some() {
+            "+collection = "
+        } else {
+            "collection = "
+        });
         qb.push_bind(query.collection.clone());
         match (&query.locale, &query.fallback) {
             (Some(locale), Some(fallback)) if fallback != locale => {
@@ -1280,6 +1316,9 @@ impl Store for SqliteStore {
         let key = sort_expr(&query.sort.key, data_col);
         let (cmp, dir) = if query.sort.desc { ("<", "DESC") } else { (">", "ASC") };
         if let Some(after) = &query.after {
+            // The first condition says nothing new, but lets an index skip the pages before.
+            qb.push(format!(" AND {key} {cmp}= "));
+            bind_value(&mut qb, &after.value);
             qb.push(format!(" AND ({key} {cmp} "));
             bind_value(&mut qb, &after.value);
             qb.push(format!(" OR ({key} = "));
@@ -1369,7 +1408,8 @@ impl Store for SqliteStore {
             )
             .await?;
         }
-        if u.tree {
+        // Only these change where pages are.
+        if u.tree && (moved || u.slug != current.slug) {
             crate::sqlite_tree::repath(&mut tx, &u.collection, &self.default_locale()).await?;
         }
         let entry = fetch_one_entry(&mut tx, &u.collection, &current.row_id)
@@ -1513,13 +1553,13 @@ impl Store for SqliteStore {
         }
         // The tree is shared: subpages keep a page with other languages, not its last version.
         let versions: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM hazel_entries WHERE collection = ? AND entry_id = ?")
+            sqlx::query_scalar("SELECT COUNT(*) FROM hazel_entries WHERE +collection = ? AND entry_id = ?")
                 .bind(collection)
                 .bind(id)
                 .fetch_one(&mut *tx)
                 .await?;
         let children: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM hazel_entries WHERE collection = ? AND parent_id = ?")
+            sqlx::query_scalar("SELECT COUNT(*) FROM hazel_entries WHERE +collection = ? AND parent_id = ?")
                 .bind(collection)
                 .bind(id)
                 .fetch_one(&mut *tx)
@@ -1529,17 +1569,13 @@ impl Store for SqliteStore {
         }
         // The recent changes name a deleted entry, in all it had, by its last title.
         let title: Option<String> = sqlx::query_scalar(
-            "SELECT title FROM hazel_search WHERE entry_id = ? AND locale = ? AND state = 'draft' LIMIT 1",
+            "SELECT title FROM hazel_search_docs WHERE entry_id = ? AND locale = ? AND state = 'draft' LIMIT 1",
         )
         .bind(id)
         .bind(locale)
         .fetch_optional(&mut *tx)
         .await?;
-        sqlx::query("DELETE FROM hazel_search WHERE entry_id = ? AND locale = ?")
-            .bind(id)
-            .bind(locale)
-            .execute(&mut *tx)
-            .await?;
+        crate::sqlite_search::remove(&mut tx, id, locale, None).await?;
         if versions > 1 && current.row_id == id {
             // Subpages point at the entry's first row (a foreign key): another version takes it over.
             keep_first_row(&mut tx, collection, id, &self.default_locale()).await?;
@@ -1613,7 +1649,7 @@ impl Store for SqliteStore {
                 let parent = match &current.parent_id {
                     Some(p) => {
                         let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-                            "SELECT published_path, path FROM hazel_entries WHERE collection = ? AND entry_id = ? \
+                            "SELECT published_path, path FROM hazel_entries WHERE +collection = ? AND entry_id = ? \
                              AND locale = ?",
                         )
                         .bind(collection)
@@ -1718,7 +1754,7 @@ impl Store for SqliteStore {
             return Ok(Vec::new());
         };
         let rows: Vec<RevisionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {REVISION_COLUMNS} FROM hazel_revisions WHERE collection = ? AND entry_id = ? AND rev < ? \
+            "SELECT {REVISION_COLUMNS} FROM hazel_revisions WHERE +collection = ? AND entry_id = ? AND rev < ? \
              AND (published OR NOT ?) ORDER BY rev DESC LIMIT ?"
         )))
         .bind(collection)
@@ -1737,7 +1773,7 @@ impl Store for SqliteStore {
             return Ok(None);
         };
         let found: Option<RevisionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {REVISION_COLUMNS} FROM hazel_revisions WHERE collection = ? AND entry_id = ? AND rev = ?"
+            "SELECT {REVISION_COLUMNS} FROM hazel_revisions WHERE +collection = ? AND entry_id = ? AND rev = ?"
         )))
         .bind(collection)
         .bind(&row)
@@ -1809,7 +1845,13 @@ impl Store for SqliteStore {
     }
 
     async fn configure_search(&self, mode: &str, tokenizer: &str) -> Result<bool> {
+        let _turn = self.turn().await;
         crate::sqlite_search::configure(&self.pool, mode, tokenizer).await
+    }
+
+    async fn search_rebuilt(&self, mode: &str) -> Result<()> {
+        let _turn = self.turn().await;
+        crate::sqlite_search::rebuilt(&self.pool, mode).await
     }
 
     async fn search(&self, q: &SearchQuery) -> Result<Vec<SearchHit>> {
@@ -1842,7 +1884,7 @@ impl Store for SqliteStore {
 
     async fn entry_variants(&self, collection: &str, id: &str) -> Result<Vec<Entry>> {
         let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {COLUMNS} FROM hazel_entries WHERE collection = ? AND entry_id = ? ORDER BY locale"
+            "SELECT {COLUMNS} FROM hazel_entries WHERE +collection = ? AND entry_id = ? ORDER BY locale"
         )))
         .bind(collection)
         .bind(id)
@@ -1930,7 +1972,7 @@ impl Store for SqliteStore {
             .bind(collection)
             .execute(&mut *tx)
             .await?;
-            sqlx::query("UPDATE hazel_search SET locale = ? WHERE collection = ? AND locale = ?")
+            sqlx::query("UPDATE hazel_search_docs SET locale = ? WHERE collection = ? AND locale = ?")
                 .bind(to)
                 .bind(collection)
                 .bind(from)
@@ -1968,11 +2010,11 @@ impl Store for SqliteStore {
         // The new place among the new siblings (this page left out), one row per sibling entry.
         let q = match &mv.parent_id {
             Some(_) => {
-                "SELECT entry_id, MIN(position) FROM hazel_entries WHERE collection = ? AND parent_id = ? \
+                "SELECT entry_id, MIN(position) FROM hazel_entries WHERE +collection = ? AND parent_id = ? \
                  AND entry_id <> ? GROUP BY entry_id ORDER BY MIN(position), entry_id"
             }
             None => {
-                "SELECT entry_id, MIN(position) FROM hazel_entries WHERE collection = ? AND parent_id IS NULL \
+                "SELECT entry_id, MIN(position) FROM hazel_entries INDEXED BY hazel_entries_tree WHERE collection = ? AND parent_id IS NULL \
                  AND path IS NOT NULL AND ? IS NULL AND entry_id <> ? GROUP BY entry_id ORDER BY MIN(position), entry_id"
             }
         };
@@ -2136,9 +2178,9 @@ impl Store for SqliteStore {
     async fn set_public(&self, collection: &str, id: &str, public: bool) -> Result<bool> {
         let mut tx = self.begin_write().await?;
         let done = sqlx::query(
-            "UPDATE hazel_entries SET is_public = ?1 WHERE collection = ?2 AND entry_id = ?3 AND is_public <> ?1 \
+            "UPDATE hazel_entries SET is_public = ?1 WHERE +collection = ?2 AND entry_id = ?3 AND is_public <> ?1 \
              AND (NOT ?1 OR EXISTS (SELECT 1 FROM hazel_entries o \
-               WHERE o.collection = ?2 AND o.entry_id = ?3 AND o.published IS NOT NULL))",
+               WHERE +o.collection = ?2 AND o.entry_id = ?3 AND o.published IS NOT NULL))",
         )
         .bind(public)
         .bind(collection)
@@ -2215,6 +2257,7 @@ impl Store for SqliteStore {
     }
 
     async fn create_preview(&self, token_hash: &str, g: &PreviewGrant, at: &str) -> Result<()> {
+        let _turn = self.turn().await;
         sqlx::query(
             "INSERT INTO hazel_previews (token_hash, collection, entry_id, locale, created_by, created_at, \
              expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -2252,6 +2295,7 @@ impl Store for SqliteStore {
     }
 
     async fn prune_previews(&self, now: &str) -> Result<u64> {
+        let _turn = self.turn().await;
         Ok(sqlx::query("DELETE FROM hazel_previews WHERE expires_at <= ?")
             .bind(now)
             .execute(&self.pool)
@@ -2273,9 +2317,11 @@ impl Store for SqliteStore {
     }
 
     async fn event_bounds(&self) -> Result<Option<(i64, i64)>> {
-        let (min, max): (Option<i64>, Option<i64>) = sqlx::query_as("SELECT MIN(seq), MAX(seq) FROM hazel_events")
-            .fetch_one(&self.pool)
-            .await?;
+        // Asked for together in one SELECT, SQLite would read the whole log.
+        let (min, max): (Option<i64>, Option<i64>) =
+            sqlx::query_as("SELECT (SELECT MIN(seq) FROM hazel_events), (SELECT MAX(seq) FROM hazel_events)")
+                .fetch_one(&self.pool)
+                .await?;
         Ok(min.zip(max))
     }
 
@@ -2290,6 +2336,7 @@ impl Store for SqliteStore {
     }
 
     async fn prune_events(&self, before: &str) -> Result<u64> {
+        let _turn = self.turn().await;
         let done = sqlx::query("DELETE FROM hazel_events WHERE at < ? AND seq < (SELECT MAX(seq) FROM hazel_events)")
             .bind(before)
             .execute(&self.pool)
@@ -2310,6 +2357,7 @@ impl Store for SqliteStore {
         name: Option<&str>,
         at: &str,
     ) -> Result<User> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::upsert_user(&self.pool, issuer, subject, email, email_verified, name, at).await
     }
 
@@ -2335,22 +2383,27 @@ impl Store for SqliteStore {
         role: Option<hazel_cms_core::Role>,
         collections: Option<Vec<String>>,
     ) -> Result<User> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::set_user_role(&self.pool, id, role, collections).await
     }
 
     async fn set_claim_role(&self, id: &str, role: Option<hazel_cms_core::Role>) -> Result<User> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::set_claim_role(&self.pool, id, role).await
     }
 
     async fn delete_user(&self, id: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::delete_user(&self.pool, id).await
     }
 
     async fn touch_user(&self, id: &str, at: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::touch_user(&self.pool, id, at).await
     }
 
     async fn create_session(&self, session: NewSession) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::create_session(&self.pool, session).await
     }
 
@@ -2359,30 +2412,37 @@ impl Store for SqliteStore {
     }
 
     async fn touch_session(&self, token_hash: &str, at: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::touch_session(&self.pool, token_hash, at).await
     }
 
     async fn delete_session(&self, token_hash: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::delete_session(&self.pool, token_hash).await
     }
 
     async fn prune_sessions(&self, now: &str, idle_before: &str) -> Result<u64> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::prune_sessions(&self.pool, now, idle_before).await
     }
 
     async fn put_login_state(&self, state: LoginState) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::put_login_state(&self.pool, state).await
     }
 
     async fn take_login_state(&self, state: &str) -> Result<Option<LoginState>> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::take_login_state(&self.pool, state).await
     }
 
     async fn prune_login_states(&self, created_before: &str) -> Result<u64> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::prune_login_states(&self.pool, created_before).await
     }
 
     async fn create_media(&self, media: Media) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_media::create(&self.pool, media).await
     }
 
@@ -2407,10 +2467,12 @@ impl Store for SqliteStore {
     }
 
     async fn update_media(&self, id: &str, alt: &str, filename: &str, at: &str) -> Result<Media> {
+        let _turn = self.turn().await;
         crate::sqlite_media::update(&self.pool, id, alt, filename, at).await
     }
 
     async fn delete_media(&self, id: &str) -> Result<bool> {
+        let _turn = self.turn().await;
         crate::sqlite_media::delete(&self.pool, id).await
     }
 
@@ -2427,6 +2489,7 @@ impl Store for SqliteStore {
     }
 
     async fn set_media_image_info(&self, hash: &str, info: &MediaImageInfo) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_media::set_image_info(&self.pool, hash, info).await
     }
 
@@ -2435,10 +2498,12 @@ impl Store for SqliteStore {
     }
 
     async fn add_media_variant(&self, hash: &str, key: &str, size: i64, at: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_media::add_variant(&self.pool, hash, key, size, at).await
     }
 
     async fn take_media_variants(&self, hash: &str) -> Result<Vec<String>> {
+        let _turn = self.turn().await;
         crate::sqlite_media::take_variants(&self.pool, hash).await
     }
 
@@ -2447,6 +2512,7 @@ impl Store for SqliteStore {
     }
 
     async fn put_model(&self, model: StoredModel) -> Result<StoredModel> {
+        let _turn = self.turn().await;
         crate::sqlite_models::put(&mut *self.pool.acquire().await?, model).await
     }
 
@@ -2524,10 +2590,12 @@ impl Store for SqliteStore {
     }
 
     async fn delete_model(&self, name: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_models::delete(&self.pool, name).await
     }
 
     async fn create_webhook(&self, webhook: Webhook) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_webhooks::create(&self.pool, webhook).await
     }
 
@@ -2540,10 +2608,12 @@ impl Store for SqliteStore {
     }
 
     async fn update_webhook(&self, webhook: Webhook) -> Result<Webhook> {
+        let _turn = self.turn().await;
         crate::sqlite_webhooks::update(&self.pool, webhook).await
     }
 
     async fn delete_webhook(&self, id: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_webhooks::delete(&self.pool, id).await
     }
 
@@ -2553,10 +2623,12 @@ impl Store for SqliteStore {
         last_seq: i64,
         delivery: Option<WebhookDelivery>,
     ) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_webhooks::queue(&self.pool, webhook_id, last_seq, delivery).await
     }
 
     async fn add_webhook_delivery(&self, delivery: WebhookDelivery) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_webhooks::add_delivery(&self.pool, delivery).await
     }
 
@@ -2582,18 +2654,22 @@ impl Store for SqliteStore {
     }
 
     async fn record_webhook_attempt(&self, id: &str, attempt: DeliveryAttempt) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_webhooks::record_attempt(&self.pool, id, attempt).await
     }
 
     async fn retry_webhook_delivery(&self, id: &str, at: &str) -> Result<WebhookDelivery> {
+        let _turn = self.turn().await;
         crate::sqlite_webhooks::retry(&self.pool, id, at).await
     }
 
     async fn prune_webhook_deliveries(&self, before: &str) -> Result<u64> {
+        let _turn = self.turn().await;
         crate::sqlite_webhooks::prune(&self.pool, before).await
     }
 
     async fn create_api_key(&self, key: ApiKey) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::create_api_key(&self.pool, key).await
     }
 
@@ -2606,14 +2682,17 @@ impl Store for SqliteStore {
     }
 
     async fn revoke_api_key(&self, id: &str, at: &str) -> Result<ApiKey> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::revoke_api_key(&self.pool, id, at).await
     }
 
     async fn touch_api_key(&self, id: &str, at: &str) -> Result<()> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::touch_api_key(&self.pool, id, at).await
     }
 
     async fn append_audit(&self, entry: AuditEntry) -> Result<i64> {
+        let _turn = self.turn().await;
         crate::sqlite_auth::append_audit(&self.pool, entry).await
     }
 

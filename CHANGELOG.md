@@ -36,6 +36,10 @@ section here says what to do. Patch versions do not.
   ones, and `…/tree` takes `published=true`: enough to show an internal wiki to signed-in people.
 - `/admin/api/openapi.json` needs a sign-in with a role, or an API key with a draft or write scope, since it
   names every model. **To do:** tools that fetch it need a key now, or use `hazel-cms openapi --admin`.
+- Large wikis are fast: with 100,000 pages, a save took most of a second and a search up to several; now both take
+  milliseconds. "Size" in `docs/deploy.md` says what one server carries. **To do:** the first start rebuilds the
+  search index and answers only when that is done, about 5 minutes for 60,000 pages: a health check that restarts
+  the server has to wait that long.
 - The database is migrated at the first start. An older version does not open it afterwards, so back it up
   before you update.
 - **To do for Rust hosts:** `Role` has the variant `Viewer`. `Media` and `MediaQuery` name a `space` instead of
@@ -43,6 +47,7 @@ section here says what to do. Patch versions do not.
   the field `is_public`, and `TreeNode` also `changed`. `Revision` and `RevisionMeta` have the field `also_by`. `PersonalData` is `SpaceData`. The `Store` trait has the new methods
   `media_is_used`, `media_hash_is_used`, `set_public`, `live_draft`, `put_live_draft` and `delete_live_draft`; `list_revisions`, `recent_changes` and
   `media_is_published` take one more argument, and `upsert_user` takes whether the email address is verified. New:
+  `Store::search_rebuilt`, which says that the search index is complete, `SearchDoc::title_field`,
   `Cms::delete_user`, which a host should call when it deletes an account, and `Identity::find_person`, which it
   needs so that people can be added to spaces by email. The specs are made with utoipa 6.
 

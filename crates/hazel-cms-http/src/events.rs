@@ -5,6 +5,7 @@
 //! waits for the store to report a newer commit, then reads again from where it stopped. So a
 //! reconnect with `Last-Event-ID` replays exactly the rows after that id and continues live,
 //! with no gap and no duplicate at the switch, and a slow client only slows its own reads.
+//! The newest rows are read once for all streams ([`Recent`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
@@ -16,7 +17,7 @@ use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, Sse};
 use hazel_cms_core::Model;
-use hazel_cms_store::{ContentEvent, Store};
+use hazel_cms_store::{ContentEvent, Store, StoreError};
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::watch;
@@ -36,6 +37,74 @@ const BATCH: u32 = 500;
 const ADMIN_STREAM: Duration = Duration::from_secs(5 * 60);
 /// The reconnect delay a stream suggests when it ends.
 const RETRY_ON_SHUTDOWN: Duration = Duration::from_secs(2);
+
+/// How many of the latest events are kept in memory.
+const KEPT: usize = 500;
+
+/// The latest events of the log. Every open stream and every text that people edit wants each new one: they are read
+/// from the database once, not once for each of them.
+#[derive(Default)]
+pub(crate) struct Recent(tokio::sync::Mutex<Option<Kept>>);
+
+struct Kept {
+    /// `events` are all those after `from` up to `to`.
+    from: i64,
+    to: i64,
+    events: VecDeque<Arc<ContentEvent>>,
+}
+
+impl Kept {
+    fn at(seq: i64) -> Kept {
+        Kept {
+            from: seq,
+            to: seq,
+            events: VecDeque::new(),
+        }
+    }
+}
+
+impl Recent {
+    /// The first events after `seq`, at most [`BATCH`]. `committed` is the newest one the store has told of; with
+    /// `look`, the log is read even if that is known already (another process may have written).
+    pub async fn after(
+        &self,
+        store: &dyn Store,
+        seq: i64,
+        committed: i64,
+        look: bool,
+    ) -> Result<Vec<Arc<ContentEvent>>, StoreError> {
+        let mut held = self.0.lock().await;
+        let kept = match &mut *held {
+            Some(k) => k,
+            none => none.insert(Kept::at(store.event_bounds().await?.map_or(0, |(_, max)| max))),
+        };
+        if committed > kept.to + KEPT as i64 {
+            // Nobody listened for a while.
+            *kept = Kept::at(committed - KEPT as i64);
+        }
+        while look || kept.to < committed {
+            let more = store.events_after(kept.to, BATCH).await?;
+            let full = more.len() == BATCH as usize;
+            if let Some(last) = more.last() {
+                kept.to = last.seq;
+            }
+            kept.events.extend(more.into_iter().map(Arc::new));
+            while kept.events.len() > KEPT {
+                kept.from = kept.events.pop_front().map_or(kept.from, |e| e.seq);
+            }
+            if !full {
+                break;
+            }
+        }
+        if seq < kept.from {
+            drop(held);
+            let older = store.events_after(seq, BATCH).await?;
+            return Ok(older.into_iter().map(Arc::new).collect());
+        }
+        let first = kept.events.partition_point(|e| e.seq <= seq);
+        Ok(kept.events.range(first..).cloned().collect())
+    }
+}
 
 /// One `content` event of a stream. Events carry no content: fetch the entry to see it.
 #[derive(Debug, Serialize, ToSchema)]
@@ -303,6 +372,8 @@ async fn stream(
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let feed = Feed {
         store,
+        recent: state.recent_events().clone(),
+        look: true,
         allowed,
         admin,
         drafts,
@@ -322,6 +393,9 @@ async fn stream(
 
 struct Feed {
     store: Arc<dyn Store>,
+    recent: Arc<Recent>,
+    /// Whether to look into the log even if nothing was reported.
+    look: bool,
     /// The collections to send, by the key they are stored under, with their names.
     allowed: HashMap<String, String>,
     admin: bool,
@@ -350,8 +424,10 @@ impl Feed {
                 continue;
             }
             // Mark the newest commit as seen before reading: a later commit wakes us below.
-            self.changes.borrow_and_update();
-            match self.store.events_after(self.cursor, BATCH).await {
+            let committed = *self.changes.borrow_and_update();
+            let look = std::mem::take(&mut self.look);
+            let recent = self.recent.after(self.store.as_ref(), self.cursor, committed, look);
+            match recent.await {
                 Ok(batch) => {
                     let full = batch.len() == BATCH as usize;
                     for e in &batch {
@@ -380,7 +456,10 @@ impl Feed {
                     }
                 }
                 // Also reads the log again: picks up changes another process wrote.
-                _ = self.heartbeat.tick() => self.queue.push_back(Event::default().event("heartbeat").data("1")),
+                _ = self.heartbeat.tick() => {
+                    self.look = true;
+                    self.queue.push_back(Event::default().event("heartbeat").data("1"));
+                }
             }
         }
     }
@@ -420,6 +499,8 @@ mod tests {
         let mut feed = Feed {
             changes: store.changes(),
             store,
+            recent: Arc::default(),
+            look: true,
             allowed: HashMap::new(),
             admin: true,
             drafts: true,
@@ -432,5 +513,39 @@ mod tests {
         };
         assert!(feed.next().await.is_some(), "a last event with the reconnect delay");
         assert!(feed.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_kept_events_have_no_gaps() {
+        let store = hazel_cms_store::SqliteStore::memory().await.unwrap();
+        store.migrate().await.unwrap();
+        let recent = Recent::default();
+        let add = async |n: usize| {
+            for _ in 0..n {
+                sqlx::query(
+                    "INSERT INTO hazel_events (at, op, collection, entry_id, by) VALUES ('t', 'update', 'p', 'e', 'b')",
+                )
+                .execute(store.pool())
+                .await
+                .unwrap();
+            }
+        };
+        let seqs = async |after: i64, committed: i64, look: bool| -> Vec<i64> {
+            let found = recent.after(&store, after, committed, look).await.unwrap();
+            found.iter().map(|e| e.seq).collect()
+        };
+        assert!(seqs(0, 0, true).await.is_empty());
+        add(3).await;
+        assert!(seqs(0, 0, false).await.is_empty(), "not told of any, not asked to look");
+        assert_eq!(seqs(0, 0, true).await, [1, 2, 3]);
+        add(2).await;
+        assert_eq!(seqs(3, 5, false).await, [4, 5]);
+        assert_eq!(seqs(1, 5, false).await, [2, 3, 4, 5]);
+        // More than are kept: the log itself has the older ones.
+        add(1200).await;
+        assert_eq!(seqs(2, 1205, false).await, (3..=502).collect::<Vec<_>>());
+        assert_eq!(seqs(1200, 1205, false).await, (1201..=1205).collect::<Vec<_>>());
+        assert_eq!(seqs(705, 1205, false).await, (706..=1205).collect::<Vec<_>>());
+        assert_eq!(seqs(600, 1205, false).await, (601..=1100).collect::<Vec<_>>());
     }
 }

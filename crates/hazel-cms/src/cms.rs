@@ -497,7 +497,9 @@ impl CmsBuilder {
             .configure_search(search_mode.name(), search_mode.tokenizer())
             .await?
         {
+            tracing::info!("rebuilding the search index and links; with many entries this takes a few minutes");
             let n = hazel_cms_http::reindex(&state).await?;
+            state.store().search_rebuilt(search_mode.name()).await?;
             tracing::info!(
                 mode = search_mode.name(),
                 entries = n,
