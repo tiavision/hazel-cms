@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
-import { colorsOf, cursorsIn, hereText, livedForm, liveUrl, loadedForm, mergeContent, savedForm, type Content, type ModelLike } from '../src/model';
-import { SharedText } from '../src/shared';
+import { colorsOf, mergeContent } from '../live/src/index';
+import { SharedText } from '../live/src/text';
+import { cursorsIn, hereText, livedForm, liveUrl, loadedForm, savedForm, type Content, type ModelLike } from '../src/model';
 
 const model: ModelLike = {
   name: 'pages', label: 'Pages', kind: 'tree', live: true,
@@ -46,12 +47,12 @@ test('what was typed while others typed stays, with theirs', () => {
   form.draft = { title: 'T', body: 'One two. Me.', summary: '' };
   const url = liveUrl(model, form, 'S');
   expect(url).toBe('/__hazel__/admin/api/collections/pages/entries/A/live?space=S');
-  const news = { url, from: content({ title: 'T', body: 'One two.' }), to: content({ title: 'T2', body: '1 two.' }, 'P') };
-  const now = livedForm(form, news, url, model);
+  const news = { url, long: ['body'], from: content({ title: 'T', body: 'One two.' }), to: content({ title: 'T2', body: '1 two.' }, 'P') };
+  const now = livedForm(form, news, url);
   expect(now.draft).toEqual({ title: 'T2', body: '1 two. Me.', summary: '' });
   expect([now.parent, now.base]).toEqual(['P', form.base]);
   // news of a page that is no longer shown
-  expect(livedForm(form, news, 'other', model)).toBe(form);
+  expect(livedForm(form, news, 'other')).toBe(form);
 });
 
 test('a shared form takes a save as the new base and keeps its draft', () => {

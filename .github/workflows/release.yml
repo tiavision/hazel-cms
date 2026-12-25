@@ -4,7 +4,7 @@ name: Release
 # version everywhere and names the changelog's "Unreleased" section after it (scripts/release.py), pushes that
 # commit to a branch of its own, release/v<version>, and on it runs CI, builds the static Linux binaries
 # (x86_64 and ARM64, musl) and tries the publish. Only then does it make the tag v<version> and publish: the
-# crates to crates.io, a multi-arch image to ghcr.io/<owner>/hazel-cms, and the GitHub release with the binaries
+# crates to crates.io, admin/live to npm, a multi-arch image to ghcr.io/<owner>/hazel-cms, and the GitHub release with the binaries
 # and the changelog's section. Last, main moves to the release commit and the branch goes.
 #
 # With "dry run" ticked, it does all of that up to the tag and publishes nothing.
@@ -12,8 +12,8 @@ name: Release
 # A run that fails before the tag leaves nothing behind: run it again with the same version. After the tag, use
 # "Re-run failed jobs": crates that are published already are skipped.
 #
-# No stored token: crates.io trusts this workflow through GitHub's OIDC token (trusted publishing), set up once
-# per crate, for the environment `release`. README, "Releasing".
+# No stored token: crates.io and npm trust this workflow through GitHub's OIDC token (trusted publishing), set up once
+# per crate and for the npm package, for the environment `release`. README, "Releasing".
 on:
   workflow_dispatch:
     inputs:
@@ -214,6 +214,41 @@ jobs:
           done
           # The dry run has built them. cargo puts them in the order they depend on each other.
           [ ${#missing[@]} -eq 0 ] || cargo publish --locked --no-verify "${missing[@]}"
+
+  # Nothing waits for it: a release is one without it, and "Re-run failed jobs" makes up for it.
+  npm:
+    name: npm
+    needs: [prepare, tag]
+    runs-on: ubuntu-latest
+    # What the trust on npm names.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+      # No registry-url: with one, setup-node writes an .npmrc with a placeholder token, which npm would use instead of
+      # trusted publishing.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Publish the package if this version is not there yet
+        working-directory: admin/live
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          package=@tiavision/hazel-cms-live
+          if ! npm view "$package" name >/dev/null 2>&1; then
+            echo "::warning::$package is not on npm yet: publish it by hand once (README, Releasing)"
+          elif [ -n "$(npm view "$package@$VERSION" version 2>/dev/null)" ]; then
+            echo "$package $VERSION is published already"
+          else
+            npm install -g npm@^11.5.1
+            case "$VERSION" in *-*) tag=next ;; *) tag=latest ;; esac
+            npm publish --access public --provenance --tag "$tag"
+          fi
 
   image:
     name: container image

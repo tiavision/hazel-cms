@@ -1,0 +1,33 @@
+{
+  "name": "@tiavision/hazel-cms-live",
+  "version": "0.2.0",
+  "description": "Live editing of hazel-cms entries in an app's own editor: the shared text, the others' cursors, who is there, saving and discarding.",
+  "license": "MIT",
+  "author": "Tia Heinrich",
+  "homepage": "https://github.com/tiavision/hazel-cms/tree/main/admin/live#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tiavision/hazel-cms.git",
+    "directory": "admin/live"
+  },
+  "bugs": {
+    "url": "https://github.com/tiavision/hazel-cms/issues"
+  },
+  "keywords": ["hazel-cms", "collaboration", "yjs", "websocket", "markdown"],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": ["src", "README.md", "LICENSE"],
+  "dependencies": {
+    "yjs": "^13.6.33"
+  },
+  "peerDependencies": {
+    "@tiavision/sinter-richtext": ">=0.3.0 <1"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

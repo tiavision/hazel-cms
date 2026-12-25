@@ -29,7 +29,7 @@
     <cms-unsaved data-sn-with="{ dirty: cms.losesEdits(form) }"></cms-unsaved>
     <template data-sn-if="cms.liveUrl(cmsModel, form, $url.space) && cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
       <cms-live data-sn-with="{ url: cms.liveUrl(cmsModel, form, $url.space), content: cms.contentOf(form), base: cms.baseContent(form), place }"
-                data-sn-on-news="form = cms.livedForm(form, $event.detail, cms.liveUrl(cmsModel, form, $url.space), cmsModel)"
+                data-sn-on-news="form = cms.livedForm(form, $event.detail, cms.liveUrl(cmsModel, form, $url.space))"
                 data-sn-on-marks="marks = $event.detail"
                 data-sn-on-here="here = $event.detail; form = cms.hereForm(form, here)"></cms-live>
     </template>

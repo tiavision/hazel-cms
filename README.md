@@ -580,6 +580,8 @@ one's own typing (in the text as it looks; the browser forgets it in a plain tex
 `live_editing = false` in `[cms]` (or `CmsBuilder::live_editing(false)`) turns it off. The shared texts are in the memory
 of the server's process, so it needs a single one, as SQLite does.
 
+An app with an editor of its own joins with [`@tiavision/hazel-cms-live`](admin/live/README.md) from npm, which the admin uses, too.
+
 For other clients: `GET …/entries/{id}/live` is a WebSocket with [Yjs](https://yjs.dev) updates of a document whose map `data` has
 the fields (long texts as `Y.Text`), `POST` on the same address saves it as a version, and `DELETE` discards what was not saved.
 `/admin/api/openapi.json` describes the messages.
@@ -976,8 +978,8 @@ workflow on `main`, with a version such as `0.3.0` (`0.3.0-rc.1` for a pre-relea
 everything and publishes nothing.
 
 The workflow (`.github/workflows/release.yml`) sets the version, runs CI and builds the binaries on that commit.
-When all of it passes, it tags the commit and publishes the crates, the container image and the GitHub release
-with the changelog's section as its notes. `main` then has the release commit: pull it. If a run fails after the
+When all of it passes, it tags the commit and publishes the crates, the npm package `@tiavision/hazel-cms-live`, the
+container image and the GitHub release with the changelog's section as its notes. `main` then has the release commit: pull it. If a run fails after the
 tag, use "Re-run failed jobs". A version on crates.io cannot be replaced or deleted. `hazel-cms-server` stays off
 crates.io.
 
@@ -985,6 +987,10 @@ crates.io lets the workflow publish without a stored token (trusted publishing).
 once: on crates.io, the crate's Settings, Trusted Publishing, Add, GitHub, with owner `tiavision`, repository
 `hazel-cms`, workflow `release.yml` and environment `release`. A new crate has to be published by hand once
 before it has these settings.
+
+The npm package needs the same once: publish the first version by hand (`cd admin/live && npm publish`, on the commit of the
+release), then on npmjs.com in the package's Settings, Trusted publishing, GitHub Actions, with the same owner, repository, workflow
+and environment. Until the package exists on npm, the release leaves it out and says so.
 
 ## Roadmap
 

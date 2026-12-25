@@ -1,1 +1,0 @@
-var e=`/__hazel__`,t=`${e}/admin/api`,n=`${e}/admin`;export{t as n,n as t};

@@ -3,7 +3,7 @@
 // type. Loaded only when an entry is edited live, as Yjs is large.
 import { textChanges } from '@tiavision/sinter-richtext';
 import * as Y from 'yjs';
-import { createData, same, type Content, type Draft } from './model';
+import { filled, same, type LiveContent } from './content.js';
 
 const SERVER = 'server';
 
@@ -58,15 +58,20 @@ export class SharedText {
     }
   }
 
-  content(): Content {
-    const data: Draft = {};
+  /** The fields that are long texts here. */
+  long(): string[] {
+    return [...this.#data.keys()].filter((k) => this.isLong(k));
+  }
+
+  content(): LiveContent {
+    const data: Record<string, unknown> = {};
     for (const [k, v] of this.#data) data[k] = v instanceof Y.Text ? v.toString() : v;
     const place = (k: string) => String(this.#place.get(k) ?? '');
-    return { data: createData(data), parent: place('parent_id'), type: place('type') };
+    return { data: filled(data), parent: place('parent_id'), type: place('type') };
   }
 
   /** Makes the edits that lead from `from` to `to`. Of a long text, only the characters that differ change. */
-  write(from: Content, to: Content): void {
+  write(from: LiveContent, to: LiveContent): void {
     this.#doc.transact(() => {
       for (const k of new Set([...Object.keys(from.data), ...Object.keys(to.data)])) {
         const v = to.data[k];

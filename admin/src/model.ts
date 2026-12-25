@@ -1,7 +1,10 @@
 // What the admin reads out of a model's compiled JSON Schema: the fields and how to edit them, the
 // list's columns, and the shapes the API's errors take. Pure functions, tested in test/model.test.ts.
 import { API } from './base';
-import { mergeText, movePosition, textChanges, type RtCursor, type RtPlace } from '@tiavision/sinter-richtext';
+import { mergeText, type RtPlace } from '@tiavision/sinter-richtext';
+import { applied, liveUrl as addressOf, same, type LiveChange, type LiveContent, type LiveCursors, type LivePerson, type LivePlace } from '../live/src/index';
+
+export { cursorsIn } from '../live/src/index';
 
 export type Widget =
   | 'text'
@@ -371,11 +374,6 @@ export function draftOf(entry: { data: Draft } | null | undefined): Draft {
   return entry ? structuredClone(entry.data) : {};
 }
 
-/** Whether two values say the same; the keys of an object have no order. */
-export const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a ?? null, inOrder) == JSON.stringify(b ?? null, inOrder);
-const inOrder = (_: string, v: unknown) =>
-  v && typeof v == 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v;
-
 /** Whether the draft differs from what was loaded. Empty values count as absent. */
 export function isDirty(draft: Draft, original: Draft | null | undefined): boolean {
   const keys = new Set([...Object.keys(draft), ...Object.keys(original ?? {})]);
@@ -710,72 +708,22 @@ export interface Form {
   live?: Here['live'];
 }
 
-/** What a form says, as it is shared with the others who edit the entry. */
-export interface Content {
-  data: Draft;
-  parent: string;
-  type: string;
-}
+export type Content = LiveContent;
 
-/** The shared text changed: what it said, and what it says. */
-export interface LiveNews {
+/** The shared text at `url` changed. */
+export interface LiveNews extends LiveChange {
   url: string;
-  from: Content;
-  to: Content;
 }
 
-/** Someone who edits the entry now. */
-export interface Person {
-  connection: number;
-  id: string;
-  name: string | null;
-  /** Where they write; the marks are the shared text's (src/shared.ts). */
-  cursor?: { field: string; from: unknown; to: unknown } | null;
-}
-
-/** Where this person writes: a long text, and places in it. */
-export interface Place {
-  field: string;
-  from: number;
-  to: number;
-}
-
-/** The others' cursors in a long text, and what it said then. */
-export type Marks = { [field: string]: { text: string; cursors: RtCursor[] } };
+export type Person = LivePerson;
+export type Place = LivePlace;
+export type Marks = LiveCursors;
 
 export const noPlace = (): Place | null => null;
 export const noMarks = (): Marks => ({});
 
 /** Where the person writes, from an editor's `cursor` event. */
 export const placeIn = (field: string, at: RtPlace | null): Place | null => at && { field, from: at.from, to: at.to };
-
-/** The others' cursors in a field that says `value` now, which may be a letter further than when they were told. */
-export function cursorsIn(marks: Marks, field: string, value: unknown): RtCursor[] {
-  const { text, cursors } = marks[field] ?? { text: '', cursors: [] };
-  const now = String(value ?? '');
-  if (!cursors.length || text === now) return cursors;
-  const changes = textChanges(text, now);
-  // a selection does not grow by what comes in front of it
-  return cursors.map((c) => ({ ...c, from: movePosition(changes, c.from, c.from >= c.to), to: movePosition(changes, c.to, c.from <= c.to) }));
-}
-
-/** Dark enough for white letters. */
-const COLORS = ['#b3261e', '#0b57d0', '#146c2e', '#8430ce', '#9a5b00', '#00677d', '#b80672', '#4b5563'];
-
-/** A color for each connection. A person has the same one everywhere, unless someone who came earlier has it. */
-export function colorsOf(people: readonly Person[]): Map<number, string> {
-  const out = new Map<number, string>(), of = new Map<string, string>();
-  for (const p of [...people].sort((a, b) => a.connection - b.connection)) {
-    let i = [...p.id].reduce((n, c) => (n * 31 + c.codePointAt(0)!) >>> 0, 7) % COLORS.length;
-    const taken = new Set(of.values());
-    if (!of.has(p.id)) {
-      for (let tries = 0; tries < COLORS.length && taken.has(COLORS[i]!); tries++) i = (i + 1) % COLORS.length;
-      of.set(p.id, COLORS[i]!);
-    }
-    out.set(p.connection, of.get(p.id)!);
-  }
-  return out;
-}
 
 /** Whether the form is shared, and who else is there. */
 export interface Here {
@@ -881,8 +829,7 @@ const isLive = (model: ModelLike | null | undefined, type: string): model is Mod
 /** Where the form's entry is edited live; '' where it is not. `space` is the page's. */
 export function liveUrl(model: ModelLike | null | undefined, form: Form, space: string | null | undefined): string {
   if (!form.entry || !isLive(model, form.baseType)) return '';
-  const q = new URLSearchParams(Object.entries({ locale: form.entry.locale ?? '', space: space ?? '' }).filter(([, v]) => v)).toString();
-  return `${API}/collections/${encodeURIComponent(model.name)}/entries/${encodeURIComponent(form.entry.id)}/live${q && `?${q}`}`;
+  return addressOf(API, { collection: model.name, id: form.entry.id, locale: form.entry.locale, space });
 }
 
 /** What the form says, for the others. */
@@ -890,28 +837,10 @@ export const contentOf = (form: Form): Content => ({ data: createData(form.draft
 /** What the entry says that the form was loaded from. */
 export const baseContent = (form: Form): Content => ({ data: createData(form.base), parent: form.baseParent, type: form.baseType });
 
-/**
- * Two edits of `base` together. Of a `long` text, the words of both are kept; of another value `mine` wins, as it is
- * the one that goes out next.
- */
-export function mergeContent(base: Content, mine: Content, theirs: Content, long: (field: string) => boolean): Content {
-  const pick = (k: string, b: unknown, m: unknown, t: unknown): unknown => {
-    if (same(b, t) || same(m, t)) return m;
-    if (same(b, m)) return t;
-    return long(k) ? mergeText(String(b ?? ''), String(m ?? ''), String(t ?? '')).text : m;
-  };
-  const data: Draft = {};
-  for (const k of new Set([...Object.keys(mine.data), ...Object.keys(theirs.data)])) {
-    const v = pick(k, base.data[k], mine.data[k], theirs.data[k]);
-    if (v !== undefined && v !== '') data[k] = v;
-  }
-  return { data, parent: String(pick('', base.parent, mine.parent, theirs.parent)), type: String(pick('', base.type, mine.type, theirs.type)) };
-}
-
 /** The form after the shared text changed: what was typed since it was handed over stays. `url` is the form's. */
-export function livedForm(form: Form, news: LiveNews, url: string, model: ModelLike | null | undefined): Form {
+export function livedForm(form: Form, news: LiveNews, url: string): Form {
   if (news.url != url) return form;
-  const now = mergeContent(news.from, contentOf(form), news.to, isLong(model));
+  const now = applied(contentOf(form), news);
   const draft: Draft = structuredClone(now.data);
   // A value that is as good as empty stays as the field has it.
   for (const [k, v] of Object.entries(form.draft)) if (!(k in draft) && clean(v) === null) draft[k] = v;

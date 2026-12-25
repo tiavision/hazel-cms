@@ -25,6 +25,7 @@ section here says what to do. Patch versions do not.
   content blocks and singletons are merged when saving instead, and the admin asks only where both changed the same words
   or the same field. See "Editing together" in the README. **To do:** a reverse proxy has to pass WebSockets on
   (`docs/deploy.md` has the lines for nginx). `[cms] live_editing = false` turns it off.
+- `@tiavision/hazel-cms-live` on npm: live editing for apps with an editor of their own, as the admin does it.
 - `published=true` on the admin API's search and backlinks leaves drafts out.
 - Deleting a user is refused (409 `owns_spaces`) while they are the only owner of a space with other members.
 - A fourth role, `viewer`: reads drafts and published content, changes nothing outside of their personal

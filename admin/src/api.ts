@@ -2,6 +2,7 @@
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
 import { insertMarkdown } from '@tiavision/sinter-richtext';
+import { discardLive as discard, LiveError, type LiveSession } from '../live/src/index';
 import { sessionOf } from './live';
 import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Comparison, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
@@ -240,7 +241,7 @@ export async function save(model: ModelLike | null | undefined, id: string | nul
   let now = sent;
   const live = sessionOf(liveUrl(model, sent, space));
   return whileSaving(async () => {
-    if (sent.live && live) return { entry: await live.save(contentOf(sent), message, ctx), sent, merged: false };
+    if (sent.live && live) return { entry: await saveLive(live, sent, message, ctx), sent, merged: false };
     for (let i = 1; ; i++) {
       try {
         return { entry: await send(model.name, id, singleton, now, message, locale, space, ctx), sent, merged: now != sent };
@@ -255,9 +256,19 @@ export async function save(model: ModelLike | null | undefined, id: string | nul
   });
 }
 
+/** Saves a shared text as a version, by the page's own requests. */
+async function saveLive(live: LiveSession, sent: Form, message: string, ctx: Ctx): Promise<Saved> {
+  try {
+    return await live.save<Saved>(contentOf(sent), { message, request: (url, init) => ctx.request(url, init) });
+  } catch (e) {
+    if (e instanceof LiveError && e.code == 'not_connected') throw new Error('The connection for live editing is lost. Try again in a moment.');
+    throw e;
+  }
+}
+
 /** Throws away what was typed into an entry's shared text since the last save, for everyone. */
 export async function discardLive(url: string, ctx: Ctx): Promise<null> {
-  await ctx.request(url, { method: 'DELETE', headers: csrf });
+  await discard(url, (to, init) => ctx.request(to, init));
   return null;
 }
 
@@ -295,7 +306,7 @@ export async function saveAndPublish(model: ModelLike | null | undefined, single
   if (!loaded) throw new Error('nothing to publish yet');
   const live = sent.live ? sessionOf(liveUrl(model, sent, space)) : null;
   return whileSaving(async () => {
-    if (live && formDirty(sent)) return publishSaved(model.name, singleton, await live.save(contentOf(sent), message, ctx), sent, space, ctx);
+    if (live && formDirty(sent)) return publishSaved(model.name, singleton, await saveLive(live, sent, message, ctx), sent, space, ctx);
     if (!formDirty(sent)) return { entry: await publishRev(model.name, singleton, loaded, space, ctx), sent, merged: false, saved: false, published: true };
     const entry = await send(model.name, loaded.id, singleton, sent, message, locale, space, ctx);
     return publishSaved(model.name, singleton, entry, sent, space, ctx);
