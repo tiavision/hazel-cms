@@ -287,7 +287,10 @@ number of shared ones, with owners, editors and viewers (README, "Personal colle
 Entries of a space are stored under `<collection>~<scope>`, as those of personal collections were before:
 the scope is a person's id, or a random one for a shared space, which no API shows.
 
-Left for later: public spaces, links between spaces, moving pages to another space, API keys, webhooks and
+Single pages of a space can be made public with `x-cms-share-url` (README, "Public pages"). Publishing one is what
+makes it public, so there is no second state, and nothing had to be migrated.
+
+Left for later: public spaces, public links that expire or can be replaced, publishing a page with those below it, links between spaces, moving pages to another space, API keys, webhooks and
 export for spaces, invitation links.
 
 ## Left out on purpose

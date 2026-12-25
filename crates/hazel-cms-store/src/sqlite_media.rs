@@ -223,8 +223,9 @@ pub(crate) async fn is_published(pool: &SqlitePool, id: &str, collections: &[&st
     }
     let marks = vec!["?"; collections.len()].join(", ");
     let sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE published LIKE ? ESCAPE '\\' AND collection IN ({marks})) \
-             AND NOT EXISTS (SELECT 1 FROM hazel_media WHERE id = ? AND space IS NOT NULL)"
+        "SELECT EXISTS (SELECT 1 FROM hazel_entries e WHERE e.published LIKE ? ESCAPE '\\' AND e.collection IN ({marks}) \
+             AND NOT EXISTS (SELECT 1 FROM hazel_media m WHERE m.id = ? AND m.space IS NOT NULL \
+               AND substr(e.collection, instr(e.collection, '~') + 1) <> m.space))"
     );
     let mut q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(format!("%{}%", like_escape(id)));
     for c in collections {

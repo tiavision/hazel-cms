@@ -14,6 +14,7 @@ model change that breaks a page fails `sinter check` instead of the live site.
 - `/search?q=` searches published pages (`/api/v1/search`) and marks the matching words.
 - `/my` and `/my/<path>` show the signed-in person their own private wiki, if the CMS has the
   personal collection in `models/notes.yaml` here (below).
+- `/s/<id>` shows a page that somebody made public from their own wiki, to everyone.
 - The page tree (`/api/v1/pages/tree`) and the open page reload when something is published,
   unpublished or deleted (server-sent events from `/api/v1/events`).
 
@@ -35,12 +36,15 @@ it behind the same host as the CMS, with its paths forwarded to it, e.g. with Ca
 wiki.example.com {
     handle /api/* { reverse_proxy 127.0.0.1:8080 }
     handle /media/* { reverse_proxy 127.0.0.1:8080 }
+    handle /img { reverse_proxy 127.0.0.1:8080 }       # image sizes
     handle /admin/* { reverse_proxy 127.0.0.1:8080 }   # the admin, and people's own wikis
     handle /auth/* { reverse_proxy 127.0.0.1:8080 }    # sign-in
     handle {
         root * /srv/wiki/dist
         @my path /my /my/*
         rewrite @my /my.html
+        @shared path /s/*
+        rewrite @shared /shared.html
         try_files {path} {path}.html /page.html
         file_server
     }
@@ -56,7 +60,11 @@ under `/my`. The site asks the admin API with the reader's session cookie
 page links to `/auth/login?return_to=…`, which comes back to it; with several login providers, add
 `provider=<id>` to that link.
 
-These pages depend on a model that is not in the public spec, so the two requests are typed by hand
+The model's `x-cms-share-url: /s/{id}` lets a person make single pages public with "Make public" in the admin.
+The page then has a permanent address on this site, `/s/<id>`, which is listed nowhere. Visitors see the copy
+that was last published. Take the line out if people should not be able to do that.
+
+These pages depend on a model that is not in the public spec, so the three requests are typed by hand
 in `src/sinter.types.ts`.
 
 ## When the models change

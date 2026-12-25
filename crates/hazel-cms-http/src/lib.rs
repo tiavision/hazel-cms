@@ -33,6 +33,7 @@ mod tree;
 mod webhooks;
 mod wiki;
 
+pub use admin::stop_sharing;
 pub use admin_auth::issue_api_key;
 pub use auth::{AuthConfig, OidcProviderConfig, RoleFromClaim};
 pub use error::{ApiError, ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};

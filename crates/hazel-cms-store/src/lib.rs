@@ -370,7 +370,8 @@ pub trait Store: Send + Sync + 'static {
     /// copy.
     async fn media_is_used(&self, id: &str, collections: &[String]) -> Result<bool>;
     /// Whether a published copy of an entry in one of `collections` mentions the media id. With
-    /// the collections of the public API, this is what makes a file public.
+    /// the collections of the public API, this is what makes a file public. A file of a space
+    /// counts only for entries of that space.
     async fn media_is_published(&self, id: &str, collections: &[&str]) -> Result<bool>;
     /// Stores what an image analysis found, on every record with these bytes.
     async fn set_media_image_info(&self, hash: &str, info: &MediaImageInfo) -> Result<()>;

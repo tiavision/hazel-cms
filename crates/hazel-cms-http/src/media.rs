@@ -340,7 +340,7 @@ pub(crate) async fn check_media_reach(
         hazel_cms_core::entry::collect_ids(&text, &mut ids);
         let ids: Vec<String> = ids.into_iter().collect();
         for m in state.store().get_media_many(&ids).await? {
-            if m.space.is_none() && reach(state, access, &m).await?.is_none() && !is_public(state, &m.id).await? {
+            if m.space.is_none() && reach(state, access, &m).await?.is_none() && !is_public(state, &m).await? {
                 errors.push(FieldError::new(
                     format!("/data/{field}"),
                     format!("you have no file {} in your library", m.id),
@@ -936,17 +936,57 @@ pub async fn public_media(
         .get_media(&id)
         .await?
         .ok_or_else(|| ApiError::not_found("no such media"))?;
-    if !is_public(&state, &m.id).await? {
+    if !is_public(&state, &m).await? {
         return Err(ApiError::not_found("no such media"));
     }
     Ok(Json(MediaBody::new(&state, &m, None)))
 }
 
-/// Whether anyone may fetch a media file: a published entry the public API serves refers to it.
-pub(crate) async fn is_public(state: &AppState, id: &str) -> Result<bool, ApiError> {
+/// Whether anyone may fetch a media file: a published entry the public API serves refers to it. A
+/// file of a space is only opened by an entry of that space.
+pub(crate) async fn is_public(state: &AppState, m: &Media) -> Result<bool, ApiError> {
     let models = state.models();
-    let public: Vec<&str> = models.iter().filter(|m| m.public).map(|m| m.name.as_str()).collect();
-    Ok(state.store().media_is_published(id, &public).await?)
+    let keys: Vec<String> = match &m.space {
+        None => models.iter().filter(|x| x.public).map(|x| x.name.clone()).collect(),
+        Some(scope) => models
+            .iter()
+            .filter(|x| x.is_shareable())
+            .map(|x| hazel_cms_core::space_key_prefix(&x.name) + scope)
+            .collect(),
+    };
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    Ok(state.store().media_is_published(&m.id, &keys).await?)
+}
+
+/// Refuses to publish an entry of a space that uses files of the shared library which are not public:
+/// publishing would not open them, so visitors would see a page with holes.
+pub(crate) async fn check_shared_files_are_public(
+    state: &AppState,
+    m: &Model,
+    data: &Map<String, Value>,
+) -> Result<(), ApiError> {
+    let mut errors = vec![];
+    for (field, value) in data {
+        let mut ids = Default::default();
+        hazel_cms_core::entry::collect_ids(&json!({ field: value }).to_string(), &mut ids);
+        let ids: Vec<String> = ids.into_iter().collect();
+        for file in state.store().get_media_many(&ids).await? {
+            if file.space.is_none() && !is_public(state, &file).await? {
+                errors.push(FieldError::new(
+                    format!("/data/{field}"),
+                    format!(
+                        "“{}” is in the shared library and not public; upload it here to show it to everyone",
+                        file.filename
+                    ),
+                ));
+            }
+        }
+    }
+    if errors.is_empty() {
+        return Ok(());
+    }
+    tracing::debug!(model = %m.name, "not published: it uses files that are not public");
+    Err(ApiError::validation(errors))
 }
 
 /// `GET /media/{id}/{filename}` (and `/media/{id}`): the file. The filename in the URL is for
@@ -964,7 +1004,7 @@ pub async fn serve_file(
         .unwrap_or("");
     let not_found = || ApiError::not_found("no such file");
     let m = state.store().get_media(id).await?.ok_or_else(not_found)?;
-    let public = is_public(&state, &m.id).await?;
+    let public = is_public(&state, &m).await?;
     if !public && !may_fetch(&state, access, &m).await? {
         return Err(not_found());
     }

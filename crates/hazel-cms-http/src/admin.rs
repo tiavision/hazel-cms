@@ -189,13 +189,27 @@ pub(crate) fn collection_api(state: &AppState, access: &Access, name: &str) -> R
     Ok(api)
 }
 
-/// Entries kept in spaces have no published copy: nothing of them can become public by accident.
-pub(crate) fn may_be_published(m: &Model) -> Result<(), ApiError> {
+/// Publishing an entry kept in a space makes it readable by everyone, so its model has to allow that.
+fn may_be_published(m: &Model) -> Result<(), ApiError> {
+    if m.is_scoped() && !m.is_shareable() {
+        return Err(ApiError::forbidden(
+            "personal",
+            format!(
+                "entries of `{}` are kept in people's spaces and cannot be made public (it has no `x-cms-share-url`)",
+                m.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Scheduled publishing is for the collections of the whole CMS.
+pub(crate) fn may_be_scheduled(m: &Model) -> Result<(), ApiError> {
     if m.is_scoped() {
         return Err(ApiError::forbidden(
             "personal",
             format!(
-                "entries of `{}` are kept in people's spaces and are never published",
+                "entries of `{}` are kept in people's spaces and cannot be scheduled",
                 m.name
             ),
         ));
@@ -801,6 +815,12 @@ pub async fn delete_entry(
             (!locale.is_empty()).then(|| json!({ "locale": locale })),
         )
         .await;
+    if m.is_scoped() && current.published.is_some() {
+        let details = (!locale.is_empty()).then(|| json!({ "locale": locale }));
+        state
+            .audit_publishing(&access.id, "entry.unpublish", Some(&m.name), Some(&id), details)
+            .await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -826,6 +846,9 @@ pub(crate) async fn publish_now(
     }
     may_be_published(m)?;
     check(m, &e.data)?;
+    if m.is_scoped() {
+        crate::media::check_shared_files_are_public(state, m, &e.data).await?;
+    }
     let e = state
         .store()
         .publish(hazel_cms_store::Publish {
@@ -841,7 +864,7 @@ pub(crate) async fn publish_now(
         .await
         .map_err(|err| store_error(m, err))?;
     state
-        .audit(
+        .audit_publishing(
             by,
             "entry.publish",
             Some(&m.name),
@@ -869,7 +892,6 @@ pub(crate) async fn unpublish_now(
     by: &str,
     scheduled: Option<&str>,
 ) -> Result<Entry, ApiError> {
-    may_be_published(m)?;
     let e = state
         .store()
         .unpublish_entry(m.key(), id, locale, by, &hazel_cms_core::time::now())
@@ -877,9 +899,38 @@ pub(crate) async fn unpublish_now(
         .map_err(|err| store_error(m, err))?;
     let details = scheduled.map(|at| json!({ "locale": locale, "scheduled": at }));
     state
-        .audit(by, "entry.unpublish", Some(&m.name), Some(id), details)
+        .audit_publishing(by, "entry.unpublish", Some(&m.name), Some(id), details)
         .await;
     Ok(e)
+}
+
+/// Takes the published copies of an entry of a space away, in every language, whoever may do what
+/// there. Returns whether there was any.
+pub async fn stop_sharing(state: &AppState, id: &str, by: &str) -> Result<bool, hazel_cms_store::StoreError> {
+    let _guard = state.lock_content().await;
+    let mut any = false;
+    let mut locales = state.locales().to_vec();
+    locales.push(String::new());
+    // One entry has one collection, so any of its versions names it.
+    let Some(e) = state.store().get_entries(&[id.to_owned()], &locales).await?.pop() else {
+        return Ok(false);
+    };
+    let Some(m) = state.models().iter().find_map(|m| m.holding(&e.collection)) else {
+        return Ok(false);
+    };
+    for v in state.store().entry_variants(m.key(), id).await? {
+        if v.published.is_none() {
+            continue;
+        }
+        let at = hazel_cms_core::time::now();
+        state.store().unpublish_entry(m.key(), id, &v.locale, by, &at).await?;
+        let details = (!v.locale.is_empty()).then(|| json!({ "locale": v.locale }));
+        state
+            .audit_publishing(by, "entry.unpublish", Some(&m.name), Some(id), details)
+            .await;
+        any = true;
+    }
+    Ok(any)
 }
 
 pub async fn publish_entry(
@@ -894,6 +945,9 @@ pub async fn publish_entry(
         collection: &api.model.name,
     })?;
     let expected = if_match(&headers)?;
+    // Before the revision is asked for: there may be nothing to publish here.
+    may_be_published(&api.model)?;
+    crate::spaces::require_revision(&api.model, expected)?;
     let locale = lp.resolve(&state, &api.model)?;
     let e = load(&state, &api.model, &id, &locale).await?;
     publish(&state, &api.model, e, expected, &access.id).await
@@ -910,6 +964,10 @@ pub async fn unpublish_entry(
         collection: &api.model.name,
     })?;
     let locale = lp.resolve(&state, &api.model)?;
+    // A copy from when the model still allowed sharing can always be taken back.
+    if load(&state, &api.model, &id, &locale).await?.published.is_none() {
+        may_be_published(&api.model)?;
+    }
     unpublish(&state, &api.model, &id, &locale, &access.id).await
 }
 

@@ -1,0 +1,22 @@
+<!-- A page that somebody made public from their own wiki (models/notes.yaml, `x-cms-share-url: /s/{id}`), for
+     everyone who has its address. The CMS sends its published copy only, without saying whose it is or where
+     it sits; links to pages that are not public arrive as missing ones. -->
+<site-layout data-sn-path="/s/:id" data-sn-with="{ title: shared?.data.title }">
+  <sn-resource name="shared" src="/api/v1/notes/{$url.id}?md=tree"></sn-resource>
+
+  <p data-sn-show="$meta.shared.loading && !shared" aria-busy="true">Loading…</p>
+  <template data-sn-if="$meta.shared.error">
+    <div role="alert" data-tm-callout data-tm-tone="warning">
+      <strong>Page not found</strong>
+      <span>There is no page here, or it is no longer public.</span>
+    </div>
+  </template>
+  <template data-sn-if="shared">
+    <article data-tm-prose>
+      <h1 data-sn-text="shared.data.title"></h1>
+      <md-doc data-sn-with="{ doc: shared.md?.body ?? null }">
+        <a slot="link" data-sn-attr="{ href: $slot.node.url, class: wiki.isMissing($slot.node.url) ? 'site-missing' : null, title: wiki.isMissing($slot.node.url) ? 'This page does not exist, or is not public' : $slot.node.title }"><slot></slot></a>
+      </md-doc>
+    </article>
+  </template>
+</site-layout>

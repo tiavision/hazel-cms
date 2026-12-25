@@ -36,6 +36,7 @@ spaces: true
 localized: true
 title_field: title
 slug_field: slug
+x-cms-share-url: /s/{id}
 fields:
   title: { type: string, required: true }
   slug: { type: string }
@@ -68,7 +69,7 @@ fn headers(who: Who, key: &str) -> Vec<(&'static str, String)> {
 async fn call(f: &Fixture, who: Who, method: Method, uri: &str, body: Option<Value>) -> Res {
     let h = headers(who, &f.key);
     let mut h: Vec<(&str, &str)> = h.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    if method == Method::PATCH || uri.contains("/restore") {
+    if method == Method::PATCH || uri.contains("/restore") || uri.contains("/publish") {
         h.push(("if-match", "1"));
     }
     send(&f.app, method, uri, body, &h).await
@@ -275,19 +276,20 @@ fn cases() -> Vec<Case> {
             None,
             WRITE,
         ),
-        // Nothing in a space is ever published or shown to outsiders.
+        // Whoever may edit a page may make it public.
         c(
             Method::POST,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/publish",
             None,
-            &[],
+            WRITE,
         ),
         c(
             Method::POST,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/unpublish",
             None,
-            &[],
+            WRITE,
         ),
+        // But nothing in a space is published later by itself.
         c(
             Method::PUT,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/schedule",

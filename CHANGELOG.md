@@ -3,6 +3,13 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- Public pages: with `x-cms-share-url: /s/{id}` in a model with `personal: true` or `spaces: true`, people can make
+  single pages readable by everyone, and stop it again. Visitors see the copy that was last published, at
+  `GET /api/v1/<collection>/<id>`; nothing lists it. Without the setting nothing changes. See "Public pages" in the
+  README. New for Rust hosts: `Cms::stop_sharing`.
+
 ## 0.2.0
 
 - Shared spaces: a collection with `spaces: true` has separate pages, files, search and history for every

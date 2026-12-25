@@ -151,7 +151,7 @@ test('an editor creates, edits and saves a page, with validation errors and a co
   await page.route('**/publish', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"code":"busy","message":"Try again."}' }));
   await page.getByLabel('Summary').fill('Second try.');
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
-  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Saved as a draft, but not published.');
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Saved, but not published.');
   expect((await api(page, `/collections/pages/entries/${id}`)).data.summary).toBe('Second try.');
   expect(await live()).toBe('Straight out.');
   await page.unroute('**/publish');
@@ -190,7 +190,7 @@ test('an editor creates, edits and saves a page, with validation errors and a co
   await both.click();
   await page.waitForURL(/\/c\/pages\/[A-Z0-9]+\?unpublished=1$/);
   const half = new URL(page.url()).pathname.split('/').pop()!;
-  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Saved as a draft, but not published.');
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Saved, but not published.');
   expect((await api(page, `/collections/pages/entries/${half}`)).status).toBe('draft');
   await page.unroute('**/publish');
   await page.getByRole('button', { name: 'Publish' }).click();

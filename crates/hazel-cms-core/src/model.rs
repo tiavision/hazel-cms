@@ -538,11 +538,24 @@ impl Model {
             Some(Value::Number(n)) if n.as_u64().is_some_and(|n| n > 0) => {}
             Some(_) => return Err(err("`x-cms-revisions` must be `all` or a number of revisions".into())),
         }
-        for key in ["x-cms-url", "x-cms-missing-url", "x-cms-preview-url"] {
+        for key in ["x-cms-url", "x-cms-missing-url", "x-cms-preview-url", "x-cms-share-url"] {
             if let Some(v) = schema.get(key)
                 && !v.is_string()
             {
                 return Err(err(format!("`{key}` must be a URL pattern such as `/wiki/{{path}}`")));
+            }
+        }
+        if let Some(url) = schema.get("x-cms-share-url").and_then(Value::as_str) {
+            if !personal && !spaces {
+                return Err(err(
+                    "`x-cms-share-url` is for models kept in spaces (`personal` or `spaces`); others are public with `public: true`".into(),
+                ));
+            }
+            // The rest names the space or other pages, which visitors must not learn.
+            if !url.contains("{id}") || url.contains("{space}") || url.contains("{path}") {
+                return Err(err(
+                    "`x-cms-share-url` must name the entry by `{id}`, such as `/s/{id}`, and may not have `{space}` or `{path}`".into(),
+                ));
             }
         }
         // Without it, the pages of two spaces would have the same address.
@@ -665,10 +678,17 @@ impl Model {
         })
     }
 
-    /// Whether entries belong to a space (personal or shared) instead of the whole CMS. They are
-    /// never public or published, and only a model bound by [`Model::in_space`] finds them.
+    /// Whether entries belong to a space (personal or shared) instead of the whole CMS. Only a model
+    /// bound by [`Model::in_space`] finds them, and lists of public entries never have them. Single
+    /// ones can be made public if the model [is shareable](Model::is_shareable).
     pub fn is_scoped(&self) -> bool {
         self.personal || self.spaces
+    }
+
+    /// Whether single entries kept in spaces can be made public, by publishing them
+    /// (`x-cms-share-url`).
+    pub fn is_shareable(&self) -> bool {
+        self.is_scoped() && self.schema.get("x-cms-share-url").is_some_and(Value::is_string)
     }
 
     /// This model with the entries of one space, when it is kept in spaces. Reads and writes go
@@ -691,6 +711,13 @@ impl Model {
     /// [`Model::in_space`] for the personal space of `user`, whose id is its scope.
     pub fn in_home_of(&self, user: &str) -> Model {
         self.in_space(user, HOME_SPACE)
+    }
+
+    /// This model in the space that has the stored collection `key`, for showing an entry of it to
+    /// visitors: the space has no name here. `None` when `key` is not one of this model in a space.
+    pub fn holding(&self, key: &str) -> Option<Model> {
+        let scope = key.strip_prefix(&space_key_prefix(&self.name))?;
+        self.is_scoped().then(|| self.in_space(scope, ""))
     }
 
     /// This model in the space of `other`. `None` when that space does not have it: `other` is not
@@ -972,6 +999,13 @@ impl Model {
         Some(self.fill_space(fill_url(pattern, id, slug, path, locale)))
     }
 
+    /// The address at which everyone can read an entry of a space once it is published
+    /// (`x-cms-share-url`, e.g. `/s/{id}`), with `{id}`, `{slug}` and `{locale}` filled in.
+    pub fn share_url(&self, id: &str, slug: Option<&str>, locale: &str) -> Option<String> {
+        let pattern = self.schema.get("x-cms-share-url").and_then(Value::as_str)?;
+        Some(fill_url(pattern, id, slug, None, locale))
+    }
+
     fn fill_space(&self, url: String) -> String {
         match self.space() {
             Some(space) => url.replace("{space}", space),
@@ -1017,6 +1051,13 @@ impl Model {
     pub fn missing_url(&self, id: &str, locale: &str) -> Option<String> {
         let pattern = self.schema.get("x-cms-missing-url").and_then(Value::as_str)?;
         Some(self.fill_space(fill_url(pattern, id, None, None, locale)))
+    }
+
+    /// [`Model::missing_url`] for a visitor, who must not learn the id of the space: `None` when the
+    /// pattern has it.
+    pub fn missing_url_for_visitors(&self, id: &str, locale: &str) -> Option<String> {
+        let pattern = self.schema.get("x-cms-missing-url").and_then(Value::as_str)?;
+        (!pattern.contains("{space}")).then(|| fill_url(pattern, id, None, None, locale))
     }
 
     /// Revisions kept per entry: `x-cms-revisions: all` keeps every one (`Some(None)`), a

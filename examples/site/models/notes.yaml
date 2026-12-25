@@ -1,7 +1,7 @@
 # A private wiki for each signed-in person, which this site shows under /my. Copy it into the CMS's
 # models folder to try it (see README.md).
 label: My wiki
-description: Your own pages. Nobody else sees them.
+description: Your own pages. Nobody else sees them, except for those you make public.
 kind: tree
 personal: true
 title_field: title
@@ -9,6 +9,8 @@ slug_field: slug
 # Site URLs for links between a person's pages, and for links to pages that do not exist.
 x-cms-url: /my/{path}
 x-cms-missing-url: "#missing"
+# With this, a person can make single pages public: everyone can then read their published copies here.
+x-cms-share-url: /s/{id}
 x-cms-revisions: all
 fields:
   title:

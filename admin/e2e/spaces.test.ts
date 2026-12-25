@@ -34,7 +34,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'hazel-cms-e2e-'));
   mkdirSync(join(dir, 'models'));
   writeFileSync(join(dir, 'models', 'pages.yaml'), `label: Pages\n${WIKI}`);
-  writeFileSync(join(dir, 'models', 'wiki.yaml'), `label: Wiki\nspaces: true\n${WIKI}`);
+  writeFileSync(join(dir, 'models', 'wiki.yaml'), `label: Wiki\nspaces: true\nx-cms-share-url: /w/{id}\n${WIKI}`);
   host = spawn(BIN, [`127.0.0.1:${PORT}`, join(dir, 'data'), join(dir, 'models')], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise<void>((resolve, reject) => {
     host.once('error', reject);
@@ -127,7 +127,7 @@ test('a space is shared by its members, each with a role of their own', async ()
 
   // It is not in the personal wiki, and its file not in the library.
   await rail(page).getByRole('link', { name: 'Wiki' }).first().click();
-  await expect.poll(() => page.getByText('Only you see what is here.').isVisible()).toBe(true);
+  await expect.poll(() => page.getByText('Only you see what is here, except for pages that you make public.').isVisible()).toBe(true);
   await expect.poll(() => page.getByText('Nothing here yet.').isVisible()).toBe(true);
   await rail(page).getByRole('link', { name: 'Media' }).click();
   await expect.poll(() => page.getByText('No files yet.').isVisible()).toBe(true);
@@ -199,5 +199,57 @@ test('an admin helps a space without reading it, and its owner deletes it', asyn
   await eli.page.waitForURL(`${ORIGIN}/cms/admin/spaces`);
   await expect.poll(() => eli.page.getByRole('button', { name: 'Create space' }).isVisible()).toBe(true);
   await expect.poll(() => eli.page.getByRole('link', { name: 'Book club' }).count()).toBe(0);
+  eli.done();
+});
+
+test('a page is made public, changed, published again and closed', async () => {
+  const eli = await signedIn('eli');
+  const { page } = eli;
+  page.on('dialog', (d) => void d.accept());
+  await newSpace(page, 'Bike club');
+  await rail(page).getByRole('group', { name: 'Bike club' }).getByRole('link', { name: 'Wiki' }).click();
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByLabel('Title').fill('Fix a flat');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
+  const id = new URL(page.url()).pathname.split('/').pop()!;
+
+  // What someone without a session gets.
+  const read = async () => {
+    const res = await fetch(`${ORIGIN}/cms/api/v1/wiki/${id}`);
+    return res.ok ? ((await res.json()) as { data: { title: string } }).data.title : res.status;
+  };
+  expect(await read()).toBe(404);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const address = page.getByRole('link', { name: `${ORIGIN}/w/${id}` });
+  expect(await address.count()).toBe(0);
+  expect(await button('Stop sharing').count()).toBe(0);
+  await button('Make public').click();
+  await expect.poll(() => address.isVisible()).toBe(true);
+  expect(await read()).toBe('Fix a flat');
+  expect(await button('Publish changes').count()).toBe(0);
+  for (const name of ['Publish', 'Unpublish', 'Schedule…', 'Preview']) expect(await button(name).count()).toBe(0);
+
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN });
+  await button('Copy link').click();
+  await expect.poll(() => page.getByText('Copied.').isVisible()).toBe(true);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${ORIGIN}/w/${id}`);
+
+  // Saving changes nothing for visitors until it is published.
+  await page.getByLabel('Title').fill('Fix a flat tyre');
+  await button('Save').click();
+  await expect.poll(() => page.getByText('Public, changed since').isVisible()).toBe(true);
+  expect(await read()).toBe('Fix a flat');
+  await button('Publish changes').click();
+  await expect.poll(() => page.getByText('Public', { exact: true }).isVisible()).toBe(true);
+  expect(await read()).toBe('Fix a flat tyre');
+
+  await rail(page).getByRole('group', { name: 'Bike club' }).getByRole('link', { name: 'Wiki' }).click();
+  await expect.poll(() => page.locator('main').getByText('Public', { exact: true }).isVisible()).toBe(true);
+  await page.getByRole('link', { name: 'Fix a flat tyre', exact: true }).click();
+  await button('Stop sharing').click();
+  await expect.poll(() => button('Make public').isVisible()).toBe(true);
+  expect(await address.count()).toBe(0);
+  expect(await read()).toBe(404);
   eli.done();
 });

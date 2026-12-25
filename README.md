@@ -339,7 +339,8 @@ fields:
   read the database file can read them.
 - Everyone with a role can write in their own, viewers included; a user limited to some collections needs
   the model's name in that list.
-- They are never public, published, scheduled or previewed.
+- They are never scheduled or previewed, and never public, unless the model lets people make
+  [single pages public](#public-pages).
 - A site can show a signed-in person their own wiki: it reads the admin API with that person's
   session cookie, so it must share the CMS's host. `GET /admin/api/collections/notes/by-path?path=…`
   returns a page ready to show, with what the public API adds to a published one: `breadcrumbs`,
@@ -377,7 +378,8 @@ fields:
 
 A model with `personal: true` can be changed to `spaces: true` later: everyone keeps their pages, in their
 personal space. What is said above about personal collections holds for spaces too, with their members in place
-of the one person: never public, and not in the audit log, webhooks, `Cms::subscribe`, export or MCP.
+of the one person: not in the audit log, webhooks, `Cms::subscribe`, export or MCP, and never public, except for
+[single pages](#public-pages) where the model allows it.
 
 | Role in the space | May |
 |---|---|
@@ -417,6 +419,40 @@ Search, recent changes, events and media take `?space={space}`, and so do the ro
 `/admin/api/collections`. Without a space, collections kept in spaces mean your personal one. Creating a space
 changes no OpenAPI spec: the space is a parameter. A Rust host has the same as functions: `Cms::create_space`,
 `spaces_of`, `add_space_member` and so on.
+
+### Public pages
+
+With `x-cms-share-url`, a page kept in a personal or shared space can be made readable by everyone, one page at
+a time. The setting is the address at which your site shows such a page:
+
+```yaml
+# models/wiki.yaml
+spaces: true               # or personal: true
+x-cms-share-url: /s/{id}   # also {slug} and {locale}; a whole https:// address works too
+```
+
+"Make public" in the admin publishes the page. The members of the space keep reading and editing the page as
+before, and visitors see the copy that was last published: "Publish changes" brings it up to date, and "Stop sharing"
+ends it. Whoever may edit a page may do this: the person in their personal space, owners and editors in a shared one.
+
+- `GET /api/v1/wiki/{id}` returns the public copy, ready to show (`?md=tree` works, too). Nothing else does: lists,
+  search, trees, backlinks, live events, webhooks, export and MCP leave these pages out. The address is permanent
+  and cannot be guessed, but whoever has it can pass it on.
+- The answer does not say which space the page is in, where it sits there, or who wrote it. Pages below it stay
+  private. A link to a page that is not public counts as missing, and says nothing about its target. A link to
+  another public page leads to that page's own public address.
+- A file of the space is public while a public page of the same space uses it. Publishing is refused (422, with the
+  file's name) while the page uses a file of the shared library that is not public.
+- Each language is published on its own.
+- The audit log records who made which page public and who ended it, by the page's id, not its title.
+- The admin API has the same as `POST …/entries/{id}/publish` and `…/unpublish`, with `?space=`. In a shared space
+  `publish` needs `If-Match` (428 `revision_required`), so that nobody publishes what they have not seen.
+- Taking `x-cms-share-url` out of the model closes all public pages at once. Putting it back opens them again, except
+  for those whose sharing was stopped in the meantime.
+- If your app asks people to sign in before anything else, let visitors reach the page that shows
+  `/s/{id}`, and also `/api/v1/wiki/*`, `/media/*` and `/img`. The CMS itself decides what is public there.
+- A Rust host can stop sharing a page, for example after a complaint, with `cms.stop_sharing(id, user_id)`. It works
+  whether or not that person is in the space, in all languages.
 
 ## APIs
 
@@ -656,7 +692,8 @@ region = "eu-central-1"
 - **Serving.** Files are served with `X-Content-Type-Options: nosniff`, a
   `Content-Disposition` (inline only for raster images, PDF, audio and video), a sandboxing
   `Content-Security-Policy` and the hash as `ETag`.
-- **Who can fetch a file.** A file is public once a published entry of a public model refers to it. Until then
+- **Who can fetch a file.** A file is public once a published entry of a public model refers to it, or a
+  [public page](#public-pages) of the space it belongs to. Until then
   only people who can see it in the media library can fetch it. `public_api_key_required` does not
   cover public files or `/img`, so that pages can show them.
 - **References.** A media field (`x-cms-media: image/*`) holds a media id. On save, the id must

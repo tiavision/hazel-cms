@@ -5,7 +5,7 @@
      Each move is one request to the move endpoint; after it the tree emits `moved`. `space` is the space the
      pages are in (`''` for shared or personal ones). `locked` is for someone who
      only reads: nothing to add or move. -->
-<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; personal?: boolean; space?: string; locked?: boolean }" data-sn-emits="{ moved: CmsSaved }">
+<template data-sn-props="{ collection: string; items: CmsTreeNode[]; types?: CmsPageType[]; roots?: string[] | null; locale?: string; personal?: boolean; shareable?: boolean; space?: string; locked?: boolean }" data-sn-emits="{ moved: CmsSaved }">
   <div data-tm-layout="stack" data-tm-gap="sm"
        data-sn-state="{ closed: cms.noIds(), plan: cms.noMove(), error: '', dragged: cms.noDrag(), op: cms.noPlan() }">
 
@@ -35,7 +35,7 @@
            data-sn-on-flip="closed = cms.flipped(closed, $event.detail)"
            data-sn-on-plan="plan = cms.movePlan(items, $event.detail); error = ''; openDialog('cms-move')"
            data-sn-on-reorder="op = $event.detail; error = ''; run('cms-tree-move')">
-        <cms-tree-group data-sn-with="{ collection, items, parent: '', closed, types, roots, locale, dragged, personal, space, locked }"></cms-tree-group>
+        <cms-tree-group data-sn-with="{ collection, items, parent: '', closed, types, roots, locale, dragged, personal, shareable, space, locked }"></cms-tree-group>
       </div>
     </alloy-drop>
     <span hidden id="cms-tree-move" data-sn-when="op"

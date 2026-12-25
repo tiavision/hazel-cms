@@ -70,9 +70,9 @@ export interface ModelLike {
   locales?: string[];
   /** Whether the model has a preview page for drafts. */
   preview?: boolean;
-  /** Whether everyone has entries of their own here, which nobody else sees and which are never published. */
+  /** Whether everyone has entries of their own here, which nobody else sees unless they make one public. */
   personal?: boolean;
-  /** Whether every space has entries of its own here: everyone's personal one, and the shared ones. Never published. */
+  /** Whether every space has entries of its own here: everyone's personal one, and the shared ones. */
   spaces?: boolean;
   schema: { [k: string]: unknown };
 }
@@ -632,9 +632,31 @@ export function refTargets(model: ModelLike | null | undefined, models: readonly
   });
 }
 
-/** Whether a model's entries are kept in spaces (a personal one, or also shared ones), so never published. */
+/** Whether a model's entries are kept in spaces (a personal one, or also shared ones), so not published for a site. */
 export function isKept(model: { personal?: boolean; spaces?: boolean } | null | undefined): boolean {
   return !!(model?.personal || model?.spaces);
+}
+
+/** Whether single entries kept in spaces can be made readable by everyone (`x-cms-share-url`). */
+export function isShareable(model: ModelLike | null | undefined): boolean {
+  return isKept(model) && typeof model?.schema['x-cms-share-url'] == 'string';
+}
+
+/** The badge of an entry kept in a space: only a public one has any. */
+export function shareStatus(entry: { status: string; changed?: boolean } | null | undefined, model: ModelLike | null | undefined): Status | null {
+  if (!isShareable(model) || entry?.status != 'published') return null;
+  return entry.changed ? { label: 'Public, changed since', tone: 'warning' } : { label: 'Public', tone: 'success' };
+}
+
+/** The whole address at which everyone can read a public entry; '' while it is not public. */
+export function shareLink(entry: EntryLike | null | undefined, model: ModelLike | null | undefined, origin: string = globalThis.location?.origin ?? ''): string {
+  const pattern = model?.schema['x-cms-share-url'];
+  if (!entry || typeof pattern != 'string' || !shareStatus({ status: entry.status ?? '' }, model)) return '';
+  const path = pattern
+    .replaceAll('{id}', entry.id)
+    .replaceAll('{slug}', entry.slug ?? entry.id)
+    .replaceAll('{locale}', entry.locale ?? '');
+  return /^[a-z]+:\/\//.test(path) ? path : origin + path.replace(/\/{2,}/g, '/');
 }
 
 /** The shared collections, as the search's `collections`; null when there is none. */

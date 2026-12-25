@@ -73,7 +73,7 @@ async fn set_schedule(
     body: ScheduleBody,
     by: &str,
 ) -> Result<Response, ApiError> {
-    crate::admin::may_be_published(m)?;
+    crate::admin::may_be_scheduled(m)?;
     let publish_at = normalize("publish_at", body.publish_at)?;
     let unpublish_at = normalize("unpublish_at", body.unpublish_at)?;
     if let (Some(p), Some(u)) = (&publish_at, &unpublish_at)

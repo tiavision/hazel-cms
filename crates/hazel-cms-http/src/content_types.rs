@@ -782,6 +782,13 @@ fn change_sentences(old: &Model, new: &Model, migrate: &Migrate, content: &Conte
             "The public API no longer serves it".to_owned()
         });
     }
+    if old.is_shareable() != new.is_shareable() {
+        out.push(if new.is_shareable() {
+            "People can make single entries readable by everyone".to_owned()
+        } else {
+            "Entries that people made readable by everyone no longer are".to_owned()
+        });
+    }
     let before = field_schemas(old);
     let after = field_schemas(new);
     // The fields as they were, under the names they have now.

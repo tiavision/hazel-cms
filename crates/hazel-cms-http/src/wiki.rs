@@ -409,7 +409,8 @@ pub(crate) async fn published_variants(
 
 /// Link targets as the public sees them from a page in `locale`: published pages of public
 /// collections. For a signed-in `reader` also those of every other collection they may read, and
-/// from a page in a space, the other pages of that space.
+/// from a page in a space, the other pages of that space. Without a reader, a page in a space
+/// leads to those of its space that were made public too, at their public address.
 async fn link_targets(
     state: &AppState,
     reader: Option<&Access>,
@@ -422,7 +423,14 @@ async fn link_targets(
     } else {
         published_variants(state, &ids, locale).await?
     };
-    let own = own_targets(state, reader, source, &ids, locale).await?;
+    let own = match reader {
+        Some(_) => own_targets(state, reader, source, &ids, locale).await?,
+        None => shared_targets(state, source, &found),
+    };
+    let missing = |id: &str| match reader {
+        None if source.is_scoped() => source.missing_url_for_visitors(id, locale),
+        _ => source.missing_url(id, locale),
+    };
     Ok(ids
         .into_iter()
         .map(|id| {
@@ -447,13 +455,38 @@ async fn link_targets(
                     })
                 })
                 .unwrap_or_else(|| LinkInfo {
-                    url: source.missing_url(&id, locale),
+                    url: missing(&id),
                     title: None,
                     exists: false,
                 });
             (id, info)
         })
         .collect())
+}
+
+/// Of the published entries `found`, those in the space of `source`, as visitors see them.
+fn shared_targets(state: &AppState, source: &Model, found: &HashMap<String, Entry>) -> HashMap<String, LinkInfo> {
+    let Some(scope) = source.scope() else {
+        return HashMap::new();
+    };
+    let models: Vec<Model> = state
+        .models()
+        .iter()
+        .filter(|m| m.is_shareable())
+        .filter_map(|m| m.holding(&(hazel_cms_core::space_key_prefix(&m.name) + scope)))
+        .collect();
+    found
+        .iter()
+        .filter_map(|(id, e)| {
+            let m = models.iter().find(|m| m.key() == e.collection)?;
+            let info = LinkInfo {
+                url: m.share_url(id, e.published_slug.as_deref(), &e.locale),
+                title: title_of(m, e.published.as_ref()?),
+                exists: true,
+            };
+            Some((id.clone(), info))
+        })
+        .collect()
 }
 
 /// Of `ids`, the entries in the space of `source`, when `reader` may read their collection. Nothing
@@ -542,16 +575,18 @@ pub(crate) async fn decorate_for(
     for (((v, ids), src), here) in values.iter_mut().zip(&per_entry).zip(sources).zip(&spots) {
         let targets = by_locale.get(src.locale.as_str()).unwrap_or(&no_targets);
         let url_for = |id: &str| targets.get(id).and_then(|t| t.url.clone());
+        // What is left of an `entry:` link keeps no `~hint` for visitors of a page in a space: it is
+        // made of the name of a page that may not be public.
+        let bare = |id: &str| (reader.is_none() && m.is_scoped()).then(|| format!("entry:{id}"));
+        let href_for = |id: &str| (!opts.raw_links).then(|| url_for(id)).flatten().or_else(|| bare(id));
         let links: Map<String, Value> = ids
             .iter()
             .filter_map(|id| Some((id.clone(), serde_json::to_value(targets.get(id)?).ok()?)))
             .collect();
-        if !opts.raw_links
-            && let Some(data) = v.get_mut("data").and_then(Value::as_object_mut)
-        {
+        if let Some(data) = v.get_mut("data").and_then(Value::as_object_mut) {
             for pointer in here {
                 if let Some(Value::String(s)) = data_at_mut(data, pointer) {
-                    *s = markdown::rewrite_entry_refs(s, |r| url_for(&r.id));
+                    *s = markdown::rewrite_entry_refs(s, |r| href_for(&r.id));
                 }
             }
         }
@@ -566,28 +601,26 @@ pub(crate) async fn decorate_for(
             // Only the fields the response kept (`fields=`).
             if let (Some(o), Some(data)) = (md.as_object_mut(), v["data"].as_object()) {
                 o.retain(|k, _| data.contains_key(k));
-                if !opts.raw_links {
-                    // A blocks field's value is a list of objects of trees.
-                    let trees = o.values_mut().flat_map(|t| match t {
-                        Value::Array(items) => items
-                            .iter_mut()
-                            .filter_map(Value::as_object_mut)
-                            .flat_map(|x| x.values_mut())
-                            .collect::<Vec<_>>(),
-                        t => vec![t],
+                // A blocks field's value is a list of objects of trees.
+                let trees = o.values_mut().flat_map(|t| match t {
+                    Value::Array(items) => items
+                        .iter_mut()
+                        .filter_map(Value::as_object_mut)
+                        .flat_map(|x| x.values_mut())
+                        .collect::<Vec<_>>(),
+                    t => vec![t],
+                });
+                for tree in trees {
+                    markdown::map_tree_links(tree, &mut |link| {
+                        let Some(url) = link.get("url").and_then(Value::as_str) else {
+                            return;
+                        };
+                        if let Some((id, frag)) = markdown::parse_entry_url(url)
+                            && let Some(u) = href_for(id)
+                        {
+                            link.insert("url".into(), Value::String(format!("{u}{frag}")));
+                        }
                     });
-                    for tree in trees {
-                        markdown::map_tree_links(tree, &mut |link| {
-                            let Some(url) = link.get("url").and_then(Value::as_str) else {
-                                return;
-                            };
-                            if let Some((id, frag)) = markdown::parse_entry_url(url)
-                                && let Some(u) = url_for(id)
-                            {
-                                link.insert("url".into(), Value::String(format!("{u}{frag}")));
-                            }
-                        });
-                    }
                 }
             }
             v["md"] = md;

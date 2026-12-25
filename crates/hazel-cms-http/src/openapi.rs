@@ -459,6 +459,19 @@ fn public_entry_schema(m: &Model, data: Value, single: bool) -> Value {
     with_view_schema(m, public_entry_schema_base(m, data, single))
 }
 
+/// An entry of a space that was made public. It leaves out where the entry is.
+fn shared_entry_schema(m: &Model, data: Value) -> Value {
+    let mut s = public_entry_schema(m, data, false);
+    let hidden = ["parent_id", "path"];
+    if let Some(p) = s["properties"].as_object_mut() {
+        p.retain(|k, _| !hidden.contains(&k.as_str()));
+    }
+    if let Some(r) = s["required"].as_array_mut() {
+        r.retain(|k| !k.as_str().is_some_and(|k| hidden.contains(&k)));
+    }
+    s
+}
+
 /// Adds `links` and `md` ([`view_params`]) to the entry schema of a model with Markdown fields.
 fn with_view_schema(m: &Model, mut s: Value) -> Value {
     if m.has_markdown() {
@@ -611,7 +624,10 @@ fn localize_entry(s: &mut Value, locales: &[String], admin: bool) {
 /// `?locale=` (and on public reads and admin lists `?fallback=`) on every operation of a localized model, and
 /// `locale`/`locales` in its entry schemas.
 fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locales: &[String], admin: bool) {
-    for m in models.iter().filter(|m| m.localized && (admin || m.public)) {
+    for m in models
+        .iter()
+        .filter(|m| m.localized && (admin || m.public || m.is_shareable()))
+    {
         let t = m.type_name();
         // A shared page (`by-path`) is shown as published, like in the public API.
         for (name, admin) in [
@@ -1050,8 +1066,24 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
             "responses": get_responses(ok_json("Entries linking here", schema_ref("BacklinkList"), true)),
         });
     }
+    // Of a collection kept in spaces, only single entries that someone made public.
+    for m in models.iter().filter(|m| m.is_shareable()) {
+        let t = m.type_name();
+        block_components(&mut schemas, m, "", true);
+        schemas[format!("{t}Data")] = public_data(m, None);
+        type_data(&mut schemas, m, "Data", public_data);
+        schemas[&t] = by_type(m, |ty| shared_entry_schema(m, schema_ref(&data_name(m, ty, "Data"))));
+        paths[format!("/api/v1/{}/{{id}}", m.name)]["get"] = json!({
+            "operationId": format!("get{t}"),
+            "summary": format!("Get one of {} that was made public, by id", m.label),
+            "description": "These entries are kept in people's spaces. Someone who may edit one can make it readable by everyone; nothing lists those.",
+            "tags": [m.label],
+            "parameters": [id_param(), param_ref("IfNoneMatch")],
+            "responses": get_responses(ok_json("The entry", schema_ref(&t), true)),
+        });
+    }
     // `links=raw` and `md=tree` wherever entries come back.
-    for m in models.iter().filter(|m| m.public) {
+    for m in models.iter().filter(|m| m.public || m.is_shareable()) {
         let base = format!("/api/v1/{}", m.name);
         for p in [
             base.clone(),
@@ -1304,6 +1336,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             "Publish": { "operationId": format!("publish{t}"), "parameters": { "id": "$response.body#/id" } },
         });
         if m.is_scoped()
+            && !m.is_shareable()
             && let Some(l) = links.as_object_mut()
         {
             l.remove("Publish");
@@ -1378,9 +1411,20 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 "409": linked_conflict(),
             },
         });
-        // Entries kept in spaces are never published.
-        if !m.is_scoped() {
+        // Entries kept in spaces are published only to make them readable by everyone.
+        if !m.is_scoped() || m.is_shareable() {
             publish_ops(paths, &item, &t, &m.label, &entry, &tags, true, m.public);
+        }
+        if m.is_shareable() {
+            paths[format!("{item}/publish")]["post"]["description"] = json!(
+                "Makes the entry readable by everyone, as it is now, at the model's `x-cms-share-url`. Later saves stay in the space until it is published again. Refused (422) while it uses files of the shared library that are not public."
+            );
+            paths[format!("{item}/unpublish")]["post"]["description"] =
+                json!("Only the people in the space can read the entry again. The entry itself stays as it is.");
+            // Neither scheduling nor preview links.
+            if let Some(all) = paths.as_object_mut() {
+                all.remove(&format!("{item}/schedule"));
+            }
         }
         if m.is_tree() {
             tree_ops(
@@ -1535,7 +1579,7 @@ fn add_space_paths(paths: &mut Value, bases: &[String]) {
                         link["parameters"]["space"] = json!("$request.path.space");
                     }
                 }
-                if method == "patch" || path.ends_with("/restore") {
+                if method == "patch" || path.ends_with("/restore") || path.ends_with("/publish") {
                     op["responses"]["428"] = json!({
                         "description": "In a shared space, `If-Match` is required.",
                         "content": json_content(schema_ref("ErrorBody")),

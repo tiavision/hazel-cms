@@ -66,15 +66,16 @@ export async function putSingleton(name: string, rev: number | null, data: objec
 /** An edit summary, when one was typed. */
 const withMessage = (message: string) => (message.trim() ? { message: message.trim() } : {});
 
-/** Publishes the draft as it was at `rev`. `collection` is null for a singleton. */
-export async function publish(collection: string | null, id: string, rev: number, locale: string, ctx: Ctx): Promise<Saved> {
+/** Publishes the draft as it was at `rev`. `collection` is null for a singleton. In a space, this makes the page
+ *  readable by everyone. */
+export async function publish(collection: string | null, id: string, rev: number, locale: string, space: string, ctx: Ctx): Promise<Saved> {
   const url = collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/publish` : `${API}/singletons/${enc(id)}/publish`;
-  return (await ctx.request(url + query({ locale }), { method: 'POST', headers: ifMatch(rev) })) as Saved;
+  return (await ctx.request(url + query({ locale, space }), { method: 'POST', headers: ifMatch(rev) })) as Saved;
 }
 
-export async function unpublish(collection: string | null, id: string, locale: string, ctx: Ctx): Promise<Saved> {
+export async function unpublish(collection: string | null, id: string, locale: string, space: string, ctx: Ctx): Promise<Saved> {
   const url = collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/unpublish` : `${API}/singletons/${enc(id)}/unpublish`;
-  return (await ctx.request(url + query({ locale }), { method: 'POST', headers: csrf })) as Saved;
+  return (await ctx.request(url + query({ locale, space }), { method: 'POST', headers: csrf })) as Saved;
 }
 
 /**
@@ -225,7 +226,7 @@ export async function save(model: string, id: string | null, singleton: boolean,
 export async function createAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<Saved & { unpublished?: boolean }> {
   const saved = await save(model, null, singleton, form, message, locale, space, ctx);
   try {
-    return await publish(singleton ? null : model, singleton ? model : saved.id, saved.rev, saved.locale ?? '', ctx);
+    return await publish(singleton ? null : model, singleton ? model : saved.id, saved.rev, saved.locale ?? '', space, ctx);
   } catch {
     return { ...saved, unpublished: true };
   }
@@ -238,7 +239,7 @@ export async function createAndPublish(model: string, singleton: boolean, form: 
 export async function saveAndPublish(model: string, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<PublishResult> {
   const loaded = form.entry;
   if (!loaded) throw new Error('nothing to publish yet');
-  const publishIt = (e: SavedLike) => publish(singleton ? null : model, singleton ? model : e.id, e.rev, e.locale ?? '', ctx);
+  const publishIt = (e: SavedLike) => publish(singleton ? null : model, singleton ? model : e.id, e.rev, e.locale ?? '', space, ctx);
   if (!formDirty(form)) return { entry: await publishIt(loaded), saved: false, published: true };
   const entry = await save(model, loaded.id, singleton, form, message, locale, space, ctx);
   try {
@@ -348,4 +349,10 @@ export async function preview(collection: string | null, id: string, locale: str
     tab?.close();
     throw e;
   }
+}
+
+/** Puts `text` on the clipboard. Browsers refuse that without HTTPS (other than on this computer). */
+export async function copy(text: string): Promise<void> {
+  if (!navigator.clipboard) throw new Error('This browser does not let the page copy. Select the address and copy it.');
+  await navigator.clipboard.writeText(text);
 }

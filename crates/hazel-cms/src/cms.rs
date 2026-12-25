@@ -778,6 +778,13 @@ impl Cms {
         self.inner.state.models()
     }
 
+    /// Ends what makes an entry of a space readable by everyone, in all its languages: its published
+    /// copy is removed, the entry itself stays. For a host that takes a page down, say after a
+    /// complaint. The audit log names `by`. Returns whether anything of it was public.
+    pub async fn stop_sharing(&self, id: &str, by: &str) -> Result<bool, Error> {
+        Ok(hazel_cms_http::stop_sharing(&self.inner.state, id, by).await?)
+    }
+
     /// Deletes the personal space of one person: their entries in personal collections and in
     /// collections kept in spaces, and their personal media. They stay in shared spaces. A
     /// person's id is the CMS user id, or for a host's own [`Identity`](crate::Identity) the

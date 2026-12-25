@@ -7,7 +7,7 @@
      without it. A viewer (of the space, or of the CMS) gets the values to read, without the form. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
-       data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef(), sched: cms.scheduleForm(null), asked: false }">
+       data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, conflict: cms.noConflict(), pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef(), sched: cms.scheduleForm(null), asked: false, copied: '' }">
     <sn-resource name="cmsModel" src="/admin/api/models/{model}"
                  then="form = form.entry || form.type ? form : cms.newForm(form.parent, cms.newType($result, $url.type))"></sn-resource>
     <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}?locale={$url.locale || null}&space={$url.space || null}" when="!singleton && id && id != 'new'"
@@ -38,7 +38,10 @@
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
       <h1 data-tm-grow data-sn-text="form.entry ? (singleton ? cmsModel?.label ?? '' : cms.titleOf(form.entry, cmsModel)) : 'New entry'"></h1>
       <template data-sn-if="cms.isKept(cmsModel)">
-        <span data-tm-badge data-sn-text="$url.space ? cms.spaceOf(cmsSpaces, $url.space)?.name ?? '' : 'Only you'"></span>
+        <span data-tm-badge data-sn-text="$url.space ? cms.spaceOf(cmsSpaces, $url.space)?.name ?? '' : cms.shareStatus(form.entry, cmsModel) ? 'Personal' : 'Only you'"></span>
+        <template data-sn-if="cms.shareStatus(form.entry, cmsModel)">
+          <span data-tm-badge data-sn-attr="{ 'data-tm-tone': cms.shareStatus(form.entry, cmsModel)?.tone }" data-sn-text="cms.shareStatus(form.entry, cmsModel)?.label"></span>
+        </template>
       </template>
       <template data-sn-else data-sn-if="form.entry">
         <span data-tm-badge data-sn-let="{ s: cms.statusOf(form.entry) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
@@ -47,6 +50,15 @@
         <span data-tm-badge data-sn-text="l"></span>
       </template>
     </div>
+    <template data-sn-if="cms.shareLink(form.entry, cmsModel)">
+      <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+        <span>Everyone can read this page at <a target="_blank" rel="noopener" data-sn-attr="{ href: cms.shareLink(form.entry, cmsModel) }" data-sn-text="cms.shareLink(form.entry, cmsModel)"></a></span>
+        <button type="button" data-tm-variant="ghost" data-tm-size="sm"
+                data-sn-call="cmsApi.copy(cms.shareLink(form.entry, cmsModel))"
+                data-sn-then="copied = 'Copied.'" data-sn-catch="copied = cms.errorText($error)">Copy link</button>
+        <span role="status" data-tm-muted data-sn-text="copied"></span>
+      </div>
+    </template>
     <template data-sn-if="cms.localesOf(cmsModel).length && (form.entry || singleton)">
       <nav aria-label="Languages" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
         <template data-sn-for="c in cms.localeChips(cmsModel, form.entry?.locales ?? [], cms.localeOf(cmsModel, $url.locale))" data-sn-key="c.locale">
@@ -127,7 +139,7 @@
         </div>
       </template>
       <template data-sn-if="form.unpublished || ($url.unpublished && form.entry && form.entry.status != 'published')">
-        <div data-tm-callout data-tm-tone="warning"><strong>Saved as a draft, but not published.</strong> Press Publish to try again.</div>
+        <div data-tm-callout data-tm-tone="warning"><strong>Saved, but not published.</strong> Try to publish it again to see why.</div>
       </template>
       <template data-sn-if="cms.hasErrors(errors)">
         <div data-tm-callout data-tm-tone="danger" data-tm-layout="stack" data-tm-gap="xs">
@@ -199,9 +211,24 @@
                     data-sn-then="form = cms.publishedForm(form, $result); errors = cms.NO_ERRORS; message = $result.saved ? '' : message"
                     data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)">Publish</button>
           </template>
-          <template data-sn-if="form.entry?.status == 'published' && cms.canPublish(cmsMe)">
+          <template data-sn-if="form.entry && cms.isShareable(cmsModel) && (form.entry.status != 'published' || form.entry.changed || cms.formDirty(form))">
+            <button type="button" data-tm-variant="secondary"
+                    data-sn-attr="{ title: cms.formDirty(form) ? 'Saves your changes and shows them to everyone' : null }"
+                    data-sn-confirm="form.entry?.status == 'published' ? null : 'Make “' + cms.titleOf(form.entry, cmsModel) + '” public? Everyone who has its link can read it as it is now, with its files, without signing in. The rest stays private.'"
+                    data-sn-call="cmsApi.saveAndPublish(model, false, cms.typedForm(form, cmsModel), message, cms.localeOf(cmsModel, $url.locale), $url.space ?? '')"
+                    data-sn-then="form = cms.publishedForm(form, $result); errors = cms.NO_ERRORS; copied = ''; message = $result.saved ? '' : message"
+                    data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); conflict = cms.conflictOf($error)"
+                    data-sn-text="form.entry?.status == 'published' ? 'Publish changes' : 'Make public'"></button>
+          </template>
+          <template data-sn-if="form.entry?.status == 'published' && cms.isKept(cmsModel)">
             <button type="button" data-tm-variant="ghost"
-                    data-sn-call="cmsApi.unpublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.locale ?? '')"
+                    data-sn-call="cmsApi.unpublish(model, form.entry?.id ?? '', form.entry?.locale ?? '', $url.space ?? '')"
+                    data-sn-then="form = cms.rebased(form, $result); copied = ''"
+                    data-sn-catch="errors = cms.formErrors($error)">Stop sharing</button>
+          </template>
+          <template data-sn-if="form.entry?.status == 'published' && cms.canPublish(cmsMe) && !cms.isKept(cmsModel)">
+            <button type="button" data-tm-variant="ghost"
+                    data-sn-call="cmsApi.unpublish(singleton ? null : model, singleton ? model : form.entry?.id ?? '', form.entry?.locale ?? '', '')"
                     data-sn-then="form = cms.rebased(form, $result)">Unpublish</button>
           </template>
           <template data-sn-if="form.entry && cms.canPublish(cmsMe) && !cms.isKept(cmsModel)">

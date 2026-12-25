@@ -192,11 +192,51 @@ pub async fn by_id(
     lp: LocaleParams,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    if let Some(m) = state.models().get(&name).filter(|m| m.is_shareable()).cloned() {
+        return shared(&state, &headers, &m, &id, query.as_deref(), &lp).await;
+    }
     let m = public_model(&state, &name)?;
     if m.is_singleton() {
         return Err(ApiError::not_found("a singleton has no entries by id"));
     }
     one(&state, &headers, &m, Lookup::Id(&id), query.as_deref(), &lp).await
+}
+
+/// A single entry of a space that someone made public. It says nothing of where it is: neither the
+/// space, nor the pages around it.
+async fn shared(
+    state: &AppState,
+    headers: &HeaderMap,
+    m: &Model,
+    id: &str,
+    query: Option<&str>,
+    lp: &LocaleParams,
+) -> Result<Response, ApiError> {
+    let opts = ViewOptions::parse(query)?;
+    let ids = [id.to_owned()];
+    let mut found = None;
+    for locale in lp.chain(state, m)? {
+        found = state
+            .store()
+            .get_entries(&ids, std::slice::from_ref(&locale))
+            .await?
+            .into_iter()
+            .find(|e| e.locale == locale && e.published.is_some())
+            .and_then(|e| Some((m.holding(&e.collection)?, e)));
+        if found.is_some() {
+            break;
+        }
+    }
+    let (m, e) = found.ok_or_else(|| ApiError::not_found("no such published entry"))?;
+    let v = public_entry(&m, &e, None).expect("published");
+    let [mut v] = with_published_relations(state, &m, [v]).await?;
+    decorate(state, &m, &[&e], std::slice::from_mut(&mut v), opts).await?;
+    add_locales(state, &m, std::slice::from_mut(&mut v), true).await?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("parent_id");
+        o.remove("path");
+    }
+    Ok(json_with_etag(headers, &v))
 }
 
 pub async fn by_slug(

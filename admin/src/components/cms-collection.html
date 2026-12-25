@@ -31,7 +31,7 @@
     </div>
 
     <template data-sn-if="cms.isKept(cmsModel) && !$url.space">
-      <p data-tm-muted>Only you see what is here.</p>
+      <p data-tm-muted data-sn-text="cms.isShareable(cmsModel) ? 'Only you see what is here, except for pages that you make public.' : 'Only you see what is here.'"></p>
     </template>
     <template data-sn-if="cms.isKept(cmsModel) && $url.space"><cms-space-note></cms-space-note></template>
     <template data-sn-if="$meta.cmsModel.error">
@@ -77,7 +77,7 @@
     </search>
 
     <template data-sn-if="cms.showTree(cmsModel, $url)">
-      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel), roots: cms.rootTypes(cmsModel), locale: cms.localeOf(cmsModel, $url.locale), personal: cms.isKept(cmsModel), space: $url.space ?? '', locked: !cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space) }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
+      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel), roots: cms.rootTypes(cmsModel), locale: cms.localeOf(cmsModel, $url.locale), personal: cms.isKept(cmsModel), shareable: cms.isShareable(cmsModel), space: $url.space ?? '', locked: !cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space) }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
     </template>
     <template data-sn-else>
     <div data-tm-scroll>
@@ -94,7 +94,7 @@
             </th>
           </template>
           <template data-sn-if="cms.localesOf(cmsModel).length"><th scope="col">Languages</th></template>
-          <template data-sn-if="!cms.isKept(cmsModel)"><th scope="col">Status</th></template>
+          <template data-sn-if="!cms.isKept(cmsModel) || cms.isShareable(cmsModel)"><th scope="col">Status</th></template>
         </tr>
       </thead>
       <tbody>
@@ -116,6 +116,13 @@
                           data-sn-text="c.locale.toUpperCase()"></span>
                   </template>
                 </span>
+              </td>
+            </template>
+            <template data-sn-if="cms.isShareable(cmsModel)">
+              <td>
+                <template data-sn-if="cms.shareStatus(e, cmsModel)">
+                  <span data-tm-badge data-sn-attr="{ 'data-tm-tone': cms.shareStatus(e, cmsModel)?.tone }" data-sn-text="cms.shareStatus(e, cmsModel)?.label"></span>
+                </template>
               </td>
             </template>
             <template data-sn-if="!cms.isKept(cmsModel)">

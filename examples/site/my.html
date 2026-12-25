@@ -20,7 +20,7 @@
   </template>
   <template data-sn-else data-sn-if="!$url.a">
     <h1>My wiki</h1>
-    <p data-tm-muted>Only you see these pages.</p>
+    <p data-tm-muted>Only you see these pages, except for those you make public.</p>
     <ul data-tm-list>
       <template data-sn-for="p in myTree">
         <li data-sn-style="{ '--depth': p.depth - 1 }" class="site-tree-link"><a data-sn-attr="{ href: wiki.myHref(p.path) }" data-sn-text="p.title ?? p.path"></a></li>
