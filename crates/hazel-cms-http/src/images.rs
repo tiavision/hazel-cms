@@ -288,7 +288,10 @@ pub async fn image(
     );
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static(if public {
+        HeaderValue::from_static(if public && m.space.is_some() {
+            // As long as the file itself: whoever made a page public may stop that.
+            "public, max-age=3600"
+        } else if public {
             "public, max-age=31536000, immutable"
         } else {
             "private, max-age=3600"

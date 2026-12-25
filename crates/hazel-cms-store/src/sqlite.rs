@@ -1163,21 +1163,25 @@ impl Store for SqliteStore {
         if query.scheduled {
             qb.push(" AND (publish_at IS NOT NULL OR unpublish_at IS NOT NULL)");
         }
+        let (state, path, parent) = match query.source {
+            Source::Draft => ("draft", "path", "parent_id"),
+            Source::Published => ("published", "published_path", "published_parent_id"),
+        };
         match query.links {
             Some(LinkFilter::Broken) => {
-                qb.push(
+                qb.push(format!(
                     " AND EXISTS (SELECT 1 FROM hazel_links l WHERE l.source_id = hazel_entries.id \
-                     AND l.state = 'draft' AND NOT EXISTS (SELECT 1 FROM hazel_entries t WHERE t.entry_id = l.target_id))",
-                );
+                     AND l.state = '{state}' AND NOT EXISTS (SELECT 1 FROM hazel_entries t WHERE t.entry_id = l.target_id))",
+                ));
             }
             Some(LinkFilter::Orphans) => {
-                qb.push(
+                qb.push(format!(
                     " AND NOT EXISTS (SELECT 1 FROM hazel_links l JOIN hazel_entries s ON s.id = l.source_id \
-                     WHERE l.target_id = hazel_entries.entry_id AND l.state = 'draft' \
+                     WHERE l.target_id = hazel_entries.entry_id AND l.state = '{state}' \
                      AND s.entry_id <> hazel_entries.entry_id \
                      AND (instr(s.collection, '~') = 0 OR s.collection = hazel_entries.collection)) \
-                     AND NOT (path IS NOT NULL AND parent_id IS NULL)",
-                );
+                     AND NOT ({path} IS NOT NULL AND {parent} IS NULL)",
+                ));
             }
             None => {}
         }

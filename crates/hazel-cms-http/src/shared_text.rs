@@ -121,6 +121,18 @@ impl SharedText {
         self.doc.transact().encode_diff_v1(&StateVector::default())
     }
 
+    /// [`SharedText::apply`] for what a client sent.
+    pub fn apply_from_client(&self, update: &[u8]) -> Result<bool, BadUpdate> {
+        let known = self.doc.transact().state_vector();
+        crate::shared_update::check(update, &known)?;
+        self.apply(update)
+    }
+
+    /// Whether something waits for changes that never came. The check of what clients send leaves no such thing.
+    pub fn is_waiting(&self) -> bool {
+        self.doc.transact().has_missing_updates()
+    }
+
     /// Whether there was something new in it.
     pub fn apply(&self, update: &[u8]) -> Result<bool, BadUpdate> {
         let update = Update::decode_v1(update).map_err(|_| BadUpdate)?;

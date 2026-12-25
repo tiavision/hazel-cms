@@ -569,8 +569,10 @@ one's own typing (in the text as it looks; the browser forgets it in a plain tex
   the last version, for everyone. Readers of a page never see any of it before it is published.
 - In Markdown and other long texts, edits of the same paragraph join, word for word. Of any other field, the last change wins.
 - What the API or a restore saves meanwhile joins the text, too.
-- It needs the same rights as saving. Someone who is taken out of a space, or loses their role, is out at once. API keys
-  save with `PATCH`, as before.
+- It needs the same rights as saving. Someone who is taken out of a space, or loses their role, is out at once; if your
+  app gives the roles (`Identity`), within half a minute. API keys save with `PATCH`, as before.
+- One person can have 50 of these connections at a time. Beyond that, and for a text of more than 4 MB, the entry is saved
+  without live editing.
 - Entries with content blocks, singletons, and pages where the connection cannot be opened (a proxy that does not pass
   WebSockets on) are saved by each person for themselves: what someone else saves comes into your form and your edits stay, and
   where you both changed the same words or the same field, you choose before anything is saved.
@@ -784,7 +786,8 @@ sinter({ images: { remote: {
   GIF, AVIF and SVG files are redirected to the file as it is.
 - **Caching.** Each size is encoded once (at most two at a time) and stored in the media storage
   next to the original; at most 100 per image are stored. Responses carry `Vary: Accept` and an
-  `ETag`; once public, `Cache-Control: public, max-age=31536000, immutable`. The sizes are
+  `ETag`; once public, `Cache-Control: public, max-age=31536000, immutable`; for a file of a space an hour, as sharing
+  can be stopped. The sizes are
   deleted with the last media item holding their original.
 
 ## MCP for AI agents

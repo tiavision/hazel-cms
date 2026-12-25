@@ -404,3 +404,38 @@ async fn an_update_publishes_what_people_could_read() {
     let v = f.read(&format!("{}/by-path?path=top/plan", f.wiki()), &ANN).await;
     assert_eq!((&v["data"]["title"], &v["changed"]), (&json!("New plan"), &json!(true)));
 }
+
+#[tokio::test]
+async fn a_list_does_not_say_what_happens_to_drafts() {
+    let f = fixture().await;
+    let list = |query: &str| format!("{}/entries?{query}", f.wiki());
+    let first = f.page(json!({ "title": "First" }), None).await;
+    f.publish(&first).await;
+    let second = f.page(json!({ "title": "Second" }), None).await;
+    f.publish(&second).await;
+    let uris = [list("sort=-updated_at"), list("links=broken"), list("links=orphans")];
+    let mut before = Vec::new();
+    for uri in &uris {
+        before.push(f.read(uri, &BEN).await["items"].clone());
+    }
+    assert_eq!(before[0][0]["id"], json!(second));
+    // The first is saved later, with a link that leads nowhere, and is not published again.
+    let nowhere = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    f.save(
+        &first,
+        json!({ "title": "First", "body": format!("[x](entry:{nowhere})") }),
+    )
+    .await;
+    for (uri, before) in uris.iter().zip(&before) {
+        assert_eq!(&f.read(uri, &BEN).await["items"], before, "{uri}");
+    }
+    assert_eq!(f.read(&uris[0], &ANN).await["items"][0]["id"], json!(first));
+    assert_eq!(f.read(&uris[1], &ANN).await["items"][0]["id"], json!(first));
+    // Page by page, in the same order.
+    let page = f.read(&list("sort=-updated_at&limit=1"), &BEN).await;
+    let next = page["next"].as_str().unwrap();
+    let page = f
+        .read(&list(&format!("sort=-updated_at&limit=1&cursor={next}")), &BEN)
+        .await;
+    assert_eq!(page["items"][0]["id"], json!(first));
+}
