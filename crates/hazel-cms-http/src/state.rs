@@ -90,6 +90,7 @@ struct Inner {
     closing: tokio_util::sync::CancellationToken,
     webhook_wake: crate::webhooks::Wake,
     live: crate::live::Live,
+    recent_events: Arc<crate::events::Recent>,
 }
 
 /// The models a CMS serves at one moment, with their request validators and both specs.
@@ -227,6 +228,7 @@ impl AppState {
             closing: tokio_util::sync::CancellationToken::new(),
             webhook_wake: Default::default(),
             live: Default::default(),
+            recent_events: Default::default(),
         })))
     }
 
@@ -290,6 +292,10 @@ impl AppState {
     /// does it for you.
     pub fn close_streams(&self) {
         self.0.closing.cancel();
+    }
+
+    pub(crate) fn recent_events(&self) -> &Arc<crate::events::Recent> {
+        &self.0.recent_events
     }
 
     pub(crate) fn live(&self) -> &crate::live::Live {

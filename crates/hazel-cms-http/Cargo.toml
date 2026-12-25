@@ -42,6 +42,7 @@ similar.workspace = true
 yrs.workspace = true
 
 [dev-dependencies]
+sqlx.workspace = true
 http-body-util.workspace = true
 
 [features]

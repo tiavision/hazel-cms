@@ -43,8 +43,13 @@ LEFT JOIN hazel_revisions r ON r.entry_id = n.id AND r.rev = e.rev AND r.created
 LEFT JOIN hazel_users u ON u.id = e.by \
 LEFT JOIN hazel_users h ON h.issuer = 'host' AND h.subject = e.by \
 LEFT JOIN hazel_api_keys k ON 'key:' || k.id = e.by \
-WHERE e.collection = c.value ->> 'key' AND (?2 IS NULL OR e.seq < ?2) AND (e.public OR NOT ?4) \
+WHERE e.collection = c.value ->> 'key' AND e.seq IN (SELECT value FROM json_each(?2)) \
 ORDER BY e.seq DESC LIMIT ?3";
+
+/// The latest events of one collection.
+const LATEST: &str = "\
+SELECT seq FROM hazel_events INDEXED BY hazel_events_collection \
+WHERE collection = ?1 AND seq < ?2 AND (public OR NOT ?4) ORDER BY seq DESC LIMIT ?3";
 
 pub(crate) async fn recent(
     pool: &SqlitePool,
@@ -53,13 +58,27 @@ pub(crate) async fn recent(
     before: Option<i64>,
     limit: u32,
 ) -> Result<Vec<RecentChange>> {
+    // Collection by collection, as the log may be long and a space quiet.
+    let mut latest: Vec<i64> = Vec::new();
+    for c in collections {
+        let found: Vec<i64> = sqlx::query_scalar(LATEST)
+            .bind(c.collection)
+            .bind(before.unwrap_or(i64::MAX))
+            .bind(i64::from(limit))
+            .bind(published_only)
+            .fetch_all(pool)
+            .await?;
+        latest.extend(found);
+    }
+    latest.sort_unstable_by(|a, b| b.cmp(a));
+    latest.truncate(limit as usize);
     let wanted: Vec<_> = collections
         .iter()
         .map(|c| json!({ "key": c.collection, "title": c.title_field.map(|f| format!("$.\"{f}\"")) }))
         .collect();
     let rows: Vec<ChangeRow> = sqlx::query_as(SQL)
         .bind(json!(wanted).to_string())
-        .bind(before)
+        .bind(json!(latest).to_string())
         .bind(i64::from(limit))
         .bind(published_only)
         .fetch_all(pool)

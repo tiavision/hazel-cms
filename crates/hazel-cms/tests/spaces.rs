@@ -663,7 +663,7 @@ async fn nothing_is_left_of_a_deleted_space() {
     for sql in [
         "SELECT COUNT(*) FROM hazel_entries WHERE collection LIKE '%' || ?1",
         "SELECT COUNT(*) FROM hazel_revisions WHERE collection LIKE '%' || ?1",
-        "SELECT COUNT(*) FROM hazel_search WHERE collection LIKE '%' || ?1",
+        "SELECT COUNT(*) FROM hazel_search_docs WHERE collection LIKE '%' || ?1",
         "SELECT COUNT(*) FROM hazel_media WHERE space = ?1",
         "SELECT COUNT(*) FROM hazel_spaces WHERE scope = ?1",
         "SELECT COUNT(*) FROM hazel_events WHERE collection LIKE '%' || ?1 AND title IS NOT NULL",

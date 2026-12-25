@@ -189,8 +189,13 @@ pub trait Store: Send + Sync + 'static {
     ) -> Result<()>;
 
     /// Makes the search index use `tokenizer`, recreating it (empty) when the stored mode is
-    /// not `mode`. Returns whether it did: the caller then reindexes every entry.
+    /// not `mode`. Returns whether it did: the caller then reindexes every entry, and says so with
+    /// [`Store::search_rebuilt`].
     async fn configure_search(&self, mode: &str, tokenizer: &str) -> Result<bool>;
+
+    /// The index is complete for `mode`. Until then every start makes it anew, so one that was stopped halfway
+    /// leaves no pages out.
+    async fn search_rebuilt(&self, mode: &str) -> Result<()>;
 
     /// Full-text search, best first. SQLite: FTS5 with bm25.
     async fn search(&self, q: &SearchQuery) -> Result<Vec<SearchHit>>;

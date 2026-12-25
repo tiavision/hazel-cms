@@ -7,7 +7,8 @@ use sqlx::SqlitePool;
 use crate::types::{Source, TreeNode};
 use crate::{Result, StoreError};
 
-#[derive(sqlx::FromRow)]
+/// Read as one JSON array of arrays: sqlx hands rows over one by one, which takes longer than reading them.
+#[derive(serde::Deserialize)]
 struct NodeRow {
     id: String,
     locale: String,
@@ -16,9 +17,9 @@ struct NodeRow {
     path: Option<String>,
     slug: Option<String>,
     title: Option<String>,
-    published: bool,
-    changed: bool,
-    is_public: bool,
+    published: u8,
+    changed: u8,
+    is_public: u8,
     status: String,
     page_type: Option<String>,
 }
@@ -33,26 +34,32 @@ impl From<NodeRow> for TreeNode {
             path: r.path.unwrap_or_default(),
             slug: r.slug.unwrap_or_default(),
             title: r.title,
-            published: r.published,
-            changed: r.changed,
-            is_public: r.is_public,
+            published: r.published != 0,
+            changed: r.changed != 0,
+            is_public: r.is_public != 0,
             status: r.status,
             page_type: r.page_type,
         }
     }
 }
 
-/// The columns of a node, for the copy `source` reads. The title is read with `json_extract`
-/// only when it is a string.
-fn node_columns(source: Source, title_field: Option<&str>) -> Result<String> {
-    let (parent, path, slug, data, ty) = match source {
-        Source::Draft => ("e.parent_id", "e.path", "e.slug", "e.data", "e.page_type"),
+fn read_rows<T: serde::de::DeserializeOwned>(json: &str) -> Result<Vec<T>> {
+    serde_json::from_str(json).map_err(|e| StoreError::Corrupt(e.to_string()))
+}
+
+/// Selects nodes for the copy `source` reads, up to the condition on the collection. All but the title comes from the
+/// index `hazel_entries_tree` (a published copy exists when there is a `published_rev`), and the title from
+/// `hazel_search_docs`. Only a page whose title is not there, or was read from another field, is read itself.
+fn select_nodes(source: Source, title_field: Option<&str>) -> Result<String> {
+    let (parent, path, slug, data, ty, state) = match source {
+        Source::Draft => ("e.parent_id", "e.path", "e.slug", "e.data", "e.page_type", "'draft'"),
         Source::Published => (
-            "CASE WHEN e.published IS NOT NULL THEN e.published_parent_id ELSE e.parent_id END",
+            "CASE WHEN e.published_rev IS NOT NULL THEN e.published_parent_id ELSE e.parent_id END",
             "COALESCE(e.published_path, e.path)",
             "COALESCE(e.published_slug, e.slug)",
             "COALESCE(e.published, e.data)",
             "COALESCE(e.published_page_type, e.page_type)",
+            "CASE WHEN e.published_rev IS NOT NULL THEN 'published' ELSE 'draft' END",
         ),
     };
     let title = match title_field {
@@ -64,38 +71,45 @@ fn node_columns(source: Source, title_field: Option<&str>) -> Result<String> {
             {
                 return Err(StoreError::Corrupt(format!("invalid field name `{t}`")));
             }
-            format!("CASE WHEN json_type({data}, '$.{t}') = 'text' THEN json_extract({data}, '$.{t}') END")
+            format!(
+                "CASE WHEN d.title_field = '{t}' THEN d.title \
+                 WHEN json_type({data}, '$.{t}') = 'text' THEN json_extract({data}, '$.{t}') END"
+            )
         }
         None => "NULL".into(),
     };
     Ok(format!(
-        "COALESCE(e.entry_id, e.id) AS id, e.locale AS locale, {parent} AS parent_id, e.position AS position, \
-         {path} AS path, {slug} AS slug, {title} AS title, e.published IS NOT NULL AS published, \
-         COALESCE(e.published IS NOT NULL AND e.published_rev <> e.rev, 0) AS changed, \
-         e.is_public AND e.published IS NOT NULL AS is_public, e.status AS status, \
-         {ty} AS page_type"
+        "SELECT json_group_array(json_array(COALESCE(e.entry_id, e.id), e.locale, {parent}, e.position, {path}, {slug}, \
+           {title}, e.published_rev IS NOT NULL, COALESCE(e.published_rev <> e.rev, 0), \
+           e.is_public AND e.published_rev IS NOT NULL, e.status, {ty})) \
+         FROM hazel_entries e INDEXED BY hazel_entries_tree \
+         LEFT JOIN hazel_search_docs d ON d.collection = e.collection AND d.state = {state} \
+           AND d.entry_id = e.entry_id AND d.locale = e.locale \
+         WHERE e.path IS NOT NULL AND e.collection = "
     ))
 }
 
-/// Every page of a tree once, in the first of `locales` it has (the tree is shared by every
-/// language). Reading the published copy, a published version wins over a draft-only one.
-pub(crate) async fn nodes(
+/// The pages of a tree, or only the one with the entry id `only`, each once: in the first of `locales` it has (the
+/// tree is shared by every language). Reading the published copy, a published version wins over a draft-only one.
+async fn read_nodes(
     pool: &SqlitePool,
     collection: &str,
     locales: &[String],
     source: Source,
     title_field: Option<&str>,
-) -> Result<Vec<TreeNode>> {
-    let cols = node_columns(source, title_field)?;
-    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(format!(
-        "SELECT {cols} FROM hazel_entries e WHERE e.path IS NOT NULL AND e.collection = "
-    ));
+    only: Option<&str>,
+) -> Result<HashMap<String, TreeNode>> {
+    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(select_nodes(source, title_field)?);
     qb.push_bind(collection.to_owned()).push(" AND e.locale IN (''");
     for l in locales {
         qb.push(", ").push_bind(l.clone());
     }
     qb.push(")");
-    let rows: Vec<NodeRow> = qb.build_query_as().fetch_all(pool).await?;
+    if let Some(id) = only {
+        qb.push(" AND e.entry_id = ").push_bind(id.to_owned());
+    }
+    let rows: String = qb.build_query_scalar().fetch_one(pool).await?;
+    let rows: Vec<NodeRow> = read_rows(&rows)?;
     let rank = |n: &TreeNode| {
         let published_first = source == Source::Published && !n.published;
         (
@@ -112,7 +126,19 @@ pub(crate) async fn nodes(
             }
         }
     }
-    let mut out: Vec<TreeNode> = best.into_values().collect();
+    Ok(best)
+}
+
+/// Every page of a tree.
+pub(crate) async fn nodes(
+    pool: &SqlitePool,
+    collection: &str,
+    locales: &[String],
+    source: Source,
+    title_field: Option<&str>,
+) -> Result<Vec<TreeNode>> {
+    let all = read_nodes(pool, collection, locales, source, title_field, None).await?;
+    let mut out: Vec<TreeNode> = all.into_values().collect();
     out.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.id.cmp(&b.id)));
     Ok(out)
 }
@@ -129,17 +155,19 @@ pub(crate) async fn ancestors(
     source: Source,
     title_field: Option<&str>,
 ) -> Result<Vec<TreeNode>> {
-    let all = nodes(pool, collection, locales, source, title_field).await?;
-    let by_id: HashMap<&str, &TreeNode> = all.iter().map(|n| (n.id.as_str(), n)).collect();
-    let mut out = Vec::new();
-    let mut cur = by_id.get(id).and_then(|n| n.parent_id.as_deref());
-    while let Some(p) = cur {
-        let Some(n) = by_id.get(p) else { break };
+    let one = async |id: String| -> Result<Option<TreeNode>> {
+        let found = read_nodes(pool, collection, locales, source, title_field, Some(&id)).await?;
+        Ok(found.into_values().next())
+    };
+    let mut out: Vec<TreeNode> = Vec::new();
+    let mut next = one(id.to_owned()).await?.and_then(|n| n.parent_id);
+    while let Some(p) = next {
+        let Some(n) = one(p).await? else { break };
         if out.len() as i64 >= MAX_DEPTH {
             return Err(StoreError::Cycle);
         }
-        out.push((*n).clone());
-        cur = n.parent_id.as_deref();
+        next = n.parent_id.clone();
+        out.push(n);
     }
     out.reverse();
     Ok(out)
@@ -171,14 +199,16 @@ pub(crate) async fn repath(
     collection: &str,
     default_locale: &str,
 ) -> Result<Vec<PathChange>> {
-    #[allow(clippy::type_complexity)]
-    let rows: Vec<(String, String, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT id, COALESCE(entry_id, id), locale, slug, parent_id, path FROM hazel_entries \
-         WHERE collection = ? AND path IS NOT NULL",
+    /// Row id, entry id, language, slug, parent, path.
+    type PathRow = (String, String, String, Option<String>, Option<String>, Option<String>);
+    let rows: String = sqlx::query_scalar(
+        "SELECT json_group_array(json_array(id, COALESCE(entry_id, id), locale, slug, parent_id, path)) \
+         FROM hazel_entries INDEXED BY hazel_entries_tree WHERE collection = ? AND path IS NOT NULL",
     )
     .bind(collection)
-    .fetch_all(&mut *conn)
+    .fetch_one(&mut *conn)
     .await?;
+    let rows: Vec<PathRow> = read_rows(&rows)?;
     let mut entries: HashMap<String, PathEntry> = HashMap::new();
     for (row, entry_id, locale, slug, parent, _) in &rows {
         let e = entries.entry(entry_id.clone()).or_insert_with(|| PathEntry {
@@ -273,7 +303,7 @@ pub(crate) async fn is_in_subtree(
             return Ok(true);
         }
         cur = sqlx::query_scalar(
-            "SELECT parent_id FROM hazel_entries WHERE collection = ? AND entry_id = ? AND path IS NOT NULL LIMIT 1",
+            "SELECT parent_id FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND path IS NOT NULL LIMIT 1",
         )
         .bind(collection)
         .bind(&c)
@@ -287,7 +317,7 @@ pub(crate) async fn is_in_subtree(
 /// Checks that a tree page `parent_id` exists (in any language).
 pub(crate) async fn parent_exists(conn: &mut sqlx::SqliteConnection, collection: &str, parent_id: &str) -> Result<()> {
     let found: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM hazel_entries WHERE collection = ? AND entry_id = ? AND path IS NOT NULL LIMIT 1",
+        "SELECT 1 FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND path IS NOT NULL LIMIT 1",
     )
     .bind(collection)
     .bind(parent_id)
@@ -304,14 +334,14 @@ pub(crate) async fn last_position(
 ) -> Result<Option<String>> {
     Ok(match parent {
         Some(p) => {
-            sqlx::query_scalar("SELECT MAX(position) FROM hazel_entries WHERE collection = ? AND parent_id = ?")
+            sqlx::query_scalar("SELECT MAX(position) FROM hazel_entries WHERE +collection = ? AND parent_id = ?")
                 .bind(collection)
                 .bind(p)
                 .fetch_one(&mut *conn)
                 .await?
         }
         None => sqlx::query_scalar(
-            "SELECT MAX(position) FROM hazel_entries WHERE collection = ? AND parent_id IS NULL AND path IS NOT NULL",
+            "SELECT MAX(position) FROM hazel_entries INDEXED BY hazel_entries_tree WHERE collection = ? AND parent_id IS NULL AND path IS NOT NULL",
         )
         .bind(collection)
         .fetch_one(&mut *conn)

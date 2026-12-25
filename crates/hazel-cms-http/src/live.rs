@@ -434,6 +434,8 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
             Now::new(new_name(), text, base, BTreeMap::new())
         }
     };
+    // Before the entry is read again below: what is saved after that, `tend` hears of.
+    let seen = state.store().event_bounds().await?.map_or(0, |(_, max)| max);
     let room = Arc::new(Room {
         row_id: e.row_id.clone(),
         model: m.name.clone(),
@@ -452,7 +454,7 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
             users: 1,
         },
     );
-    tokio::spawn(tend(state.clone(), room.clone()));
+    tokio::spawn(tend(state.clone(), room.clone(), seen));
     let open = Open {
         state: state.clone(),
         room,
@@ -480,7 +482,8 @@ impl Now {
 }
 
 /// Keeps a room's text in the database, and takes in what is saved elsewhere, while it is open.
-async fn tend(state: AppState, room: Arc<Room>) {
+/// `seen` is the last event it need not hear of.
+async fn tend(state: AppState, room: Arc<Room>, mut seen: i64) {
     let mut changes = state.store().changes();
     let mut tick = tokio::time::interval(KEEP_AFTER);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -493,6 +496,17 @@ async fn tend(state: AppState, room: Arc<Room>) {
             },
             _ = tick.tick() => false,
         };
+        // Most saves are of other entries.
+        if saved {
+            let committed = *changes.borrow_and_update();
+            match saved_since(&state, &room, &mut seen, committed).await {
+                Ok(false) => continue,
+                Ok(true) => {}
+                Err(e) => {
+                    tracing::error!(error = %e, entry = %room.entry_id, "live editing: the database did not answer")
+                }
+            }
+        }
         let mut now = room.now.lock().await;
         if now.ended {
             return;
@@ -506,6 +520,21 @@ async fn tend(state: AppState, room: Arc<Room>) {
             tracing::error!(error = %e, entry = %room.entry_id, "live editing: the database did not answer");
         }
     }
+}
+
+/// Whether something happened to the entry of `room` after the event `seen`, which moves on.
+async fn saved_since(state: &AppState, room: &Room, seen: &mut i64, committed: i64) -> Result<bool, StoreError> {
+    let mut found = false;
+    while *seen < committed {
+        let recent = state.recent_events();
+        let events = recent.after(state.store().as_ref(), *seen, committed, false).await?;
+        let Some(last) = events.last() else {
+            break;
+        };
+        *seen = last.seq;
+        found |= events.iter().any(|e| e.entry_id == room.entry_id);
+    }
+    Ok(found)
 }
 
 /// Keeps every open text now, before the server stops.

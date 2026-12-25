@@ -266,7 +266,9 @@ pub(crate) fn derive(mode: SearchMode, m: &Model, data: &Map<String, Value>) -> 
         }
     }
     let search = (!m.is_singleton()).then(|| {
-        let title = title_of(m, data).unwrap_or_default();
+        let title = title_of(m, data);
+        let title_field = m.title_field.clone().filter(|_| title.is_some());
+        let title = title.unwrap_or_default();
         let (mut lead, mut body) = (Vec::new(), Vec::new());
         for (field, weight, md) in m.search_fields() {
             if let Some(v) = data.get(field) {
@@ -287,6 +289,7 @@ pub(crate) fn derive(mode: SearchMode, m: &Model, data: &Map<String, Value>) -> 
             lead_idx: mode.index_text(&lead),
             body_idx: mode.index_text(&body),
             title,
+            title_field,
             lead,
             body,
         }
