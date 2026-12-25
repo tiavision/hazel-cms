@@ -685,8 +685,8 @@ impl Model {
         self.personal || self.spaces
     }
 
-    /// Whether single entries kept in spaces can be made public, by publishing them
-    /// (`x-cms-share-url`).
+    /// Whether what is published of single entries kept in spaces can be made readable by everyone
+    /// (`x-cms-share-url`), instead of only by the people in the space.
     pub fn is_shareable(&self) -> bool {
         self.is_scoped() && self.schema.get("x-cms-share-url").is_some_and(Value::is_string)
     }
@@ -999,7 +999,7 @@ impl Model {
         Some(self.fill_space(fill_url(pattern, id, slug, path, locale)))
     }
 
-    /// The address at which everyone can read an entry of a space once it is published
+    /// The address at which everyone can read an entry of a space once it was made public
     /// (`x-cms-share-url`, e.g. `/s/{id}`), with `{id}`, `{slug}` and `{locale}` filled in.
     pub fn share_url(&self, id: &str, slug: Option<&str>, locale: &str) -> Option<String> {
         let pattern = self.schema.get("x-cms-share-url").and_then(Value::as_str)?;

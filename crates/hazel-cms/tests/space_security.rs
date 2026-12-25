@@ -215,10 +215,9 @@ async fn ids_from_another_space_open_nothing() {
             let own = f
                 .page(base, json!({ "title": slug, "slug": slug, "body": body }), &MAL)
                 .await;
-            if base.ends_with("/pages") {
-                let uri = format!("{base}/entries/{own}/publish");
-                assert_eq!(f.status(Method::POST, &uri, &MAL).await, 200);
-            }
+            let uri = format!("{base}/entries/{own}/publish");
+            let r = send(&f.app, Method::POST, &uri, None, &save).await;
+            assert_eq!(r.status, StatusCode::OK, "{uri}: {}", r.body);
             let r = send(
                 &f.app,
                 Method::GET,

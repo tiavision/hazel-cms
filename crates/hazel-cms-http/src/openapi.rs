@@ -422,6 +422,9 @@ fn admin_entry_schema(m: &Model, data: Value) -> Value {
         "changed".into(),
         json!({ "type": "boolean", "description": "Whether the draft differs from the published copy." }),
     );
+    if m.is_shareable() {
+        p.insert("public".into(), public_flag());
+    }
     p.insert(
         "rev".into(),
         json!({ "type": "integer", "description": "Revision of the draft. Send it as `If-Match` when saving." }),
@@ -457,6 +460,10 @@ fn admin_entry_schema(m: &Model, data: Value) -> Value {
 
 fn public_entry_schema(m: &Model, data: Value, single: bool) -> Value {
     with_view_schema(m, public_entry_schema_base(m, data, single))
+}
+
+fn public_flag() -> Value {
+    json!({ "type": "boolean", "description": "Whether everyone can read what is published of it, and not only the people in the space." })
 }
 
 /// An entry of a space that was made public. It leaves out where the entry is.
@@ -510,16 +517,18 @@ fn with_view_schema(m: &Model, mut s: Value) -> Value {
     s
 }
 
-/// A page kept in a space as `by-path` returns it: the entry, plus what a site needs to show it.
-fn space_page_schema(m: &Model, data: Value) -> Value {
-    let mut s = with_view_schema(m, admin_entry_schema(m, data));
-    s["properties"]["breadcrumbs"] = json!({
-        "type": "array",
-        "items": schema_ref("Breadcrumb"),
-        "description": "The pages above it, root first.",
+/// A page as `by-path` returns it to a signed-in person: published, plus what matters only to them.
+fn page_schema(m: &Model, data: Value) -> Value {
+    let mut s = public_entry_schema(m, data, true);
+    s["properties"]["changed"] = json!({
+        "type": "boolean",
+        "description": "Whether the draft has changes since. Only for people who may edit the page.",
     });
-    if let Some(r) = s["required"].as_array_mut() {
-        r.push(json!("breadcrumbs"));
+    if m.is_shareable() {
+        s["properties"]["public"] = public_flag();
+        if let Some(r) = s["required"].as_array_mut() {
+            r.push(json!("public"));
+        }
     }
     s
 }
@@ -629,11 +638,11 @@ fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locale
         .filter(|m| m.localized && (admin || m.public || m.is_shareable()))
     {
         let t = m.type_name();
-        // A shared page (`by-path`) is shown as published, like in the public API.
+        // A page by its path is shown as published, like in the public API.
         for (name, admin) in [
             (t.clone(), admin),
             (format!("{t}ListItem"), admin),
-            (format!("{t}Page"), admin && m.is_scoped()),
+            (format!("{t}Page"), false),
         ] {
             if let Some(s) = schemas.get_mut(&name) {
                 localize_entry(s, locales, admin);
@@ -1329,18 +1338,12 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
         schemas[format!("{t}List")] = list_schema(schema_ref(&format!("{t}ListItem")));
         let base = format!("/admin/api/collections/{}/entries", m.name);
         let item = format!("{base}/{{id}}");
-        let mut links = json!({
+        let links = json!({
             "Get": { "operationId": format!("get{t}"), "parameters": { "id": "$response.body#/id" } },
             "Update": { "operationId": format!("update{t}"), "parameters": { "id": "$response.body#/id" } },
             "Delete": { "operationId": format!("delete{t}"), "parameters": { "id": "$response.body#/id" } },
             "Publish": { "operationId": format!("publish{t}"), "parameters": { "id": "$response.body#/id" } },
         });
-        if m.is_scoped()
-            && !m.is_shareable()
-            && let Some(l) = links.as_object_mut()
-        {
-            l.remove("Publish");
-        }
         let mut created = ok_json("Created", entry.clone(), true);
         created["headers"]["Location"] =
             json!({ "description": "URL of the new entry.", "schema": { "type": "string" } });
@@ -1411,20 +1414,18 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 "409": linked_conflict(),
             },
         });
-        // Entries kept in spaces are published only to make them readable by everyone.
-        if !m.is_scoped() || m.is_shareable() {
-            publish_ops(paths, &item, &t, &m.label, &entry, &tags, true, m.public);
-        }
-        if m.is_shareable() {
+        publish_ops(paths, &item, &t, &m.label, &entry, &tags, true, m.public);
+        if m.is_scoped() {
             paths[format!("{item}/publish")]["post"]["description"] = json!(
-                "Makes the entry readable by everyone, as it is now, at the model's `x-cms-share-url`. Later saves stay in the space until it is published again. Refused (422) while it uses files of the shared library that are not public."
+                "Shows the draft, as it is now, to the people in the space, and to everyone if the entry is public. Until then only those who may edit it find it."
             );
-            paths[format!("{item}/unpublish")]["post"]["description"] =
-                json!("Only the people in the space can read the entry again. The entry itself stays as it is.");
             // Neither scheduling nor preview links.
             if let Some(all) = paths.as_object_mut() {
                 all.remove(&format!("{item}/schedule"));
             }
+        }
+        if m.is_shareable() {
+            share_ops(paths, &item, &t, &m.label, &entry, &tags);
         }
         if m.is_tree() {
             tree_ops(
@@ -1438,25 +1439,15 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             );
         }
         if m.is_tree() {
-            let (summary, description) = if m.is_scoped() {
-                schemas[format!("{t}Page")] =
-                    by_type(m, |ty| space_page_schema(m, schema_ref(&data_name(m, ty, "Data"))));
-                (
-                    format!("Get one of your own {} by path, ready to show on a site", m.label),
-                    "For a site that shows a signed-in person their own pages, with that person's session.",
-                )
+            // Published data: an unpublished relation is left out, even a required one.
+            block_components(schemas, m, "Page", true);
+            schemas[format!("{t}PageData")] = page_data(m, None);
+            type_data(schemas, m, "PageData", page_data);
+            schemas[format!("{t}Page")] = by_type(m, |ty| page_schema(m, schema_ref(&data_name(m, ty, "PageData"))));
+            let description = if m.is_scoped() {
+                "For a site for signed-in people, with the person's session: the published copy, also for who may edit the page. Links lead to the published pages of the same space, and of every shared collection the person may read."
             } else {
-                // Published data: an unpublished relation is left out, even a required one.
-                block_components(schemas, m, "Page", true);
-                schemas[format!("{t}PageData")] = page_data(m, None);
-                type_data(schemas, m, "PageData", page_data);
-                schemas[format!("{t}Page")] = by_type(m, |ty| {
-                    public_entry_schema(m, schema_ref(&data_name(m, ty, "PageData")), true)
-                });
-                (
-                    format!("Get one of the published {} by path, ready to show on a site", m.label),
-                    "For a site for signed-in people, with the person's session: the published copy, also of a collection that is not public. Links lead to the published pages of every collection the person may read.",
-                )
+                "For a site for signed-in people, with the person's session: the published copy, also of a collection that is not public. Links lead to the published pages of every collection the person may read."
             };
             let mut params = vec![json!({
                 "name": "path", "in": "query", "required": true,
@@ -1466,7 +1457,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             params.extend(view_params(m));
             paths[format!("/admin/api/collections/{}/by-path", m.name)]["get"] = json!({
                 "operationId": format!("get{t}ByPath"),
-                "summary": summary,
+                "summary": format!("Get one of the published {} by path, ready to show on a site", m.label),
                 "description": format!("{description} `entry:` links come as site URLs unless `links=raw`, so do not save what this returns: edit the entry by its id."),
                 "tags": tags,
                 "parameters": params,
@@ -1824,6 +1815,39 @@ fn publish_ops(
             },
         });
     }
+}
+
+/// Who can read what is published of an entry in a space: the people in it, or everyone.
+fn share_ops(paths: &mut Value, item: &str, t: &str, label: &str, entry: &Value, tags: &Value) {
+    paths[format!("{item}/share")]["post"] = json!({
+        "operationId": format!("share{t}"),
+        "summary": format!("Let everyone read one of {label}"),
+        "description": "Makes what is published of the entry readable by everyone, in every language, at the model's `x-cms-share-url`: now, and whenever it is published again. Refused with 409 `not_published` while nothing is published, and with 422 while it uses files of the shared library that are not public.",
+        "tags": tags,
+        "parameters": [id_param()],
+        "responses": {
+            "200": ok_json("Public", entry.clone(), false),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+            "409": {
+                "description": "Nothing of it is published (`not_published`).",
+                "content": json_content(schema_ref("ErrorBody")),
+            },
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
+    paths[format!("{item}/unshare")]["post"] = json!({
+        "operationId": format!("unshare{t}"),
+        "summary": format!("Let only the people in the space read one of {label}"),
+        "description": "What is published stays published in the space.",
+        "tags": tags,
+        "parameters": [id_param()],
+        "responses": {
+            "200": ok_json("Not public any more", entry.clone(), false),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+        },
+    });
 }
 
 const SCHEDULE_DESCRIPTION: &str = "Sets when the draft is published and when the entry is unpublished (per language \

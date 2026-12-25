@@ -481,12 +481,12 @@ impl AppState {
         if collection.is_some_and(|c| self.models().get(c).is_some_and(|m| m.is_scoped())) {
             return;
         }
-        self.audit_publishing(actor, action, collection, target, detail).await;
+        self.audit_public(actor, action, collection, target, detail).await;
     }
 
     /// Records what went public or stopped being it, in spaces too: that is no longer only the
     /// matter of the people in them. `detail` must not say more than visitors see.
-    pub(crate) async fn audit_publishing(
+    pub(crate) async fn audit_public(
         &self,
         actor: &str,
         action: &str,

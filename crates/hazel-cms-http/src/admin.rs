@@ -43,11 +43,9 @@ pub struct ModelInfo {
     pub localized: bool,
     /// The languages entries of this model can have, the default first; empty unless `localized`.
     pub locales: Vec<String>,
-    /// Whether each person has entries of their own that nobody else sees. They are never
-    /// published.
+    /// Whether each person has entries of their own that nobody else sees, unless they make one public.
     pub personal: bool,
     /// Whether each space has entries of its own: everyone's personal space and the shared ones.
-    /// They are never published either.
     pub spaces: bool,
     /// Whether the model has a preview page for drafts (`x-cms-preview-url`, public models).
     pub preview: bool,
@@ -189,18 +187,18 @@ pub(crate) fn collection_api(state: &AppState, access: &Access, name: &str) -> R
     Ok(api)
 }
 
-/// Publishing an entry kept in a space makes it readable by everyone, so its model has to allow that.
-fn may_be_published(m: &Model) -> Result<(), ApiError> {
-    if m.is_scoped() && !m.is_shareable() {
-        return Err(ApiError::forbidden(
-            "personal",
-            format!(
-                "entries of `{}` are kept in people's spaces and cannot be made public (it has no `x-cms-share-url`)",
-                m.name
-            ),
-        ));
+/// Only a model with an address for it has entries of spaces that everyone may read.
+fn may_be_shared(m: &Model) -> Result<(), ApiError> {
+    if m.is_shareable() {
+        return Ok(());
     }
-    Ok(())
+    Err(ApiError::forbidden(
+        "not_shareable",
+        format!(
+            "entries of `{}` cannot be made public one by one: it has no `x-cms-share-url`",
+            m.name
+        ),
+    ))
 }
 
 /// Scheduled publishing is for the collections of the whole CMS.
@@ -391,12 +389,17 @@ pub async fn list_entries(
     access.require(Action::Read { collection: &m.name })?;
     let mut parsed = listing::parse(m, query.as_deref(), true, state.time_zone())?;
     parsed.resolve_locale(&state, m)?;
+    let drafts = access.sees_drafts();
+    if !drafts {
+        parsed.query.source = hazel_cms_store::Source::Published;
+    }
     let page = state.store().list_entries(&parsed.query).await?;
     let mut items: Vec<Value> = page
         .items
         .iter()
-        .map(|e| {
-            let mut v = admin_entry(m, e);
+        .filter_map(|e| {
+            let shown = if drafts { e.clone() } else { e.as_published()? };
+            let mut v = admin_entry(m, &shown);
             // Each item's own cursor: the page after it. Lets a client page from any row.
             let pos = hazel_cms_store::Position {
                 value: hazel_cms_store::sort_value(e, &parsed.query.sort.key, parsed.query.source),
@@ -405,17 +408,21 @@ pub async fn list_entries(
             v["cursor"] = json!(listing::encode_cursor(&parsed.sort, &pos));
             if let Some(fields) = &parsed.fields {
                 v["data"] = Value::Object(
-                    e.data
+                    shown
+                        .data
                         .iter()
                         .filter(|(k, _)| fields.contains(k))
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect(),
                 );
             }
-            v
+            Some(v)
         })
         .collect();
     add_locales(&state, m, &mut items, false).await?;
+    if !drafts {
+        hide_draft_locales(&mut items);
+    }
     let next = page.next.map(|p| listing::encode_cursor(&parsed.sort, &p));
     Ok(Json(json!({ "items": items, "next": next })))
 }
@@ -476,6 +483,17 @@ pub async fn create_entry(
     entry_response(&state, StatusCode::CREATED, m, &e, Some(location)).await
 }
 
+fn not_translated(locale: &str, have: &[String]) -> ApiError {
+    ApiError {
+        status: StatusCode::NOT_FOUND,
+        body: json!({
+            "code": "not_translated",
+            "message": format!("this entry has no `{locale}` version yet; it exists in: {}", have.join(", ")),
+            "locales": have,
+        }),
+    }
+}
+
 /// An entry's variant in `locale`. A localized entry that exists in other languages only is a
 /// 404 with the code `not_translated` and the languages it has.
 pub(crate) async fn load(state: &AppState, m: &Model, id: &str, locale: &str) -> Result<Entry, ApiError> {
@@ -491,17 +509,32 @@ pub(crate) async fn load(state: &AppState, m: &Model, id: &str, locale: &str) ->
             .map(|e| e.locale)
             .collect();
         if !have.is_empty() {
-            return Err(ApiError {
-                status: StatusCode::NOT_FOUND,
-                body: json!({
-                    "code": "not_translated",
-                    "message": format!("this entry has no `{locale}` version yet; it exists in: {}", have.join(", ")),
-                    "locales": have,
-                }),
-            });
+            return Err(not_translated(locale, &have));
         }
     }
     Err(ApiError::not_found("no such entry"))
+}
+
+/// [`load`] for someone who reads the entry: without its draft, for those who do not see any (see
+/// [`Access::sees_drafts`]). Then it is not found while nothing of it is published.
+pub(crate) async fn load_to_read(
+    state: &AppState,
+    access: &Access,
+    m: &Model,
+    id: &str,
+    locale: &str,
+) -> Result<Entry, ApiError> {
+    if access.sees_drafts() {
+        return load(state, m, id, locale).await;
+    }
+    let variants = state.store().entry_variants(m.key(), id).await?;
+    let published: Vec<Entry> = variants.iter().filter_map(Entry::as_published).collect();
+    let have: Vec<String> = published.iter().map(|e| e.locale.clone()).collect();
+    match published.into_iter().find(|e| e.locale == locale) {
+        Some(e) => Ok(e),
+        None if m.localized && !have.is_empty() => Err(not_translated(locale, &have)),
+        None => Err(ApiError::not_found("no such entry")),
+    }
 }
 
 pub async fn get_entry(
@@ -515,8 +548,27 @@ pub async fn get_entry(
         collection: &api.model.name,
     })?;
     let locale = lp.resolve(&state, &api.model)?;
-    let e = load(&state, &api.model, &id, &locale).await?;
-    entry_response(&state, StatusCode::OK, &api.model, &e, None).await
+    let e = load_to_read(&state, &access, &api.model, &id, &locale).await?;
+    if access.sees_drafts() {
+        return entry_response(&state, StatusCode::OK, &api.model, &e, None).await;
+    }
+    let mut v = [admin_entry(&api.model, &e)];
+    add_locales(&state, &api.model, &mut v, false).await?;
+    hide_draft_locales(&mut v);
+    let [v] = v;
+    Ok(Json(v).into_response())
+}
+
+/// Leaves of the languages of entries those that are published, for who does not see drafts.
+fn hide_draft_locales(items: &mut [Value]) {
+    for v in items {
+        if let Some(locales) = v.get_mut("locales").and_then(Value::as_array_mut) {
+            locales.retain(|l| l["status"] == "published");
+            for l in locales {
+                l["changed"] = json!(false);
+            }
+        }
+    }
 }
 
 /// Body of `POST …/entries/{id}/translations`.
@@ -778,7 +830,7 @@ pub async fn delete_entry(
         state.store().entry_variants(m.key(), &id).await?.len() <= 1
     };
     if !force && last {
-        let backlinks = crate::wiki::admin_backlinks_of(&state, &access, &id, "").await?;
+        let backlinks = crate::wiki::admin_backlinks_of(&state, &access, &id, "", false).await?;
         if !backlinks.is_empty() {
             let n = backlinks.len();
             return Err(ApiError {
@@ -815,10 +867,10 @@ pub async fn delete_entry(
             (!locale.is_empty()).then(|| json!({ "locale": locale })),
         )
         .await;
-    if m.is_scoped() && current.published.is_some() {
+    if m.is_scoped() && current.is_public && current.published.is_some() {
         let details = (!locale.is_empty()).then(|| json!({ "locale": locale }));
         state
-            .audit_publishing(&access.id, "entry.unpublish", Some(&m.name), Some(&id), details)
+            .audit_public(&access.id, "entry.delete", Some(&m.name), Some(&id), details)
             .await;
     }
     Ok(StatusCode::NO_CONTENT)
@@ -844,9 +896,8 @@ pub(crate) async fn publish_now(
     {
         return Err(ApiError::conflict(admin_entry(m, &e)));
     }
-    may_be_published(m)?;
     check(m, &e.data)?;
-    if m.is_scoped() {
+    if e.is_public {
         crate::media::check_shared_files_are_public(state, m, &e.data).await?;
     }
     let e = state
@@ -863,18 +914,11 @@ pub(crate) async fn publish_now(
         })
         .await
         .map_err(|err| store_error(m, err))?;
-    state
-        .audit_publishing(
-            by,
-            "entry.publish",
-            Some(&m.name),
-            Some(&e.id),
-            Some(match scheduled {
-                Some(at) => json!({ "rev": e.rev, "locale": e.locale, "scheduled": at }),
-                None => json!({ "rev": e.rev, "locale": e.locale }),
-            }),
-        )
-        .await;
+    let details = match scheduled {
+        Some(at) => json!({ "rev": e.rev, "locale": e.locale, "scheduled": at }),
+        None => json!({ "rev": e.rev, "locale": e.locale }),
+    };
+    audit_published(state, "entry.publish", m, &e.id, e.is_public, by, Some(details)).await;
     Ok(e)
 }
 
@@ -892,23 +936,39 @@ pub(crate) async fn unpublish_now(
     by: &str,
     scheduled: Option<&str>,
 ) -> Result<Entry, ApiError> {
+    let was_public = m.is_scoped() && load(state, m, id, locale).await?.is_public;
     let e = state
         .store()
         .unpublish_entry(m.key(), id, locale, by, &hazel_cms_core::time::now())
         .await
         .map_err(|err| store_error(m, err))?;
     let details = scheduled.map(|at| json!({ "locale": locale, "scheduled": at }));
-    state
-        .audit_publishing(by, "entry.unpublish", Some(&m.name), Some(id), details)
-        .await;
+    audit_published(state, "entry.unpublish", m, id, was_public, by, details).await;
     Ok(e)
 }
 
-/// Takes the published copies of an entry of a space away, in every language, whoever may do what
-/// there. Returns whether there was any.
+/// Records a publish or unpublish. In a space that is the matter of the people in it, unless everyone may
+/// read the entry (`is_public`).
+async fn audit_published(
+    state: &AppState,
+    action: &str,
+    m: &Model,
+    id: &str,
+    is_public: bool,
+    by: &str,
+    details: Option<Value>,
+) {
+    if m.is_scoped() && is_public {
+        state.audit_public(by, action, Some(&m.name), Some(id), details).await;
+    } else {
+        state.audit(by, action, Some(&m.name), Some(id), details).await;
+    }
+}
+
+/// Ends that everyone may read an entry of a space, whoever may do what there. Its people keep what is
+/// published. Returns whether it was public.
 pub async fn stop_sharing(state: &AppState, id: &str, by: &str) -> Result<bool, hazel_cms_store::StoreError> {
     let _guard = state.lock_content().await;
-    let mut any = false;
     let mut locales = state.locales().to_vec();
     locales.push(String::new());
     // One entry has one collection, so any of its versions names it.
@@ -918,19 +978,78 @@ pub async fn stop_sharing(state: &AppState, id: &str, by: &str) -> Result<bool, 
     let Some(m) = state.models().iter().find_map(|m| m.holding(&e.collection)) else {
         return Ok(false);
     };
-    for v in state.store().entry_variants(m.key(), id).await? {
-        if v.published.is_none() {
-            continue;
-        }
-        let at = hazel_cms_core::time::now();
-        state.store().unpublish_entry(m.key(), id, &v.locale, by, &at).await?;
-        let details = (!v.locale.is_empty()).then(|| json!({ "locale": v.locale }));
-        state
-            .audit_publishing(by, "entry.unpublish", Some(&m.name), Some(id), details)
-            .await;
-        any = true;
+    set_public(state, &m, id, false, by).await
+}
+
+async fn set_public(
+    state: &AppState,
+    m: &Model,
+    id: &str,
+    public: bool,
+    by: &str,
+) -> Result<bool, hazel_cms_store::StoreError> {
+    let changed = state.store().set_public(m.key(), id, public).await?;
+    if changed {
+        let action = if public { "entry.share" } else { "entry.unshare" };
+        state.audit_public(by, action, Some(&m.name), Some(id), None).await;
     }
-    Ok(any)
+    Ok(changed)
+}
+
+/// `POST …/entries/{id}/share`: everyone may read what is published of the entry, now and later, at the
+/// model's `x-cms-share-url`.
+pub async fn share_entry(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, id)): Path<(String, String)>,
+    lp: LocaleParams,
+) -> Result<Response, ApiError> {
+    let api = collection_api(&state, &access, &name)?;
+    let m = &api.model;
+    access.require(Action::Publish { collection: &m.name })?;
+    may_be_shared(m)?;
+    let locale = lp.resolve(&state, m)?;
+    load(&state, m, &id, &locale).await?;
+    let mut published = false;
+    for v in state.store().entry_variants(m.key(), &id).await? {
+        if let Some(data) = &v.published {
+            published = true;
+            crate::media::check_shared_files_are_public(&state, m, data).await?;
+        }
+    }
+    if !published {
+        return Err(ApiError {
+            status: StatusCode::CONFLICT,
+            body: json!({
+                "code": "not_published",
+                "message": "publish it first: everyone gets to see what is published, and nothing is yet",
+            }),
+        });
+    }
+    set_public(&state, m, &id, true, &access.id).await?;
+    let e = load(&state, m, &id, &locale).await?;
+    entry_response(&state, StatusCode::OK, m, &e, None).await
+}
+
+/// `POST …/entries/{id}/unshare`: only the people in the space may read it again. Always possible, also when
+/// the model has lost its address for public entries.
+pub async fn unshare_entry(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, id)): Path<(String, String)>,
+    lp: LocaleParams,
+) -> Result<Response, ApiError> {
+    let api = collection_api(&state, &access, &name)?;
+    let m = &api.model;
+    access.require(Action::Publish { collection: &m.name })?;
+    if !m.is_scoped() {
+        may_be_shared(m)?;
+    }
+    let locale = lp.resolve(&state, m)?;
+    load(&state, m, &id, &locale).await?;
+    set_public(&state, m, &id, false, &access.id).await?;
+    let e = load(&state, m, &id, &locale).await?;
+    entry_response(&state, StatusCode::OK, m, &e, None).await
 }
 
 pub async fn publish_entry(
@@ -945,8 +1064,6 @@ pub async fn publish_entry(
         collection: &api.model.name,
     })?;
     let expected = if_match(&headers)?;
-    // Before the revision is asked for: there may be nothing to publish here.
-    may_be_published(&api.model)?;
     crate::spaces::require_revision(&api.model, expected)?;
     let locale = lp.resolve(&state, &api.model)?;
     let e = load(&state, &api.model, &id, &locale).await?;
@@ -964,10 +1081,6 @@ pub async fn unpublish_entry(
         collection: &api.model.name,
     })?;
     let locale = lp.resolve(&state, &api.model)?;
-    // A copy from when the model still allowed sharing can always be taken back.
-    if load(&state, &api.model, &id, &locale).await?.published.is_none() {
-        may_be_published(&api.model)?;
-    }
     unpublish(&state, &api.model, &id, &locale, &access.id).await
 }
 

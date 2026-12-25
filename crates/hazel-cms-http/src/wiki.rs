@@ -424,7 +424,7 @@ async fn link_targets(
         published_variants(state, &ids, locale).await?
     };
     let own = match reader {
-        Some(_) => own_targets(state, reader, source, &ids, locale).await?,
+        Some(reader) => own_targets(state, reader, source, &found),
         None => shared_targets(state, source, &found),
     };
     let missing = |id: &str| match reader {
@@ -477,6 +477,7 @@ fn shared_targets(state: &AppState, source: &Model, found: &HashMap<String, Entr
         .collect();
     found
         .iter()
+        .filter(|(_, e)| e.is_public)
         .filter_map(|(id, e)| {
             let m = models.iter().find(|m| m.key() == e.collection)?;
             let info = LinkInfo {
@@ -489,31 +490,30 @@ fn shared_targets(state: &AppState, source: &Model, found: &HashMap<String, Entr
         .collect()
 }
 
-/// Of `ids`, the entries in the space of `source`, when `reader` may read their collection. Nothing
-/// for a shared `source`.
-async fn own_targets(
+/// Of the published entries `found`, those in the space of `source`, when `reader` may read their collection.
+/// Nothing for a shared `source`.
+fn own_targets(
     state: &AppState,
-    reader: Option<&Access>,
+    reader: &Access,
     source: &Model,
-    ids: &[String],
-    locale: &str,
-) -> Result<HashMap<String, LinkInfo>, ApiError> {
-    if ids.is_empty() || source.scope().is_none() {
-        return Ok(HashMap::new());
+    found: &HashMap<String, Entry>,
+) -> HashMap<String, LinkInfo> {
+    if source.scope().is_none() {
+        return HashMap::new();
     }
-    let models = linkable(state, reader, source);
-    let mut out = HashMap::new();
-    for e in state.store().get_entries(ids, &state.locale_chain(locale)).await? {
-        if let Some(m) = models.iter().find(|m| m.is_scoped() && m.key() == e.collection) {
+    let models = linkable(state, Some(reader), source);
+    found
+        .iter()
+        .filter_map(|(id, e)| {
+            let m = models.iter().find(|m| m.is_scoped() && m.key() == e.collection)?;
             let info = LinkInfo {
-                url: m.entry_url(&e.id, e.slug.as_deref(), e.path.as_deref(), &e.locale),
-                title: title_of(m, &e.data),
+                url: m.entry_url(id, e.published_slug.as_deref(), e.published_path.as_deref(), &e.locale),
+                title: title_of(m, e.published.as_ref()?),
                 exists: true,
             };
-            out.insert(e.id, info);
-        }
-    }
-    Ok(out)
+            Some((id.clone(), info))
+        })
+        .collect()
 }
 
 /// Adds `links` (and with `?md=tree`, `md`) to public entries of a model with Markdown fields,
@@ -751,17 +751,22 @@ async fn backlink_sources(
     Ok(out)
 }
 
-/// Draft backlinks, filtered to collections the caller may read. With a `locale`, only links
+/// Backlinks of the drafts, or the published copies, filtered to collections the caller may read. With a `locale`, only links
 /// from pages in that language (and in none); without, from every language.
 pub(crate) async fn admin_backlinks_of(
     state: &AppState,
     access: &Access,
     id: &str,
     locale: &str,
+    published: bool,
 ) -> Result<Vec<AdminBacklinkBody>, ApiError> {
     let links = state
         .store()
-        .backlinks(id, "draft", Some(locale).filter(|l| !l.is_empty()))
+        .backlinks(
+            id,
+            if published { "published" } else { "draft" },
+            Some(locale).filter(|l| !l.is_empty()),
+        )
         .await?;
     let ids: Vec<String> = links.iter().map(|l| l.source_id.clone()).collect();
     let entries = backlink_sources(state, &ids, locale).await?;
@@ -771,11 +776,12 @@ pub(crate) async fn admin_backlinks_of(
         .filter_map(|l| {
             let e = entries.get(&(l.source_id.clone(), l.locale.clone()))?;
             let sm = readable.iter().find(|m| m.key() == e.collection)?;
+            let shown = if published { &e.as_published()? } else { e };
             Some(AdminBacklinkBody {
                 id: e.id.clone(),
                 collection: sm.name.clone(),
-                title: title_of(sm, &e.data),
-                path: e.path.clone(),
+                title: title_of(sm, &shown.data),
+                path: shown.path.clone(),
                 locale: Some(e.locale.clone()).filter(|l| !l.is_empty()),
                 fields: l.fields,
                 status: e.status.as_str().to_owned(),
@@ -784,15 +790,31 @@ pub(crate) async fn admin_backlinks_of(
         .collect())
 }
 
+/// `published=true` or `false` in a query string.
+fn published_param(query: Option<&str>) -> Result<bool, ApiError> {
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query.unwrap_or("")).map_err(|_| ApiError::bad_request("malformed query string"))?;
+    match pairs.iter().find(|(k, _)| k == "published").map(|(_, v)| v.as_str()) {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err(ApiError::bad_request("`published` is `true` or `false`")),
+    }
+}
+
 /// `GET /admin/api/collections/{collection}/entries/{id}/backlinks`
 #[utoipa::path(
     get,
     path = "/admin/api/collections/{collection}/entries/{id}/backlinks",
     operation_id = "listEntryBacklinks",
     tags = ["Links"],
-    params(("collection" = String, Path), ("id" = String, Path)),
+    params(
+        ("collection" = String, Path),
+        ("id" = String, Path),
+        ("published" = Option<bool>, Query, description = "`true`: published entries that link here, as they were published. Always so for who only reads in a shared space."),
+    ),
     responses(
         (status = 200, description = "Entries whose drafts link here", body = AdminBacklinkList),
+        (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
         (status = 404, description = "No such entry", body = crate::error::ErrorBody),
@@ -803,15 +825,17 @@ pub async fn admin_backlinks(
     access: Access,
     Path((name, id)): Path<(String, String)>,
     lp: crate::locales::LocaleParams,
+    RawQuery(query): RawQuery,
 ) -> Result<Json<AdminBacklinkList>, ApiError> {
     let api = crate::admin::collection_api(&state, &access, &name)?;
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
     let locale = lp.resolve(&state, &api.model)?;
-    crate::admin::load(&state, &api.model, &id, &locale).await?;
+    crate::admin::load_to_read(&state, &access, &api.model, &id, &locale).await?;
+    let published = !access.sees_drafts() || published_param(query.as_deref())?;
     Ok(Json(AdminBacklinkList {
-        items: admin_backlinks_of(&state, &access, &id, &locale).await?,
+        items: admin_backlinks_of(&state, &access, &id, &locale, published).await?,
     }))
 }
 
@@ -1088,7 +1112,7 @@ pub async fn public_search(
     Ok(json_with_etag(&headers, &json!(SearchResults { items, next })))
 }
 
-/// Search drafts in the collections the caller may read.
+/// Search the collections the caller may read: their drafts, or what is published.
 #[utoipa::path(
     get,
     path = "/admin/api/search",
@@ -1098,12 +1122,13 @@ pub async fn public_search(
         ("q" = String, Query, description = "Words to find; each matches as a prefix (or a stem, or a substring, as configured)."),
         ("collections" = Option<String>, Query, description = "Comma-separated collections; all readable ones when left out."),
         ("locale" = Option<String>, Query, description = "The language to search (localized models); the default language when left out."),
+        ("published" = Option<bool>, Query, description = "`true` searches what is published instead of the drafts, as for a site. Always so for who only reads in a shared space."),
         ("space" = Option<String>, Query, description = "Search this space only. Without it: the shared collections and the caller's personal space."),
         ("limit" = Option<u32>, Query, minimum = 1, maximum = 50),
         ("cursor" = Option<String>, Query, description = "The `next` of the previous page."),
     ),
     responses(
-        (status = 200, description = "Drafts that match, best first", body = AdminSearchResults),
+        (status = 200, description = "Entries that match, best first", body = AdminSearchResults),
         (status = 404, description = "No such space", body = crate::error::ErrorBody),
         (status = 400, description = "No query, or a bad parameter", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
@@ -1125,7 +1150,8 @@ pub async fn admin_search(
         .filter(|m| names.contains(&m.name))
         .map(|m| m.key().to_owned())
         .collect();
-    let (hits, next, entries) = run_search(&state, &p, collections, false).await?;
+    let published = !access.sees_drafts() || published_param(query.as_deref())?;
+    let (hits, next, entries) = run_search(&state, &p, collections, published).await?;
     let mode = state.search_mode();
     let items = hits
         .into_iter()
@@ -1133,7 +1159,11 @@ pub async fn admin_search(
             let e = entries.get(&h.entry_id)?;
             let m = readable.iter().find(|m| m.key() == e.collection)?;
             Some(AdminSearchResultBody {
-                path: e.path.clone(),
+                path: if published {
+                    e.published_path.clone()
+                } else {
+                    e.path.clone()
+                },
                 status: e.status.as_str().to_owned(),
                 snippet: best_snippet(mode, &h, &p.q),
                 id: h.entry_id,

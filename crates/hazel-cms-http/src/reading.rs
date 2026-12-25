@@ -4,25 +4,25 @@
 use axum::Json;
 use axum::extract::{Path, RawQuery, State};
 use hazel_cms_core::Model;
-use hazel_cms_store::{Lookup, Source};
+use hazel_cms_store::Lookup;
 use serde_json::{Value, json};
 
 use crate::admin::collection_api;
 use crate::auth::{Access, Action};
-use crate::entry_json::{admin_entry, public_entry};
+use crate::entry_json::public_entry;
 use crate::error::ApiError;
 use crate::locales::{LocaleParams, add_locales};
 use crate::public::{path_param, with_published_relations};
 use crate::state::AppState;
-use crate::tree::{Breadcrumb, breadcrumbs};
-use crate::wiki::{ViewOptions, decorate_for, md_trees};
+use crate::tree::breadcrumbs;
+use crate::wiki::{ViewOptions, decorate_for};
 
 /// `GET /admin/api/collections/{collection}/by-path?path=guides/setup`: a page of a tree the
 /// caller may read.
 ///
-/// Of a shared tree it is the published copy, as the public API shows one, and links lead to the
-/// published pages of every collection the caller may read. Of a tree kept in spaces it is the
-/// page as it is now, since those are never published.
+/// It is the published copy for everyone, as the public API shows one, also for who may edit the page:
+/// they learn from `changed` that there is more in the draft. Links lead to the published pages of every
+/// collection the caller may read, and in a space to those of that space.
 pub async fn by_path(
     State(state): State<AppState>,
     access: Access,
@@ -38,12 +38,7 @@ pub async fn by_path(
     }
     let opts = ViewOptions::parse(query.as_deref())?;
     let path = path_param(query.as_deref())?;
-    let page = if m.is_scoped() {
-        space_page(&state, &access, m, &path, opts, &lp).await?
-    } else {
-        published_page(&state, &access, m, &path, opts, &lp).await?
-    };
-    Ok(Json(page))
+    Ok(Json(published_page(&state, &access, m, &path, opts, &lp).await?))
 }
 
 async fn published_page(
@@ -72,49 +67,15 @@ async fn published_page(
     add_locales(state, m, &mut v, true).await?;
     let [mut v] = v;
     v["breadcrumbs"] = json!(breadcrumbs(state, m, &e.id, &e.locale).await?);
-    Ok(v)
-}
-
-async fn space_page(
-    state: &AppState,
-    access: &Access,
-    m: &Model,
-    path: &str,
-    opts: ViewOptions,
-    lp: &LocaleParams,
-) -> Result<Value, ApiError> {
-    let mut found = None;
-    for locale in lp.chain(state, m)? {
-        found = state.store().get_entry(m.key(), &locale, Lookup::Path(path)).await?;
-        if found.is_some() {
-            break;
-        }
+    let edit = Action::Update {
+        collection: &m.name,
+        owner: &e.created_by,
+    };
+    if access.check(edit).is_ok() {
+        v["changed"] = json!(e.has_unpublished_changes());
     }
-    let mut e = found.ok_or_else(|| ApiError::not_found("no page at this path"))?;
-    // Trees of the Markdown are stored on publish; a page in a space is never published.
-    e.published_md = opts.md.then(|| md_trees(m, &e.data)).flatten();
-    let mut v = [admin_entry(m, &e)];
-    decorate_for(state, Some(access), m, &[&e], &mut v, opts).await?;
-    add_locales(state, m, &mut v, false).await?;
-    let [mut v] = v;
-    let up = state
-        .store()
-        .ancestors(
-            m.key(),
-            &e.id,
-            &state.locale_chain(&e.locale),
-            Source::Draft,
-            m.title_field.as_deref(),
-        )
-        .await?;
-    let up: Vec<Breadcrumb> = up
-        .into_iter()
-        .map(|n| Breadcrumb {
-            id: n.id,
-            title: n.title,
-            path: n.path,
-        })
-        .collect();
-    v["breadcrumbs"] = json!(up);
+    if m.is_shareable() {
+        v["public"] = json!(e.is_public);
+    }
     Ok(v)
 }

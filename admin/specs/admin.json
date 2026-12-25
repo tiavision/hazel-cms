@@ -399,6 +399,15 @@
             }
           },
           {
+            "name": "published",
+            "in": "query",
+            "description": "`true`: published entries that link here, as they were published. Always so for who only reads in a shared space.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "locale",
             "in": "query",
             "description": "Localized models: the language version (default: the default language).",
@@ -417,6 +426,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "description": "Not signed in",
@@ -447,9 +459,6 @@
                 }
               }
             }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
           }
         }
       },
@@ -1487,7 +1496,7 @@
         "tags": [
           "Links"
         ],
-        "summary": "Search drafts in the collections the caller may read.",
+        "summary": "Search the collections the caller may read: their drafts, or what is published.",
         "operationId": "searchEntries",
         "parameters": [
           {
@@ -1515,6 +1524,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "published",
+            "in": "query",
+            "description": "`true` searches what is published instead of the drafts, as for a site. Always so for who only reads in a shared space.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -1549,7 +1567,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Drafts that match, best first",
+            "description": "Entries that match, best first",
             "content": {
               "application/json": {
                 "schema": {
@@ -6372,11 +6390,11 @@
           },
           "personal": {
             "type": "boolean",
-            "description": "Whether each person has entries of their own that nobody else sees. They are never\npublished."
+            "description": "Whether each person has entries of their own that nobody else sees, unless they make one public."
           },
           "spaces": {
             "type": "boolean",
-            "description": "Whether each space has entries of its own: everyone's personal space and the shared ones.\nThey are never published either."
+            "description": "Whether each space has entries of its own: everyone's personal space and the shared ones."
           },
           "preview": {
             "type": "boolean",

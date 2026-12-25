@@ -150,7 +150,10 @@ pub async fn list_changes(
             title_field: m.title_field.as_deref(),
         })
         .collect();
-    let mut rows = state.store().recent_changes(&of, q.before, q.limit + 1).await?;
+    let mut rows = state
+        .store()
+        .recent_changes(&of, !access.sees_drafts(), q.before, q.limit + 1)
+        .await?;
     let next = if rows.len() > q.limit as usize {
         rows.truncate(q.limit as usize);
         rows.last().map(|r| r.event.seq)

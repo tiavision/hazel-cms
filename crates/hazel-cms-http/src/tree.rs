@@ -360,7 +360,8 @@ pub(crate) async fn breadcrumbs(
 }
 
 /// `GET /admin/api/collections/{collection}/tree`: every page, drafts included, or with
-/// `published=true` the published ones as the public API would list them.
+/// `published=true` the published ones as the public API would list them. Those who only read in a shared
+/// space always get these.
 pub async fn admin_tree(
     State(state): State<AppState>,
     access: Access,
@@ -374,7 +375,8 @@ pub async fn admin_tree(
     if !m.is_tree() {
         return Err(ApiError::not_found(format!("`{name}` is not a tree")));
     }
-    let q = tree_query(query.as_deref())?;
+    let mut q = tree_query(query.as_deref())?;
+    q.published |= !access.sees_drafts();
     let nodes = if q.published {
         published_nodes(&state, m, &lp).await?
     } else {

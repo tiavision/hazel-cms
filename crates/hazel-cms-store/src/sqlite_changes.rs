@@ -22,11 +22,14 @@ struct ChangeRow {
 /// or a reorder does not repeat the edit summary of the save before it. The name of who made the
 /// change is the one saved with that revision, else a user's, a host's user's, an API key's, or
 /// the one on their latest revision of the entry.
+///
+/// With `?4`, only what readers of the published copies notice, and nothing else of the drafts: titles come from
+/// the published copy then, and a deleted entry has no title.
 const SQL: &str = "\
 SELECT e.seq, e.at, e.op, e.collection, e.entry_id, e.rev, e.path, e.old_path, e.by, e.public, \
        e.affected, e.page_type, e.locale, \
-       COALESCE(CASE WHEN c.value ->> 'title' IS NOT NULL AND json_type(n.data, c.value ->> 'title') = 'text' \
-                     THEN json_extract(n.data, c.value ->> 'title') END, e.title) AS title, \
+       COALESCE(CASE WHEN c.value ->> 'title' IS NOT NULL AND json_type(iif(?4, n.published, n.data), c.value ->> 'title') = 'text' \
+                     THEN json_extract(iif(?4, n.published, n.data), c.value ->> 'title') END, iif(?4, NULL, e.title)) AS title, \
        n.id IS NOT NULL AS found, \
        COALESCE(r.by_name, u.name, h.name, k.name, \
                 (SELECT p.by_name FROM hazel_revisions p \
@@ -40,12 +43,13 @@ LEFT JOIN hazel_revisions r ON r.entry_id = n.id AND r.rev = e.rev AND r.created
 LEFT JOIN hazel_users u ON u.id = e.by \
 LEFT JOIN hazel_users h ON h.issuer = 'host' AND h.subject = e.by \
 LEFT JOIN hazel_api_keys k ON 'key:' || k.id = e.by \
-WHERE e.collection = c.value ->> 'key' AND (?2 IS NULL OR e.seq < ?2) \
+WHERE e.collection = c.value ->> 'key' AND (?2 IS NULL OR e.seq < ?2) AND (e.public OR NOT ?4) \
 ORDER BY e.seq DESC LIMIT ?3";
 
 pub(crate) async fn recent(
     pool: &SqlitePool,
     collections: &[ChangesOf<'_>],
+    published_only: bool,
     before: Option<i64>,
     limit: u32,
 ) -> Result<Vec<RecentChange>> {
@@ -57,6 +61,7 @@ pub(crate) async fn recent(
         .bind(json!(wanted).to_string())
         .bind(before)
         .bind(i64::from(limit))
+        .bind(published_only)
         .fetch_all(pool)
         .await?;
     Ok(rows

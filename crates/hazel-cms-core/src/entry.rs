@@ -75,9 +75,31 @@ pub struct Entry {
     pub publish_at: Option<String>,
     pub unpublish_at: Option<String>,
     pub schedule_by: Option<String>,
+    /// Kept in a space: whether everyone may read what is published of it, not only the people in the
+    /// space. The same for all its languages. Means nothing in other collections.
+    pub is_public: bool,
 }
 
 impl Entry {
+    /// The entry as those see it who read it without editing: its published copy in place of the draft.
+    /// `None` when there is none.
+    pub fn as_published(&self) -> Option<Entry> {
+        let data = self.published.clone()?;
+        Some(Entry {
+            data,
+            slug: self.published_slug.clone(),
+            parent_id: self.published_parent_id.clone(),
+            path: self.published_path.clone(),
+            page_type: self.published_page_type.clone().or_else(|| self.page_type.clone()),
+            rev: self.published_rev.unwrap_or(self.rev),
+            updated_at: self.published_at.clone().unwrap_or_else(|| self.created_at.clone()),
+            publish_at: None,
+            unpublish_at: None,
+            schedule_by: None,
+            ..self.clone()
+        })
+    }
+
     /// Whether the draft differs from the published copy.
     pub fn has_unpublished_changes(&self) -> bool {
         match (&self.published, self.published_rev) {

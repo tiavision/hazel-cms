@@ -506,7 +506,7 @@ async fn revisions(store: &dyn Store) {
         u.revision = keep3.clone();
         e = store.update_entry(u).await.unwrap();
     }
-    let all = store.list_revisions("posts", &e.id, "", None, 50).await.unwrap();
+    let all = store.list_revisions("posts", &e.id, "", false, None, 50).await.unwrap();
     let revs: Vec<(i64, bool)> = all.iter().map(|r| (r.rev, r.published)).collect();
     assert_eq!(
         revs,
@@ -516,7 +516,10 @@ async fn revisions(store: &dyn Store) {
     assert_eq!(all[0].data, e.data, "the newest revision is the current draft");
 
     // Paging, and lookups that miss.
-    let older = store.list_revisions("posts", &e.id, "", Some(5), 2).await.unwrap();
+    let older = store
+        .list_revisions("posts", &e.id, "", false, Some(5), 2)
+        .await
+        .unwrap();
     assert_eq!(older.iter().map(|r| r.rev).collect::<Vec<_>>(), [4, 2]);
     assert!(store.get_revision("posts", &e.id, "", 3).await.unwrap().is_none());
     assert!(store.get_revision("pages", &e.id, "", 6).await.unwrap().is_none());
@@ -534,7 +537,7 @@ async fn revisions(store: &dyn Store) {
     }
     assert_eq!(
         store
-            .list_revisions("posts", &other.id, "", None, 50)
+            .list_revisions("posts", &other.id, "", false, None, 50)
             .await
             .unwrap()
             .len(),
@@ -556,7 +559,7 @@ async fn revisions(store: &dyn Store) {
         .unwrap();
     assert!(
         store
-            .list_revisions("posts", &other.id, "", None, 50)
+            .list_revisions("posts", &other.id, "", false, None, 50)
             .await
             .unwrap()
             .is_empty()

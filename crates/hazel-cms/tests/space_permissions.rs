@@ -100,15 +100,6 @@ async fn fixture() -> Fixture {
         .await
         .unwrap();
     let owner = [("x-test-user", "owner"), ("x-test-role", "viewer")];
-    let page = send(
-        &app,
-        Method::POST,
-        &format!("/admin/api/spaces/{space}/collections/wiki/entries"),
-        Some(json!({ "data": { "title": "Plan" } })),
-        &owner,
-    )
-    .await;
-    assert_eq!(page.status, StatusCode::CREATED, "{}", page.body);
     let media = upload_to(
         &app,
         &format!("/admin/api/media?space={space}"),
@@ -118,6 +109,21 @@ async fn fixture() -> Fixture {
     )
     .await;
     assert_eq!(media.status, StatusCode::CREATED, "{}", media.body);
+    // Published, and with the file: who only reads finds nothing else.
+    let entries = format!("/admin/api/spaces/{space}/collections/wiki/entries");
+    let data = json!({ "data": { "title": "Plan", "body": format!("![dot](/media/{}/a.png)", media.body["id"].as_str().unwrap()) } });
+    let page = send(&app, Method::POST, &entries, Some(data), &owner).await;
+    assert_eq!(page.status, StatusCode::CREATED, "{}", page.body);
+    let publish = format!("{entries}/{}/publish", page.body["id"].as_str().unwrap());
+    let r = send(
+        &app,
+        Method::POST,
+        &publish,
+        None,
+        &[owner[0], owner[1], ("if-match", "1")],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let id = |r: &Res| r.body["id"].as_str().unwrap().to_owned();
     Fixture {
         page: id(&page),
@@ -276,7 +282,7 @@ fn cases() -> Vec<Case> {
             None,
             WRITE,
         ),
-        // Whoever may edit a page may make it public.
+        // Whoever may edit a page may publish it, and decide who can read it.
         c(
             Method::POST,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/publish",
@@ -286,6 +292,18 @@ fn cases() -> Vec<Case> {
         c(
             Method::POST,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/unpublish",
+            None,
+            WRITE,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/share",
+            None,
+            WRITE,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/unshare",
             None,
             WRITE,
         ),
@@ -370,10 +388,11 @@ async fn check(case: Case) -> Vec<String> {
         let ok = match expected {
             Some(s) => r.status == s,
             None => {
-                // An empty upload, and a space that is not empty.
+                // An empty upload, a space that is not empty, and a file in use.
                 let refused = [StatusCode::BAD_REQUEST, StatusCode::CONFLICT];
                 let fine = (case.path.starts_with("/admin/api/media?") && r.status == refused[0])
-                    || (case.path == "/admin/api/spaces/{space}" && r.status == refused[1]);
+                    || (case.path == "/admin/api/spaces/{space}" && r.status == refused[1])
+                    || (case.method == Method::DELETE && by_id && r.status == refused[1]);
                 r.status.is_success() || fine
             }
         };

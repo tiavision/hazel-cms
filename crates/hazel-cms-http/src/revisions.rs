@@ -1,7 +1,7 @@
 //! An entry's history (`…/revisions`): list, read one, restore one as the new draft.
 //!
 //! Every save records the new draft as a revision. Reading history needs the same right as
-//! reading the draft; restoring is a save, so it needs the right to save the entry.
+//! reading the entry (who sees no drafts gets the published revisions only); restoring is a save, so it needs the right to save the entry.
 
 use axum::Json;
 use axum::extract::{Path, RawQuery, State};
@@ -12,7 +12,7 @@ use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
 use crate::admin::{
-    check, collection_api, ensure_slug, entry_response, load, load_singleton, singleton_api, store_error,
+    check, collection_api, ensure_slug, entry_response, load, load_singleton, load_to_read, singleton_api, store_error,
 };
 use crate::auth::{Access, Action};
 use crate::body::if_match;
@@ -90,11 +90,17 @@ fn page_params(query: Option<&str>) -> Result<(u32, Option<i64>), ApiError> {
     Ok((limit, before))
 }
 
-async fn list(state: &AppState, m: &Model, current: &Entry, query: Option<&str>) -> Result<Json<Value>, ApiError> {
+async fn list(
+    state: &AppState,
+    m: &Model,
+    current: &Entry,
+    drafts: bool,
+    query: Option<&str>,
+) -> Result<Json<Value>, ApiError> {
     let (limit, before) = page_params(query)?;
     let mut rows = state
         .store()
-        .list_revisions(m.key(), &current.id, &current.locale, before, limit + 1)
+        .list_revisions(m.key(), &current.id, &current.locale, !drafts, before, limit + 1)
         .await?;
     let next = if rows.len() > limit as usize {
         rows.truncate(limit as usize);
@@ -111,7 +117,11 @@ async fn one(state: &AppState, m: &Model, current: &Entry, rev: i64) -> Result<R
         .store()
         .get_revision(m.key(), &current.id, &current.locale, rev)
         .await?
-        .ok_or_else(|| ApiError::not_found(format!("no revision {rev} (it may have been pruned)")))
+        .ok_or_else(|| no_revision(rev))
+}
+
+fn no_revision(rev: i64) -> ApiError {
+    ApiError::not_found(format!("no revision {rev} (it may have been pruned)"))
 }
 
 pub async fn list_entry_revisions(
@@ -125,8 +135,9 @@ pub async fn list_entry_revisions(
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
-    let current = load(&state, &api.model, &id, &lp.resolve(&state, &api.model)?).await?;
-    list(&state, &api.model, &current, query.as_deref()).await
+    let locale = lp.resolve(&state, &api.model)?;
+    let current = load_to_read(&state, &access, &api.model, &id, &locale).await?;
+    list(&state, &api.model, &current, access.sees_drafts(), query.as_deref()).await
 }
 
 pub async fn get_entry_revision(
@@ -140,8 +151,12 @@ pub async fn get_entry_revision(
     access.require(Action::Read {
         collection: &api.model.name,
     })?;
-    let current = load(&state, &api.model, &id, &lp.resolve(&state, &api.model)?).await?;
+    let locale = lp.resolve(&state, &api.model)?;
+    let current = load_to_read(&state, &access, &api.model, &id, &locale).await?;
     let r = one(&state, &api.model, &current, rev).await?;
+    if !access.sees_drafts() && !r.published {
+        return Err(no_revision(rev));
+    }
     Ok(Json(full(&api.model, &r, &current)))
 }
 
@@ -247,7 +262,7 @@ pub async fn list_singleton_revisions(
         collection: &api.model.name,
     })?;
     let current = load_singleton(&state, &api.model, &lp.resolve(&state, &api.model)?).await?;
-    list(&state, &api.model, &current, query.as_deref()).await
+    list(&state, &api.model, &current, true, query.as_deref()).await
 }
 
 pub async fn get_singleton_revision(

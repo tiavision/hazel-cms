@@ -150,7 +150,7 @@ pub async fn public_events(
             .collect(),
     };
     let allowed = allowed.into_iter().map(|n| (n.clone(), n)).collect();
-    stream(&state, allowed, false, q.after).await
+    stream(&state, allowed, false, false, q.after).await
 }
 
 /// Changes to content, drafts included, as server-sent events.
@@ -188,7 +188,7 @@ pub async fn admin_events(
     if allowed.is_empty() {
         access.require(Action::ReadModels)?;
     }
-    stream(&state, allowed, true, q.after).await
+    stream(&state, allowed, true, access.sees_drafts(), q.after).await
 }
 
 /// The names in a `collections=a,b` parameter.
@@ -270,6 +270,7 @@ async fn stream(
     state: &AppState,
     allowed: HashMap<String, String>,
     admin: bool,
+    drafts: bool,
     after: Option<i64>,
 ) -> Result<impl IntoResponse + use<>, ApiError> {
     let store = state.store().clone();
@@ -304,6 +305,7 @@ async fn stream(
         store,
         allowed,
         admin,
+        drafts,
         cursor,
         changes,
         queue,
@@ -323,6 +325,8 @@ struct Feed {
     /// The collections to send, by the key they are stored under, with their names.
     allowed: HashMap<String, String>,
     admin: bool,
+    /// Also what happens to drafts, not only what those notice who read the published copies.
+    drafts: bool,
     cursor: i64,
     changes: watch::Receiver<i64>,
     queue: VecDeque<Event>,
@@ -385,7 +389,7 @@ impl Feed {
     fn wanted(&self, e: &ContentEvent) -> Option<&str> {
         self.allowed
             .get(&e.collection)
-            .filter(|_| self.admin || e.public)
+            .filter(|_| self.drafts || e.public)
             .map(String::as_str)
     }
 
@@ -418,6 +422,7 @@ mod tests {
             store,
             allowed: HashMap::new(),
             admin: true,
+            drafts: true,
             cursor: 0,
             queue: VecDeque::new(),
             heartbeat: tokio::time::interval(HEARTBEAT),

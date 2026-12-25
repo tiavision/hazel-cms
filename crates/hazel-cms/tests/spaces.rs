@@ -96,6 +96,13 @@ async fn page(f: &Fixture, base: &str, data: Value, who: &Who) -> String {
     id(&r.body)
 }
 
+async fn publish(f: &Fixture, base: &str, page: &str, who: &Who) {
+    let uri = format!("{base}/entries/{page}/publish");
+    let who = [who[0], who[1], ("if-match", "1")];
+    let r = send(&f.app, Method::POST, &uri, None, &who).await;
+    assert_eq!(r.status, StatusCode::OK, "{uri}: {}", r.body);
+}
+
 async fn read(f: &Fixture, uri: &str, who: &Who) -> Value {
     let r = send(&f.app, Method::GET, uri, None, who).await;
     assert_eq!(r.status, StatusCode::OK, "{uri}: {}", r.body);
@@ -119,7 +126,9 @@ async fn every_space_has_a_tree_of_its_own() {
     let mut made = vec![];
     for s in [team.as_str(), club.as_str(), "home"] {
         // The same slug everywhere: no clash.
-        made.push((s, page(&f, &wiki(s), json!({ "title": "Start" }), &ANN).await));
+        let start = page(&f, &wiki(s), json!({ "title": "Start" }), &ANN).await;
+        publish(&f, &wiki(s), &start, &ANN).await;
+        made.push((s, start));
     }
     for (s, page) in &made {
         assert_eq!(
@@ -208,6 +217,9 @@ async fn links_stay_in_the_space() {
     let plan = page(&f, &wiki(&team), json!({ "title": "Plan" }), &ANN).await;
     let body = format!("[[Plan]] [[Handbook]] [[Secret]] [x](entry:{secret})");
     let start = page(&f, &wiki(&team), json!({ "title": "Start", "body": body }), &ANN).await;
+    for (base, page) in [(&team, &plan), (&team, &start), (&club, &secret)] {
+        publish(&f, &wiki(base), page, &ANN).await;
+    }
 
     let v = read(&f, &format!("{}/by-path?path=start", wiki(&team)), &ANN).await;
     assert_eq!(
@@ -681,6 +693,7 @@ async fn the_scope_of_a_space_is_a_secret() {
     let f = fixture().await;
     let team = space(&f, "Team", &ANN).await;
     let p = page(&f, &wiki(&team), json!({ "title": "A" }), &ANN).await;
+    publish(&f, &wiki(&team), &p, &ANN).await;
     upload_to(
         &f.app,
         &format!("/admin/api/media?space={team}"),

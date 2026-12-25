@@ -23,7 +23,7 @@ const COLUMNS: &str = "hazel_entries.id AS row_id, COALESCE(entry_id, hazel_entr
                        parent_id, \
                        position, path, created_by, updated_by, created_at, updated_at, published_at, published_slug, \
                        published_parent_id, published_path, published_md, page_type, published_page_type, \
-                       publish_at, unpublish_at, schedule_by";
+                       publish_at, unpublish_at, schedule_by, is_public";
 
 /// The SQLite implementation of [`Store`].
 #[derive(Debug, Clone)]
@@ -68,6 +68,7 @@ struct Row {
     publish_at: Option<String>,
     unpublish_at: Option<String>,
     schedule_by: Option<String>,
+    is_public: bool,
 }
 
 impl TryFrom<Row> for Entry {
@@ -101,6 +102,7 @@ impl TryFrom<Row> for Entry {
             publish_at: r.publish_at,
             unpublish_at: r.unpublish_at,
             schedule_by: r.schedule_by,
+            is_public: r.is_public,
         })
     }
 }
@@ -589,6 +591,21 @@ async fn followed_move(
     Ok(())
 }
 
+/// Ends that everyone may read an entry of which nothing is published any more, so that publishing it again
+/// opens it to nobody who was not asked about.
+async fn close_unpublished(conn: &mut SqliteConnection, collection: &str, id: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE hazel_entries SET is_public = 0 WHERE collection = ?1 AND entry_id = ?2 AND is_public \
+         AND NOT EXISTS (SELECT 1 FROM hazel_entries o \
+           WHERE o.collection = ?1 AND o.entry_id = ?2 AND o.published IS NOT NULL)",
+    )
+    .bind(collection)
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Deletes the version in an entry's first row (whose id is the entry id, which `parent_id`
 /// references) by moving another version into that row: the default language's if there, else
 /// the first by language. Revisions and links follow the moved version.
@@ -943,11 +960,19 @@ impl Store for SqliteStore {
         .fetch_optional(&mut *tx)
         .await?;
         let page_type = existing_type.unwrap_or_else(|| new.page_type.clone());
+        // Nor does it matter in which language someone made it public.
+        let is_public: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE collection = ? AND entry_id = ? AND is_public)",
+        )
+        .bind(&new.collection)
+        .bind(&new.id)
+        .fetch_one(&mut *tx)
+        .await?;
         let data = serde_json::to_string(&new.data).expect("JSON serializes");
         sqlx::query(
             "INSERT INTO hazel_entries (id, entry_id, locale, collection, slug, status, data, rev, parent_id, position, \
-             path, created_by, updated_by, created_at, updated_at, page_type) \
-             VALUES (?, ?, ?, ?, ?, 'draft', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+             path, created_by, updated_by, created_at, updated_at, page_type, is_public) \
+             VALUES (?, ?, ?, ?, ?, 'draft', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&row_id)
         .bind(&new.id)
@@ -963,6 +988,7 @@ impl Store for SqliteStore {
         .bind(&new.at)
         .bind(&new.at)
         .bind(&page_type)
+        .bind(is_public)
         .execute(&mut *tx)
         .await
         .map_err(|e| map_unique(e, new.tree))?;
@@ -1514,6 +1540,7 @@ impl Store for SqliteStore {
                 .execute(&mut *tx)
                 .await?;
         }
+        close_unpublished(&mut tx, collection, id).await?;
         if current.path.is_some() {
             // Subpages in this language fall back to another language's slug for this page.
             crate::sqlite_tree::repath(&mut tx, collection, &self.default_locale()).await?;
@@ -1673,6 +1700,7 @@ impl Store for SqliteStore {
         collection: &str,
         entry_id: &str,
         locale: &str,
+        published_only: bool,
         before: Option<i64>,
         limit: u32,
     ) -> Result<Vec<Revision>> {
@@ -1682,11 +1710,12 @@ impl Store for SqliteStore {
         };
         let rows: Vec<RevisionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {REVISION_COLUMNS} FROM hazel_revisions WHERE collection = ? AND entry_id = ? AND rev < ? \
-             ORDER BY rev DESC LIMIT ?"
+             AND (published OR NOT ?) ORDER BY rev DESC LIMIT ?"
         )))
         .bind(collection)
         .bind(&row)
         .bind(before.unwrap_or(i64::MAX))
+        .bind(published_only)
         .bind(i64::from(limit))
         .fetch_all(&mut *conn)
         .await?;
@@ -2042,6 +2071,7 @@ impl Store for SqliteStore {
         .execute(&mut *tx)
         .await?;
         clear_published(&mut tx, &current).await?;
+        close_unpublished(&mut tx, collection, id).await?;
         let entry = fetch_one_entry(&mut tx, collection, &row)
             .await?
             .ok_or(StoreError::NotFound)?;
@@ -2074,6 +2104,22 @@ impl Store for SqliteStore {
             self.committed(seq);
         }
         Ok(entry)
+    }
+
+    async fn set_public(&self, collection: &str, id: &str, public: bool) -> Result<bool> {
+        let mut tx = self.begin_write().await?;
+        let done = sqlx::query(
+            "UPDATE hazel_entries SET is_public = ?1 WHERE collection = ?2 AND entry_id = ?3 AND is_public <> ?1 \
+             AND (NOT ?1 OR EXISTS (SELECT 1 FROM hazel_entries o \
+               WHERE o.collection = ?2 AND o.entry_id = ?3 AND o.published IS NOT NULL))",
+        )
+        .bind(public)
+        .bind(collection)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(done.rows_affected() > 0)
     }
 
     async fn set_schedule(&self, sc: &Schedule) -> Result<Entry> {
@@ -2209,10 +2255,11 @@ impl Store for SqliteStore {
     async fn recent_changes(
         &self,
         collections: &[ChangesOf<'_>],
+        published_only: bool,
         before: Option<i64>,
         limit: u32,
     ) -> Result<Vec<RecentChange>> {
-        crate::sqlite_changes::recent(&self.pool, collections, before, limit).await
+        crate::sqlite_changes::recent(&self.pool, collections, published_only, before, limit).await
     }
 
     async fn prune_events(&self, before: &str) -> Result<u64> {
@@ -2348,8 +2395,8 @@ impl Store for SqliteStore {
         crate::sqlite_media::is_used(&self.pool, id, collections).await
     }
 
-    async fn media_is_published(&self, id: &str, collections: &[&str]) -> Result<bool> {
-        crate::sqlite_media::is_published(&self.pool, id, collections).await
+    async fn media_is_published(&self, id: &str, collections: &[&str], to_everyone: bool) -> Result<bool> {
+        crate::sqlite_media::is_published(&self.pool, id, collections, to_everyone).await
     }
 
     async fn set_media_image_info(&self, hash: &str, info: &MediaImageInfo) -> Result<()> {

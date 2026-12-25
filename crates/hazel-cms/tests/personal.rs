@@ -173,25 +173,32 @@ async fn nobody_else_reaches_an_entry_by_id() {
 }
 
 #[tokio::test]
-async fn personal_entries_are_never_published() {
+async fn personal_entries_are_published_for_their_owner_only() {
     let f = fixture().await;
     let one = format!(
         "{NOTES}/{}",
         id(&create(&f.app, NOTES, json!({ "title": "N" }), &EVE).await)
     );
-    for (method, op, body) in [
-        (Method::POST, "publish", None),
-        (Method::POST, "unpublish", None),
-        (
-            Method::PUT,
-            "schedule",
-            Some(json!({ "publish_at": "2020-01-01T00:00:00Z" })),
-        ),
+    let r = send(&f.app, Method::POST, &format!("{one}/publish"), None, &EVE).await;
+    assert_eq!((r.status, &r.body["status"]), (StatusCode::OK, &json!("published")));
+    for who in [&ANN, &BEN] {
+        assert_eq!(
+            send(&f.app, Method::GET, &one, None, who).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let public = format!("/api/v1/notes/{}", one.rsplit('/').next().unwrap());
+    assert_eq!(get(&f.app, &public).await.status, StatusCode::NOT_FOUND);
+    // This model has no address for public entries, and nothing here happens later by itself.
+    let later = json!({ "publish_at": "2020-01-01T00:00:00Z" });
+    for (method, op, body, code) in [
+        (Method::POST, "share", None, "not_shareable"),
+        (Method::PUT, "schedule", Some(later), "personal"),
     ] {
         let r = send(&f.app, method, &format!("{one}/{op}"), body, &EVE).await;
         assert_eq!(
             (r.status, &r.body["code"]),
-            (StatusCode::FORBIDDEN, &json!("personal")),
+            (StatusCode::FORBIDDEN, &json!(code)),
             "{op}"
         );
     }
@@ -201,7 +208,10 @@ async fn personal_entries_are_never_published() {
     let paths = spec["paths"].as_object().unwrap();
     assert!(paths.contains_key("/admin/api/collections/pages/entries/{id}/publish"));
     assert!(paths.contains_key("/admin/api/collections/notes/entries/{id}/move"));
-    assert!(!paths.contains_key("/admin/api/collections/notes/entries/{id}/publish"));
+    assert!(paths.contains_key("/admin/api/collections/notes/entries/{id}/publish"));
+    for op in ["share", "schedule", "preview"] {
+        assert!(!paths.contains_key(&format!("/admin/api/collections/notes/entries/{{id}}/{op}")));
+    }
     let public = get(&f.app, "/api/v1/openapi.json").await.body;
     assert!(!public.to_string().contains("notes"));
 }
@@ -656,8 +666,20 @@ async fn a_site_shows_you_your_own_page_by_path() {
     let new = json!({ "data": { "title": "Packing", "body": body }, "parent_id": trip });
     let r = send(&f.app, Method::POST, NOTES, Some(new), &ANN).await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let packing = id(&r.body);
 
     let uri = format!("{MY_PAGE}?path=/trip/packing/&md=tree");
+    // Only the editor shows her what she has not published.
+    let r = send(&f.app, Method::GET, &uri, None, &ANN).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    for (base, page) in [
+        (NOTES, &trip),
+        (NOTES, &packing),
+        ("/admin/api/collections/journal/entries", &day),
+    ] {
+        let r = send(&f.app, Method::POST, &format!("{base}/{page}/publish"), None, &ANN).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
     let r = send(&f.app, Method::GET, &uri, None, &ANN).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.headers["cache-control"], "private, no-store");
@@ -670,7 +692,7 @@ async fn a_site_shows_you_your_own_page_by_path() {
         p["breadcrumbs"],
         json!([{ "id": trip, "title": "Trip", "path": "trip" }])
     );
-    // Her own pages as they are now, shared ones as published, nothing of what she cannot see.
+    // Her own pages and the shared ones as published, nothing of what she cannot see.
     assert_eq!(
         p["data"]["body"],
         "[up](/my/trip#top) [day](/journal/day) [live](/wiki/live) [draft](#missing) [eve](#missing)"

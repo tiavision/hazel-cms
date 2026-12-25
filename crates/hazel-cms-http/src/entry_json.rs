@@ -16,6 +16,9 @@ pub fn admin_entry(model: &Model, e: &Entry) -> Value {
     }
     o.insert("status".into(), json!(e.status.as_str()));
     o.insert("changed".into(), json!(e.has_unpublished_changes()));
+    if model.is_shareable() {
+        o.insert("public".into(), json!(e.is_public && e.published.is_some()));
+    }
     o.insert("rev".into(), json!(e.rev));
     if model.is_tree() {
         o.insert("parent_id".into(), json!(e.parent_id));

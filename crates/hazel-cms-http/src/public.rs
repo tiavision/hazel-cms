@@ -202,6 +202,26 @@ pub async fn by_id(
     one(&state, &headers, &m, Lookup::Id(&id), query.as_deref(), &lp).await
 }
 
+/// Drops relations to entries of the space that are published there, but not for everyone.
+async fn drop_private_relations(state: &AppState, m: &Model, v: &mut Value) -> Result<(), ApiError> {
+    let ids = relation_ids(m, std::slice::from_ref(v));
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut locales = state.locales().to_vec();
+    locales.push(String::new());
+    let open = state
+        .store()
+        .get_entries(&ids, &locales)
+        .await?
+        .into_iter()
+        .filter(|e| e.is_public || !hazel_cms_core::is_space_key(&e.collection))
+        .map(|e| e.id)
+        .collect();
+    drop_unpublished_relations(m, v, &open);
+    Ok(())
+}
+
 /// A single entry of a space that someone made public. It says nothing of where it is: neither the
 /// space, nor the pages around it.
 async fn shared(
@@ -221,7 +241,7 @@ async fn shared(
             .get_entries(&ids, std::slice::from_ref(&locale))
             .await?
             .into_iter()
-            .find(|e| e.locale == locale && e.published.is_some())
+            .find(|e| e.locale == locale && e.is_public && e.published.is_some())
             .and_then(|e| Some((m.holding(&e.collection)?, e)));
         if found.is_some() {
             break;
@@ -230,6 +250,7 @@ async fn shared(
     let (m, e) = found.ok_or_else(|| ApiError::not_found("no such published entry"))?;
     let v = public_entry(&m, &e, None).expect("published");
     let [mut v] = with_published_relations(state, &m, [v]).await?;
+    drop_private_relations(state, &m, &mut v).await?;
     decorate(state, &m, &[&e], std::slice::from_mut(&mut v), opts).await?;
     add_locales(state, &m, std::slice::from_mut(&mut v), true).await?;
     if let Some(o) = v.as_object_mut() {

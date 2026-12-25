@@ -224,6 +224,12 @@ impl Access {
         }
     }
 
+    /// Whether the caller sees drafts where they may read. Those who only read in a shared space get what was
+    /// published there: entries, lists, search, history and files alike.
+    pub(crate) fn sees_drafts(&self) -> bool {
+        self.space.as_ref().is_none_or(|s| s.role >= SpaceRole::Editor)
+    }
+
     /// Whether the limit to some collections leaves the caller the files of the space this is about: it
     /// has to include a collection of that space. What is in their personal space is theirs anyway.
     fn reaches_space_files(&self) -> bool {

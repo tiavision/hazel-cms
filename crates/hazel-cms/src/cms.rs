@@ -778,9 +778,9 @@ impl Cms {
         self.inner.state.models()
     }
 
-    /// Ends what makes an entry of a space readable by everyone, in all its languages: its published
-    /// copy is removed, the entry itself stays. For a host that takes a page down, say after a
-    /// complaint. The audit log names `by`. Returns whether anything of it was public.
+    /// Ends that everyone can read an entry of a space, in all its languages. For the people in the space
+    /// nothing changes. For a host that takes a page down, say after a complaint. The audit log names
+    /// `by`. Returns whether it was public.
     pub async fn stop_sharing(&self, id: &str, by: &str) -> Result<bool, Error> {
         Ok(hazel_cms_http::stop_sharing(&self.inner.state, id, by).await?)
     }

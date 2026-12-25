@@ -244,6 +244,7 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
                     created_by: None,
                     scope: None,
                     space: None,
+                    published_in: None,
                     space_only: false,
                     limit: 100,
                     before: before.clone(),

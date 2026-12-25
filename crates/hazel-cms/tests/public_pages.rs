@@ -129,6 +129,15 @@ impl Fixture {
         r.body
     }
 
+    /// Publishes it and lets everyone read it.
+    async fn open(&self, space: &str, page: &str) -> Value {
+        self.publish(space, page).await;
+        let r = self.act(Method::POST, space, page, "/share", None).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        assert_eq!(r.body["public"], true);
+        r.body
+    }
+
     async fn upload(&self, uri: &str, name: &str, who: &Who<'_>) -> String {
         let r = upload_to(&self.app, uri, name, &png(1, 1, name.len()), who).await;
         assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
@@ -153,8 +162,19 @@ async fn visitors_read_what_was_published() {
         let uri = format!("/api/v1/wiki/{page}?md=tree");
         assert_eq!(f.visitor_status(&uri).await, 404, "not before it is public");
 
+        let early = f.act(Method::POST, space, &page, "/share", None).await;
+        assert_eq!(
+            (early.status, &early.body["code"]),
+            (StatusCode::CONFLICT, &json!("not_published"))
+        );
+        // Publishing shows it to the people in the space, not to everyone.
         let e = f.publish(space, &page).await;
-        assert_eq!((&e["status"], &e["changed"]), (&json!("published"), &json!(false)));
+        assert_eq!(
+            (&e["status"], &e["changed"], &e["public"]),
+            (&json!("published"), &json!(false), &json!(false))
+        );
+        assert_eq!(f.visitor_status(&uri).await, 404, "published is not public");
+        f.act(Method::POST, space, &page, "/share", None).await;
         let seen = f.visit(&uri).await;
         assert_eq!(seen.status, StatusCode::OK);
         assert_eq!(seen.body["data"]["title"], "One");
@@ -190,13 +210,24 @@ async fn visitors_read_what_was_published() {
         assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
         assert_eq!(f.visitor_status(&uri).await, 200);
 
+        let off = f.act(Method::POST, space, &page, "/unshare", None).await;
+        assert_eq!(
+            (&off.body["status"], &off.body["public"]),
+            (&json!("published"), &json!(false)),
+            "{}",
+            off.body
+        );
+        assert_eq!(f.visitor_status(&uri).await, 404);
+        f.act(Method::POST, space, &page, "/share", None).await;
+        assert_eq!(f.visitor_status(&uri).await, 200, "the same address again");
+
+        // Unpublishing ends it for good: publishing again is for the space only.
         let off = f.act(Method::POST, space, &page, "/unpublish", None).await;
         assert_eq!(off.body["status"], "draft", "{}", off.body);
         assert_eq!(off.body["data"]["title"], "Two");
-        assert_eq!(f.visitor_status(&uri).await, 404);
-
         f.publish(space, &page).await;
-        assert_eq!(f.visitor_status(&uri).await, 200, "the same address again");
+        assert_eq!(f.visitor_status(&uri).await, 404);
+        f.open(space, &page).await;
         let gone = f.act(Method::DELETE, space, &page, "", None).await;
         assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
         assert_eq!(f.visitor_status(&uri).await, 404);
@@ -217,7 +248,7 @@ async fn languages_are_published_one_by_one() {
         )
         .await;
     assert_eq!(german.status, StatusCode::CREATED, "{}", german.body);
-    f.publish(&f.space, &page).await;
+    f.open(&f.space, &page).await;
     let uri = format!("/api/v1/wiki/{page}");
     assert_eq!(f.visit(&uri).await.body["locales"], json!(["en"]));
     assert_eq!(f.visitor_status(&format!("{uri}?locale=de")).await, 404);
@@ -231,12 +262,22 @@ async fn languages_are_published_one_by_one() {
         (&json!("de"), &json!(["de", "en"]))
     );
 
-    // The host takes the page down, in every language.
+    // The choice is for the page, not for one language: one that is started later is public once published.
+    f.act(Method::DELETE, &f.space, &page, "?locale=de", None).await;
+    let again = Some(json!({ "locale": "de" }));
+    f.act(Method::POST, &f.space, &page, "/translations", again).await;
+    assert_eq!(f.visitor_status(&format!("{uri}?locale=de")).await, 404);
+    f.act(Method::POST, &f.space, &page, "/publish?locale=de", None).await;
+    assert_eq!(f.visitor_status(&format!("{uri}?locale=de")).await, 200);
+
+    // The host takes the page down, in every language. In the space it stays.
     assert!(f.cms.stop_sharing(&page, "the host").await.unwrap());
     assert!(!f.cms.stop_sharing(&page, "the host").await.unwrap());
     assert!(!f.cms.stop_sharing("nothing", "the host").await.unwrap());
     assert_eq!(f.visitor_status(&uri).await, 404);
     assert_eq!(f.visitor_status(&format!("{uri}?locale=de")).await, 404);
+    let e = f.act(Method::GET, &f.space, &page, "", None).await;
+    assert_eq!(e.body["status"], "published", "{}", e.body);
 }
 
 /// One page is public, among others that are not. Everything of those carries the secret word.
@@ -251,9 +292,12 @@ async fn nothing_else_of_the_space_comes_with_it() {
     let secret = |n: usize| json!({ "title": format!("{SECRET} {n}"), "slug": format!("{SECRET}-{n}"), "body": SECRET, "cover": hidden_file });
     let above = f.page(s, secret(1)).await;
     let other = f.page(s, secret(2)).await;
+    // Published for the people in the space only.
+    f.publish(s, &above).await;
+    f.publish(s, &other).await;
     let friend = f.page(s, json!({ "title": "Friend" })).await;
-    // Public once and edited since: its new title is a draft.
-    f.publish(s, &friend).await;
+    // Public and edited since: its new title is a draft.
+    f.open(s, &friend).await;
     let r = f
         .act(Method::PATCH, s, &friend, "", Some(json!({ "data": secret(3) })))
         .await;
@@ -286,11 +330,12 @@ async fn nothing_else_of_the_space_comes_with_it() {
         )
         .await;
     let below = f.child(s, &page, secret(4)).await;
+    f.publish(s, &below).await;
     let r = f
         .act(Method::PATCH, s, &page, "", Some(json!({ "data": { "body": body } })))
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    f.publish(s, &page).await;
+    f.open(s, &page).await;
     let r = f
         .act(
             Method::PATCH,
@@ -396,7 +441,7 @@ async fn nothing_else_of_the_space_comes_with_it() {
     }
 
     // Without the page its files are closed again.
-    f.act(Method::POST, s, &page, "/unpublish", None).await;
+    f.act(Method::POST, s, &page, "/unshare", None).await;
     assert_eq!(f.visitor_status(&format!("/media/{cover}/x.png")).await, 404);
 }
 
@@ -412,10 +457,10 @@ async fn a_file_is_opened_only_from_its_own_space() {
             json!({ "title": "Mine", "body": format!("![x](/media/{file}/plan.png)") }),
         )
         .await;
-    f.publish("home", &page).await;
+    f.open("home", &page).await;
     assert_eq!(f.visitor_status(&format!("/media/{file}/plan.png")).await, 404);
 
-    // A file of the shared library is not opened by it: publishing says so.
+    // A file of the shared library is not opened by it: publishing a public page says so.
     let internal = f.upload("/admin/api/media", "internal.png", &EVE).await;
     let body = format!("![x](/media/{internal}/internal.png)");
     let saved = f
@@ -433,6 +478,11 @@ async fn a_file_is_opened_only_from_its_own_space() {
     assert_eq!(refused.body["errors"][0]["path"], "/data/body");
     assert!(refused.body.to_string().contains("internal.png"), "{}", refused.body);
     assert_eq!(f.visitor_status(&format!("/media/{internal}/internal.png")).await, 404);
+    // The people in the space may see it, so there it can be published, but not made public then.
+    f.act(Method::POST, "home", &page, "/unshare", None).await;
+    f.publish("home", &page).await;
+    let refused = f.act(Method::POST, "home", &page, "/share", None).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
 
     // Once a public page shows it, there is nothing to hide.
     let open = post(
@@ -443,7 +493,7 @@ async fn a_file_is_opened_only_from_its_own_space() {
     .await;
     let open = format!("/admin/api/collections/pages/entries/{}/publish", id(&open.body));
     assert_eq!(post(&f.app, &open, json!({})).await.status, StatusCode::OK);
-    f.publish("home", &page).await;
+    f.open("home", &page).await;
 }
 
 #[tokio::test]
@@ -451,24 +501,35 @@ async fn who_may_make_a_page_public() {
     let f = fixture().await;
     let s = f.space.as_str();
     let page = f.page(s, json!({ "title": "Plan" })).await;
-    let uri = format!("/admin/api/collections/wiki/entries/{page}/publish?space={s}");
-    // Someone else's save must not go public unseen.
-    let blind = send(&f.app, Method::POST, &uri, None, &ANN).await;
+    // Someone else's save must not be published unseen.
+    let publish = format!("/admin/api/collections/wiki/entries/{page}/publish?space={s}");
+    let blind = send(&f.app, Method::POST, &publish, None, &ANN).await;
     assert_eq!(
         (blind.status.as_u16(), &blind.body["code"]),
         (428, &json!("revision_required"))
     );
-    let reader = [BEN[0], BEN[1], ("if-match", "1")];
-    assert_eq!(send(&f.app, Method::POST, &uri, None, &reader).await.status, 403);
-    let admin = [EVE[0], EVE[1], ("if-match", "1")];
-    assert_eq!(send(&f.app, Method::POST, &uri, None, &admin).await.status, 404);
+    f.publish(s, &page).await;
+    for op in ["publish", "unpublish", "share", "unshare"] {
+        let uri = format!("/admin/api/collections/wiki/entries/{page}/{op}?space={s}");
+        let reader = [BEN[0], BEN[1], ("if-match", "1")];
+        assert_eq!(
+            send(&f.app, Method::POST, &uri, None, &reader).await.status,
+            403,
+            "{op}"
+        );
+        let admin = [EVE[0], EVE[1], ("if-match", "1")];
+        assert_eq!(send(&f.app, Method::POST, &uri, None, &admin).await.status, 404, "{op}");
+    }
 
+    f.act(Method::POST, s, &page, "/share", None).await;
+    f.act(Method::POST, s, &page, "/share", None).await;
     f.publish(s, &page).await;
-    f.act(Method::POST, s, &page, "/unpublish", None).await;
+    f.act(Method::POST, s, &page, "/unshare", None).await;
     f.publish(s, &page).await;
+    f.act(Method::POST, s, &page, "/share", None).await;
     f.act(Method::DELETE, s, &page, "", None).await;
 
-    // Admins see that a page went public and stopped being it, but not what it is called.
+    // Admins see what happens to a public page, but not what it is called, and nothing else of the space.
     let log = send(&f.app, Method::GET, "/admin/api/audit", None, &EVE).await.body;
     let mut acts: Vec<&str> = vec![];
     for e in log["items"].as_array().unwrap() {
@@ -480,7 +541,13 @@ async fn who_may_make_a_page_public() {
     acts.reverse();
     assert_eq!(
         acts,
-        ["entry.publish", "entry.unpublish", "entry.publish", "entry.unpublish"]
+        [
+            "entry.share",
+            "entry.publish",
+            "entry.unshare",
+            "entry.share",
+            "entry.delete"
+        ]
     );
     assert!(!log.to_string().contains("Plan"), "{log}");
 }
@@ -489,7 +556,7 @@ async fn who_may_make_a_page_public() {
 async fn nothing_is_public_without_an_address_for_it() {
     let f = fixture().await;
     let page = f.page(&f.space, json!({ "title": "Plan" })).await;
-    f.publish(&f.space, &page).await;
+    f.open(&f.space, &page).await;
     let uri = format!("/api/v1/wiki/{page}");
     assert_eq!(f.visitor_status(&uri).await, 200);
     let Fixture { cms, app, space, dir } = f;
@@ -504,10 +571,10 @@ async fn nothing_is_public_without_an_address_for_it() {
         dir,
     };
     assert_eq!(f.visitor_status(&uri).await, 404);
-    let refused = f.act(Method::POST, &f.space, &page, "/publish", None).await;
+    let refused = f.act(Method::POST, &f.space, &page, "/share", None).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
-    // What was public can still be cleared.
-    let off = f.act(Method::POST, &f.space, &page, "/unpublish", None).await;
+    // What was public can still be closed, so that the setting does not open it again later.
+    let off = f.act(Method::POST, &f.space, &page, "/unshare", None).await;
     assert_eq!(off.status, StatusCode::OK, "{}", off.body);
 }
 
@@ -516,8 +583,8 @@ async fn a_deleted_space_or_account_takes_its_public_pages_along() {
     let f = fixture().await;
     let team = f.page(&f.space, json!({ "title": "Team" })).await;
     let mine = f.page("home", json!({ "title": "Mine" })).await;
-    f.publish(&f.space, &team).await;
-    f.publish("home", &mine).await;
+    f.open(&f.space, &team).await;
+    f.open("home", &mine).await;
     f.cms.delete_space(&f.space, "ann").await.unwrap();
     assert_eq!(f.visitor_status(&format!("/api/v1/wiki/{team}")).await, 404);
     assert_eq!(f.visitor_status(&format!("/api/v1/wiki/{mine}")).await, 200);

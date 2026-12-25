@@ -561,6 +561,8 @@ pub struct MediaQuery {
     pub space: Option<String>,
     /// Leaves out the shared library.
     pub space_only: bool,
+    /// Of the space's files, only those that published copies in these collections refer to.
+    pub published_in: Option<Vec<String>>,
     pub limit: u32,
     /// The id of the last item of the previous page.
     pub before: Option<String>,

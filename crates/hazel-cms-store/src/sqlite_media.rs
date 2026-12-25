@@ -124,6 +124,12 @@ pub(crate) async fn list(pool: &SqlitePool, query: &MediaQuery) -> Result<Vec<Me
             .push_bind(serde_json::to_string(&used).expect("strings serialize"))
             .push(")))");
     }
+    if let Some(collections) = &query.published_in {
+        let used = published_ids(pool, collections).await?;
+        q.push(" AND (space IS NULL OR id IN (SELECT value FROM json_each(")
+            .push_bind(serde_json::to_string(&used).expect("strings serialize"))
+            .push(")))");
+    }
     if let Some(before) = &query.before {
         q.push(" AND id < ").push_bind(before.clone());
     }
@@ -145,6 +151,21 @@ async fn used_ids(pool: &SqlitePool, collections: &[String]) -> Result<HashSet<S
         if let Some(p) = published.filter(|p| *p != data) {
             hazel_cms_core::entry::collect_ids(&p, &mut out);
         }
+    }
+    Ok(out)
+}
+
+/// [`used_ids`] in the published copies only.
+async fn published_ids(pool: &SqlitePool, collections: &[String]) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    let mut rows = sqlx::query_scalar::<_, String>(
+        "SELECT published FROM hazel_entries WHERE published IS NOT NULL \
+         AND collection IN (SELECT value FROM json_each(?))",
+    )
+    .bind(serde_json::to_string(collections).expect("strings serialize"))
+    .fetch(pool);
+    while let Some(published) = rows.try_next().await? {
+        hazel_cms_core::entry::collect_ids(&published, &mut out);
     }
     Ok(out)
 }
@@ -217,13 +238,14 @@ pub(crate) async fn uses(pool: &SqlitePool, id: &str) -> Result<Vec<MediaUse>> {
 
 /// Whether a published entry of `collections` refers to it. Never for a file of a space: an id written
 /// into some published page must not open the file.
-pub(crate) async fn is_published(pool: &SqlitePool, id: &str, collections: &[&str]) -> Result<bool> {
+pub(crate) async fn is_published(pool: &SqlitePool, id: &str, collections: &[&str], to_everyone: bool) -> Result<bool> {
     if collections.is_empty() {
         return Ok(false);
     }
     let marks = vec!["?"; collections.len()].join(", ");
     let sql = format!(
         "SELECT EXISTS (SELECT 1 FROM hazel_entries e WHERE e.published LIKE ? ESCAPE '\\' AND e.collection IN ({marks}) \
+             AND (e.is_public OR NOT ? OR instr(e.collection, '~') = 0) \
              AND NOT EXISTS (SELECT 1 FROM hazel_media m WHERE m.id = ? AND m.space IS NOT NULL \
                AND substr(e.collection, instr(e.collection, '~') + 1) <> m.space))"
     );
@@ -231,7 +253,7 @@ pub(crate) async fn is_published(pool: &SqlitePool, id: &str, collections: &[&st
     for c in collections {
         q = q.bind(*c);
     }
-    Ok(q.bind(id).fetch_one(pool).await? != 0)
+    Ok(q.bind(to_everyone).bind(id).fetch_one(pool).await? != 0)
 }
 
 pub(crate) async fn set_image_info(pool: &SqlitePool, hash: &str, info: &MediaImageInfo) -> Result<()> {

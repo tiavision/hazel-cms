@@ -11,7 +11,9 @@
 //! what entries of those collections use.
 //!
 //! A file can belong to a space instead (for pages kept in spaces): then those in the space see it.
-//! It is not in the shared library, cannot be used outside its space, and is never public.
+//! It is not in the shared library, cannot be used outside its space, and is public only while an entry of
+//! that space that was made public uses it. Those who only read in the space see the files that something
+//! published there uses.
 
 use axum::Json;
 use axum::extract::{Multipart, Path, RawQuery, State};
@@ -296,12 +298,16 @@ async fn scope(state: &AppState, access: &Access) -> Result<Option<MediaScope>, 
 }
 
 /// `access` as it applies to `m`, when it is a file they may know of: those of the spaces they are
-/// in (with their role there, and unless a limit to some collections shuts them out), and the shared
+/// in (with their role there; those who only read, the files that something published uses; and unless a limit to some collections shuts them out), and the shared
 /// ones, for someone limited to some collections only those they uploaded or these collections use.
 async fn reach(state: &AppState, access: &Access, m: &Media) -> Result<Option<Access>, ApiError> {
     if let Some(space) = &m.space {
-        let inside = crate::spaces::enter_scope(state, access, space).await?;
-        return Ok(inside.filter(|a| a.check(Action::ReadMedia).is_ok()));
+        let Some(inside) = crate::spaces::enter_scope(state, access, space).await? else {
+            return Ok(None);
+        };
+        let sees = inside.check(Action::ReadMedia).is_ok()
+            && (inside.sees_drafts() || is_published_in(state, &inside, &m.id).await?);
+        return Ok(sees.then_some(inside));
     }
     let sees = match scope(state, access).await? {
         None => true,
@@ -309,6 +315,23 @@ async fn reach(state: &AppState, access: &Access, m: &Media) -> Result<Option<Ac
         Some(s) => state.store().media_is_used(&m.id, &s.collections).await?,
     };
     Ok(sees.then(|| access.outside()))
+}
+
+/// The keys of the collections `access` reads in the space it is about.
+fn space_keys(state: &AppState, access: &Access) -> Vec<String> {
+    let models = state.readable_models(access);
+    models
+        .iter()
+        .filter(|m| m.is_scoped())
+        .map(|m| m.key().to_owned())
+        .collect()
+}
+
+/// Whether something published in the space that `access` is about refers to a file.
+async fn is_published_in(state: &AppState, access: &Access, id: &str) -> Result<bool, ApiError> {
+    let keys = space_keys(state, access);
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    Ok(state.store().media_is_published(id, &keys, false).await?)
 }
 
 /// Whether the caller, if any, may fetch the file of a media item that is not public.
@@ -635,6 +658,7 @@ pub async fn list_media(
         },
         space_only: access.space.is_some(),
         scope: scope(&state, &access).await?,
+        published_in: (!access.sees_drafts()).then(|| space_keys(&state, &access)),
         ..Default::default()
     };
     for (k, v) in pairs {
@@ -797,7 +821,8 @@ async fn uses_with_titles(
         vec![]
     };
     let mut out = Vec::with_capacity(uses.len());
-    for u in uses {
+    let drafts = access.sees_drafts();
+    for u in uses.into_iter().filter(|u| drafts || u.published) {
         let mine = own.iter().find(|m| m.key() == u.collection);
         if mine.is_none() && hazel_cms_core::is_space_key(&u.collection) {
             continue;
@@ -817,7 +842,7 @@ async fn uses_with_titles(
                     .store()
                     .get_entry(model.key(), &u.locale, lookup)
                     .await?
-                    .and_then(|e| title_of(&model, &e.data))
+                    .and_then(|e| title_of(&model, if drafts { &e.data } else { e.published.as_ref()? }))
             }
             None => None,
         };
@@ -943,7 +968,7 @@ pub async fn public_media(
 }
 
 /// Whether anyone may fetch a media file: a published entry the public API serves refers to it. A
-/// file of a space is only opened by an entry of that space.
+/// file of a space is only opened by an entry of that space that was made public.
 pub(crate) async fn is_public(state: &AppState, m: &Media) -> Result<bool, ApiError> {
     let models = state.models();
     let keys: Vec<String> = match &m.space {
@@ -955,11 +980,11 @@ pub(crate) async fn is_public(state: &AppState, m: &Media) -> Result<bool, ApiEr
             .collect(),
     };
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-    Ok(state.store().media_is_published(&m.id, &keys).await?)
+    Ok(state.store().media_is_published(&m.id, &keys, true).await?)
 }
 
-/// Refuses to publish an entry of a space that uses files of the shared library which are not public:
-/// publishing would not open them, so visitors would see a page with holes.
+/// Refuses that everyone gets to read an entry of a space that uses files of the shared library which are not
+/// public: that would not open them, so visitors would see a page with holes.
 pub(crate) async fn check_shared_files_are_public(
     state: &AppState,
     m: &Model,
@@ -985,7 +1010,7 @@ pub(crate) async fn check_shared_files_are_public(
     if errors.is_empty() {
         return Ok(());
     }
-    tracing::debug!(model = %m.name, "not published: it uses files that are not public");
+    tracing::debug!(model = %m.name, "not public: it uses files that are not public");
     Err(ApiError::validation(errors))
 }
 

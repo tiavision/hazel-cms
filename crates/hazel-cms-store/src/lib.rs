@@ -207,12 +207,14 @@ pub trait Store: Send + Sync + 'static {
     /// `[[Title]]` links.
     async fn find_by_title(&self, collections: &[(&str, &str)], title: &str, locales: &[String]) -> Result<Vec<Entry>>;
 
-    /// An entry's revisions, newest first, older than `before` when given.
+    /// An entry's revisions, newest first, older than `before` when given. With `published_only`, those that
+    /// were published at some time.
     async fn list_revisions(
         &self,
         collection: &str,
         entry_id: &str,
         locale: &str,
+        published_only: bool,
         before: Option<i64>,
         limit: u32,
     ) -> Result<Vec<Revision>>;
@@ -230,10 +232,12 @@ pub trait Store: Send + Sync + 'static {
     async fn event_bounds(&self) -> Result<Option<(i64, i64)>>;
 
     /// The newest events of `collections` first, older than the event `before` when given, each
-    /// with what people need to recognise it: the entry's title, who made it and why.
+    /// with what people need to recognise it: the entry's title, who made it and why. With `published_only`,
+    /// only what changed for those who read the published copies, with the title of these.
     async fn recent_changes(
         &self,
         collections: &[ChangesOf<'_>],
+        published_only: bool,
         before: Option<i64>,
         limit: u32,
     ) -> Result<Vec<RecentChange>>;
@@ -245,7 +249,6 @@ pub trait Store: Send + Sync + 'static {
     /// on it, then read the log, so nothing is missed between two reads.
     fn changes(&self) -> tokio::sync::watch::Receiver<i64>;
 
-    /// Clears the published copy.
     /// Moves a tree page under another parent and/or among its siblings. A new parent is a
     /// save (a new revision, the draft path changes); a reorder only rewrites the position.
     async fn move_entry(&self, mv: EntryMove) -> Result<Entry>;
@@ -272,7 +275,13 @@ pub trait Store: Send + Sync + 'static {
         title_field: Option<&str>,
     ) -> Result<Vec<TreeNode>>;
 
+    /// Clears the published copy. When no language of the entry has one left, it is not public any more
+    /// either (see [`Store::set_public`]).
     async fn unpublish_entry(&self, collection: &str, id: &str, locale: &str, by: &str, at: &str) -> Result<Entry>;
+
+    /// Whether everyone may read what is published of an entry kept in a space, in all its languages. Returns
+    /// whether that changed: an entry of which nothing is published cannot be made public.
+    async fn set_public(&self, collection: &str, id: &str, public: bool) -> Result<bool>;
 
     // --- Scheduling and preview (M14) ---
 
@@ -371,8 +380,8 @@ pub trait Store: Send + Sync + 'static {
     async fn media_is_used(&self, id: &str, collections: &[String]) -> Result<bool>;
     /// Whether a published copy of an entry in one of `collections` mentions the media id. With
     /// the collections of the public API, this is what makes a file public. A file of a space
-    /// counts only for entries of that space.
-    async fn media_is_published(&self, id: &str, collections: &[&str]) -> Result<bool>;
+    /// counts only for entries of that space, and with `to_everyone`, only for those made public.
+    async fn media_is_published(&self, id: &str, collections: &[&str], to_everyone: bool) -> Result<bool>;
     /// Stores what an image analysis found, on every record with these bytes.
     async fn set_media_image_info(&self, hash: &str, info: &MediaImageInfo) -> Result<()>;
     /// How many resized variants of these bytes are stored.

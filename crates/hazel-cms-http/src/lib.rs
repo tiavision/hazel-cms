@@ -280,6 +280,14 @@ fn collection_routes() -> Router<AppState> {
             post(admin::unpublish_entry),
         )
         .route(
+            "/admin/api/collections/{collection}/entries/{id}/share",
+            post(admin::share_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/unshare",
+            post(admin::unshare_entry),
+        )
+        .route(
             "/admin/api/collections/{collection}/entries/{id}/schedule",
             put(schedule::schedule_entry),
         )
