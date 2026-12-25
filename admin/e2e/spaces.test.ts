@@ -85,10 +85,17 @@ async function add(page: Page, email: string, role: string): Promise<void> {
 }
 
 test('a space is shared by its members, each with a role of their own', async () => {
-  // Someone who only reads in the CMS makes a space, and writes in it.
+  // An editor makes a space, and someone who only reads in the CMS an owner of it, who writes in it.
+  const eli = await signedIn('eli');
+  const space = await newSpace(eli.page, 'Garden club');
+  await add(eli.page, 'vi@example.com', 'owner');
+  await expect.poll(() => eli.page.getByText('Vi Viewer is now in the space.').isVisible()).toBe(true);
+  eli.done();
   const vi = await signedIn('vi');
   const { page } = vi;
-  const space = await newSpace(page, 'Garden club');
+  await rail(page).getByRole('link', { name: 'All spaces' }).click();
+  await page.locator('main').getByRole('link', { name: 'Garden club' }).click();
+  await page.waitForURL(/\/spaces\/[^/?]+$/);
   await add(page, 'bo@example.com', 'viewer');
   await expect.poll(() => page.getByText('Bo Author is now in the space.').isVisible()).toBe(true);
   await add(page, 'nobody@example.com', 'viewer');
@@ -148,45 +155,49 @@ test('a space is shared by its members, each with a role of their own', async ()
   await expect.poll(() => page.getByText('Bo Author is now an editor.').isVisible()).toBe(true);
   await bo.page.goto(entry);
   await expect.poll(() => bo.page.getByRole('button', { name: 'Save', exact: true }).count()).toBe(1);
+  // The list of spaces has no form for someone who may not create one.
+  await rail(bo.page).getByRole('link', { name: 'All spaces' }).click();
+  await expect.poll(() => bo.page.locator('main').getByRole('link', { name: 'Garden club' }).isVisible()).toBe(true);
+  expect(await bo.page.getByRole('button', { name: 'Create space' }).count()).toBe(0);
   bo.done();
 
-  // Someone else finds nothing.
-  const eli = await signedIn('eli');
-  await eli.page.goto(entry);
-  await expect.poll(() => eli.page.getByText('This entry does not exist, or was deleted.').isVisible()).toBe(true);
-  await eli.page.goto(`${ORIGIN}/cms/admin/c/wiki?space=${space}`);
-  await expect.poll(() => eli.page.getByText('There is no such space, or you are not in it.').isVisible()).toBe(true);
-  eli.done();
+  // Someone else finds nothing, not even an admin.
+  const ana = await signedIn('ana');
+  await ana.page.goto(entry);
+  await expect.poll(() => ana.page.getByText('This entry does not exist, or was deleted.').isVisible()).toBe(true);
+  await ana.page.goto(`${ORIGIN}/cms/admin/c/wiki?space=${space}`);
+  await expect.poll(() => ana.page.getByText('There is no such space, or you are not in it.').isVisible()).toBe(true);
+  ana.done();
 });
 
 test('an admin helps a space without reading it, and its owner deletes it', async () => {
-  const bo = await signedIn('bo');
-  const space = await newSpace(bo.page, 'Book club');
-  await rail(bo.page).getByRole('group', { name: 'Book club' }).getByRole('link', { name: 'Wiki' }).click();
-  await bo.page.getByRole('button', { name: 'New', exact: true }).click();
-  await bo.page.getByLabel('Title').fill('Reading list');
-  await bo.page.getByRole('button', { name: 'Create', exact: true }).click();
-  await bo.page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
+  const eli = await signedIn('eli');
+  const space = await newSpace(eli.page, 'Book club');
+  await rail(eli.page).getByRole('group', { name: 'Book club' }).getByRole('link', { name: 'Wiki' }).click();
+  await eli.page.getByRole('button', { name: 'New', exact: true }).click();
+  await eli.page.getByLabel('Title').fill('Reading list');
+  await eli.page.getByRole('button', { name: 'Create', exact: true }).click();
+  await eli.page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
 
   const ana = await signedIn('ana');
   await rail(ana.page).getByRole('link', { name: 'All spaces' }).click();
   const row = ana.page.getByRole('row', { name: /Book club/ });
-  await expect.poll(() => row.textContent()).toMatch(/Bo Author.*1 person · 1 page · 0 files/s);
+  await expect.poll(() => row.textContent()).toMatch(/Eli Editor.*1 person · 1 page · 0 files/s);
   await row.getByRole('link', { name: 'Book club' }).click();
   await expect.poll(() => ana.page.getByText(/You are not in this space/).isVisible()).toBe(true);
   expect(await ana.page.getByRole('button', { name: 'Open Wiki' }).count()).toBe(0);
-  await ana.page.getByLabel('Email address').fill('eli@example.com');
+  await ana.page.getByLabel('Email address').fill('bo@example.com');
   await ana.page.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect.poll(() => ana.page.locator('main li').getByText('Eli Editor').isVisible()).toBe(true);
+  await expect.poll(() => ana.page.locator('main li').getByText('Bo Author').isVisible()).toBe(true);
   ana.done();
 
-  await bo.page.goto(`${ORIGIN}/cms/admin/spaces/${space}`);
-  bo.page.on('dialog', (d) => void d.accept());
-  await bo.page.getByRole('button', { name: 'Delete space' }).click();
-  await expect.poll(() => bo.page.getByText('still has 1 page.').isVisible()).toBe(true);
-  await bo.page.getByRole('button', { name: 'Delete it with everything' }).click();
-  await bo.page.waitForURL(`${ORIGIN}/cms/admin/spaces`);
-  await expect.poll(() => bo.page.getByRole('button', { name: 'Create space' }).isVisible()).toBe(true);
-  await expect.poll(() => bo.page.getByRole('link', { name: 'Book club' }).count()).toBe(0);
-  bo.done();
+  await eli.page.goto(`${ORIGIN}/cms/admin/spaces/${space}`);
+  eli.page.on('dialog', (d) => void d.accept());
+  await eli.page.getByRole('button', { name: 'Delete space' }).click();
+  await expect.poll(() => eli.page.getByText('still has 1 page.').isVisible()).toBe(true);
+  await eli.page.getByRole('button', { name: 'Delete it with everything' }).click();
+  await eli.page.waitForURL(`${ORIGIN}/cms/admin/spaces`);
+  await expect.poll(() => eli.page.getByRole('button', { name: 'Create space' }).isVisible()).toBe(true);
+  await expect.poll(() => eli.page.getByRole('link', { name: 'Book club' }).count()).toBe(0);
+  eli.done();
 });

@@ -7,8 +7,9 @@ section here says what to do. Patch versions do not.
 
 - Shared spaces: a collection with `spaces: true` has separate pages, files, search and history for every
   space that people create, and for each person. Members are owners, editors or viewers; nobody else sees
-  anything of it, and the audit log names only its owners. The admin lists your spaces and lets owners add
-  people by email. See "Personal collections and shared spaces" in the README.
+  anything of it, and the audit log names only its owners. Editors and admins may create spaces
+  (`[cms.spaces] create` names another role), and their owners add people by email. See "Personal
+  collections and shared spaces" in the README.
 - Deleting a user is refused (409 `owns_spaces`) while they are the only owner of a space with other members.
 - A fourth role, `viewer`: reads drafts and published content, changes nothing outside of their personal
   collections and the spaces where they may. In the admin, viewers see entries as text instead of forms.

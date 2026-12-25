@@ -82,8 +82,8 @@ models_dir = "models"
 
 [cms.spaces]
 # Who may create shared spaces (collections with `spaces: true`): this role in the CMS and those above it.
-# "viewer" is everyone who has a role.
-# create = "viewer"
+# "viewer" would be everyone who has a role.
+# create = "editor"
 
 [cms.mcp]
 # A read-only MCP server at <base_path>/mcp, so AI agents can search and read the content.

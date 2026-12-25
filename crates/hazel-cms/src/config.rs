@@ -63,14 +63,14 @@ pub struct Config {
 #[serde(default, deny_unknown_fields)]
 pub struct SpacesConfig {
     /// The least role that may create shared spaces: `viewer` (everyone with a role), `author`,
-    /// `editor` or `admin`.
+    /// `editor` (the default) or `admin`.
     pub create: hazel_cms_core::Role,
 }
 
 impl Default for SpacesConfig {
     fn default() -> Self {
         Self {
-            create: hazel_cms_core::Role::Viewer,
+            create: hazel_cms_core::Role::Editor,
         }
     }
 }

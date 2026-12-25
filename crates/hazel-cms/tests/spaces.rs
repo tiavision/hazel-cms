@@ -717,18 +717,28 @@ async fn the_scope_of_a_space_is_a_secret() {
 async fn who_may_create_spaces() {
     let dir = tempfile::tempdir().unwrap();
     let new = || Some(json!({ "name": "S" }));
-    let cms = build(dir.path(), models(), hazel_cms::Role::Editor).await;
+    // By default: editors and admins.
+    assert_eq!(hazel_cms::Config::default().spaces.create, hazel_cms::Role::Editor);
+    let cms = hazel_cms::Cms::builder()
+        .models(models())
+        .database(hazel_cms::Database::path(dir.path().join("cms.db")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
     let app = cms.router();
-    let r = send(&app, Method::POST, "/admin/api/spaces", new(), &BEN).await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN);
-    assert_eq!(
-        send(&app, Method::GET, "/admin/api/spaces", None, &BEN).await.body["can_create"],
-        false
-    );
-    assert_eq!(
-        send(&app, Method::POST, "/admin/api/spaces", new(), &EVE).await.status,
-        StatusCode::CREATED
-    );
+    for (role, may) in [("viewer", false), ("author", false), ("editor", true), ("admin", true)] {
+        let who = [("x-test-user", role), ("x-test-role", role)];
+        let r = send(&app, Method::GET, "/admin/api/spaces", None, &who).await;
+        assert_eq!(r.body["can_create"], may, "{role}");
+        let r = send(&app, Method::POST, "/admin/api/spaces", new(), &who).await;
+        let expected = if may {
+            StatusCode::CREATED
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        assert_eq!(r.status, expected, "{role}: {}", r.body);
+    }
     for bad in ["", "  ", &"x".repeat(101)] {
         let r = send(
             &app,

@@ -325,8 +325,8 @@ impl CmsBuilder {
         self
     }
 
-    /// The least role that may create shared spaces. Default: `Role::Viewer`, everyone with a
-    /// role.
+    /// The least role that may create shared spaces. Default: `Role::Editor`.
+    /// `Role::Viewer` is everyone with a role.
     pub fn space_creators(mut self, least: Role) -> Self {
         self.space_creators = least;
         self
@@ -614,7 +614,7 @@ impl Cms {
             secret_key: None,
             search_mode: Ok(Default::default()),
             webhook_debounce: std::time::Duration::from_secs(2),
-            space_creators: Role::Viewer,
+            space_creators: Role::Editor,
             mcp: false,
             locales: Vec::new(),
             time_zone: None,

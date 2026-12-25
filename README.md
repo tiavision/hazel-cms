@@ -386,8 +386,8 @@ of the one person: never public, and not in the audit log, webhooks, `Cms::subsc
 | `owner` | Also rename and delete the space, and add, change and remove members. |
 
 - A space can have several owners. The last one can neither leave nor get another role.
-- Everyone with a role in the CMS may create spaces. `[cms.spaces] create = "editor"` (or
-  `CmsBuilder::space_creators`) asks for at least that role.
+- Editors and admins of the CMS may create spaces, and make anyone an owner. `[cms.spaces] create` (or
+  `CmsBuilder::space_creators`) names another least role; `"viewer"` is everyone with a role.
 - Owners add people by their whole email address. It has to be one the login provider has verified, and the
   person must have signed in since the CMS was updated to a version with spaces. A host with its own sign-in
   implements `Identity::find_person`.
