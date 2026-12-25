@@ -13,8 +13,8 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::{FromRequestParts, Path, RawQuery, Request, State};
+use axum::body::{Body, Bytes};
+use axum::extract::{FromRequest, FromRequestParts, Path, RawQuery, Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Router, http};
@@ -118,6 +118,34 @@ pub(crate) async fn enter_scope(state: &AppState, access: &Access, scope: &str) 
     }
 }
 
+/// [`enter`] for a request with a body. A body can take minutes to arrive, and the caller may be taken
+/// out of the space meanwhile, so it is read first and their membership is looked up again after it.
+///
+/// Uploads are left as they are: they have a limit of their own, and [`crate::media::upload_media`]
+/// looks again itself. No other route takes a multipart form.
+async fn enter_with_body(
+    state: &AppState,
+    access: &Access,
+    id: &str,
+    parts: &http::request::Parts,
+    body: Body,
+) -> Result<(Access, Body), Response> {
+    let entered = enter(state, access, id).await.map_err(IntoResponse::into_response)?;
+    let is_form = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("multipart/"));
+    if is_form || axum::body::HttpBody::is_end_stream(&body) {
+        return Ok((entered, body));
+    }
+    let bytes = Bytes::from_request(Request::from_parts(parts.clone(), body), state)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let entered = enter(state, access, id).await.map_err(IntoResponse::into_response)?;
+    Ok((entered, bytes.into()))
+}
+
 async fn as_member(state: &AppState, access: &Access, space: &Space) -> Result<Option<Access>, ApiError> {
     let Some(member) = state.store().space_member(&space.id, &access.id).await? else {
         return Ok(None);
@@ -164,9 +192,9 @@ pub(crate) async fn collections(state: AppState, inner: Router, req: Request) ->
     else {
         return crate::error::fallback().await.into_response();
     };
-    let access = match enter(&state, &access, id).await {
-        Ok(a) => a,
-        Err(e) => return e.into_response(),
+    let (access, body) = match enter_with_body(&state, &access, id, &parts, body).await {
+        Ok(entered) => entered,
+        Err(res) => return res,
     };
     let query = parts.uri.query().map(|q| format!("?{q}")).unwrap_or_default();
     let Ok(uri) = format!("/admin/api/collections/{rest}{query}").parse::<http::Uri>() else {
@@ -212,10 +240,11 @@ pub(crate) async fn space_parameter(State(state): State<AppState>, req: Request,
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    match enter(&state, &access, &id).await {
-        Ok(a) => parts.extensions.insert(Entered(a)),
-        Err(e) => return e.into_response(),
+    let (access, body) = match enter_with_body(&state, &access, &id, &parts, body).await {
+        Ok(entered) => entered,
+        Err(res) => return res,
     };
+    parts.extensions.insert(Entered(access));
     match uri.parse() {
         Ok(u) => parts.uri = u,
         Err(_) => return ApiError::bad_request("malformed query string").into_response(),
@@ -366,7 +395,7 @@ pub async fn add_member(
             StoreError::NotFound => SpaceError::NoSpace,
             e => member_error(e),
         })?;
-    audit_member(state, by, "space.member.add", space, user, Some(role)).await;
+    audit_owner(state, by, space, user, false, role == SpaceRole::Owner).await;
     Ok(member)
 }
 
@@ -378,28 +407,42 @@ pub async fn set_role(
     role: SpaceRole,
     by: &str,
 ) -> Result<SpaceMember, SpaceError> {
+    let was_owner = is_owner(state, space, user).await?;
     let member = state
         .store()
         .set_space_role(space, user, role)
         .await
         .map_err(member_error)?;
-    audit_member(state, by, "space.member.update", space, user, Some(role)).await;
+    audit_owner(state, by, space, user, was_owner, role == SpaceRole::Owner).await;
     Ok(member)
 }
 
 /// Takes a person out of a shared space. Their pages stay.
 pub async fn remove_member(state: &AppState, space: &str, user: &str, by: &str) -> Result<(), SpaceError> {
+    let was_owner = is_owner(state, space, user).await?;
     state
         .store()
         .remove_space_member(space, user)
         .await
         .map_err(member_error)?;
-    audit_member(state, by, "space.member.remove", space, user, None).await;
+    audit_owner(state, by, space, user, was_owner, false).await;
     Ok(())
 }
 
-async fn audit_member(state: &AppState, by: &str, action: &str, space: &str, user: &str, role: Option<SpaceRole>) {
-    let detail = json!({ "user": user, "role": role });
+async fn is_owner(state: &AppState, space: &str, user: &str) -> Result<bool, StoreError> {
+    let member = state.store().space_member(space, user).await?;
+    Ok(member.is_some_and(|m| m.role == SpaceRole::Owner))
+}
+
+/// Records who becomes an owner of a space and who stops being one. The audit log is for admins, who
+/// may know the owners of a space but not its other members, so it says nothing of those.
+async fn audit_owner(state: &AppState, by: &str, space: &str, user: &str, was: bool, is: bool) {
+    let action = match (was, is) {
+        (false, true) => "space.owner.add",
+        (true, false) => "space.owner.remove",
+        _ => return,
+    };
+    let detail = json!({ "user": user });
     state.audit(by, action, None, Some(space), Some(detail)).await;
 }
 
@@ -437,12 +480,7 @@ pub async fn delete_user(state: &AppState, user: &str) -> Result<SpaceData, Stor
 
 async fn delete_files(state: &AppState, gone: &SpaceData) {
     for hash in &gone.unused_hashes {
-        if let Some(blobs) = state.blobs()
-            && let Err(e) = blobs.delete(hash).await
-        {
-            tracing::warn!(error = %e, %hash, "could not delete a media file");
-        }
-        crate::images::delete_variants(state, hash).await;
+        crate::media::delete_file(state, hash).await;
     }
 }
 

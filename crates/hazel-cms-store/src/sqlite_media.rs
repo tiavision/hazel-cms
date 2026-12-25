@@ -24,6 +24,10 @@ fn like_escape(text: &str) -> String {
 }
 
 pub(crate) async fn create(pool: &SqlitePool, m: Media) -> Result<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(scope) = &m.space {
+        crate::sqlite_spaces::check_exists(&mut tx, scope, &m.created_by).await?;
+    }
     sqlx::query(
         "INSERT INTO hazel_media (id, hash, filename, mime_type, size, width, height, alt, created_by, created_at, updated_at, \
          kind, color, alpha, space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -43,9 +47,18 @@ pub(crate) async fn create(pool: &SqlitePool, m: Media) -> Result<()> {
     .bind(&m.color)
     .bind(m.alpha)
     .bind(&m.space)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
+}
+
+pub(crate) async fn hash_is_used(pool: &SqlitePool, hash: &str) -> Result<bool> {
+    let used: i64 = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM hazel_media WHERE hash = ?)")
+        .bind(hash)
+        .fetch_one(pool)
+        .await?;
+    Ok(used != 0)
 }
 
 pub(crate) async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Media>> {

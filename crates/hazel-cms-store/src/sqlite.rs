@@ -897,6 +897,9 @@ impl Store for SqliteStore {
 
     async fn create_entry(&self, new: NewEntry) -> Result<Entry> {
         let mut tx = self.begin_write().await?;
+        if let Some(scope) = hazel_cms_core::scope_of_key(&new.collection) {
+            crate::sqlite_spaces::check_exists(&mut tx, scope, &new.by).await?;
+        }
         let row_id = new_row_id(&mut tx, &new.id, &new.locale).await?;
         // The tree is shared by every language: a new language version takes the entry's place;
         // a new entry goes last under its parent. Paths are filled in by `repath` below.
@@ -2307,6 +2310,10 @@ impl Store for SqliteStore {
 
     async fn create_media(&self, media: Media) -> Result<()> {
         crate::sqlite_media::create(&self.pool, media).await
+    }
+
+    async fn media_hash_is_used(&self, hash: &str) -> Result<bool> {
+        crate::sqlite_media::hash_is_used(&self.pool, hash).await
     }
 
     async fn get_media(&self, id: &str) -> Result<Option<Media>> {

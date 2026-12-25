@@ -72,6 +72,7 @@ pub trait Store: Send + Sync + 'static {
     async fn migrate(&self) -> Result<()>;
 
     /// Inserts a new entry. For a tree, computes `path` and `position` from the parent.
+    /// `NotFound` when it is for a shared space that does not exist (any more).
     async fn create_entry(&self, new: NewEntry) -> Result<Entry>;
 
     /// Finds one entry's variant in `locale` (`""` for models that are not localized), whatever
@@ -347,7 +348,10 @@ pub trait Store: Send + Sync + 'static {
     /// Newest first, entries with `seq < before` when given.
     async fn list_audit(&self, before: Option<i64>, limit: u32) -> Result<Vec<AuditEntry>>;
 
+    /// `NotFound` when it is for a shared space that does not exist (any more).
     async fn create_media(&self, media: Media) -> Result<()>;
+    /// Whether any media item has these bytes (by SHA-256).
+    async fn media_hash_is_used(&self, hash: &str) -> Result<bool>;
     async fn get_media(&self, id: &str) -> Result<Option<Media>>;
     async fn get_media_many(&self, ids: &[String]) -> Result<Vec<Media>>;
     /// The oldest media item with these bytes (by SHA-256) and this filename.

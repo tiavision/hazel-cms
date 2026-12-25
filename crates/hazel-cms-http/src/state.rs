@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use hazel_cms_core::{Model, Models, SchemaValidator};
 use hazel_cms_store::Store;
 
-use crate::auth::AuthConfig;
+use crate::auth::{AuthConfig, SpaceModels};
 use crate::identity::Identity;
 use crate::openapi;
 
@@ -94,7 +94,7 @@ pub(crate) struct Catalog {
     models: Models,
     apis: HashMap<String, ModelApi>,
     /// The names of the models kept in spaces.
-    in_spaces: Arc<HashSet<String>>,
+    in_spaces: Arc<SpaceModels>,
     public_spec: Arc<Spec>,
     admin_spec: Arc<Spec>,
     /// Models stored in the database (created through the admin API), with their definitions;
@@ -148,9 +148,8 @@ impl Catalog {
             openapi::admin_spec(&models, &server, &config.auth, &config.locales),
             "admin",
         );
-        let in_spaces = models.iter().filter(|m| m.is_scoped()).map(|m| m.name.clone());
         Ok(Catalog {
-            in_spaces: Arc::new(in_spaces.collect()),
+            in_spaces: Arc::new(SpaceModels::of(&models)),
             models,
             apis,
             public_spec,
@@ -419,7 +418,7 @@ impl AppState {
     }
 
     /// The names of the models kept in spaces.
-    pub(crate) fn space_models(&self) -> Arc<HashSet<String>> {
+    pub(crate) fn space_models(&self) -> Arc<SpaceModels> {
         self.catalog().in_spaces.clone()
     }
 

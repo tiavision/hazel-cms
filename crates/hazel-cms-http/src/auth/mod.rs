@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::extract::FromRequestParts;
-use hazel_cms_core::{Role, SpaceRole};
+use hazel_cms_core::{Models, Role, SpaceRole};
 use http::request::Parts;
 use http::{HeaderMap, Method};
 use serde_json::json;
@@ -68,7 +68,28 @@ pub struct Access {
     /// entries and files kept in spaces are those of the caller's personal space.
     pub space: Option<SpaceAccess>,
     /// The models kept in spaces, for which the role in the space decides.
-    pub(crate) in_spaces: Arc<HashSet<String>>,
+    pub(crate) in_spaces: Arc<SpaceModels>,
+}
+
+/// The names of the models kept in spaces.
+#[derive(Debug, Default)]
+pub(crate) struct SpaceModels {
+    all: HashSet<String>,
+    /// Those that shared spaces have too, not only personal ones (`spaces: true`).
+    shared: HashSet<String>,
+}
+
+impl SpaceModels {
+    pub(crate) fn of(models: &Models) -> Self {
+        let mut out = Self::default();
+        for m in models.iter().filter(|m| m.is_scoped()) {
+            out.all.insert(m.name.clone());
+            if m.spaces {
+                out.shared.insert(m.name.clone());
+            }
+        }
+        out
+    }
 }
 
 /// Something a caller wants to do.
@@ -189,16 +210,26 @@ impl Access {
         use Action::*;
         let space_role = self.space.as_ref().map(|s| s.role);
         match action {
-            ReadMedia => space_role.map(|_| true),
-            UploadMedia | EditMedia { .. } | DeleteMedia { .. } => space_role.map(|r| r >= SpaceRole::Editor),
+            ReadMedia => space_role.map(|_| self.reaches_space_files()),
+            UploadMedia | EditMedia { .. } | DeleteMedia { .. } => {
+                space_role.map(|r| r >= SpaceRole::Editor && self.reaches_space_files())
+            }
             other => {
-                let collection = other.collection().filter(|c| self.in_spaces.contains(*c))?;
+                let collection = other.collection().filter(|c| self.in_spaces.all.contains(*c))?;
                 let reach = self.role == Some(Role::Admin) || self.in_scope(collection);
                 // Without a space it is the personal one.
                 let role = space_role.unwrap_or(SpaceRole::Owner);
                 Some(reach && (matches!(other, Read { .. }) || role >= SpaceRole::Editor))
             }
         }
+    }
+
+    /// Whether the limit to some collections leaves the caller the files of the space this is about: it
+    /// has to include a collection of that space. What is in their personal space is theirs anyway.
+    fn reaches_space_files(&self) -> bool {
+        self.role == Some(Role::Admin)
+            || self.space.as_ref().is_some_and(SpaceAccess::is_home)
+            || self.in_spaces.shared.iter().any(|c| self.in_scope(c))
     }
 
     /// The permission rules.
@@ -516,7 +547,10 @@ mod tests {
             collections: collections.map(|c| c.iter().map(|s| s.to_string()).collect()),
             scopes: vec![],
             space: None,
-            in_spaces: Arc::new(HashSet::from(["wiki".to_owned()])),
+            in_spaces: Arc::new(SpaceModels {
+                all: HashSet::from(["wiki".to_owned(), "notes".to_owned()]),
+                shared: HashSet::from(["wiki".to_owned()]),
+            }),
         }
     }
 
@@ -671,6 +705,27 @@ mod tests {
                 false,
             ),
             (at(Some(Role::Editor), Some(&["pages"]), None), read, false),
+            // For files too, unless it includes a collection that shared spaces have.
+            (
+                at(Some(Role::Editor), Some(&["pages"]), Some(SpaceRole::Owner)),
+                ReadMedia,
+                false,
+            ),
+            (
+                at(Some(Role::Editor), Some(&["notes"]), Some(SpaceRole::Owner)),
+                UploadMedia,
+                false,
+            ),
+            (
+                at(Some(Role::Editor), Some(&["pages", "wiki"]), Some(SpaceRole::Editor)),
+                DeleteMedia { owner: "you" },
+                true,
+            ),
+            (
+                at(Some(Role::Admin), Some(&["pages"]), Some(SpaceRole::Viewer)),
+                ReadMedia,
+                true,
+            ),
             // Nothing else changes.
             (
                 at(Some(Role::Viewer), None, None),

@@ -56,6 +56,11 @@ pub fn is_space_key(key: &str) -> bool {
     key.contains(SCOPE_SEPARATOR)
 }
 
+/// The scope of the space whose entries are stored under `key`; `None` outside of spaces.
+pub fn scope_of_key(key: &str) -> Option<&str> {
+    key.split_once(SCOPE_SEPARATOR).map(|(_, scope)| scope)
+}
+
 /// What every stored collection key of the model `name` starts with, when it is kept in spaces.
 pub fn space_key_prefix(name: &str) -> String {
     format!("{name}{SCOPE_SEPARATOR}")

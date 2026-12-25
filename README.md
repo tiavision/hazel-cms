@@ -393,7 +393,8 @@ of the one person: never public, and not in the audit log, webhooks, `Cms::subsc
   implements `Identity::find_person`.
 - For everyone else the space does not exist (404), admins included. Admins do see the name, owners and size of
   every shared space (`GET /admin/api/spaces?all=true`), and can delete one or give it a new owner. An admin
-  could also make themselves the owner; the audit log records every change of members.
+  could also make themselves the owner; the audit log records who becomes an owner and who stops
+  being one. It says nothing of the other members, whom admins cannot see.
 - Someone who is removed loses access at once; an event stream that is open ends within 5 minutes.
 - Pages link to pages of their own space and to shared collections. A link to a page of another space counts as
   missing. A file belongs to one space or to the shared library, whose files every space can use.
@@ -669,7 +670,8 @@ region = "eu-central-1"
   file is a 404 for them, unless it is public, and a save that names one is refused. The same goes for an
   API key with only `write:<collection>` scopes. A new upload by someone else shows once an entry uses it.
 - **Files of a space.** An upload to `/admin/api/media?space={space}` belongs to that space: its members see
-  and fetch it, its owners and editors change and delete it, and nothing outside the space can use it.
+  and fetch it, its owners and editors change and delete it, and nothing outside the space can use it. A member
+  limited to some collections gets these files only if one of those collections is kept in shared spaces.
   `space=home`, or the form field `personal=true`, keeps it to the uploader. A shared file used in a space can
   still be deleted by others, who are not told about that use.
 
