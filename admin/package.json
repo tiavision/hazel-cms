@@ -16,7 +16,7 @@
     "@tiaforge-ui/sinter-markdown": "0.26.0",
     "@tiaforge-ui/temper": "0.5.0",
     "@tiavision/sinter-alloy": "0.3.0",
-    "@tiavision/sinter-richtext": "github:tiavision/sinter-richtext#6f5a2fb",
+    "@tiavision/sinter-richtext": "0.2.0",
     "diff": "9.0.0"
   },
   "devDependencies": {
