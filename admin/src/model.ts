@@ -289,6 +289,8 @@ export interface EntryLike {
   id: string;
   status: string;
   changed: boolean;
+  /** Models with `x-cms-share-url`: whether everyone can read what is published. */
+  public?: boolean;
   data: { [k: string]: unknown };
   path?: string | null;
   slug?: string | null;
@@ -632,7 +634,7 @@ export function refTargets(model: ModelLike | null | undefined, models: readonly
   });
 }
 
-/** Whether a model's entries are kept in spaces (a personal one, or also shared ones), so not published for a site. */
+/** Whether a model's entries are kept in spaces (a personal one, or also shared ones). */
 export function isKept(model: { personal?: boolean; spaces?: boolean } | null | undefined): boolean {
   return !!(model?.personal || model?.spaces);
 }
@@ -642,16 +644,10 @@ export function isShareable(model: ModelLike | null | undefined): boolean {
   return isKept(model) && typeof model?.schema['x-cms-share-url'] == 'string';
 }
 
-/** The badge of an entry kept in a space: only a public one has any. */
-export function shareStatus(entry: { status: string; changed?: boolean } | null | undefined, model: ModelLike | null | undefined): Status | null {
-  if (!isShareable(model) || entry?.status != 'published') return null;
-  return entry.changed ? { label: 'Public, changed since', tone: 'warning' } : { label: 'Public', tone: 'success' };
-}
-
 /** The whole address at which everyone can read a public entry; '' while it is not public. */
 export function shareLink(entry: EntryLike | null | undefined, model: ModelLike | null | undefined, origin: string = globalThis.location?.origin ?? ''): string {
   const pattern = model?.schema['x-cms-share-url'];
-  if (!entry || typeof pattern != 'string' || !shareStatus({ status: entry.status ?? '' }, model)) return '';
+  if (!entry?.public || typeof pattern != 'string') return '';
   const path = pattern
     .replaceAll('{id}', entry.id)
     .replaceAll('{slug}', entry.slug ?? entry.id)
@@ -1671,6 +1667,17 @@ export function canEdit(
 ): boolean {
   if (space && space != 'home') return canWriteIn(spaceOf(spaces, space));
   return isKept(model) ? !me || !!me.role : canWrite(me);
+}
+
+/** Whether someone may publish the entries of `model`: in a space everyone who writes there, elsewhere by their
+ *  role in the CMS. */
+export function canPublishIn(
+  me: { role?: string | null } | null | undefined,
+  model: ModelLike | null | undefined,
+  spaces: readonly Space[] | null | undefined,
+  space: string | null | undefined,
+): boolean {
+  return isKept(model) ? canEdit(me, model, spaces, space) : canPublish(me);
 }
 
 /** Whether someone may change what is in a space they are in. */

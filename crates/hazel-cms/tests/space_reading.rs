@@ -157,6 +157,14 @@ async fn everyone_views_the_published_page() {
     }
     // Only who may edit it hears that there is more.
     assert_eq!(f.read(&view, &ANN).await["changed"], true);
+    for (who, changed) in [(&ANN, true), (&BEN, false)] {
+        let tree = f.read(&format!("{}/tree", f.wiki()), who).await;
+        assert_eq!(
+            (&tree["items"][0]["changed"], &tree["items"][0]["public"]),
+            (&json!(changed), &json!(false)),
+            "{tree}"
+        );
+    }
     assert!(f.read(&view, &BEN).await.get("changed").is_none());
     f.publish(&page).await;
     let better = format!("{}/by-path?path=better", f.wiki());

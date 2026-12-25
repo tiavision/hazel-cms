@@ -71,6 +71,11 @@ pub struct AdminTreeNodeBody {
     pub status: String,
     /// Whether a published copy exists.
     pub published: bool,
+    /// Whether the draft differs from the published copy.
+    pub changed: bool,
+    /// Models with `x-cms-share-url`: whether everyone can read what is published of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public: Option<bool>,
     /// The page type, for trees with page types.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub page_type: Option<String>,
@@ -406,6 +411,8 @@ pub async fn admin_tree(
             children,
             status: n.status.clone(),
             published: n.published,
+            changed: n.changed && access.sees_drafts(),
+            public: m.is_shareable().then_some(n.is_public),
             page_type: m.type_or_default(n.page_type.as_deref()),
             locale: m.localized.then(|| n.locale.clone()),
         })

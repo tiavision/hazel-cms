@@ -5254,7 +5254,8 @@
           "depth",
           "children",
           "status",
-          "published"
+          "published",
+          "changed"
         ],
         "properties": {
           "id": {
@@ -5298,6 +5299,17 @@
           "published": {
             "type": "boolean",
             "description": "Whether a published copy exists."
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Whether the draft differs from the published copy."
+          },
+          "public": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Models with `x-cms-share-url`: whether everyone can read what is published of it."
           },
           "type": {
             "type": [
@@ -7305,6 +7317,10 @@
             "type": "boolean",
             "description": "Whether the draft differs from the published copy."
           },
+          "public": {
+            "type": "boolean",
+            "description": "Models with `x-cms-share-url` only: whether everyone can read what is published of it, and not only the people in the space."
+          },
           "rev": {
             "type": "integer",
             "description": "Revision of the draft. Send it as `If-Match` when saving."
@@ -7430,6 +7446,10 @@
           "changed": {
             "type": "boolean",
             "description": "Whether the draft differs from the published copy."
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Models with `x-cms-share-url` only: whether everyone can read what is published of it, and not only the people in the space."
           },
           "rev": {
             "type": "integer",

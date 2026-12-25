@@ -1,6 +1,6 @@
 /**
  * Personal collections in a browser: a private wiki per person in the "Personal" part of the rail,
- * without publishing, whose pages and files nobody else sees.
+ * whose pages and files nobody else sees, published or not.
  *
  * Runs against crates/hazel-cms/examples/host.rs like editor.test.ts, with a models folder of its own
  * (a shared tree and a personal one). Build it first:
@@ -72,30 +72,31 @@ test('an author writes in their own wiki; an admin finds nothing of it', async (
   const { page } = bo;
   await page.getByRole('navigation', { name: 'Content' }).getByRole('link', { name: 'My wiki' }).click();
   await expect.poll(() => page.getByText('Only you see what is here.').isVisible()).toBe(true);
-  expect(await page.getByLabel('Status').count()).toBe(0);
 
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await page.getByLabel('Title').fill('Secret plan');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('button', { name: 'Create draft', exact: true }).click();
   await page.waitForURL(/\/c\/notes\/[0-9A-Z]{26}/);
   const id = page.url().split('/').pop()!;
-  await expect.poll(() => page.getByRole('button', { name: 'Save', exact: true }).count()).toBe(1);
+  await expect.poll(() => page.getByRole('button', { name: 'Save draft', exact: true }).count()).toBe(1);
   await expect.poll(() => page.locator('main').getByText('Only you', { exact: true }).count()).toBe(1);
-  for (const name of ['Publish', 'Schedule…', 'Preview']) expect(await page.getByRole('button', { name, exact: true }).count()).toBe(0);
+  for (const name of ['Schedule…', 'Preview', 'Make public']) expect(await page.getByRole('button', { name, exact: true }).count()).toBe(0);
 
   // A cover uploaded here is personal.
   await page.getByRole('button', { name: /^Choose/ }).first().click();
   await page.locator('#cms-media-picker input[type=file]').setInputFiles({ name: 'mine.png', mimeType: 'image/png', buffer: PNG });
   await expect.poll(() => page.locator('#cms-media-picker').isVisible()).toBe(false);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.poll(() => page.getByRole('button', { name: 'Save', exact: true }).isDisabled()).toBe(true);
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect.poll(() => page.getByRole('button', { name: 'Save draft', exact: true }).isDisabled()).toBe(true);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.poll(() => page.getByText('Published', { exact: true }).isVisible()).toBe(true);
   await page.goto(`${ORIGIN}/cms/admin/media`);
   await expect.poll(() => page.locator('article').getByText('Only you').count()).toBe(1);
 
-  // In the tree there is no status. A shared page's pickers offer neither the page nor the file.
+  // An author, who may not publish elsewhere, does here. A shared page's pickers offer neither the page nor the file.
   await page.goto(`${ORIGIN}/cms/admin/c/notes`);
   await expect.poll(() => page.getByRole('link', { name: 'Secret plan', exact: true }).count()).toBe(1);
-  expect(await page.locator('.cms-tree').getByText('Draft').count()).toBe(0);
+  expect(await page.locator('.cms-tree').getByText('Published').count()).toBe(1);
   await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
   await page.getByRole('button', { name: /^Choose/ }).first().click();
   await expect.poll(() => page.getByText('No files yet. Upload one.').isVisible()).toBe(true);

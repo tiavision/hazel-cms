@@ -17,6 +17,8 @@ struct NodeRow {
     slug: Option<String>,
     title: Option<String>,
     published: bool,
+    changed: bool,
+    is_public: bool,
     status: String,
     page_type: Option<String>,
 }
@@ -32,6 +34,8 @@ impl From<NodeRow> for TreeNode {
             slug: r.slug.unwrap_or_default(),
             title: r.title,
             published: r.published,
+            changed: r.changed,
+            is_public: r.is_public,
             status: r.status,
             page_type: r.page_type,
         }
@@ -66,7 +70,9 @@ fn node_columns(source: Source, title_field: Option<&str>) -> Result<String> {
     };
     Ok(format!(
         "COALESCE(e.entry_id, e.id) AS id, e.locale AS locale, {parent} AS parent_id, e.position AS position, \
-         {path} AS path, {slug} AS slug, {title} AS title, e.published IS NOT NULL AS published, e.status AS status, \
+         {path} AS path, {slug} AS slug, {title} AS title, e.published IS NOT NULL AS published, \
+         COALESCE(e.published IS NOT NULL AND e.published_rev <> e.rev, 0) AS changed, \
+         e.is_public AND e.published IS NOT NULL AS is_public, e.status AS status, \
          {ty} AS page_type"
     ))
 }

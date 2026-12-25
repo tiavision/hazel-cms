@@ -565,14 +565,16 @@ test('pages of a space that everyone can read', () => {
   const wiki = { name: 'wiki', label: 'Wiki', kind: 'tree', spaces: true, schema: {} };
   const open = { ...wiki, schema: { 'x-cms-share-url': '/{locale}/s/{id}' } };
   expect([wiki, open, { ...open, spaces: false }].map((m) => cms.isShareable(m))).toEqual([false, true, false]);
-  const entry = { id: 'X', status: 'published', changed: false, data: {} };
-  expect(cms.shareStatus(entry, wiki)).toBeNull();
-  expect(cms.shareStatus({ ...entry, status: 'draft' }, open)).toBeNull();
-  expect(cms.shareStatus(entry, open)?.label).toBe('Public');
-  expect(cms.shareStatus({ ...entry, changed: true }, open)?.label).toBe('Public, changed since');
+  const entry = { id: 'X', status: 'published', changed: false, public: true, data: {} };
   expect(cms.shareLink({ ...entry, locale: 'de' }, open, 'https://x.org')).toBe('https://x.org/de/s/X');
   expect(cms.shareLink(entry, open, 'https://x.org')).toBe('https://x.org/s/X');
-  expect(cms.shareLink({ ...entry, status: 'draft' }, open, 'https://x.org')).toBe('');
+  expect(cms.shareLink({ ...entry, public: false }, open, 'https://x.org')).toBe('');
   const away = { ...open, schema: { 'x-cms-share-url': 'https://wiki.example.com/s/{id}' } };
   expect(cms.shareLink(entry, away, 'https://x.org')).toBe('https://wiki.example.com/s/X');
+  // Who writes in a space publishes there, also an author, who does not elsewhere.
+  const spaces = [{ id: 's', name: 'S', role: 'viewer' }] as unknown as cms.Space[];
+  const author = { role: 'author' };
+  expect(cms.canPublishIn(author, open, spaces, '')).toBe(true);
+  expect(cms.canPublishIn(author, { ...open, spaces: false }, spaces, '')).toBe(false);
+  expect(cms.canPublishIn({ role: 'admin' }, open, spaces, 's')).toBe(false);
 });

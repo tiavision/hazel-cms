@@ -1902,6 +1902,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
             "slug": { "type": ["string", "null"] },
             "status": { "type": "string", "enum": ["draft", "published", "archived"] },
             "changed": { "type": "boolean", "description": "Whether the draft differs from the published copy." },
+            "public": { "type": "boolean", "description": "Models with `x-cms-share-url` only: whether everyone can read what is published of it, and not only the people in the space." },
             "rev": { "type": "integer", "description": "Revision of the draft. Send it as `If-Match` when saving." },
             "parent_id": { "type": ["string", "null"], "description": "Trees only." },
             "position": { "type": ["string", "null"], "description": "Trees only: sort key among siblings." },

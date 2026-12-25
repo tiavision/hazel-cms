@@ -742,6 +742,10 @@ pub struct TreeNode {
     pub title: Option<String>,
     /// Whether the entry has a published copy.
     pub published: bool,
+    /// Whether the draft differs from the published copy.
+    pub changed: bool,
+    /// Whether everyone may read the published copy of an entry of a space.
+    pub is_public: bool,
     pub status: String,
     /// The page type (of the copy read), for models with types.
     pub page_type: Option<String>,

@@ -53,14 +53,14 @@
         <span data-tm-sr-only>Search titles</span>
         <input type="search" placeholder="Search titles" data-sn-model="$url.q" data-sn-model-debounce="250">
       </label>
-      <template data-sn-if="!cms.isKept(cmsModel)">
+      <template data-sn-if="!cms.isKept(cmsModel) || cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
         <label>
           <span data-tm-sr-only>Status</span>
           <select data-sn-model="$url.status">
             <option value="">All</option>
             <option value="draft">Drafts</option>
             <option value="published">Published</option>
-            <option value="scheduled">Scheduled</option>
+            <template data-sn-if="!cms.isKept(cmsModel)"><option value="scheduled">Scheduled</option></template>
           </select>
         </label>
       </template>
@@ -77,7 +77,7 @@
     </search>
 
     <template data-sn-if="cms.showTree(cmsModel, $url)">
-      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel), roots: cms.rootTypes(cmsModel), locale: cms.localeOf(cmsModel, $url.locale), personal: cms.isKept(cmsModel), shareable: cms.isShareable(cmsModel), space: $url.space ?? '', locked: !cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space) }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
+      <cms-tree data-sn-with="{ collection, items: cmsTree, types: cms.typesOf(cmsModel), roots: cms.rootTypes(cmsModel), locale: cms.localeOf(cmsModel, $url.locale), space: $url.space ?? '', locked: !cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space) }" data-sn-on-moved="refresh(cmsTree)"></cms-tree>
     </template>
     <template data-sn-else>
     <div data-tm-scroll>
@@ -94,7 +94,7 @@
             </th>
           </template>
           <template data-sn-if="cms.localesOf(cmsModel).length"><th scope="col">Languages</th></template>
-          <template data-sn-if="!cms.isKept(cmsModel) || cms.isShareable(cmsModel)"><th scope="col">Status</th></template>
+          <th scope="col">Status</th>
         </tr>
       </thead>
       <tbody>
@@ -118,21 +118,13 @@
                 </span>
               </td>
             </template>
-            <template data-sn-if="cms.isShareable(cmsModel)">
-              <td>
-                <template data-sn-if="cms.shareStatus(e, cmsModel)">
-                  <span data-tm-badge data-sn-attr="{ 'data-tm-tone': cms.shareStatus(e, cmsModel)?.tone }" data-sn-text="cms.shareStatus(e, cmsModel)?.label"></span>
-                </template>
-              </td>
-            </template>
-            <template data-sn-if="!cms.isKept(cmsModel)">
-              <td>
-                <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
-                  <span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
-                  <template data-sn-for="l in cms.scheduleLines(e)"><span data-tm-badge data-sn-text="l"></span></template>
-                </span>
-              </td>
-            </template>
+            <td>
+              <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
+                <span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
+                <template data-sn-if="e.public"><span data-tm-badge data-tm-tone="success">Public</span></template>
+                <template data-sn-for="l in cms.scheduleLines(e)"><span data-tm-badge data-sn-text="l"></span></template>
+              </span>
+            </td>
           </tr>
         </template>
       </tbody>

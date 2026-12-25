@@ -14,6 +14,8 @@ export interface Saved {
   slug?: string | null;
   status: string;
   changed: boolean;
+  /** Models with `x-cms-share-url`: whether everyone can read what is published. */
+  public?: boolean;
   rev: number;
   parent_id?: string | null;
   path?: string | null;
@@ -66,8 +68,7 @@ export async function putSingleton(name: string, rev: number | null, data: objec
 /** An edit summary, when one was typed. */
 const withMessage = (message: string) => (message.trim() ? { message: message.trim() } : {});
 
-/** Publishes the draft as it was at `rev`. `collection` is null for a singleton. In a space, this makes the page
- *  readable by everyone. */
+/** Publishes the draft as it was at `rev`. `collection` is null for a singleton. */
 export async function publish(collection: string | null, id: string, rev: number, locale: string, space: string, ctx: Ctx): Promise<Saved> {
   const url = collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/publish` : `${API}/singletons/${enc(id)}/publish`;
   return (await ctx.request(url + query({ locale, space }), { method: 'POST', headers: ifMatch(rev) })) as Saved;
@@ -75,6 +76,12 @@ export async function publish(collection: string | null, id: string, rev: number
 
 export async function unpublish(collection: string | null, id: string, locale: string, space: string, ctx: Ctx): Promise<Saved> {
   const url = collection ? `${API}/collections/${enc(collection)}/entries/${enc(id)}/unpublish` : `${API}/singletons/${enc(id)}/unpublish`;
+  return (await ctx.request(url + query({ locale, space }), { method: 'POST', headers: csrf })) as Saved;
+}
+
+/** Lets everyone read what is published of an entry in a space, or (`open` false) only the people in the space. */
+export async function share(collection: string, id: string, open: boolean, locale: string, space: string, ctx: Ctx): Promise<Saved> {
+  const url = `${API}/collections/${enc(collection)}/entries/${enc(id)}/${open ? 'share' : 'unshare'}`;
   return (await ctx.request(url + query({ locale, space }), { method: 'POST', headers: csrf })) as Saved;
 }
 

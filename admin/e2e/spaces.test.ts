@@ -102,28 +102,37 @@ test('a space is shared by its members, each with a role of their own', async ()
   await expect.poll(() => page.getByRole('alert').getByText(/sign/).isVisible()).toBe(true);
 
   await rail(page).getByRole('group', { name: 'Garden club' }).getByRole('link', { name: 'Wiki' }).click();
-  await expect.poll(() => page.getByText('Its members see what is here.').isVisible()).toBe(true);
+  await expect.poll(() => page.getByText('Its members see what is published here.').isVisible()).toBe(true);
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await page.getByLabel('Title').fill('Compost');
   await page.getByRole('button', { name: /^Choose/ }).first().click();
   await page.locator('#cms-media-picker input[type=file]').setInputFiles({ name: 'heap.png', mimeType: 'image/png', buffer: PNG });
   await expect.poll(() => page.locator('#cms-media-picker').isVisible()).toBe(false);
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('button', { name: 'Create draft', exact: true }).click();
   await page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
   const entry = page.url();
-  for (const name of ['Publish', 'Schedule…']) expect(await page.getByRole('button', { name, exact: true }).count()).toBe(0);
-  await expect.poll(() => page.getByRole('button', { name: 'Save', exact: true }).count()).toBe(1);
+  expect(await page.getByRole('button', { name: 'Schedule…', exact: true }).count()).toBe(0);
+  await expect.poll(() => page.getByRole('button', { name: 'Save draft', exact: true }).count()).toBe(1);
   await page.getByLabel('Title').fill('Compost heap');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect.poll(() => page.getByText('Revision 2').isVisible()).toBe(true);
+  // Who only reads there finds nothing until it is published.
+  const bo = await signedIn('bo');
+  await bo.page.goto(`${ORIGIN}/cms/admin/c/wiki?space=${space}`);
+  await expect.poll(() => bo.page.getByText('Nothing here yet.').isVisible()).toBe(true);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.poll(() => page.getByText('Published', { exact: true }).isVisible()).toBe(true);
+  await page.getByLabel('Title').fill('Compost corner');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect.poll(() => page.getByText('Changed', { exact: true }).isVisible()).toBe(true);
 
   // A page below it, through the tree: it stays in the space.
   await page.goto(`${ORIGIN}/cms/admin/c/wiki?space=${space}`);
-  await page.getByRole('button', { name: 'Add a page under Compost heap' }).click();
+  await page.getByRole('button', { name: 'Add a page under Compost corner' }).click();
   await page.getByLabel('Title').fill('Worms');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('button', { name: 'Create and publish', exact: true }).click();
   await page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
-  await expect.poll(() => page.locator('li').getByText('Compost heap').count()).toBeGreaterThan(0);
+  await expect.poll(() => page.locator('li').getByText('Compost corner').count()).toBeGreaterThan(0);
 
   // It is not in the personal wiki, and its file not in the library.
   await rail(page).getByRole('link', { name: 'Wiki' }).first().click();
@@ -135,15 +144,15 @@ test('a space is shared by its members, each with a role of their own', async ()
   await expect.poll(() => page.getByText('heap.png').isVisible()).toBe(true);
   vi.done();
 
-  // A viewer of the space reads, whatever they may do elsewhere.
-  const bo = await signedIn('bo');
+  // A viewer of the space reads what is published, whatever they may do elsewhere.
   await rail(bo.page).getByRole('link', { name: 'Garden club' }).click();
   await expect.poll(() => bo.page.getByRole('link', { name: 'Compost heap', exact: true }).count()).toBe(1);
   await expect.poll(() => bo.page.getByText('You can read here, but not change anything.').isVisible()).toBe(true);
   expect(await bo.page.getByRole('button', { name: 'New', exact: true }).count()).toBe(0);
+  expect(await bo.page.getByText('Compost corner').count()).toBe(0);
   await bo.page.getByRole('link', { name: 'Compost heap', exact: true }).click();
   await expect.poll(() => bo.page.getByRole('heading', { name: 'Compost heap' }).isVisible()).toBe(true);
-  expect(await bo.page.getByRole('button', { name: 'Save', exact: true }).count()).toBe(0);
+  expect(await bo.page.getByRole('button', { name: 'Save draft', exact: true }).count()).toBe(0);
   await bo.page.goto(`${ORIGIN}/cms/admin/search?q=compost&space=${space}`);
   await expect.poll(() => bo.page.getByRole('link', { name: 'Compost heap' }).count()).toBe(1);
   await bo.page.goto(`${ORIGIN}/cms/admin/changes?space=${space}`);
@@ -154,7 +163,7 @@ test('a space is shared by its members, each with a role of their own', async ()
   await page.getByLabel('Role of Bo Author').selectOption('editor');
   await expect.poll(() => page.getByText('Bo Author is now an editor.').isVisible()).toBe(true);
   await bo.page.goto(entry);
-  await expect.poll(() => bo.page.getByRole('button', { name: 'Save', exact: true }).count()).toBe(1);
+  await expect.poll(() => bo.page.getByRole('button', { name: 'Save draft', exact: true }).count()).toBe(1);
   // The list of spaces has no form for someone who may not create one.
   await rail(bo.page).getByRole('link', { name: 'All spaces' }).click();
   await expect.poll(() => bo.page.locator('main').getByRole('link', { name: 'Garden club' }).isVisible()).toBe(true);
@@ -176,7 +185,7 @@ test('an admin helps a space without reading it, and its owner deletes it', asyn
   await rail(eli.page).getByRole('group', { name: 'Book club' }).getByRole('link', { name: 'Wiki' }).click();
   await eli.page.getByRole('button', { name: 'New', exact: true }).click();
   await eli.page.getByLabel('Title').fill('Reading list');
-  await eli.page.getByRole('button', { name: 'Create', exact: true }).click();
+  await eli.page.getByRole('button', { name: 'Create draft', exact: true }).click();
   await eli.page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
 
   const ana = await signedIn('ana');
@@ -210,7 +219,7 @@ test('a page is made public, changed, published again and closed', async () => {
   await rail(page).getByRole('group', { name: 'Bike club' }).getByRole('link', { name: 'Wiki' }).click();
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await page.getByLabel('Title').fill('Fix a flat');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('button', { name: 'Create draft', exact: true }).click();
   await page.waitForURL(/\/c\/wiki\/[0-9A-Z]{26}\?space=/);
   const id = new URL(page.url()).pathname.split('/').pop()!;
 
@@ -224,11 +233,15 @@ test('a page is made public, changed, published again and closed', async () => {
   const address = page.getByRole('link', { name: `${ORIGIN}/w/${id}` });
   expect(await address.count()).toBe(0);
   expect(await button('Stop sharing').count()).toBe(0);
+  // Published is for the people in the space; only then can it be made public.
+  expect(await button('Make public').isDisabled()).toBe(true);
+  await button('Publish').click();
+  await expect.poll(() => button('Make public').isEnabled()).toBe(true);
+  expect(await read()).toBe(404);
   await button('Make public').click();
   await expect.poll(() => address.isVisible()).toBe(true);
   expect(await read()).toBe('Fix a flat');
-  expect(await button('Publish changes').count()).toBe(0);
-  for (const name of ['Publish', 'Unpublish', 'Schedule…', 'Preview']) expect(await button(name).count()).toBe(0);
+  for (const name of ['Schedule…', 'Preview']) expect(await button(name).count()).toBe(0);
 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN });
   await button('Copy link').click();
@@ -237,11 +250,11 @@ test('a page is made public, changed, published again and closed', async () => {
 
   // Saving changes nothing for visitors until it is published.
   await page.getByLabel('Title').fill('Fix a flat tyre');
-  await button('Save').click();
-  await expect.poll(() => page.getByText('Public, changed since').isVisible()).toBe(true);
+  await button('Save draft').click();
+  await expect.poll(() => page.getByText('Changed', { exact: true }).isVisible()).toBe(true);
   expect(await read()).toBe('Fix a flat');
-  await button('Publish changes').click();
-  await expect.poll(() => page.getByText('Public', { exact: true }).isVisible()).toBe(true);
+  await button('Publish').click();
+  await expect.poll(() => page.getByText('Published', { exact: true }).isVisible()).toBe(true);
   expect(await read()).toBe('Fix a flat tyre');
 
   await rail(page).getByRole('group', { name: 'Bike club' }).getByRole('link', { name: 'Wiki' }).click();
@@ -251,5 +264,7 @@ test('a page is made public, changed, published again and closed', async () => {
   await expect.poll(() => button('Make public').isVisible()).toBe(true);
   expect(await address.count()).toBe(0);
   expect(await read()).toBe(404);
+  // It stays published for the space.
+  expect(await page.getByText('Published', { exact: true }).isVisible()).toBe(true);
   eli.done();
 });
