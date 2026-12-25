@@ -2,7 +2,8 @@
 // editor started from, and searches whose results go into a component's own state.
 import { API } from './base';
 import { insertMarkdown } from '@tiavision/sinter-richtext';
-import { conflictOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Comparison, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
+import { sessionOf } from './live';
+import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Comparison, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -168,8 +169,10 @@ export async function reveal(id: string, _ctx: Ctx): Promise<null> {
   return null;
 }
 
-/** Saves revision `rev` as the new draft; 409 when the draft is no longer at `current`. */
-export async function restore(model: string, id: string, singleton: boolean, rev: number, current: number, locale: string, space: string, ctx: Ctx): Promise<Saved> {
+/** Saves revision `rev` as the new draft; 409 when the draft is no longer at `current`. `live` is the address of the
+ *  shared text, whose changes since the last save go. */
+export async function restore(model: string, id: string, singleton: boolean, rev: number, current: number, locale: string, space: string, live: string, ctx: Ctx): Promise<Saved> {
+  if (live) await discardLive(live, ctx);
   return (await ctx.request(`${historyUrl(model, id, singleton)}/${rev}/restore${query({ locale, space })}`, { method: 'POST', headers: ifMatch(current) })) as Saved;
 }
 
@@ -235,7 +238,9 @@ export async function save(model: ModelLike | null | undefined, id: string | nul
   if (!model) throw new Error('The model is not loaded yet.');
   const sent = typedForm(copyOf(form), model);
   let now = sent;
+  const live = sessionOf(liveUrl(model, sent, space));
   return whileSaving(async () => {
+    if (sent.live && live) return { entry: await live.save(contentOf(sent), message, ctx), sent, merged: false };
     for (let i = 1; ; i++) {
       try {
         return { entry: await send(model.name, id, singleton, now, message, locale, space, ctx), sent, merged: now != sent };
@@ -248,6 +253,12 @@ export async function save(model: ModelLike | null | undefined, id: string | nul
       }
     }
   });
+}
+
+/** Throws away what was typed into an entry's shared text since the last save, for everyone. */
+export async function discardLive(url: string, ctx: Ctx): Promise<null> {
+  await ctx.request(url, { method: 'DELETE', headers: csrf });
+  return null;
 }
 
 /**
@@ -282,7 +293,9 @@ export async function saveAndPublish(model: ModelLike | null | undefined, single
   const sent = typedForm(copyOf(form), model);
   const loaded = sent.entry;
   if (!loaded) throw new Error('nothing to publish yet');
+  const live = sent.live ? sessionOf(liveUrl(model, sent, space)) : null;
   return whileSaving(async () => {
+    if (live && formDirty(sent)) return publishSaved(model.name, singleton, await live.save(contentOf(sent), message, ctx), sent, space, ctx);
     if (!formDirty(sent)) return { entry: await publishRev(model.name, singleton, loaded, space, ctx), sent, merged: false, saved: false, published: true };
     const entry = await send(model.name, loaded.id, singleton, sent, message, locale, space, ctx);
     return publishSaved(model.name, singleton, entry, sent, space, ctx);

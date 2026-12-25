@@ -4376,6 +4376,219 @@
         }
       ]
     },
+    "/admin/api/collections/{collection}/entries/{id}/live": {
+      "get": {
+        "operationId": "liveEntry",
+        "summary": "Edit an entry live",
+        "description": "A WebSocket, for people who may save the entry (not for API keys). The server sends `hello` as JSON (`doc`, `connection`, `people`), then the shared text as a Yjs update. Binary messages are Yjs updates, in both directions; JSON messages are `people` and `got` (a change has arrived), from the server, and `cursor`. What is typed is kept, but becomes a revision only with `POST`. 404 when live editing is off, or the entry has content blocks.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "The connection is a WebSocket now"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "426": {
+            "description": "Not a WebSocket request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveLiveEntry",
+        "summary": "Save the shared text of an entry as a revision",
+        "description": "Saves what everyone typed. The revision names them all. Answers with the entry; without changes, no revision is made. 409 when the shared text is not the one the caller has a copy of.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveSave"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The shared text was started again (`live_restarted`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discardLiveEntry",
+        "summary": "Discard what was typed into an entry since the last save",
+        "description": "For everyone who edits it. What was saved stays.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Discarded"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/admin/api/collections/{collection}/tree": {
       "parameters": [
         {
@@ -6356,6 +6569,7 @@
           "locales",
           "personal",
           "spaces",
+          "live",
           "preview",
           "schema",
           "stored",
@@ -6407,6 +6621,10 @@
           "spaces": {
             "type": "boolean",
             "description": "Whether each space has entries of its own: everyone's personal space and the shared ones."
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Whether people who edit an entry at the same time share one text (`…/entries/{id}/live`): not where the entry\nhas content blocks."
           },
           "preview": {
             "type": "boolean",
@@ -7195,12 +7413,41 @@
         },
         "additionalProperties": false
       },
+      "LiveSave": {
+        "type": "object",
+        "properties": {
+          "doc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The shared text the caller has a copy of (`doc` in `hello`). Needed with `update`."
+          },
+          "update": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the caller typed and the server may not have yet, as a Yjs update in base64."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "An edit summary for the history."
+          }
+        },
+        "additionalProperties": false
+      },
       "RevisionSummary": {
         "type": "object",
         "required": [
           "rev",
           "created_by",
           "by_name",
+          "also_by",
           "created_at",
           "published",
           "current",
@@ -7221,6 +7468,13 @@
               "null"
             ],
             "description": "Their display name when they saved it."
+          },
+          "also_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Others who typed in it, when several people edited the entry live."
           },
           "created_at": {
             "type": "string",
@@ -7674,6 +7928,7 @@
           "rev",
           "created_by",
           "by_name",
+          "also_by",
           "created_at",
           "published",
           "current",
@@ -7695,6 +7950,13 @@
               "null"
             ],
             "description": "Their display name when they saved it."
+          },
+          "also_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Others who typed in it, when several people edited the entry live."
           },
           "created_at": {
             "type": "string",
@@ -7749,6 +8011,7 @@
           "rev",
           "created_by",
           "by_name",
+          "also_by",
           "created_at",
           "published",
           "current",
@@ -7770,6 +8033,13 @@
               "null"
             ],
             "description": "Their display name when they saved it."
+          },
+          "also_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Others who typed in it, when several people edited the entry live."
           },
           "created_at": {
             "type": "string",

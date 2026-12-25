@@ -376,6 +376,43 @@ fn cases() -> Vec<Case> {
             Some(json!({ "data": { "summary": "x" } })),
             &[Admin, Editor, Author, KeyWritePages],
         ),
+        // Editing live is for people; keys save with `PATCH`.
+        c(
+            Method::GET,
+            "/admin/api/collections/pages/entries/{admin_page}/live",
+            None,
+            &[Admin, Editor],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{admin_page}/live",
+            Some(json!({})),
+            &[Admin, Editor],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/collections/pages/entries/{admin_page}/live",
+            None,
+            &[Admin, Editor],
+        ),
+        c(
+            Method::GET,
+            "/admin/api/collections/pages/entries/{author_page}/live",
+            None,
+            &[Admin, Editor, Author],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{author_page}/live",
+            Some(json!({})),
+            &[Admin, Editor, Author],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/collections/pages/entries/{author_page}/live",
+            None,
+            &[Admin, Editor, Author],
+        ),
         c(
             Method::DELETE,
             "/admin/api/collections/pages/entries/{admin_page}",

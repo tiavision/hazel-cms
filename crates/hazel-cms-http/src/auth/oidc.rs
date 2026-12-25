@@ -417,6 +417,7 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result
         let hash = keys::sha256_hex(token);
         if let Some(session) = state.store().get_session(&hash).await? {
             state.store().delete_session(&hash).await?;
+            state.access_changed();
             state.audit(&session.user_id, "logout", None, None, None).await;
             if let Ok(p) = provider(&state, Some(&session.provider))
                 && let Ok(d) = p.discover(false).await

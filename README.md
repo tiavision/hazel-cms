@@ -132,9 +132,8 @@ temper that reads the models at runtime: a list per collection (search by title,
 sortable columns, "show more"), and a form per entry with a widget per field (text, textarea,
 number, toggle, date, date-time, select, tags, Markdown with preview, relation picker, media
 picker, JSON). Validation errors appear at their fields and in a summary that links to
-them. What someone else saves while you edit comes into your form and your edits stay; where you both
-changed the same words or the same field, you choose before anything is saved. Publish asks you to look first when
-someone else saved just before. Authors are not offered Publish. Under the form, the history lists each revision with its
+them. Several people can edit an entry at the same time and see each other type; see
+[Editing together](#editing-together). Authors are not offered Publish. Under the form, the history lists each revision with its
 author, time and edit summary, shows an old one's fields, and restores it as the draft. "Changes"
 shows what a save changed, line by line with the changed words marked, and compares any two
 revisions (`?compare=3..5` in the address).
@@ -404,11 +403,13 @@ of the one person: not in the audit log, webhooks, `Cms::subscribe`, export or M
   every shared space (`GET /admin/api/spaces?all=true`), and can delete one or give it a new owner. An admin
   could also make themselves the owner; the audit log records who becomes an owner and who stops
   being one. It says nothing of the other members, whom admins cannot see.
-- Someone who is removed loses access at once; an event stream that is open ends within 5 minutes.
+- Someone who is removed loses access at once, also to a page they are editing; an event stream that is open ends within
+  5 minutes.
 - Pages link to pages of their own space and to shared collections. A link to a page of another space counts as
   missing. A file belongs to one space or to the shared library, whose files every space can use.
 - Saving and publishing in a shared space need `If-Match` (428 `revision_required`), so that nobody overwrites
-  someone else's edit unasked, or publishes what they have not seen.
+  someone else's edit unasked, or publishes what they have not seen. (Saving a text that is
+  [edited together](#editing-together) needs none: it overwrites nobody.)
 - Deleting a space deletes its pages and files for good. While it has any, that is refused with their number
   (409 `space_not_empty`) unless `?force=true`.
 - Deleting a user is refused (409 `owns_spaces`) while they are the only owner of a space with other members.
@@ -556,6 +557,30 @@ entry (default 50; 0 keeps all) plus every revision that was ever published. A m
 own: `x-cms-revisions: all` (a wiki keeps its whole history) or a number. Restoring a
 revision saves its data as a new draft; the published copy waits for the next publish. The
 public API leaves out relations to entries that are not published.
+
+## Editing together
+
+Everyone who opens an entry to edit it works on the same text. What one types, the others see at once, with a cursor in
+that person's color and with their name in Markdown fields, and the page names who else is there. Undo takes back only
+one's own typing (in the text as it looks; the browser forgets it in a plain text field when someone else changes that).
+
+- **What is typed is kept** about a second later, also when everyone leaves, but it is no version yet. A version is made only by
+  Save or Publish, with what everyone typed so far, and the history names them all. "Discard changes" goes back to
+  the last version, for everyone. Readers of a page never see any of it before it is published.
+- In Markdown and other long texts, edits of the same paragraph join, word for word. Of any other field, the last change wins.
+- What the API or a restore saves meanwhile joins the text, too.
+- It needs the same rights as saving. Someone who is taken out of a space, or loses their role, is out at once. API keys
+  save with `PATCH`, as before.
+- Entries with content blocks, singletons, and pages where the connection cannot be opened (a proxy that does not pass
+  WebSockets on) are saved by each person for themselves: what someone else saves comes into your form and your edits stay, and
+  where you both changed the same words or the same field, you choose before anything is saved.
+
+`live_editing = false` in `[cms]` (or `CmsBuilder::live_editing(false)`) turns it off. The shared texts are in the memory
+of the server's process, so it needs a single one, as SQLite does.
+
+For other clients: `GET …/entries/{id}/live` is a WebSocket with [Yjs](https://yjs.dev) updates of a document whose map `data` has
+the fields (long texts as `Y.Text`), `POST` on the same address saves it as a version, and `DELETE` discards what was not saved.
+`/admin/api/openapi.json` describes the messages.
 
 ## Preview and scheduling
 
@@ -898,7 +923,7 @@ tasks.await??;
   migrations in `hazel_migrations`, never in sqlx's `_sqlx_migrations`.
 - **Background work** runs only in `cms.run(shutdown)`; `build()` spawns nothing. Use the
   same token for graceful shutdown: when it is cancelled, `run` ends the open event streams,
-  which graceful shutdown would otherwise wait for. The library
+  which graceful shutdown would otherwise wait for, and keeps what people are typing. The library
   emits `tracing` events and never installs a subscriber.
 - **Config.** `hazel_cms::Config` is a plain serde struct: read it from a `[cms]` section of your
   own config (`hazel_cms::config::load`) or set it in code.

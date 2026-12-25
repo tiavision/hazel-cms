@@ -296,9 +296,9 @@ export for spaces, invitation links.
 
 ## Live collaboration
 
-Several people edit one page at the same time. What someone else saves comes into the open form beside the edits
-there, and saves at the same time are merged; the person is asked only where both changed the same words or the same
-field.
+Built: people who edit an entry at the same time share one text and see each other's cursors (Yjs in the browser, yrs in the
+server, over a WebSocket). The text is kept in a table of its own; a version is made only by Save or Publish. Where that is not
+possible, what others save is merged into the open form.
 
 Left for later, at Tia's request: live editing inside content blocks. A field of content blocks is merged as one
 value, so two people who both change it are asked which one to keep.

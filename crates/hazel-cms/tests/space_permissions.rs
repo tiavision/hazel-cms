@@ -282,6 +282,25 @@ fn cases() -> Vec<Case> {
             None,
             WRITE,
         ),
+        // Nobody who may not edit gets as far as being told that this is a WebSocket.
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/live",
+            None,
+            WRITE,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/live",
+            Some(json!({})),
+            WRITE,
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/live",
+            None,
+            WRITE,
+        ),
         // Whoever may edit a page may publish it, and decide who can read it.
         c(
             Method::POST,
@@ -393,7 +412,8 @@ async fn check(case: Case) -> Vec<String> {
                 let fine = (case.path.starts_with("/admin/api/media?") && r.status == refused[0])
                     || (case.path == "/admin/api/spaces/{space}" && r.status == refused[1])
                     || (case.method == Method::DELETE && by_id && r.status == refused[1]);
-                r.status.is_success() || fine
+                let socket = case.path.contains("/live") && r.status == StatusCode::UPGRADE_REQUIRED;
+                r.status.is_success() || fine || socket
             }
         };
         if !ok {

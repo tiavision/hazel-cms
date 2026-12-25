@@ -1,1 +1,0 @@
-import{p as e}from"./vendor-DXtUOL8W.js";var t=class extends e{},n=class extends t{#e=e=>{this.props.dirty&&(e.preventDefault(),e.returnValue=``)};connected(){window.addEventListener(`beforeunload`,this.#e)}disconnected(){window.removeEventListener(`beforeunload`,this.#e)}};export{n as t};

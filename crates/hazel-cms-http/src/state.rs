@@ -31,6 +31,8 @@ pub struct StateConfig {
     pub webhook_debounce: std::time::Duration,
     /// Serve the read-only MCP endpoint at `/mcp`.
     pub mcp: bool,
+    /// People who edit an entry at the same time see each other type (over a WebSocket).
+    pub live_editing: bool,
     /// The content languages, the default first (e.g. `["en", "de"]`). Models with
     /// `localized: true` keep one variant per language; they need at least one here.
     pub locales: Vec<String>,
@@ -87,6 +89,7 @@ struct Inner {
     auth: AuthRuntime,
     closing: tokio_util::sync::CancellationToken,
     webhook_wake: crate::webhooks::Wake,
+    live: crate::live::Live,
 }
 
 /// The models a CMS serves at one moment, with their request validators and both specs.
@@ -223,6 +226,7 @@ impl AppState {
             auth,
             closing: tokio_util::sync::CancellationToken::new(),
             webhook_wake: Default::default(),
+            live: Default::default(),
         })))
     }
 
@@ -243,6 +247,7 @@ impl AppState {
     /// deleted). Requests that already started finish with the models they began with.
     pub(crate) fn install_models(&self, prepared: PreparedModels) {
         *self.0.catalog.write().expect("catalog lock") = prepared.0;
+        self.access_changed();
     }
 
     /// Held while a model change is checked and applied: waits for content being written, and
@@ -287,6 +292,19 @@ impl AppState {
         self.0.closing.cancel();
     }
 
+    pub(crate) fn live(&self) -> &crate::live::Live {
+        &self.0.live
+    }
+
+    pub(crate) fn live_editing(&self) -> bool {
+        self.0.config.live_editing
+    }
+
+    /// Someone's rights may have changed: everyone who is editing live is looked at again.
+    pub(crate) fn access_changed(&self) {
+        self.0.live.access_changed();
+    }
+
     pub(crate) fn secret_key(&self) -> Option<&crate::webhooks::SecretKey> {
         self.0.config.secret_key.as_ref()
     }
@@ -320,6 +338,7 @@ impl AppState {
     ) -> hazel_cms_store::RevisionMeta {
         hazel_cms_store::RevisionMeta {
             by_name: access.name.clone(),
+            also_by: Vec::new(),
             message,
             keep: m.revisions_kept().unwrap_or(self.0.config.keep_revisions),
         }

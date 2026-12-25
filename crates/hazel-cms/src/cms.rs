@@ -207,6 +207,7 @@ pub struct CmsBuilder {
     search_mode: Result<hazel_cms_core::search::SearchMode, String>,
     webhook_debounce: std::time::Duration,
     space_creators: Role,
+    live_editing: bool,
     mcp: bool,
     locales: Vec<String>,
     time_zone: Option<String>,
@@ -332,6 +333,13 @@ impl CmsBuilder {
         self
     }
 
+    /// Whether people who edit one entry at the same time see each other type (default on). Off, the
+    /// editor merges their changes when they save.
+    pub fn live_editing(mut self, enabled: bool) -> Self {
+        self.live_editing = enabled;
+        self
+    }
+
     /// The content languages, the default first (e.g. `["en", "de"]`). Models with
     /// `localized: true` keep one version per language and need at least one here.
     pub fn locales<I, S>(mut self, locales: I) -> Self
@@ -374,6 +382,7 @@ impl CmsBuilder {
             .event_retention_days(config.event_retention_days)
             .webhook_debounce(std::time::Duration::from_millis(config.webhooks.debounce_ms))
             .space_creators(config.spaces.create)
+            .live_editing(config.live_editing)
             .mcp(config.mcp.enabled)
             .locales(config.locales.clone());
         b.time_zone = config.time_zone.clone();
@@ -464,6 +473,7 @@ impl CmsBuilder {
                 search_mode,
                 webhook_debounce: self.webhook_debounce,
                 space_creators: Some(self.space_creators),
+                live_editing: self.live_editing,
                 mcp: self.mcp,
                 locales: self.locales,
                 time_zone: Some(time_zone),
@@ -615,6 +625,7 @@ impl Cms {
             search_mode: Ok(Default::default()),
             webhook_debounce: std::time::Duration::from_secs(2),
             space_creators: Role::Editor,
+            live_editing: true,
             mcp: false,
             locales: Vec::new(),
             time_zone: None,
@@ -690,6 +701,7 @@ impl Cms {
             }
         }
         self.inner.state.close_streams();
+        hazel_cms_http::keep_live_drafts(&self.inner.state).await;
         tracing::debug!("hazel-cms background tasks stopped");
         Ok(())
     }

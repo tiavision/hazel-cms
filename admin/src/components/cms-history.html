@@ -1,10 +1,10 @@
 <!-- An entry's history: who saved each revision and when, which one is live, a look at any of them, and
      "Restore" to make one the draft again (a new revision; the published copy waits for Publish).
      `rev` and `publishedAt` are the entry's: a save, publish or unpublish reloads the list. Restoring needs a saved form (`dirty`
-     false), so no edits are lost; it emits `restored` with the entry as saved. Hidden while `id` is
+     false), so no edits are lost, unless they are shared (`live` is the shared text's address): then it asks; it emits `restored` with the entry as saved. Hidden while `id` is
      empty (an entry not saved yet). The URL's `compare` (`3..5`, or `5` for 5 and the one before it) shows
      what changed between two revisions; "Changes" and the two lists set it. -->
-<template data-sn-props="{ model: string; id: string; locale: string; singleton: boolean; rev: number; publishedAt: string | null; dirty: boolean; fields: CmsField[]; titles: CmsTitles; schema: CmsModelLike | null; models: CmsModelLike[]; space: string; locked: boolean }"
+<template data-sn-props="{ model: string; id: string; locale: string; singleton: boolean; rev: number; publishedAt: string | null; dirty: boolean; fields: CmsField[]; titles: CmsTitles; schema: CmsModelLike | null; models: CmsModelLike[]; space: string; locked: boolean; live: string }"
           data-sn-emits="{ restored: CmsSaved }">
   <section aria-labelledby="cms-history-title" data-tm-layout="stack" data-tm-gap="sm"
            data-sn-attr="{ hidden: !id }" data-sn-state="{ shown: cms.noRevision(), error: '' }">
@@ -106,9 +106,9 @@
             </template>
             <template data-sn-if="!r.current && !locked">
               <button type="button" data-tm-variant="secondary"
-                      data-sn-attr="{ disabled: dirty, title: dirty ? 'Save or undo your changes first' : null, 'aria-label': 'Restore revision ' + r.rev }"
-                      data-sn-confirm="'Make revision ' + r.rev + ' the draft? The current draft stays in the history.'"
-                      data-sn-call="cmsApi.restore(model, id, singleton, r.rev, rev, locale, space)"
+                      data-sn-attr="{ disabled: dirty && !live, title: dirty && !live ? 'Save or undo your changes first' : null, 'aria-label': 'Restore revision ' + r.rev }"
+                      data-sn-confirm="'Make revision ' + r.rev + ' the draft? ' + (dirty ? 'What was typed since the last save is lost, also what others typed.' : 'The current draft stays in the history.')"
+                      data-sn-call="cmsApi.restore(model, id, singleton, r.rev, rev, locale, space, dirty ? live : '')"
                       data-sn-then="shown = null; error = ''; emit('restored', $result)"
                       data-sn-catch="error = $error.status == 409 ? 'Someone else saved meanwhile. Reload the page to see their version.' : ($error.detail ?? $error.message)">Restore</button>
             </template>

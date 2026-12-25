@@ -47,6 +47,9 @@ pub struct ModelInfo {
     pub personal: bool,
     /// Whether each space has entries of its own: everyone's personal space and the shared ones.
     pub spaces: bool,
+    /// Whether people who edit an entry at the same time share one text (`…/entries/{id}/live`): not where the entry
+    /// has content blocks.
+    pub live: bool,
     /// Whether the model has a preview page for drafts (`x-cms-preview-url`, public models).
     pub preview: bool,
     /// The compiled JSON Schema (draft 2020-12) of the entry data, with `x-cms-*` keywords.
@@ -68,7 +71,8 @@ pub struct ModelList {
     pub locales: Vec<String>,
 }
 
-pub(crate) fn model_info(m: &Model, locales: &[String], definition: Option<&Value>) -> ModelInfo {
+pub(crate) fn model_info(state: &AppState, m: &Model, definition: Option<&Value>) -> ModelInfo {
+    let locales = state.locales();
     ModelInfo {
         name: m.name.clone(),
         label: m.label.clone(),
@@ -80,6 +84,7 @@ pub(crate) fn model_info(m: &Model, locales: &[String], definition: Option<&Valu
         personal: m.personal,
         spaces: m.spaces,
         locales: if m.localized { locales.to_vec() } else { Vec::new() },
+        live: state.live_editing() && crate::live::any_live(m),
         preview: m.public && m.has_preview(),
         schema: m.schema.clone(),
         stored: definition.is_some(),
@@ -124,7 +129,7 @@ pub async fn list_models(State(state): State<AppState>, access: Access) -> Resul
     let items = state
         .readable_models(&access)
         .iter()
-        .map(|m| model_info(m, state.locales(), current.definition(&m.name)))
+        .map(|m| model_info(&state, m, current.definition(&m.name)))
         .collect();
     Ok(Json(ModelList {
         items,
@@ -159,7 +164,7 @@ pub async fn get_model(
         .ok_or_else(|| ApiError::not_found(format!("no model `{name}`")))?;
     access.require(Action::Read { collection: &m.name })?;
     let m = &state.bind(&m, &access).ok_or_else(|| personal_needs_person(&name))?;
-    Ok(Json(model_info(m, state.locales(), state.models().definition(&m.name))))
+    Ok(Json(model_info(&state, m, state.models().definition(&m.name))))
 }
 
 fn personal_needs_person(name: &str) -> ApiError {
@@ -726,12 +731,53 @@ pub async fn update_entry(
     } else {
         None
     };
+    let page_type = crate::page_types::requested(m, &body)?;
+    let save = Save {
+        data,
+        parent_id,
+        page_type,
+        message,
+        also_by: Vec::new(),
+    };
+    let e = save_draft(&state, &access, m, &current, save).await?;
+    entry_response(&state, StatusCode::OK, m, &e, None).await
+}
+
+/// A new state of an entry's draft.
+pub(crate) struct Save {
+    /// Every field.
+    pub data: Map<String, Value>,
+    /// Where a page moves to; `None` leaves it where it is.
+    pub parent_id: Option<Option<String>>,
+    /// `None` leaves the type.
+    pub page_type: Option<String>,
+    pub message: Option<String>,
+    /// Who else typed it (live editing).
+    pub also_by: Vec<String>,
+}
+
+/// Checks and saves a draft as a new revision of `current`, which must be as it is stored. The caller has checked that
+/// `access` may update the entry.
+pub(crate) async fn save_draft(
+    state: &AppState,
+    access: &Access,
+    m: &Model,
+    current: &Entry,
+    save: Save,
+) -> Result<Entry, ApiError> {
+    let Save {
+        mut data,
+        parent_id,
+        page_type,
+        message,
+        also_by,
+    } = save;
     let old_type = m.type_or_default(current.page_type.as_deref());
-    let page_type = crate::page_types::requested(m, &body)?.or_else(|| old_type.clone());
+    let page_type = page_type.or_else(|| old_type.clone());
     if page_type != old_type {
         // Fields the new type lacks go; the revision before keeps them.
         m.drop_foreign_fields(page_type.as_deref(), &mut data);
-        crate::page_types::check_children(&state, m, &current.id, &locale, page_type.as_deref()).await?;
+        crate::page_types::check_children(state, m, &current.id, &current.locale, page_type.as_deref()).await?;
     }
     if page_type != old_type || parent_id.is_some() {
         let parent = match &parent_id {
@@ -739,27 +785,27 @@ pub async fn update_entry(
             None => current.parent_id.clone(),
         };
         let at = if page_type != old_type { "/type" } else { "/parent_id" };
-        crate::page_types::check_place(&state, m, parent.as_deref(), &locale, page_type.as_deref(), at).await?;
+        crate::page_types::check_place(state, m, parent.as_deref(), &current.locale, page_type.as_deref(), at).await?;
     }
     let slug = ensure_slug(m, &mut data)?;
     crate::page_types::check(m, page_type.as_deref(), &data)?;
-    crate::media::check_media_fields(&state, m, &data).await?;
-    crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
-    crate::media::check_media_reach(&state, &access, &data).await?;
+    crate::media::check_media_fields(state, m, &data).await?;
+    crate::wiki::prepare_save(state, Some(access), m, &current.locale, &mut data).await?;
+    crate::media::check_media_reach(state, access, &data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
-    let shared = shared_fields(&state, m, &data);
+    let shared = shared_fields(state, m, &data);
     let moved = parent_id.as_ref().is_some_and(|p| *p != current.parent_id);
-    check_reach(&state, &access, m, &current, &shared, moved || page_type != old_type).await?;
-    let retyped = crate::page_types::retype_others(&state, m, &current, page_type.as_deref(), &data).await?;
+    check_reach(state, access, m, current, &shared, moved || page_type != old_type).await?;
+    let retyped = crate::page_types::retype_others(state, m, current, page_type.as_deref(), &data).await?;
     let e = state
         .store()
         .update_entry(EntryUpdate {
             page_type,
-            locale,
+            locale: current.locale.clone(),
             shared,
             retyped,
             collection: m.key().to_owned(),
-            id,
+            id: current.id.clone(),
             // Without If-Match, still refuse to overwrite a save that landed since we loaded.
             expected_rev: Some(current.rev),
             data,
@@ -768,7 +814,10 @@ pub async fn update_entry(
             parent_id,
             by: access.id.clone(),
             at: hazel_cms_core::time::now(),
-            revision: state.revision_meta(m, &access, message),
+            revision: hazel_cms_store::RevisionMeta {
+                also_by,
+                ..state.revision_meta(m, access, message)
+            },
             derived,
         })
         .await
@@ -782,7 +831,7 @@ pub async fn update_entry(
             Some(json!({ "rev": e.rev })),
         )
         .await;
-    entry_response(&state, StatusCode::OK, m, &e, None).await
+    Ok(e)
 }
 
 /// 409 on delete: other entries link to this one. Send `?force=true` to delete anyway.

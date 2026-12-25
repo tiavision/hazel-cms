@@ -6,6 +6,8 @@ use serde_json::{Map, Value};
 pub struct RevisionMeta {
     /// The author's display name, kept with the revision.
     pub by_name: Option<String>,
+    /// The names of the others who typed part of it (live editing).
+    pub also_by: Vec<String>,
     /// An edit summary.
     pub message: Option<String>,
     /// How many revisions to keep per entry; revisions that were ever published are always
@@ -24,12 +26,32 @@ pub struct Revision {
     pub parent_id: Option<String>,
     pub created_by: String,
     pub by_name: Option<String>,
+    /// The names of the others who typed part of it (live editing).
+    pub also_by: Vec<String>,
     pub created_at: String,
     /// Whether this revision was published at some point.
     pub published: bool,
     pub message: Option<String>,
     /// The page type it was saved as (trees with types).
     pub page_type: Option<String>,
+}
+
+/// What people are typing into one version of an entry, not saved as a revision yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveDraft {
+    /// The version's row (`Entry::row_id`).
+    pub row_id: String,
+    /// Names the shared text.
+    pub doc: String,
+    /// The shared text, as a Yjs update.
+    pub state: Vec<u8>,
+    /// The same as of the last save it knows.
+    pub base: Vec<u8>,
+    /// What it says: `data`, `parent_id` and `type`.
+    pub content: Value,
+    /// Who typed in it since the last save: ids and names.
+    pub people: Vec<(String, Option<String>)>,
+    pub updated_at: String,
 }
 
 /// A new entry. `id`, `at` and `by` are chosen by the caller.

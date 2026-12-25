@@ -9,6 +9,7 @@ mod blobs;
 mod sqlite;
 mod sqlite_auth;
 mod sqlite_changes;
+mod sqlite_live;
 mod sqlite_media;
 mod sqlite_models;
 mod sqlite_search;
@@ -221,6 +222,12 @@ pub trait Store: Send + Sync + 'static {
 
     /// One revision of an entry.
     async fn get_revision(&self, collection: &str, entry_id: &str, locale: &str, rev: i64) -> Result<Option<Revision>>;
+
+    /// What is being typed into the version of an entry in the row `row_id`, when it is not all saved.
+    async fn live_draft(&self, row_id: &str) -> Result<Option<LiveDraft>>;
+    /// `NotFound` when the version does not exist (any more).
+    async fn put_live_draft(&self, draft: LiveDraft) -> Result<()>;
+    async fn delete_live_draft(&self, row_id: &str) -> Result<()>;
 
     /// Which of these entry ids, of any collection, have a published copy (in any language).
     async fn published_ids(&self, ids: &[String]) -> Result<std::collections::HashSet<String>>;

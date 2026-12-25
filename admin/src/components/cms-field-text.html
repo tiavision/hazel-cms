@@ -1,9 +1,21 @@
-<!-- One line of text. -->
+<!-- One line of text. The script sets the text, so that the cursor stays where it is when someone
+     else changes it. -->
 <template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown }">
   <div>
   <cms-label data-sn-with="{ field, error }">
-    <input data-sn-attr="{ id: 'cms-' + field.name, required: field.required, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error), value: String(value ?? ''), minlength: field.minLength, maxlength: field.maxLength }"
+    <input data-sn-ref="box" data-sn-attr="{ id: 'cms-' + field.name, required: field.required, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error), minlength: field.minLength, maxlength: field.maxLength }"
            data-sn-on-input="emit('edit', $el.value)">
   </cms-label>
   </div>
 </template>
+
+<script lang="ts">
+  import { ShownText } from '../caret';
+  import { CmsFieldTextComponent } from './cms-field-text.html';
+
+  export class CmsFieldText extends CmsFieldTextComponent {
+    #text: ShownText | null = null;
+    connected() { if (this.refs.box) this.#text = new ShownText(this.refs.box, () => String(this.props.value ?? '')); }
+    propsChanged() { this.#text?.show(); }
+  }
+</script>

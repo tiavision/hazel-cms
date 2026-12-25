@@ -3,9 +3,10 @@
      ("Markdown" / "Show as text"), kept in their browser.
      "Insert file" asks the editor for the media picker (`pick`); the chosen file goes in at the cursor.
      "Link page" asks for the link picker (`linkto`, with the field's name); the link goes in at the cursor.
+     `cursors` are others who write in the text; the editor's `cursor` event, where this person does, goes on up as it is.
      Native `change` events from inside the editor (its link panel) carry no detail: only the editor's own, with the
      text, is passed on. -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null }" data-sn-emits="{ edit: unknown; pick: CmsPick; linkto: string }">
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; cursors?: CmsCursor[] }" data-sn-emits="{ edit: unknown; pick: CmsPick; linkto: string }">
   <div data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }"
        data-sn-state="{ mode: cms.textMode() }" data-sn-persist="markdown-editor">
     <!-- rt-visual names its field itself (label); the label above it is only visible text. -->
@@ -19,7 +20,7 @@
               data-sn-attr="{ 'aria-label': 'Insert an image or file into ' + field.label }"
               data-sn-on-click="emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })">Insert file</button>
     </div>
-    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', rows: 12, maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error }"
+    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', rows: 12, maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error, cursors: cursors ?? [] }"
                data-sn-on-mode="mode = $event.detail"
                data-sn-on-change="typeof $event.detail === 'string' && emit('edit', $event.detail)">
       <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: md.parse(String(value ?? '')) }"></md-doc>

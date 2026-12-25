@@ -20,8 +20,11 @@ section here says what to do. Patch versions do not.
   single published pages readable by everyone, and stop it again. Visitors read them at
   `GET /api/v1/<collection>/<id>`; nothing lists them. Without the setting no page can be made public. See "Public
   pages" in the README. New for Rust hosts: `Cms::stop_sharing`.
-- Two people can edit the same page: what one saves appears in the other's form beside their edits, and saves at the
-  same time are merged. The admin asks only where both changed the same words or the same field.
+- Live collaboration: people who edit an entry at the same time type into one text, and see each other's cursors. What is typed
+  is kept as you go, and becomes a version only with Save or Publish; the history names everyone who typed in it. Entries with
+  content blocks and singletons are merged when saving instead, and the admin asks only where both changed the same words
+  or the same field. See "Editing together" in the README. **To do:** a reverse proxy has to pass WebSockets on
+  (`docs/deploy.md` has the lines for nginx). `[cms] live_editing = false` turns it off.
 - `published=true` on the admin API's search and backlinks leaves drafts out.
 - Deleting a user is refused (409 `owns_spaces`) while they are the only owner of a space with other members.
 - A fourth role, `viewer`: reads drafts and published content, changes nothing outside of their personal
@@ -36,8 +39,8 @@ section here says what to do. Patch versions do not.
   before you update.
 - **To do for Rust hosts:** `Role` has the variant `Viewer`. `Media` and `MediaQuery` name a `space` instead of
   `personal` and `viewer`, and `MediaQuery` has the fields `scope` and `published_in`. `Entry` and `TreeNode` have
-  the field `is_public`, and `TreeNode` also `changed`. `PersonalData` is `SpaceData`. The `Store` trait has the new methods
-  `media_is_used`, `media_hash_is_used` and `set_public`; `list_revisions`, `recent_changes` and
+  the field `is_public`, and `TreeNode` also `changed`. `Revision` and `RevisionMeta` have the field `also_by`. `PersonalData` is `SpaceData`. The `Store` trait has the new methods
+  `media_is_used`, `media_hash_is_used`, `set_public`, `live_draft`, `put_live_draft` and `delete_live_draft`; `list_revisions`, `recent_changes` and
   `media_is_published` take one more argument, and `upsert_user` takes whether the email address is verified. New:
   `Cms::delete_user`, which a host should call when it deletes an account, and `Identity::find_person`, which it
   needs so that people can be added to spaces by email. The specs are made with utoipa 6.

@@ -18,6 +18,7 @@ mod identity;
 mod images;
 mod import;
 mod listing;
+mod live;
 mod locales;
 mod mcp;
 mod media;
@@ -27,6 +28,7 @@ mod public;
 mod reading;
 mod revisions;
 mod schedule;
+mod shared_text;
 pub mod spaces;
 mod state;
 mod tree;
@@ -41,6 +43,7 @@ pub use events::{ContentEventBody, HEARTBEAT};
 pub use export::{ExportError, ExportReport, export};
 pub use identity::{BackLink, Identity, Principal};
 pub use import::{ImportError, ImportOptions, ImportProblem, ImportReport, import};
+pub use live::{LiveSaveBody, keep_live_drafts};
 pub use media::{DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings};
 pub use schedule::{CHECK_EVERY, PREVIEW_SECONDS, publish_due, run as run_schedules};
 pub use state::{AppState, CurrentModels, StateConfig, server_url as state_server_url};
@@ -290,6 +293,10 @@ fn collection_routes() -> Router<AppState> {
         .route(
             "/admin/api/collections/{collection}/entries/{id}/schedule",
             put(schedule::schedule_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/live",
+            get(live::connect).post(live::save).delete(live::discard),
         )
         .route(
             "/admin/api/collections/{collection}/entries/{id}/preview",

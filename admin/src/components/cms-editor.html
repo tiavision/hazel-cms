@@ -1,4 +1,5 @@
-<!-- An entry's form: one widget per field of the model, then Save, Publish, Unpublish and Delete.
+<!-- An entry's form: one widget per field of the model, then Save, Publish, Unpublish and Delete. Where the model
+     allows it (`live`), everyone who edits the entry shares the form: what one types, the others see (cms-live).
      `id` is the entry's id, `'new'` for a new one; `singleton` edits the model's one record instead.
      Shows the server's validation errors on their fields, takes in what someone else saves meanwhile
      (and lets the person choose where both changed the same), and asks before leaving with unsaved changes. A localized model edits the version in
@@ -7,7 +8,7 @@
      without it: people there read what is published, and everyone does once it is made public. A viewer (of the space, or of the CMS) gets the values to read, without the form. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
-       data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef(), sched: cms.scheduleForm(null), copied: '' }">
+       data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef(), sched: cms.scheduleForm(null), copied: '', here: cms.nobody(), place: cms.noPlace(), marks: cms.noMarks() }">
     <sn-resource name="cmsModel" src="/admin/api/models/{model}"
                  then="form = form.entry || form.type ? form : cms.newForm(form.parent, cms.newType($result, $url.type))"></sn-resource>
     <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}?locale={$url.locale || null}&space={$url.space || null}" when="!singleton && id && id != 'new'"
@@ -25,7 +26,13 @@
       <sn-event name="content" type="{ id: string }" resource="cmsSingle" op="refresh" when="$event.id == form.entry?.id && !cms.isSaving()"></sn-event>
       <sn-event name="reset" resource="cmsSingle" op="refresh"></sn-event>
     </sn-sync>
-    <cms-unsaved data-sn-with="{ dirty: cms.formDirty(form) }"></cms-unsaved>
+    <cms-unsaved data-sn-with="{ dirty: cms.losesEdits(form) }"></cms-unsaved>
+    <template data-sn-if="cms.liveUrl(cmsModel, form, $url.space) && cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
+      <cms-live data-sn-with="{ url: cms.liveUrl(cmsModel, form, $url.space), content: cms.contentOf(form), base: cms.baseContent(form), place }"
+                data-sn-on-news="form = cms.livedForm(form, $event.detail, cms.liveUrl(cmsModel, form, $url.space), cmsModel)"
+                data-sn-on-marks="marks = $event.detail"
+                data-sn-on-here="here = $event.detail; form = cms.hereForm(form, here)"></cms-live>
+    </template>
     <!-- One media picker for every media and Markdown field: `pick` says which field asked, and how. -->
     <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null, space: cms.isKept(cmsModel) ? $url.space || 'home' : '' }"
                       data-sn-on-choose="chosen = $event.detail; form.draft = cms.draftWithMedia(form.draft, pick, $event.detail.id); pick?.into == 'markdown' && run('cms-insert-media')"></cms-media-picker>
@@ -55,6 +62,7 @@
         <span data-tm-badge data-sn-text="l"></span>
       </template>
     </div>
+    <div role="status" data-sn-attr="{ hidden: !form.live || !cms.hereText(here) }"><span data-tm-badge data-tm-tone="info" data-sn-text="cms.hereText(here)"></span></div>
     <template data-sn-if="cms.shareLink(form.entry, cmsModel)">
       <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
         <span>Everyone can read what is published of this page at <a target="_blank" rel="noopener" data-sn-attr="{ href: cms.shareLink(form.entry, cmsModel) }" data-sn-text="cms.shareLink(form.entry, cmsModel)"></a></span>
@@ -187,6 +195,7 @@
         <template data-sn-for="f in cms.fieldsFor(cmsModel, form.type)" data-sn-key="f.name">
           <div data-sn-on-edit="form.draft[f.name] = $event.detail; errors = cms.withoutError(errors, f.name)"
                data-sn-on-pick="pick = $event.detail; openDialog('cms-media-picker')"
+               data-sn-on-cursor="place = cms.placeIn(f.name, $event.detail)"
                data-sn-on-linkto="linkField = $event.detail; linkTo = null; openDialog('cms-link-picker')">
             <template data-sn-if="f.widget == 'relation'">
               <cms-field-relation data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), titles: cmsRefs ?? {}, titleField: cms.titleFieldOf(cmsModels, f.relation), space: cms.spaceFor(cmsModels, f.relation, $url.space) }"></cms-field-relation>
@@ -198,8 +207,11 @@
               <template data-sn-else data-sn-if="f.widget == 'blocks'">
                 <cms-field-blocks data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), errors, media: cmsFormMedia ?? [], titles: cmsRefs ?? {}, models: cmsModels ?? [], space: $url.space ?? '' }"></cms-field-blocks>
               </template>
+              <template data-sn-else data-sn-if="f.widget == 'markdown'">
+                <cms-field-markdown data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), cursors: cms.cursorsIn(marks, f.name, form.draft[f.name]) }"></cms-field-markdown>
+              </template>
               <template data-sn-else>
-                <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', markdown: 'cms-field-markdown', tags: 'cms-field-tags', json: 'cms-field-json' }[f.widget]" data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name) }"></sn-component>
+                <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', tags: 'cms-field-tags', json: 'cms-field-json' }[f.widget]" data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name) }"></sn-component>
               </template>
             </template>
           </div>
@@ -211,6 +223,13 @@
             <input type="text" maxlength="500" placeholder="What changed? (optional)" data-sn-model="message">
           </label>
           <button data-sn-attr="{ 'data-tm-variant': !form.entry && cms.canPublishIn(cmsMe, cmsModel, cmsSpaces, $url.space) ? 'secondary' : null, disabled: !cmsModel || (!!form.entry && !cms.formDirty(form)) }" data-sn-text="form.entry ? 'Save draft' : 'Create draft'"></button>
+          <template data-sn-if="form.live && cms.formDirty(form)">
+            <button type="button" data-tm-variant="ghost"
+                    data-sn-confirm="here.people.length ? 'Go back to the last saved version? What was typed since is lost, also what others typed.' : 'Go back to the last saved version? What was typed since is lost.'"
+                    data-sn-call="cmsApi.discardLive(cms.liveUrl(cmsModel, form, $url.space))"
+                    data-sn-then="errors = cms.NO_ERRORS"
+                    data-sn-catch="errors = cms.formErrors($error)">Discard changes</button>
+          </template>
           <template data-sn-if="cmsModel && !form.entry && cms.canPublishIn(cmsMe, cmsModel, cmsSpaces, $url.space)">
             <button type="button"
                     data-sn-call="cmsApi.createAndPublish(cmsModel, singleton ?? false, form, message, cms.localeOf(cmsModel, $url.locale), $url.space ?? '')"
@@ -265,6 +284,7 @@
           </template>
         </div>
         <small role="status" data-tm-muted data-sn-text="form.arrived == 'added' && !form.conflicts.length ? 'Someone else saved this entry. Their changes were added to the form.' : ''"></small>
+        <small role="status" data-tm-muted data-sn-text="cms.liveText(form)"></small>
         <template data-sn-if="form.entry">
           <small data-tm-muted data-sn-text="'Last saved ' + cms.shortDate(form.entry.updated_at ?? '') + (form.entry.published_at ? ' · published ' + cms.shortDate(form.entry.published_at) : '')"></small>
         </template>
@@ -310,7 +330,7 @@
     <template data-sn-if="form.entry && !singleton && cms.hasMarkdown(cmsModel) && !cms.notTranslated($meta.cmsEntry.error)">
       <cms-backlinks data-sn-with="{ items: cmsBacklinks, loaded: !!$meta.cmsBacklinks.loadedAt }"></cms-backlinks>
     </template>
-    <cms-history data-sn-with="{ locked: !cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space), space: $url.space ?? '', model, id: cms.notTranslated($meta.cmsEntry.error) ? '' : form.entry?.id ?? '', locale: form.entry?.locale ?? '', singleton: singleton ?? false, rev: form.entry?.rev ?? 0, publishedAt: form.entry?.published_at ?? null, dirty: cms.formDirty(form), fields: cms.fieldsOf(cmsModel), titles: cmsRefs ?? {}, schema: cmsModel, models: cmsModels ?? [] }"
-                 data-sn-on-restored="form = cms.savedForm($event.detail); errors = cms.NO_ERRORS"></cms-history>
+    <cms-history data-sn-with="{ locked: !cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space), space: $url.space ?? '', model, id: cms.notTranslated($meta.cmsEntry.error) ? '' : form.entry?.id ?? '', locale: form.entry?.locale ?? '', singleton: singleton ?? false, rev: form.entry?.rev ?? 0, publishedAt: form.entry?.published_at ?? null, dirty: cms.formDirty(form), live: form.live ? cms.liveUrl(cmsModel, form, $url.space) : '', fields: cms.fieldsOf(cmsModel), titles: cmsRefs ?? {}, schema: cmsModel, models: cmsModels ?? [] }"
+                 data-sn-on-restored="form = cms.loadedForm(form, $event.detail, cmsModel); errors = cms.NO_ERRORS"></cms-history>
   </div>
 </template>

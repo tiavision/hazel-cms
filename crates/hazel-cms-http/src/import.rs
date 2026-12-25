@@ -1128,6 +1128,7 @@ async fn write_entry(
     let slug = crate::admin::ensure_slug(m, &mut data).map_err(|e| describe(&e))?;
     let revision = RevisionMeta {
         by_name: Some("Import".into()),
+        also_by: Vec::new(),
         message: Some("Imported".into()),
         keep: m.revisions_kept().unwrap_or(state.keep_revisions()),
     };

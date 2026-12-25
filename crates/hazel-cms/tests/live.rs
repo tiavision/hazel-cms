@@ -1,0 +1,525 @@
+//! Live editing over real WebSockets: two people in one text, what becomes a version and what does not, and who
+//! is kept out. The routes of a space are in `space_permissions.rs` too.
+
+mod common;
+
+use std::time::Duration;
+
+use axum::Router;
+use base64::Engine;
+use common::*;
+use futures_util::{SinkExt, StreamExt};
+use hazel_cms::{Role, SpaceRole};
+use http::{Method, StatusCode};
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use yrs::updates::decoder::Decode;
+use yrs::{Doc, GetString, Map, MapRef, OffsetKind, Options, Out, ReadTxn, StateVector, Text, Transact, Update};
+
+const FIELDS: &str = "
+kind: tree
+title_field: title
+slug_field: slug
+fields:
+  title: { type: string, required: true }
+  slug: { type: string }
+  body: { type: string, x-cms-widget: markdown }
+";
+
+type Who = [(&'static str, &'static str); 2];
+const ANN: Who = [("x-test-user", "ann"), ("x-test-role", "viewer")];
+const BEN: Who = [("x-test-user", "ben"), ("x-test-role", "viewer")];
+const EDITOR: Who = [("x-test-user", "ed"), ("x-test-role", "editor")];
+const ADMIN: Who = [("x-test-user", "root"), ("x-test-role", "admin")];
+
+struct Fixture {
+    cms: hazel_cms::Cms,
+    app: Router,
+    host: String,
+    space: String,
+    dir: tempfile::TempDir,
+}
+
+async fn cms(dir: &std::path::Path, live: bool) -> hazel_cms::Cms {
+    let model = |name: &str, extra: &str| hazel_cms::Model::from_yaml(name, &format!("{FIELDS}{extra}\n")).unwrap();
+    let blocks = "
+title_field: title
+fields:
+  title: { type: string }
+  parts:
+    type: array
+    x-cms-widget: blocks
+    items:
+      oneOf:
+        - { type: object, properties: { type: { const: note }, text: { type: string } }, required: [type] }
+      discriminator: { propertyName: type }
+";
+    hazel_cms::Cms::builder()
+        .models(vec![
+            model("pages", ""),
+            model("notes", "personal: true"),
+            model("wiki", "spaces: true"),
+            hazel_cms::Model::from_yaml("blocks", blocks).unwrap(),
+        ])
+        .database(hazel_cms::Database::path(dir.join("cms.db")))
+        .media(hazel_cms::Media::fs(dir.join("media")))
+        .identity(TestIdentity)
+        .space_creators(Role::Viewer)
+        .live_editing(live)
+        .build()
+        .await
+        .unwrap()
+}
+
+async fn serve(app: &Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let app = app.clone();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    host
+}
+
+async fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let cms = cms(dir.path(), true).await;
+    let app = cms.router();
+    let host = serve(&app).await;
+    let space = cms.create_space("Team", "ann", Some("Ann")).await.unwrap().id;
+    cms.add_space_member(&space, "ben", Some("Ben"), SpaceRole::Editor, "ann")
+        .await
+        .unwrap();
+    Fixture {
+        cms,
+        app,
+        host,
+        space,
+        dir,
+    }
+}
+
+impl Fixture {
+    fn wiki(&self) -> String {
+        format!("/admin/api/spaces/{}/collections/wiki/entries", self.space)
+    }
+
+    async fn page(&self, entries: &str, who: &Who) -> String {
+        let data = json!({ "data": { "title": "Plan", "body": "One two three." } });
+        let r = send(&self.app, Method::POST, entries, Some(data), who).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+        format!("{entries}/{}", r.body["id"].as_str().unwrap())
+    }
+
+    async fn call(&self, method: Method, uri: &str, body: Option<Value>, who: &Who) -> Res {
+        send(&self.app, method, uri, body, who).await
+    }
+
+    async fn read(&self, page: &str) -> Value {
+        self.call(Method::GET, page, None, &ANN).await.body
+    }
+
+    async fn revisions(&self, page: &str) -> Vec<Value> {
+        let r = self.call(Method::GET, &format!("{page}/revisions"), None, &ANN).await;
+        r.body["items"].as_array().unwrap().clone()
+    }
+
+    async fn join(&self, page: &str, who: &Who) -> Editor {
+        Editor::open(&self.host, &format!("{page}/live"), who).await.unwrap()
+    }
+}
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connects as a browser on `origin` would. The error is the status of the refusal.
+async fn connect(host: &str, path: &str, who: &[(&'static str, &str)], origin: Option<&str>) -> Result<Socket, u16> {
+    let mut req = format!("ws://{host}{path}").into_client_request().unwrap();
+    for (k, v) in who {
+        req.headers_mut().insert(*k, v.parse().unwrap());
+    }
+    if let Some(o) = origin {
+        req.headers_mut().insert("origin", o.parse().unwrap());
+    }
+    match tokio_tungstenite::connect_async(req).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(tungstenite::Error::Http(r)) => Err(r.status().as_u16()),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// What the page editor is to the server.
+struct Editor {
+    socket: Socket,
+    doc: Doc,
+    data: MapRef,
+    id: String,
+    /// Names of who is here, as last heard.
+    people: Vec<String>,
+}
+
+fn doc() -> Doc {
+    Doc::with_options(Options {
+        offset_kind: OffsetKind::Utf16,
+        ..Options::default()
+    })
+}
+
+impl Editor {
+    async fn open(host: &str, path: &str, who: &Who) -> Result<Editor, u16> {
+        let mut socket = connect(host, path, who, Some(&format!("http://{host}"))).await?;
+        let hello = match next(&mut socket).await {
+            Some(Message::Text(t)) => serde_json::from_str::<Value>(&t).unwrap(),
+            m => panic!("no hello: {m:?}"),
+        };
+        assert_eq!(hello["type"], "hello");
+        let doc = doc();
+        let data = doc.get_or_insert_map("data");
+        let mut e = Editor {
+            socket,
+            doc,
+            data,
+            id: hello["doc"].as_str().unwrap().to_owned(),
+            people: Vec::new(),
+        };
+        while !e.take().await {}
+        Ok(e)
+    }
+
+    /// Takes in one message; whether it was a change of the text.
+    async fn take(&mut self) -> bool {
+        match next(&mut self.socket).await {
+            Some(Message::Binary(b)) => {
+                let update = Update::decode_v1(&b).unwrap();
+                self.doc.transact_mut().apply_update(update).unwrap();
+                true
+            }
+            Some(Message::Text(t)) => {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                if v["type"] == "people" {
+                    self.people = v["people"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|p| p["id"].as_str().unwrap().to_owned())
+                        .collect();
+                }
+                false
+            }
+            m => panic!("the connection ended: {m:?}"),
+        }
+    }
+
+    fn body(&self) -> String {
+        let txn = self.doc.transact();
+        match self.data.get(&txn, "body") {
+            Some(Out::YText(t)) => t.get_string(&txn),
+            other => panic!("no body: {other:?}"),
+        }
+    }
+
+    /// Inserts `text` into the body, without sending it.
+    fn write(&self, at: u32, text: &str) -> Vec<u8> {
+        let Some(Out::YText(body)) = self.data.get(&self.doc.transact(), "body") else {
+            panic!("no body")
+        };
+        let mut txn = self.doc.transact_mut();
+        body.insert(&mut txn, at, text);
+        txn.encode_update_v1()
+    }
+
+    async fn type_in(&mut self, at: u32, text: &str) {
+        let update = self.write(at, text);
+        self.socket.send(Message::binary(update)).await.unwrap();
+    }
+
+    async fn sees(&mut self, body: &str) {
+        while self.body() != body {
+            self.take().await;
+        }
+    }
+
+    /// The code the server closes the connection with.
+    async fn end(&mut self) -> u16 {
+        loop {
+            match next(&mut self.socket).await {
+                Some(Message::Close(Some(f))) => return f.code.into(),
+                Some(Message::Binary(_) | Message::Text(_)) => {}
+                m => panic!("ended without a reason: {m:?}"),
+            }
+        }
+    }
+}
+
+async fn next(socket: &mut Socket) -> Option<Message> {
+    loop {
+        let m = tokio::time::timeout(Duration::from_secs(10), socket.next())
+            .await
+            .expect("the server says something");
+        match m {
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            Some(Ok(m)) => return Some(m),
+            _ => return None,
+        }
+    }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+#[tokio::test]
+async fn two_people_write_one_text_and_a_save_names_both() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut ann = f.join(&page, &ANN).await;
+    // The same page through the other address of a space.
+    let id = page.rsplit('/').next().unwrap();
+    let other = format!("/admin/api/collections/wiki/entries/{id}/live?space={}", f.space);
+    let mut ben = Editor::open(&f.host, &other, &BEN).await.unwrap();
+    while ann.people != ["ann", "ben"] {
+        ann.take().await;
+    }
+    assert_eq!(ann.id, ben.id);
+    ann.type_in(0, "😀 ").await;
+    ben.type_in(14, " Four.").await;
+    ann.sees("😀 One two three. Four.").await;
+    ben.sees("😀 One two three. Four.").await;
+
+    // Kept, but no version, and nobody else sees it.
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    assert_eq!(f.revisions(&page).await.len(), 1);
+    assert_eq!(f.read(&page).await["data"]["body"], "One two three.");
+
+    // The save has what Ann typed a moment ago, even when it is not there yet.
+    let late = ann.write(0, "Late ");
+    let body = json!({ "doc": ann.id, "update": base64(&late), "message": "Together" });
+    let r = f.call(Method::POST, &format!("{page}/live"), Some(body), &ANN).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["data"]["body"], "Late 😀 One two three. Four.");
+    ben.sees("Late 😀 One two three. Four.").await;
+    let all = f.revisions(&page).await;
+    assert_eq!(all.len(), 2);
+    assert_eq!(
+        (&all[0]["created_by"], &all[0]["message"]),
+        (&json!("ann"), &json!("Together"))
+    );
+    assert_eq!(all[0]["also_by"], json!(["ben"]), "{}", all[0]);
+
+    // Nothing new: no version.
+    let r = f
+        .call(Method::POST, &format!("{page}/live"), Some(json!({})), &BEN)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(f.revisions(&page).await.len(), 2);
+
+    drop(ben);
+    while ann.people != ["ann"] {
+        ann.take().await;
+    }
+}
+
+#[tokio::test]
+async fn a_save_from_elsewhere_joins_and_a_discard_goes_back_to_it() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut ann = f.join(&page, &ANN).await;
+    ann.type_in(14, " Four.").await;
+    let mut h = BEN.to_vec();
+    h.push(("if-match", "1"));
+    let r = send(
+        &f.app,
+        Method::PATCH,
+        &page,
+        Some(json!({ "data": { "body": "1 two three." } })),
+        &h,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    ann.sees("1 two three. Four.").await;
+
+    let r = f.call(Method::DELETE, &format!("{page}/live"), None, &ANN).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    ann.sees("1 two three.").await;
+    assert_eq!(f.revisions(&page).await.len(), 2);
+
+    let r = f.call(Method::DELETE, &page, None, &ANN).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert_eq!(ann.end().await, 4404);
+}
+
+#[tokio::test]
+async fn what_was_typed_outlives_the_connection_and_the_server() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut ann = f.join(&page, &ANN).await;
+    let first = ann.id.clone();
+    ann.type_in(14, " Four.").await;
+    ann.socket.close(None).await.unwrap();
+    while next(&mut ann.socket).await.is_some() {}
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let again = cms(f.dir.path(), true).await;
+    let host = serve(&again.router()).await;
+    let ben = Editor::open(&host, &format!("{page}/live"), &BEN).await.unwrap();
+    assert_eq!(ben.id, first);
+    assert_eq!(ben.body(), "One two three. Four.");
+    // Ben saves what Ann typed.
+    let r = send(
+        &again.router(),
+        Method::POST,
+        &format!("{page}/live"),
+        Some(json!({})),
+        &BEN,
+    )
+    .await;
+    assert_eq!(r.body["data"]["body"], "One two three. Four.", "{}", r.body);
+
+    // A copy of another text cannot be saved into this one.
+    let body = json!({ "doc": "other", "update": "" });
+    let r = send(&again.router(), Method::POST, &format!("{page}/live"), Some(body), &BEN).await;
+    assert_eq!(
+        (r.status, &r.body["code"]),
+        (StatusCode::CONFLICT, &json!("live_restarted"))
+    );
+}
+
+#[tokio::test]
+async fn only_who_may_save_gets_in() {
+    let f = fixture().await;
+    let shared = f.page(&f.wiki(), &ANN).await;
+    let live = format!("{shared}/live");
+    let own = format!("http://{}", f.host);
+    let own = Some(own.as_str());
+    let refused = async |who: &[(&'static str, &str)], path: &str, origin: Option<&str>| {
+        connect(&f.host, path, who, origin).await.err()
+    };
+    f.cms
+        .add_space_member(&f.space, "vic", None, SpaceRole::Viewer, "ann")
+        .await
+        .unwrap();
+    let vic: Who = [("x-test-user", "vic"), ("x-test-role", "editor")];
+
+    // Other sites, and programs that do not say who they are.
+    assert_eq!(refused(&ANN, &live, Some("https://evil.example")).await, Some(403));
+    assert_eq!(refused(&ANN, &live, Some("null")).await, Some(403));
+    assert_eq!(refused(&ANN, &live, None).await, Some(403));
+    assert_eq!(refused(&[("x-test-anonymous", "1")], &live, own).await, Some(401));
+    // Only reads there; not a member; not even as an admin.
+    assert_eq!(refused(&vic, &live, own).await, Some(403));
+    assert_eq!(refused(&EDITOR, &live, own).await, Some(404));
+    assert_eq!(refused(&ADMIN, &live, own).await, Some(404));
+    // The id alone opens nothing: not outside of the space, and not from another one.
+    let id = shared.rsplit('/').next().unwrap();
+    let mine = f.cms.create_space("Mine", "ed", None).await.unwrap().id;
+    for path in [
+        format!("/admin/api/collections/wiki/entries/{id}/live"),
+        format!("/admin/api/collections/wiki/entries/{id}/live?space={mine}"),
+        format!("/admin/api/collections/pages/entries/{id}/live"),
+        format!("/admin/api/spaces/{mine}/collections/wiki/entries/{id}/live"),
+    ] {
+        assert_eq!(refused(&EDITOR, &path, own).await, Some(404), "{path}");
+    }
+
+    // A personal page is its owner's alone.
+    let note = f.page("/admin/api/collections/notes/entries", &ANN).await;
+    assert_eq!(f.join(&note, &ANN).await.body(), "One two three.");
+    assert_eq!(refused(&ADMIN, &format!("{note}/live"), own).await, Some(404));
+
+    // Keys save with PATCH.
+    let (_, key) = f
+        .cms
+        .create_api_key("k", vec!["read:drafts".into(), "write:*".into()])
+        .await
+        .unwrap();
+    let page = f.page("/admin/api/collections/pages/entries", &EDITOR).await;
+    let bearer = format!("Bearer {key}");
+    assert_eq!(
+        refused(&[("authorization", &bearer)], &format!("{page}/live"), own).await,
+        Some(403)
+    );
+    assert_eq!(refused(&BEN, &format!("{page}/live"), own).await, Some(403));
+    assert_eq!(f.join(&page, &EDITOR).await.body(), "One two three.");
+
+    // Not a WebSocket.
+    let r = f.call(Method::GET, &live, None, &ANN).await;
+    assert_eq!(
+        (r.status, &r.body["code"]),
+        (StatusCode::UPGRADE_REQUIRED, &json!("websocket_required"))
+    );
+
+    // Content blocks are saved with PATCH, and so is everything when live editing is off.
+    let data = json!({ "data": { "title": "B" } });
+    let r = f
+        .call(
+            Method::POST,
+            "/admin/api/collections/blocks/entries",
+            Some(data),
+            &EDITOR,
+        )
+        .await;
+    let path = format!(
+        "/admin/api/collections/blocks/entries/{}/live",
+        r.body["id"].as_str().unwrap()
+    );
+    assert_eq!(refused(&EDITOR, &path, own).await, Some(404));
+    let off = cms(f.dir.path(), false).await.router();
+    let host = serve(&off).await;
+    let origin = format!("http://{host}");
+    assert_eq!(connect(&host, &live, &ANN, Some(&origin)).await.err(), Some(404));
+}
+
+#[tokio::test]
+async fn who_loses_the_right_is_out_at_once() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut ann = f.join(&page, &ANN).await;
+    let mut ben = f.join(&page, &BEN).await;
+    let role = |r: SpaceRole| f.cms.set_space_role(&f.space, "ben", r, "ann");
+    role(SpaceRole::Viewer).await.unwrap();
+    assert_eq!(ben.end().await, 4403);
+
+    role(SpaceRole::Editor).await.unwrap();
+    let mut ben = f.join(&page, &BEN).await;
+    f.cms.remove_space_member(&f.space, "ben", "ann").await.unwrap();
+    // What he sends now, before he hears of it, does not arrive.
+    let update = ben.write(0, "Nonsense ");
+    let _ = ben.socket.send(Message::binary(update)).await;
+    assert_eq!(ben.end().await, 4403);
+    ann.type_in(0, "Still ").await;
+    let r = f
+        .call(
+            Method::POST,
+            &format!("{page}/live"),
+            Some(json!({"doc": ann.id})),
+            &ANN,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(!r.body["data"]["body"].as_str().unwrap().contains("Nonsense"));
+}
+
+#[tokio::test]
+async fn nonsense_ends_the_connection_and_changes_nothing() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut ann = f.join(&page, &ANN).await;
+    for bad in [Message::binary(vec![255u8; 40]), Message::text("{\"type\":\"other\"}")] {
+        let mut ben = f.join(&page, &BEN).await;
+        ben.socket.send(bad).await.unwrap();
+        assert_eq!(ben.end().await, 4400);
+    }
+    // Fields the model does not have, and values that do not fit, are typed, but not saved.
+    let update = {
+        let mut txn = ann.doc.transact_mut();
+        ann.data.insert(&mut txn, "secret", "x");
+        ann.data.insert(&mut txn, "title", 5);
+        txn.encode_update_v1()
+    };
+    ann.socket.send(Message::binary(update)).await.unwrap();
+    let all = ann.doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let body = json!({ "doc": ann.id, "update": base64(&all) });
+    let r = f.call(Method::POST, &format!("{page}/live"), Some(body), &ANN).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+    assert_eq!(f.revisions(&page).await.len(), 1);
+}

@@ -1,0 +1,38 @@
+<!-- Shares the form with everyone else who edits the entry (src/live.ts). Renders nothing: `news` says what
+     changed elsewhere, for the form to take in, `here` who else is editing, and whether the connection holds, and
+     `marks` where they write. `place` is where this person does.
+     `url` is the entry's (`cms.liveUrl`), `content` what the form says, `base` the entry as last saved. -->
+<template data-sn-props="{ url: string; content: CmsContent; base: CmsContent; place: CmsPlace | null }" data-sn-emits="{ news: CmsLiveNews; here: CmsHere; marks: CmsMarks }">
+  <span hidden></span>
+</template>
+
+<script lang="ts">
+  import { LiveSession } from '../live';
+  import { CmsLiveComponent } from './cms-live.html';
+
+  export class CmsLive extends CmsLiveComponent {
+    #session: LiveSession | null = null;
+
+    connected() { this.#open(); }
+    propsChanged() {
+      if (this.#session?.url != this.props.url) this.#open();
+      else {
+        this.#session.edit(this.props.content, this.props.base);
+        this.#session.point(this.props.place);
+      }
+    }
+    disconnected() {
+      this.#session?.close();
+      this.#session = null;
+    }
+    #open() {
+      this.#session?.close();
+      const { url, base, content } = this.props;
+      this.#session = new LiveSession(url, base, content, {
+        news: (n) => this.emit('news', n),
+        here: (h) => this.emit('here', h),
+        marks: (m) => this.emit('marks', m),
+      });
+    }
+  }
+</script>

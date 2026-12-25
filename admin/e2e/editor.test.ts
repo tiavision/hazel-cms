@@ -37,9 +37,11 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A tab signed in as `user`, failing the test on any script error. */
-async function signedIn(user: string): Promise<{ page: Page; done: () => void }> {
+/** A tab signed in as `user`, failing the test on any script error. Without `live`, as behind a proxy that lets no
+ *  WebSocket through: what others save is merged then (live editing itself is in live.test.ts). */
+async function signedIn(user: string, live = true): Promise<{ page: Page; done: () => void }> {
   const page = await browser.newPage();
+  if (!live) await page.routeWebSocket(/\/live/, (ws) => ws.close());
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // Something the admin's Content-Security-Policy refused.
@@ -64,7 +66,7 @@ test('signed out, the admin sends you to the host app\'s sign-in and back', asyn
 });
 
 test('an editor creates, edits and saves a page, with validation errors and a conflict', async () => {
-  const { page, done } = await signedIn('eli');
+  const { page, done } = await signedIn('eli', false);
   await page.getByRole('navigation').getByRole('link', { name: 'Pages' }).click();
   await page.getByRole('button', { name: 'New' }).click();
   await page.waitForURL(/\/cms\/admin\/c\/pages\/new$/);
@@ -249,8 +251,8 @@ test('an editor creates, edits and saves a page, with validation errors and a co
 });
 
 test('two people edit one page: what each saves reaches the other, and saves at the same time are merged', async () => {
-  const eli = await signedIn('eli');
-  const ana = await signedIn('ana');
+  const eli = await signedIn('eli', false);
+  const ana = await signedIn('ana', false);
   const made = await eli.page.request.post(`${ORIGIN}/cms/admin/api/collections/pages/entries`, {
     headers: { 'X-CMS-Request': '1' },
     data: { data: { title: 'Shared', slug: 'shared-page', body: 'The first part.\n\nThe second part.' } },
@@ -351,14 +353,16 @@ test('the history lists every save, shows an old revision and restores it as the
   await history.getByRole('button', { name: 'Hide revision 1' }).click();
   await expect.poll(() => shown.count()).toBe(0);
 
-  // Not while there are unsaved edits.
+  // Edits that are not saved go with it: the question says so (and is answered with yes here).
+  const asked: string[] = [];
+  page.on('dialog', (d) => asked.push(d.message()));
   await page.getByLabel('Summary').fill('Unsaved.');
-  expect(await history.getByRole('button', { name: 'Restore revision 1' }).isDisabled()).toBe(true);
-  await page.getByLabel('Summary').fill('Third, not published.');
+  await page.getByText('not saved as a version yet').waitFor();
 
   // Restored: a new draft revision; the public copy waits for Publish.
   await history.getByRole('button', { name: 'Restore revision 1' }).click();
   await expect.poll(() => page.getByLabel('Summary').inputValue()).toBe('First.');
+  expect(asked).toEqual([expect.stringContaining('What was typed since the last save is lost')]);
   await expect.poll(() => history.getByRole('listitem').count()).toBe(4);
   const entry = await api(page, `/collections/pages/entries/${id}`);
   expect([entry.rev, entry.data.summary, entry.changed]).toEqual([4, 'First.', true]);

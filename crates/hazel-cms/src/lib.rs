@@ -80,6 +80,7 @@ pub mod openapi {
             search_mode: Default::default(),
             webhook_debounce: Default::default(),
             space_creators: None,
+            live_editing: false,
             mcp: false,
             locales: Vec::new(),
             time_zone: Default::default(),

@@ -481,6 +481,7 @@ async fn singletons(store: &dyn Store) {
 async fn revisions(store: &dyn Store) {
     let keep3 = RevisionMeta {
         by_name: Some("Ana".into()),
+        also_by: Vec::new(),
         message: None,
         keep: Some(3),
     };

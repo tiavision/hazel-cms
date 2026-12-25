@@ -31,8 +31,14 @@ export type {
   Comparison as CmsComparison,
   Change as CmsChange,
   Space as CmsSpace,
+  Content as CmsContent,
+  LiveNews as CmsLiveNews,
+  Here as CmsHere,
+  Place as CmsPlace,
+  Marks as CmsMarks,
 } from './model';
 export type { Saved as CmsSaved } from './api';
+export type { RtCursor as CmsCursor } from '@tiavision/sinter-richtext';
 export type { Move, DropMove } from '@tiavision/sinter-alloy';
 
 /** `GET /auth/providers` */

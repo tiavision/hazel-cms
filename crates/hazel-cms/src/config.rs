@@ -48,6 +48,9 @@ pub struct Config {
     pub webhooks: WebhooksConfig,
     /// Shared spaces (`[cms.spaces]`).
     pub spaces: SpacesConfig,
+    /// People who edit one entry at the same time see each other type, over a WebSocket. Off, their
+    /// changes are merged when they save.
+    pub live_editing: bool,
     /// The read-only MCP endpoint for AI agents (`[cms.mcp]`).
     pub mcp: McpConfig,
     /// The content languages, the default first, e.g. `["en", "de"]`. Models with
@@ -132,6 +135,7 @@ impl Default for Config {
             search: SearchConfig::default(),
             webhooks: WebhooksConfig::default(),
             spaces: SpacesConfig::default(),
+            live_editing: true,
             mcp: McpConfig::default(),
             locales: Vec::new(),
             time_zone: None,

@@ -84,7 +84,10 @@ WantedBy=multi-user.target
 
 Terminate TLS at the proxy and forward to `listen`. The live-update streams
 (`/api/v1/events`, `/admin/api/events`) are long-lived server-sent events: the proxy must not
-buffer them. Caddy needs nothing extra:
+buffer them. Editing an entry together uses a WebSocket
+(`/admin/api/collections/…/live`): the proxy has to pass it on, and the host people use as `Host` or `X-Forwarded-Host`
+(or set `cms.public_url`), as the CMS accepts WebSockets only from its own pages. Without it people can still edit, but not see
+each other type. Caddy needs nothing extra:
 
 ```
 cms.example.com {
@@ -95,10 +98,17 @@ cms.example.com {
 nginx:
 
 ```nginx
+map $http_upgrade $connection_upgrade {  # in the http block
+    default upgrade;
+    ''      close;
+}
+
 location / {
     proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host $host;
     proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;        # editing together
+    proxy_set_header Connection $connection_upgrade;
     proxy_buffering off;          # event streams
     proxy_read_timeout 1h;
     client_max_body_size 25m;     # cms.media.max_size_mb plus the form around it

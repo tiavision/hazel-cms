@@ -27,6 +27,10 @@ models_dir = "models"
 # keep_revisions = 50
 # Days the event log keeps changes, for "Recent changes" and event streams that reconnect (0 = keep all).
 # event_retention_days = 30
+
+# People who edit an entry at the same time see each other type (over a WebSocket, which a proxy has to pass on).
+# false: what they save is merged instead.
+# live_editing = true
 # The key that encrypts webhook signing secrets: 32 bytes in base64 (openssl rand -base64 32).
 # Best set from the environment: HAZEL_CMS__SECRET_KEY. Without it, the key is kept in
 # secret_key_file (default: data_dir/hazel-cms.key), created on first start.

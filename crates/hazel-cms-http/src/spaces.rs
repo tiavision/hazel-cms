@@ -204,6 +204,10 @@ pub(crate) async fn collections(state: AppState, inner: Router, req: Request) ->
     *inside.method_mut() = parts.method;
     *inside.uri_mut() = uri;
     *inside.headers_mut() = parts.headers;
+    // What a WebSocket takes the connection over with.
+    if let Some(upgrade) = parts.extensions.remove::<hyper::upgrade::OnUpgrade>() {
+        inside.extensions_mut().insert(upgrade);
+    }
     // Nothing else is passed on: the path parameters of this route are not those of the other.
     inside.extensions_mut().insert(Entered(access));
     match inner.oneshot(inside).await {
@@ -358,6 +362,7 @@ pub async fn rename(state: &AppState, space: &str, name: &str) -> Result<Space, 
 pub async fn delete(state: &AppState, space: &str, by: &str) -> Result<SpaceData, SpaceError> {
     let space = state.store().get_space(space).await?.ok_or(SpaceError::NoSpace)?;
     let gone = state.store().delete_space(&space.scope).await?;
+    state.access_changed();
     delete_files(state, &gone).await;
     state
         .audit(
@@ -413,6 +418,7 @@ pub async fn set_role(
         .set_space_role(space, user, role)
         .await
         .map_err(member_error)?;
+    state.access_changed();
     audit_owner(state, by, space, user, was_owner, role == SpaceRole::Owner).await;
     Ok(member)
 }
@@ -425,6 +431,7 @@ pub async fn remove_member(state: &AppState, space: &str, user: &str, by: &str) 
         .remove_space_member(space, user)
         .await
         .map_err(member_error)?;
+    state.access_changed();
     audit_owner(state, by, space, user, was_owner, false).await;
     Ok(())
 }
@@ -449,6 +456,7 @@ async fn audit_owner(state: &AppState, by: &str, space: &str, user: &str, was: b
 /// Deletes the personal space of `user`: their own entries and files. They stay in shared spaces.
 pub async fn delete_personal(state: &AppState, user: &str) -> Result<SpaceData, StoreError> {
     let gone = state.store().delete_space(user).await?;
+    state.access_changed();
     delete_files(state, &gone).await;
     Ok(gone)
 }
@@ -474,6 +482,7 @@ pub async fn delete_user(state: &AppState, user: &str) -> Result<SpaceData, Stor
         store.delete_user(&u.id).await?;
     }
     let gone = store.delete_person(user).await?;
+    state.access_changed();
     delete_files(state, &gone).await;
     Ok(gone)
 }

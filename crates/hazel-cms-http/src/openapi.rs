@@ -1261,6 +1261,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
         let sc = &mut spec["components"]["schemas"];
         sc["MoveBody"] = crate::tree::move_body_schema();
         schedule_schemas(sc);
+        sc["LiveSave"] = live_save_schema();
         sc["RevisionSummary"] = revision_summary_schema();
         sc["RevisionList"] = json!({
             "type": "object",
@@ -1477,6 +1478,9 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             }
         }
         revision_ops(paths, &item, &t, &m.label, vec![id_param()], &entry, &tags);
+        if crate::live::any_live(m) {
+            live_ops(paths, &item, &t, &m.label, vec![id_param()], &entry, &tags);
+        }
         if m.localized {
             paths[format!("{item}/translations")]["post"] = json!({
                 "operationId": format!("translate{t}"),
@@ -1636,11 +1640,12 @@ fn tree_ops(paths: &mut Value, base: &str, t: &str, label: &str, params: Vec<Val
 fn revision_summary_schema() -> Value {
     json!({
         "type": "object",
-        "required": ["rev", "created_by", "by_name", "created_at", "published", "current", "live", "message"],
+        "required": ["rev", "created_by", "by_name", "also_by", "created_at", "published", "current", "live", "message"],
         "properties": {
             "rev": { "type": "integer" },
             "created_by": { "type": "string", "description": "Who saved it." },
             "by_name": { "type": ["string", "null"], "description": "Their display name when they saved it." },
+            "also_by": { "type": "array", "items": { "type": "string" }, "description": "Others who typed in it, when several people edited the entry live." },
             "created_at": timestamp(false),
             "published": { "type": "boolean", "description": "Whether this revision was ever published. Published revisions are never pruned." },
             "current": { "type": "boolean", "description": "Whether this is the current draft." },
@@ -1709,6 +1714,59 @@ fn revision_ops(paths: &mut Value, base: &str, t: &str, label: &str, params: Vec
             "409": resp_ref("Conflict"),
             "422": resp_ref("ValidationFailed"),
         },
+    });
+}
+
+fn live_save_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "doc": { "type": ["string", "null"], "description": "The shared text the caller has a copy of (`doc` in `hello`). Needed with `update`." },
+            "update": { "type": ["string", "null"], "description": "What the caller typed and the server may not have yet, as a Yjs update in base64." },
+            "message": { "type": ["string", "null"], "maxLength": 500, "description": "An edit summary for the history." },
+        },
+        "additionalProperties": false,
+    })
+}
+
+/// `…/live` under `base`.
+fn live_ops(paths: &mut Value, base: &str, t: &str, label: &str, params: Vec<Value>, entry: &Value, tags: &Value) {
+    let p = format!("{base}/live");
+    paths[&p]["get"] = json!({
+        "operationId": format!("live{t}"),
+        "summary": format!("Edit {label} live"),
+        "description": "A WebSocket, for people who may save the entry (not for API keys). The server sends `hello` as JSON (`doc`, `connection`, `people`), then the shared text as a Yjs update. Binary messages are Yjs updates, in both directions; JSON messages are `people` and `got` (a change has arrived), from the server, and `cursor`. What is typed is kept, but becomes a revision only with `POST`. 404 when live editing is off, or the entry has content blocks.",
+        "tags": tags,
+        "parameters": params.clone(),
+        "responses": {
+            "101": { "description": "The connection is a WebSocket now" },
+            "404": resp_ref("NotFound"),
+            "426": { "description": "Not a WebSocket request", "content": json_content(schema_ref("ErrorBody")) },
+        },
+    });
+    paths[&p]["post"] = json!({
+        "operationId": format!("saveLive{t}"),
+        "summary": format!("Save the shared text of {label} as a revision"),
+        "description": "Saves what everyone typed. The revision names them all. Answers with the entry; without changes, no revision is made. 409 when the shared text is not the one the caller has a copy of.",
+        "tags": tags,
+        "parameters": params.clone(),
+        "requestBody": { "required": true, "content": json_content(schema_ref("LiveSave")) },
+        "responses": {
+            "200": ok_json("Saved", entry.clone(), true),
+            "400": resp_ref("BadRequest"),
+            "404": resp_ref("NotFound"),
+            "409": { "description": "The shared text was started again (`live_restarted`)", "content": json_content(schema_ref("ErrorBody")) },
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
+    paths[&p]["delete"] = json!({
+        "operationId": format!("discardLive{t}"),
+        "summary": format!("Discard what was typed into {label} since the last save"),
+        "description": "For everyone who edits it. What was saved stays.",
+        "tags": tags,
+        "parameters": params,
+        "responses": { "204": { "description": "Discarded" }, "404": resp_ref("NotFound") },
     });
 }
 
@@ -2074,6 +2132,15 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         });
     }
     revision_ops(
+        paths,
+        item,
+        "Entry",
+        "an entry",
+        vec![coll.clone(), id_param()],
+        &entry_ref,
+        &tags,
+    );
+    live_ops(
         paths,
         item,
         "Entry",

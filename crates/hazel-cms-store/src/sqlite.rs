@@ -258,8 +258,7 @@ fn join_path(parent: Option<&str>, slug: &str) -> String {
     }
 }
 
-const REVISION_COLUMNS: &str =
-    "entry_id, collection, rev, data, slug, parent_id, created_by, by_name, created_at, published, message, page_type";
+const REVISION_COLUMNS: &str = "entry_id, collection, rev, data, slug, parent_id, created_by, by_name, also_by, created_at, published, message, page_type";
 
 #[derive(sqlx::FromRow)]
 struct RevisionRow {
@@ -271,6 +270,7 @@ struct RevisionRow {
     parent_id: Option<String>,
     created_by: String,
     by_name: Option<String>,
+    also_by: Option<String>,
     created_at: String,
     published: bool,
     message: Option<String>,
@@ -289,6 +289,10 @@ impl TryFrom<RevisionRow> for Revision {
             parent_id: r.parent_id,
             created_by: r.created_by,
             by_name: r.by_name,
+            also_by: r
+                .also_by
+                .and_then(|n| serde_json::from_str(&n).ok())
+                .unwrap_or_default(),
             created_at: r.created_at,
             published: r.published,
             message: r.message,
@@ -311,7 +315,7 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
     let data = serde_json::to_string(&e.data).expect("JSON serializes");
     sqlx::query(
         "INSERT INTO hazel_revisions (entry_id, collection, rev, data, slug, parent_id, created_by, by_name, \
-         created_at, message, page_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         also_by, created_at, message, page_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&e.row_id)
     .bind(&e.collection)
@@ -321,6 +325,7 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
     .bind(&e.parent_id)
     .bind(&e.updated_by)
     .bind(&meta.by_name)
+    .bind((!meta.also_by.is_empty()).then(|| serde_json::to_string(&meta.also_by).expect("JSON serializes")))
     .bind(&e.updated_at)
     .bind(&meta.message)
     .bind(&e.page_type)
@@ -1736,6 +1741,24 @@ impl Store for SqliteStore {
         .fetch_optional(&mut *conn)
         .await?;
         found.map(|r| revision_of(r, entry_id)).transpose()
+    }
+
+    async fn live_draft(&self, row_id: &str) -> Result<Option<LiveDraft>> {
+        crate::sqlite_live::get(&self.pool, row_id).await
+    }
+
+    async fn put_live_draft(&self, draft: LiveDraft) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        crate::sqlite_live::put(&mut tx, &draft).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn delete_live_draft(&self, row_id: &str) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        crate::sqlite_live::delete(&mut tx, row_id).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn published_ids(&self, ids: &[String]) -> Result<std::collections::HashSet<String>> {

@@ -29,6 +29,7 @@ fn summary(r: &Revision, current: &Entry) -> Value {
         "rev": r.rev,
         "created_by": r.created_by,
         "by_name": r.by_name,
+        "also_by": r.also_by,
         "created_at": r.created_at,
         "published": r.published,
         "current": r.rev == current.rev,

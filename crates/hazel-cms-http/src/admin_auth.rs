@@ -302,6 +302,7 @@ pub async fn update_user(
         }
     }
     let user = state.store().set_user_role(&id, role, collections.clone()).await?;
+    state.access_changed();
     state
         .audit(
             &access.id,

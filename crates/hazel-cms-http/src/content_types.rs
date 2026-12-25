@@ -277,7 +277,7 @@ pub async fn put_model(
         }
     };
 
-    let info = model_info(&new, state.locales(), Some(&definition));
+    let info = model_info(&state, &new, Some(&definition));
     // Compile what the change would serve, so a dry run fails exactly where saving would.
     let prepared = state
         .prepare_models(models, stored)

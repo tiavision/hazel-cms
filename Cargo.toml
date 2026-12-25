@@ -17,7 +17,7 @@ hazel-cms-store = { path = "crates/hazel-cms-store", version = "0.2.0" }
 hazel-cms-http = { path = "crates/hazel-cms-http", version = "0.2.0", default-features = false }
 
 async-trait = "0.1"
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path", "original-uri", "multipart"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path", "original-uri", "multipart", "ws"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = { version = "0.3", default-features = false }
@@ -44,6 +44,10 @@ tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 ulid = "1"
+yrs = { version = "0.28", features = ["sync"] }
+similar = "3"
+hyper = "1"
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
 utoipa = { version = "6", features = ["preserve_order"] }
 tempfile = "3"
 

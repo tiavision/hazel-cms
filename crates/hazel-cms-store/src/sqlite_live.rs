@@ -1,0 +1,70 @@
+//! What people are typing into an entry together (live editing), kept until it is saved.
+
+use sqlx::SqlitePool;
+
+use crate::types::LiveDraft;
+use crate::{Result, StoreError};
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    entry_id: String,
+    doc: String,
+    state: Vec<u8>,
+    base: Vec<u8>,
+    content: String,
+    people: String,
+    updated_at: String,
+}
+
+pub(crate) async fn get(pool: &SqlitePool, row_id: &str) -> Result<Option<LiveDraft>> {
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT entry_id, doc, state, base, content, people, updated_at FROM hazel_live_drafts WHERE entry_id = ?",
+    )
+    .bind(row_id)
+    .fetch_optional(pool)
+    .await?;
+    let corrupt = |e: serde_json::Error| StoreError::Corrupt(e.to_string());
+    row.map(|r| {
+        Ok(LiveDraft {
+            content: serde_json::from_str(&r.content).map_err(corrupt)?,
+            people: serde_json::from_str(&r.people).map_err(corrupt)?,
+            row_id: r.entry_id,
+            doc: r.doc,
+            state: r.state,
+            base: r.base,
+            updated_at: r.updated_at,
+        })
+    })
+    .transpose()
+}
+
+pub(crate) async fn put(conn: &mut sqlx::SqliteConnection, d: &LiveDraft) -> Result<()> {
+    // Selecting the entry writes nothing for one that was deleted meanwhile.
+    let done = sqlx::query(
+        "INSERT INTO hazel_live_drafts (entry_id, doc, state, base, content, people, updated_at) \
+         SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM hazel_entries WHERE id = ?1 \
+         ON CONFLICT (entry_id) DO UPDATE SET doc = excluded.doc, state = excluded.state, base = excluded.base, \
+         content = excluded.content, people = excluded.people, updated_at = excluded.updated_at",
+    )
+    .bind(&d.row_id)
+    .bind(&d.doc)
+    .bind(&d.state)
+    .bind(&d.base)
+    .bind(d.content.to_string())
+    .bind(serde_json::to_string(&d.people).expect("JSON serializes"))
+    .bind(&d.updated_at)
+    .execute(conn)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+pub(crate) async fn delete(conn: &mut sqlx::SqliteConnection, row_id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM hazel_live_drafts WHERE entry_id = ?")
+        .bind(row_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}

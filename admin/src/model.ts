@@ -1,6 +1,7 @@
 // What the admin reads out of a model's compiled JSON Schema: the fields and how to edit them, the
 // list's columns, and the shapes the API's errors take. Pure functions, tested in test/model.test.ts.
-import { mergeText } from '@tiavision/sinter-richtext';
+import { API } from './base';
+import { mergeText, movePosition, textChanges, type RtCursor, type RtPlace } from '@tiavision/sinter-richtext';
 
 export type Widget =
   | 'text'
@@ -73,6 +74,8 @@ export interface ModelLike {
   preview?: boolean;
   /** Whether everyone has entries of their own here, which nobody else sees unless they make one public. */
   personal?: boolean;
+  /** Whether people who edit an entry at the same time share one text, where it has no content blocks. */
+  live?: boolean;
   /** Whether every space has entries of its own here: everyone's personal one, and the shared ones. */
   spaces?: boolean;
   schema: { [k: string]: unknown };
@@ -368,7 +371,10 @@ export function draftOf(entry: { data: Draft } | null | undefined): Draft {
   return entry ? structuredClone(entry.data) : {};
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) == JSON.stringify(b ?? null);
+/** Whether two values say the same; the keys of an object have no order. */
+export const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a ?? null, inOrder) == JSON.stringify(b ?? null, inOrder);
+const inOrder = (_: string, v: unknown) =>
+  v && typeof v == 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v;
 
 /** Whether the draft differs from what was loaded. Empty values count as absent. */
 export function isDirty(draft: Draft, original: Draft | null | undefined): boolean {
@@ -700,7 +706,85 @@ export interface Form {
   arrived: '' | 'added' | 'again';
   /** A draft with a scheduled publish was saved: ask whether the schedule stands. */
   ask?: boolean;
+  /** Everyone who edits the entry shares the draft: `away` while the connection is lost, '' without one. */
+  live?: Here['live'];
 }
+
+/** What a form says, as it is shared with the others who edit the entry. */
+export interface Content {
+  data: Draft;
+  parent: string;
+  type: string;
+}
+
+/** The shared text changed: what it said, and what it says. */
+export interface LiveNews {
+  url: string;
+  from: Content;
+  to: Content;
+}
+
+/** Someone who edits the entry now. */
+export interface Person {
+  connection: number;
+  id: string;
+  name: string | null;
+  /** Where they write; the marks are the shared text's (src/shared.ts). */
+  cursor?: { field: string; from: unknown; to: unknown } | null;
+}
+
+/** Where this person writes: a long text, and places in it. */
+export interface Place {
+  field: string;
+  from: number;
+  to: number;
+}
+
+/** The others' cursors in a long text, and what it said then. */
+export type Marks = { [field: string]: { text: string; cursors: RtCursor[] } };
+
+export const noPlace = (): Place | null => null;
+export const noMarks = (): Marks => ({});
+
+/** Where the person writes, from an editor's `cursor` event. */
+export const placeIn = (field: string, at: RtPlace | null): Place | null => at && { field, from: at.from, to: at.to };
+
+/** The others' cursors in a field that says `value` now, which may be a letter further than when they were told. */
+export function cursorsIn(marks: Marks, field: string, value: unknown): RtCursor[] {
+  const { text, cursors } = marks[field] ?? { text: '', cursors: [] };
+  const now = String(value ?? '');
+  if (!cursors.length || text === now) return cursors;
+  const changes = textChanges(text, now);
+  // a selection does not grow by what comes in front of it
+  return cursors.map((c) => ({ ...c, from: movePosition(changes, c.from, c.from >= c.to), to: movePosition(changes, c.to, c.from <= c.to) }));
+}
+
+/** Dark enough for white letters. */
+const COLORS = ['#b3261e', '#0b57d0', '#146c2e', '#8430ce', '#9a5b00', '#00677d', '#b80672', '#4b5563'];
+
+/** A color for each connection. A person has the same one everywhere, unless someone who came earlier has it. */
+export function colorsOf(people: readonly Person[]): Map<number, string> {
+  const out = new Map<number, string>(), of = new Map<string, string>();
+  for (const p of [...people].sort((a, b) => a.connection - b.connection)) {
+    let i = [...p.id].reduce((n, c) => (n * 31 + c.codePointAt(0)!) >>> 0, 7) % COLORS.length;
+    const taken = new Set(of.values());
+    if (!of.has(p.id)) {
+      for (let tries = 0; tries < COLORS.length && taken.has(COLORS[i]!); tries++) i = (i + 1) % COLORS.length;
+      of.set(p.id, COLORS[i]!);
+    }
+    out.set(p.connection, of.get(p.id)!);
+  }
+  return out;
+}
+
+/** Whether the form is shared, and who else is there. */
+export interface Here {
+  live: '' | 'here' | 'away';
+  people: Person[];
+}
+
+export const NOBODY: Here = { live: '', people: [] };
+export const nobody = (): Here => NOBODY;
 
 /** A field two people changed. `both`: a long text, which now has both versions of the words in question. */
 export interface Clash {
@@ -729,12 +813,18 @@ export function savedForm(entry: SavedLike): Form {
   return { entry, draft: draftOf(entry), base: draftOf(entry), parent, baseParent: parent, type, baseType: type, conflicts: [], arrived: '' };
 }
 
+/** Which fields are long texts, whose words two people can change at the same time. */
+function isLong(model: ModelLike | null | undefined): (field: string) => boolean {
+  const long = new Set(fieldsOf(model).filter((f) => f.widget == 'markdown' || f.widget == 'textarea').map((f) => f.name));
+  return (name) => long.has(name);
+}
+
 /**
  * The form after someone else saved `current`: their changes and the edits here together. A long text is merged by
  * its words, any other field is one value. What both changed differently is a clash, for the person to settle.
  */
 export function mergeForm(form: Form, current: SavedLike, model: ModelLike | null | undefined): Form {
-  const long = new Set(fieldsOf(model).filter((f) => f.widget == 'markdown' || f.widget == 'textarea').map((f) => f.name));
+  const long = isLong(model);
   const theirs = savedForm(current);
   const draft: Draft = {};
   const conflicts: Clash[] = [];
@@ -749,7 +839,7 @@ export function mergeForm(form: Form, current: SavedLike, model: ModelLike | nul
     }
     added = true;
     if (same(b, m)) return other;
-    if (long.has(name) && [b, m, t].every((v) => v === null || typeof v == 'string')) {
+    if (long(name) && [b, m, t].every((v) => v === null || typeof v == 'string')) {
       const { text, conflict } = mergeText(String(b ?? ''), String(m ?? ''), String(t ?? ''));
       if (conflict || before) conflicts.push({ name, both: true });
       return text;
@@ -773,18 +863,92 @@ export function mergeForm(form: Form, current: SavedLike, model: ModelLike | nul
  */
 export function loadedForm(form: Form, entry: SavedLike, model: ModelLike | null | undefined): Form {
   if (!sameEntry(form.entry, entry)) return savedForm(entry);
-  return entry.rev <= form.entry!.rev ? form : mergeForm(form, entry, model);
+  if (entry.rev <= form.entry!.rev) return form;
+  return form.live ? sharedForm(form, entry, model) : mergeForm(form, entry, model);
 }
 
 const sameEntry = (a: SavedLike | null, b: SavedLike) => a?.id == b.id && (a.locale ?? '') == (b.locale ?? '');
 
+/** A shared form after its entry was saved: what others typed or saved is in the draft by way of the shared text. */
+function sharedForm(form: Form, entry: SavedLike, model: ModelLike | null | undefined): Form {
+  const live = isLive(model, entry.type ?? '') ? form.live : '';
+  return { ...form, ...savedForm(entry), live, draft: form.draft, parent: form.parent, type: form.type };
+}
+
+const isLive = (model: ModelLike | null | undefined, type: string): model is ModelLike =>
+  !!model?.live && !fieldsFor(model, type).some((f) => f.widget == 'blocks');
+
+/** Where the form's entry is edited live; '' where it is not. `space` is the page's. */
+export function liveUrl(model: ModelLike | null | undefined, form: Form, space: string | null | undefined): string {
+  if (!form.entry || !isLive(model, form.baseType)) return '';
+  const q = new URLSearchParams(Object.entries({ locale: form.entry.locale ?? '', space: space ?? '' }).filter(([, v]) => v)).toString();
+  return `${API}/collections/${encodeURIComponent(model.name)}/entries/${encodeURIComponent(form.entry.id)}/live${q && `?${q}`}`;
+}
+
+/** What the form says, for the others. */
+export const contentOf = (form: Form): Content => ({ data: createData(form.draft), parent: form.parent, type: form.type });
+/** What the entry says that the form was loaded from. */
+export const baseContent = (form: Form): Content => ({ data: createData(form.base), parent: form.baseParent, type: form.baseType });
+
+/**
+ * Two edits of `base` together. Of a `long` text, the words of both are kept; of another value `mine` wins, as it is
+ * the one that goes out next.
+ */
+export function mergeContent(base: Content, mine: Content, theirs: Content, long: (field: string) => boolean): Content {
+  const pick = (k: string, b: unknown, m: unknown, t: unknown): unknown => {
+    if (same(b, t) || same(m, t)) return m;
+    if (same(b, m)) return t;
+    return long(k) ? mergeText(String(b ?? ''), String(m ?? ''), String(t ?? '')).text : m;
+  };
+  const data: Draft = {};
+  for (const k of new Set([...Object.keys(mine.data), ...Object.keys(theirs.data)])) {
+    const v = pick(k, base.data[k], mine.data[k], theirs.data[k]);
+    if (v !== undefined && v !== '') data[k] = v;
+  }
+  return { data, parent: String(pick('', base.parent, mine.parent, theirs.parent)), type: String(pick('', base.type, mine.type, theirs.type)) };
+}
+
+/** The form after the shared text changed: what was typed since it was handed over stays. `url` is the form's. */
+export function livedForm(form: Form, news: LiveNews, url: string, model: ModelLike | null | undefined): Form {
+  if (news.url != url) return form;
+  const now = mergeContent(news.from, contentOf(form), news.to, isLong(model));
+  const draft: Draft = structuredClone(now.data);
+  // A value that is as good as empty stays as the field has it.
+  for (const [k, v] of Object.entries(form.draft)) if (!(k in draft) && clean(v) === null) draft[k] = v;
+  return { ...form, draft, parent: now.parent, type: now.type, conflicts: [], arrived: '' };
+}
+
+/** The form when it begins or ceases to be shared. What it says stays. */
+export function hereForm(form: Form, here: Here): Form {
+  return form.live == here.live ? form : { ...form, live: here.live, conflicts: [], arrived: '' };
+}
+
+/** Whether leaving the page would lose edits: not while the server has them. */
+export const losesEdits = (form: Form): boolean => formDirty(form) && form.live != 'here';
+
+/** Who else is editing, in words. */
+export function hereText(here: Here): string {
+  const names = here.people.map((p) => p.name || p.id);
+  if (!names.length) return '';
+  return names.length == 1 ? `${names[0]} is editing too` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)} are editing too`;
+}
+
+/** What becomes of what is typed, in a form that is shared. */
+export function liveText(form: Form): string {
+  if (form.live == 'away') return 'The connection is lost. What you type goes to the others once it is back.';
+  if (form.live != 'here') return '';
+  return formDirty(form) ? 'What you type is kept, but not saved as a version yet.' : 'What you type is kept, and shown to others who edit this.';
+}
+
 /** The form after a publish, unpublish, share or schedule, which change the entry's state and not its draft. */
 export function restatedForm(form: Form, entry: SavedLike, model: ModelLike | null | undefined): Form {
-  return entry.rev < (form.entry?.rev ?? 0) ? form : mergeForm(form, entry, model);
+  if (entry.rev < (form.entry?.rev ?? 0)) return form;
+  return form.live ? sharedForm(form, entry, model) : mergeForm(form, entry, model);
 }
 
 /** The form after a save: the entry as the server has it now, and what was typed since it was sent. */
 export function sentForm(form: Form, { entry, sent, merged }: SaveResult, model: ModelLike | null | undefined): Form {
+  if (form.live) return { ...sharedForm(typedForm(form, model), entry, model), unpublished: false, ask: !!entry.publish_at };
   const since = typedForm({ ...form, base: sent.draft, baseParent: sent.parent, baseType: sent.type, conflicts: [] }, model);
   return { ...mergeForm(since, entry, model), unpublished: false, ask: !!entry.publish_at, conflicts: [], arrived: merged ? 'added' : '' };
 }
@@ -792,6 +956,7 @@ export function sentForm(form: Form, { entry, sent, merged }: SaveResult, model:
 /** The form after a 409 (someone else saved first): their version merged in, to look at before trying again. */
 export function refusedForm(form: Form, error: Failure | null, model: ModelLike | null | undefined): Form {
   const current = conflictOf(error);
+  if (current && form.live) return { ...sharedForm(form, current, model), arrived: 'again' };
   return current ? { ...mergeForm(form, current, model), arrived: 'again' } : form;
 }
 
@@ -904,6 +1069,8 @@ export interface RevisionInfo {
   rev: number;
   created_by: string;
   by_name: string | null;
+  /** Others who typed in it, when it was edited live. */
+  also_by?: string[];
   created_at: string;
   /** Ever published. */
   published: boolean;
@@ -928,7 +1095,8 @@ export const noRevision = (): RevisionFull | null => null;
 
 /** Who saved a revision, for the history list. */
 export function authorOf(r: RevisionInfo): string {
-  return r.by_name || (r.created_by.startsWith('key:') ? 'API key' : r.created_by);
+  const by = r.by_name || (r.created_by.startsWith('key:') ? 'API key' : r.created_by);
+  return r.also_by?.length ? `${by} with ${r.also_by.join(', ')}` : by;
 }
 
 /** The tags after a revision's number: current, live, once published. */
