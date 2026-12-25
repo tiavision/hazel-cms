@@ -523,3 +523,182 @@ async fn nonsense_ends_the_connection_and_changes_nothing() {
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
     assert_eq!(f.revisions(&page).await.len(), 1);
 }
+
+/// `data.x` as a value nested this deep, written by a client of its own.
+fn nested(depth: usize) -> Vec<u8> {
+    let mut u = vec![1, 1, 77, 0, 8 | 0x20, 1, 4];
+    u.extend(b"data\x01x\x01");
+    u.extend([117, 1].repeat(depth));
+    u.extend([126, 0]);
+    u
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_value_nested_too_deep_is_refused() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let ann = f.join(&page, &ANN).await;
+    // Deeper than the stack, and only deeper than what can be read back.
+    for depth in [100_000, 126] {
+        let mut ben = f.join(&page, &BEN).await;
+        let update = nested(depth);
+        let body = json!({ "doc": ben.id, "update": base64(&update) });
+        ben.socket.send(Message::binary(update)).await.unwrap();
+        assert_eq!(ben.end().await, 4400);
+        let r = f.call(Method::POST, &format!("{page}/live"), Some(body), &BEN).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+    }
+    drop(ann);
+    // The deepest one is kept, and can be opened and discarded again.
+    let mut ben = f.join(&page, &BEN).await;
+    ben.socket.send(Message::binary(nested(125))).await.unwrap();
+    ben.take().await;
+    drop(ben);
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    let ann = f.join(&page, &ANN).await;
+    assert!(ann.data.get(&ann.doc.transact(), "x").is_some());
+    drop(ann);
+    let r = f.call(Method::DELETE, &format!("{page}/live"), None, &ANN).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+}
+
+#[tokio::test]
+async fn a_change_that_misses_another_is_refused() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut ben = f.join(&page, &BEN).await;
+    ben.write(0, "Never sent. ");
+    ben.type_in(3, "Not complete. ").await;
+    assert_eq!(ben.end().await, 4400);
+    assert_eq!(f.join(&page, &ANN).await.body(), "One two three.");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn who_reads_too_slowly_starts_over() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut ann = f.join(&page, &ANN).await;
+    let mut ben = f.join(&page, &BEN).await;
+    const SENT: usize = 30;
+    for i in 0..SENT {
+        let update = {
+            let mut txn = ben.doc.transact_mut();
+            ben.data.insert(&mut txn, "title", i.to_string().repeat(900_000));
+            txn.encode_update_v1()
+        };
+        ben.socket.send(Message::binary(update)).await.unwrap();
+        while !matches!(next(&mut ben.socket).await, Some(Message::Text(t)) if t.contains("got")) {}
+    }
+    let mut got = 0;
+    let code = loop {
+        match next(&mut ann.socket).await {
+            Some(Message::Binary(_)) => got += 1,
+            Some(Message::Close(Some(c))) => break u16::from(c.code),
+            Some(_) => {}
+            None => panic!("ended without a reason"),
+        }
+    };
+    assert_eq!(code, 4000);
+    assert!(got < SENT, "{got}");
+    // Ben goes on, and Ann gets everything.
+    ben.type_in(0, "Still ").await;
+    let mut ann = f.join(&page, &ANN).await;
+    ann.sees("Still One two three.").await;
+}
+
+#[tokio::test]
+async fn a_person_has_a_limited_number_of_connections() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut all = Vec::new();
+    for _ in 0..50 {
+        all.push(f.join(&page, &BEN).await);
+    }
+    let url = format!("{page}/live");
+    let origin = format!("http://{}", f.host);
+    let again = async || connect(&f.host, &url, &BEN, Some(&origin)).await.err();
+    assert_eq!(again().await, Some(429));
+    f.join(&page, &ANN).await;
+    all.pop();
+    for _ in 0..50 {
+        if again().await.is_none() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("a closed connection still counts");
+}
+
+/// Everyone is an editor until the app says otherwise.
+struct App(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+#[async_trait::async_trait]
+impl hazel_cms::Identity for App {
+    async fn principal(&self, _: &http::request::Parts) -> Option<hazel_cms::Principal> {
+        let mut p = hazel_cms::Principal::new("ed");
+        let role = if self.0.load(std::sync::atomic::Ordering::Relaxed) {
+            Role::Editor
+        } else {
+            Role::Viewer
+        };
+        p.roles = Some(vec![role]);
+        Some(p)
+    }
+}
+
+/// Takes as long as the app is not asked again.
+#[tokio::test]
+async fn a_role_that_the_app_takes_away_ends_the_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let editor = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let cms = hazel_cms::Cms::builder()
+        .models(vec![hazel_cms::Model::from_yaml("pages", FIELDS).unwrap()])
+        .database(hazel_cms::Database::path(dir.path().join("cms.db")))
+        .media(hazel_cms::Media::fs(dir.path().join("media")))
+        .identity(App(editor.clone()))
+        .build()
+        .await
+        .unwrap();
+    let app = cms.router();
+    let host = serve(&app).await;
+    let pages = "/admin/api/collections/pages/entries";
+    let r = send(
+        &app,
+        Method::POST,
+        pages,
+        Some(json!({ "data": { "title": "Plan" } })),
+        &[],
+    )
+    .await;
+    let page = format!("{pages}/{}/live", r.body["id"].as_str().unwrap());
+    let mut ed = Editor::open(&host, &page, &EDITOR).await.unwrap();
+    editor.store(false, std::sync::atomic::Ordering::Relaxed);
+    let end = async {
+        loop {
+            if let Some(Ok(Message::Close(Some(c)))) = ed.socket.next().await {
+                break u16::from(c.code);
+            }
+        }
+    };
+    assert_eq!(tokio::time::timeout(Duration::from_secs(40), end).await, Ok(4403));
+}
+
+#[tokio::test]
+async fn a_kept_text_that_cannot_be_read_does_not_lock_the_page() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut ann = f.join(&page, &ANN).await;
+    ann.type_in(0, "Lost. ").await;
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    drop(ann);
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(f.dir.path().join("cms.db"));
+    let db = sqlx::SqlitePool::connect_with(options).await.unwrap();
+    // Not before the text has been closed.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let done = sqlx::query("UPDATE hazel_live_drafts SET content = 'broken'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(done.rows_affected(), 1);
+    assert_eq!(f.join(&page, &ANN).await.body(), "One two three.");
+}

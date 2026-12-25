@@ -4427,6 +4427,16 @@
               }
             }
           },
+          "429": {
+            "description": "The person has too many of these connections (`too_many_connections`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },

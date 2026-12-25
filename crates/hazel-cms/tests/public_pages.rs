@@ -616,3 +616,38 @@ fn the_address_names_the_page_and_nothing_else() {
         assert!(model(wrong).is_err(), "{wrong}");
     }
 }
+
+#[tokio::test]
+async fn caches_forget_an_image_soon_after_sharing_stops() {
+    let f = fixture().await;
+    let s = f.space.as_str();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(600, 400)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let uri = format!("/admin/api/media?space={s}");
+    let r = upload_to(&f.app, &uri, "plan.png", png.get_ref(), &ANN).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let file = id(&r.body);
+    let page = f.page(s, json!({ "title": "Plan", "cover": file })).await;
+    f.open(s, &page).await;
+    let image = |uri: String| {
+        let req = http::Request::get(uri).header(VISITOR[0].0, VISITOR[0].1);
+        tower::ServiceExt::oneshot(f.app.clone(), req.body(axum::body::Body::empty()).unwrap())
+    };
+    let original = format!("/media/{file}/plan.png");
+    let resized = format!("/img?url=%2Fmedia%2F{file}%2Fplan.png&w=480");
+    for uri in [&original, &resized] {
+        let r = image(uri.clone()).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{uri}");
+        assert_eq!(r.headers()["cache-control"], "public, max-age=3600", "{uri}");
+    }
+    f.act(Method::POST, s, &page, "/unshare", None).await;
+    for uri in [&original, &resized] {
+        assert_eq!(
+            image(uri.clone()).await.unwrap().status(),
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+}

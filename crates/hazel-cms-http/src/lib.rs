@@ -29,6 +29,7 @@ mod reading;
 mod revisions;
 mod schedule;
 mod shared_text;
+mod shared_update;
 pub mod spaces;
 mod state;
 mod tree;

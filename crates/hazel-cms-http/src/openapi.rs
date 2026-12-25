@@ -1742,6 +1742,7 @@ fn live_ops(paths: &mut Value, base: &str, t: &str, label: &str, params: Vec<Val
             "101": { "description": "The connection is a WebSocket now" },
             "404": resp_ref("NotFound"),
             "426": { "description": "Not a WebSocket request", "content": json_content(schema_ref("ErrorBody")) },
+            "429": { "description": "The person has too many of these connections (`too_many_connections`)", "content": json_content(schema_ref("ErrorBody")) },
         },
     });
     paths[&p]["post"] = json!({

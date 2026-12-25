@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -37,9 +37,9 @@ use crate::state::AppState;
 
 /// How long after a change the text is kept in the database.
 const KEEP_AFTER: Duration = Duration::from_secs(1);
-/// A connection ends after this long, and the client comes back: like the event streams, that catches a sign-out
-/// that only the host app knows of.
+/// A connection ends after this long, and the client comes back, like the event streams.
 const RENEW: Duration = Duration::from_secs(5 * 60);
+/// Also how often the host app is asked again who is there and what they may do, where it has its own sign-in.
 const PING: Duration = Duration::from_secs(25);
 /// A client that says nothing for so long, not even an answer to a ping, is gone.
 const SILENT: Duration = Duration::from_secs(60);
@@ -49,6 +49,12 @@ const MAX_MESSAGE: usize = 2 * 1024 * 1024;
 const MAX_STATE: usize = 8 * 1024 * 1024;
 const MAX_CONTENT: usize = 4 * 1024 * 1024;
 const MAX_CURSOR: usize = 2 * 1024;
+/// How much may be typed before it is counted, without waiting for [`KEEP_AFTER`].
+const MAX_UNCOUNTED: usize = 4 * 1024 * 1024;
+/// The changes that may wait for those who read slowly, together. Beyond that they get the whole text again.
+const MAX_WAITING: usize = 8 * 1024 * 1024;
+/// Connections of one person at a time. Whoever has more edits without one.
+const MAX_CONNECTIONS: usize = 50;
 
 /// Why the server closes a connection. The client comes back after the first two.
 mod close {
@@ -66,6 +72,8 @@ pub(crate) struct Live {
     rooms: Mutex<HashMap<String, Held>>,
     access: watch::Sender<u64>,
     connections: AtomicU64,
+    /// How many connections each person has.
+    of_person: std::sync::Mutex<HashMap<String, usize>>,
 }
 
 impl Default for Live {
@@ -74,6 +82,7 @@ impl Default for Live {
             rooms: Mutex::default(),
             access: watch::Sender::new(0),
             connections: AtomicU64::new(1),
+            of_person: Default::default(),
         }
     }
 }
@@ -81,6 +90,40 @@ impl Default for Live {
 impl Live {
     pub fn access_changed(&self) {
         self.access.send_modify(|n| *n += 1);
+    }
+}
+
+/// One connection of a person, counted until this is dropped.
+struct Counted {
+    state: AppState,
+    person: String,
+}
+
+impl Counted {
+    /// `None` when they have too many.
+    fn new(state: &AppState, person: &str) -> Option<Counted> {
+        let mut all = state.live().of_person.lock().unwrap_or_else(|e| e.into_inner());
+        let n = all.entry(person.to_owned()).or_default();
+        if *n >= MAX_CONNECTIONS {
+            return None;
+        }
+        *n += 1;
+        Some(Counted {
+            state: state.clone(),
+            person: person.to_owned(),
+        })
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        let mut all = self.state.live().of_person.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = all.get_mut(&self.person) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.person);
+            }
+        }
     }
 }
 
@@ -97,6 +140,8 @@ struct Room {
     locale: String,
     now: Mutex<Now>,
     out: broadcast::Sender<Out>,
+    /// The size of the changes in `out` that someone has not read yet.
+    waiting: Arc<AtomicUsize>,
     /// Ends the task that keeps the text.
     done: CancellationToken,
 }
@@ -111,6 +156,8 @@ struct Now {
     typed: BTreeMap<String, Option<String>>,
     /// Changed since it was last kept.
     unkept: bool,
+    /// How much came in since the size of the text was last looked at.
+    uncounted: usize,
     here: BTreeMap<u64, Person>,
     /// Nobody can work on this one any more; whoever comes back gets another.
     ended: bool,
@@ -125,9 +172,23 @@ struct Person {
 #[derive(Clone)]
 enum Out {
     /// A change, and the connection it came from (0: the server's own).
-    Change(u64, Bytes),
+    Change(u64, Arc<Waiting>),
     Say(u64, String),
     Close(u16),
+    /// Too much waits to be read: everyone but this connection starts over with the whole text.
+    Reload(u64),
+}
+
+/// A change on its way to the others, counted until the last of them has it.
+struct Waiting {
+    change: Bytes,
+    all: Arc<AtomicUsize>,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.all.fetch_sub(self.change.len(), Ordering::Relaxed);
+    }
 }
 
 impl Room {
@@ -147,9 +208,20 @@ impl Room {
             .await
     }
 
-    fn send(&self, from: u64, change: Vec<u8>) {
+    fn send(&self, from: u64, change: Bytes) {
+        let len = change.len();
+        let before = self.waiting.fetch_add(len, Ordering::Relaxed);
+        let change = Waiting {
+            change,
+            all: self.waiting.clone(),
+        };
+        let out = if before > 0 && before + len > MAX_WAITING {
+            Out::Reload(from)
+        } else {
+            Out::Change(from, Arc::new(change))
+        };
         // Nobody listening is fine.
-        let _ = self.out.send(Out::Change(from, change.into()));
+        let _ = self.out.send(out);
     }
 
     fn end(&self, now: &mut Now, why: u16) {
@@ -177,12 +249,13 @@ impl Room {
         };
         // The model may have got another long text meanwhile.
         let added = now.base.prepare(&m);
-        let _ = now.text.apply(&added);
+        // Kept, too: a text made anew after a restart would not be the one people have.
+        now.unkept |= now.text.apply(&added).unwrap_or(false);
         let (was, is) = (now.base.content(&m), Content::of(&m, &e));
         if was != is {
             let change = now.text.join(&now.base, &was, &is);
             now.unkept = true;
-            self.send(0, change);
+            self.send(0, change.into());
         }
         Ok(Some((m, e)))
     }
@@ -195,9 +268,12 @@ impl Room {
         let Some((m, e)) = self.join(state, now).await? else {
             return Ok(());
         };
+        now.uncounted = 0;
         let content = now.text.content(&m);
         let saved = Content::of(&m, &e);
-        if content == saved {
+        let mut bytes = now.text.encode();
+        let restarted = bytes.len() > MAX_STATE;
+        if content == saved && !restarted {
             state.store().delete_live_draft(&self.row_id).await?;
             now.typed.clear();
             now.unkept = false;
@@ -208,8 +284,6 @@ impl Room {
             self.end(now, close::TOO_LARGE);
             return Ok(());
         }
-        let mut bytes = now.text.encode();
-        let restarted = bytes.len() > MAX_STATE;
         if restarted {
             // Without what was deleted. The copies people have cannot join that, so they start again too.
             now.base = SharedText::new(&m, &saved);
@@ -241,12 +315,12 @@ impl Room {
     /// Applies someone's change; the error is why their connection ends.
     fn change(&self, now: &mut Now, from: u64, by: &Access, update: Bytes) -> Result<(), u16> {
         // The library is given what a client made up; what it does not expect may make it panic.
-        match std::panic::catch_unwind(AssertUnwindSafe(|| now.text.apply(&update))) {
-            Ok(Ok(true)) => {}
+        match std::panic::catch_unwind(AssertUnwindSafe(|| now.text.apply_from_client(&update))) {
+            Ok(Ok(true)) if !now.text.is_waiting() => {}
             // A copy that came back tells all it has, which may be nothing new.
             Ok(Ok(false)) => return Ok(()),
             Ok(Err(_)) => return Err(close::BAD_MESSAGE),
-            Err(_) => {
+            Ok(Ok(true)) | Err(_) => {
                 tracing::warn!(entry = %self.entry_id, "a change broke the shared text; starting it again as last kept");
                 self.end(now, close::RESTARTED);
                 return Err(close::BAD_MESSAGE);
@@ -254,7 +328,8 @@ impl Room {
         }
         now.typed.insert(by.id.clone(), by.name.clone());
         now.unkept = true;
-        let _ = self.out.send(Out::Change(from, update));
+        now.uncounted += update.len();
+        self.send(from, update);
         Ok(())
     }
 
@@ -328,7 +403,15 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
         held.room.done.cancel();
         rooms.remove(&e.row_id);
     }
-    let now = match state.store().live_draft(&e.row_id).await? {
+    let kept = match state.store().live_draft(&e.row_id).await {
+        // Better without what was typed than an entry that nobody can edit or save.
+        Err(StoreError::Corrupt(why)) => {
+            tracing::error!(why, entry = %e.id, "what was typed into an entry cannot be read; starting from its last version");
+            None
+        }
+        found => found?,
+    };
+    let now = match kept {
         Some(d) => {
             let typed = d.people.into_iter().collect();
             match (SharedText::load(&d.state), SharedText::load(&d.base)) {
@@ -359,6 +442,7 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
         locale: e.locale.clone(),
         now: Mutex::new(now),
         out: broadcast::Sender::new(256),
+        waiting: Arc::default(),
         done: CancellationToken::new(),
     });
     rooms.insert(
@@ -388,6 +472,7 @@ impl Now {
             base,
             typed,
             unkept: false,
+            uncounted: 0,
             here: BTreeMap::new(),
             ended: false,
         }
@@ -565,6 +650,13 @@ pub async fn connect(
             "only pages of this site may open a WebSocket here (set `public_url` when a proxy changes the host)",
         ));
     }
+    let counted = Counted::new(&state, &access.id).ok_or_else(|| {
+        ApiError::plain(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_connections",
+            "you edit too many entries at the same time; close some of them",
+        )
+    })?;
     let mut parts = parts;
     parts.extensions.remove::<Entered>();
     let caller = Caller {
@@ -575,6 +667,7 @@ pub async fn connect(
     };
     let ws = ws.max_message_size(MAX_MESSAGE).max_frame_size(MAX_MESSAGE);
     Ok(ws.on_upgrade(async move |mut socket| {
+        let _counted = counted;
         let why = match open(&state, &m, &e).await {
             Ok(room) => serve(&state, &room, caller, &mut socket).await,
             Err(_) => close::RENEW,
@@ -665,15 +758,19 @@ async fn exchange(
                 if heard.elapsed() > SILENT || !say(socket, Message::Ping(Bytes::new())).await {
                     return close::RENEW;
                 }
+                // Of a role that the host app takes away nobody hears here.
+                if caller.access.via == Via::Host && caller.check(state, true).await.is_err() {
+                    return close::FORBIDDEN;
+                }
             }
             next = out.recv() => {
                 let m = match next {
-                    Ok(Out::Change(from, _) | Out::Say(from, _)) if from == me => continue,
-                    Ok(Out::Change(_, change)) => Message::Binary(change),
+                    Ok(Out::Change(from, _) | Out::Say(from, _) | Out::Reload(from)) if from == me => continue,
+                    Ok(Out::Change(_, c)) => Message::Binary(c.change.clone()),
                     Ok(Out::Say(_, text)) => Message::text(text),
                     Ok(Out::Close(why)) => return why,
                     // Too slow to keep up: it gets the whole text again.
-                    Err(_) => return close::RENEW,
+                    Ok(Out::Reload(_)) | Err(_) => return close::RENEW,
                 };
                 if !say(socket, m).await {
                     return close::RENEW;
@@ -693,6 +790,11 @@ async fn exchange(
                         }
                         if let Err(why) = room.change(&mut now, me, &caller.access, update) {
                             return why;
+                        }
+                        if now.uncounted > MAX_UNCOUNTED
+                            && let Err(e) = room.keep(state, &mut now).await
+                        {
+                            tracing::error!(error = %e, entry = %room.entry_id, "live editing: the database did not answer");
                         }
                         drop(now);
                         if !say(socket, Message::text(r#"{"type":"got"}"#)).await {
@@ -835,7 +937,7 @@ async fn save_now(
             Ok(saved) => {
                 // The save completes links and slugs.
                 let change = now.text.write(&content, &Content::of(&m, &saved));
-                room.send(0, change);
+                room.send(0, change.into());
                 now.base =
                     SharedText::load(&now.text.encode()).map_err(|_| ApiError::internal("the shared text broke"))?;
                 now.typed.clear();
@@ -864,7 +966,7 @@ pub async fn discard(
         .await?
         .ok_or_else(|| ApiError::not_found("no such entry"))?;
     let change = now.text.write(&now.text.content(&m), &Content::of(&m, &e));
-    room.send(0, change);
+    room.send(0, change.into());
     now.base = SharedText::load(&now.text.encode()).map_err(|_| ApiError::internal("the shared text broke"))?;
     now.unkept = true;
     room.keep(&state, &mut now).await?;
