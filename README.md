@@ -143,7 +143,7 @@ edit summaries and a link to what each save changed. It reads the event log, so 
 `event_retention_days` (default 30).
 
 [Personal collections and shared spaces](#personal-collections-and-shared-spaces) have sections of their own
-in the rail, and no Publish, Schedule, Preview or status. The rail switches between the shared spaces you are
+in the rail. Whoever may write there may publish, too; Schedule and Preview are missing. The rail switches between the shared spaces you are
 in; "All spaces" creates new ones, and under "Members" owners add and remove people. Admins find every shared
 space there, without its pages. Search, Recent changes and Media can show one space.
 
@@ -339,13 +339,16 @@ fields:
   read the database file can read them.
 - Everyone with a role can write in their own, viewers included; a user limited to some collections needs
   the model's name in that list.
-- They are never scheduled or previewed, and never public, unless the model lets people make
-  [single pages public](#public-pages).
+- They have drafts and are published like everything else, by the person themselves, whatever their role.
+  Publishing keeps them private: it decides what is shown when the page is read. Only a model with
+  [`x-cms-share-url`](#public-pages) lets people make single pages public. They cannot be scheduled or previewed.
+- An app where people should not need to publish calls `…/publish` for them after each save.
 - A site can show a signed-in person their own wiki: it reads the admin API with that person's
   session cookie, so it must share the CMS's host. `GET /admin/api/collections/notes/by-path?path=…`
-  returns a page ready to show, with what the public API adds to a published one: `breadcrumbs`,
-  `links`, `?md=tree`, and `entry:` links as site URLs (`x-cms-url`, e.g. `/my/{path}`). Links to
-  shared pages lead to their published copies. `…/notes/tree` lists the pages. A 401 names the
+  returns the published copy of a page ready to show: with `breadcrumbs`, `links`, `?md=tree`, and
+  `entry:` links as site URLs (`x-cms-url`, e.g. `/my/{path}`). `changed: true` says that its draft has
+  unpublished changes. `…/notes/tree?published=true` lists the pages for the navigation, and
+  `…/notes/entries?status=draft` those never published, to open in the editor. A 401 names the
   sign-in page (`login_url`); `/auth/login?return_to=/my` comes back to the site. The
   [example site](examples/site/README.md) does all this under `/my`.
 - Personal pages may link to shared ones, and the shared page's backlinks show such a link to its
@@ -383,10 +386,13 @@ of the one person: not in the audit log, webhooks, `Cms::subscribe`, export or M
 
 | Role in the space | May |
 |---|---|
-| `viewer` | Read pages, their history and files. |
-| `editor` | Also create, change, move and delete them, whoever made them. |
+| `viewer` | Read what is published: pages, their published revisions, and the files they use. |
+| `editor` | Also see drafts, and create, change, publish, move and delete pages, whoever made them. |
 | `owner` | Also rename and delete the space, and add, change and remove members. |
 
+- Reading shows the published copy to everyone, owners and editors included: `by-path` returns it, and so does
+  search with `published=true`. A page that was never published is a 404 there. A viewer gets published copies
+  everywhere, and learns nothing of drafts, not even that there are any.
 - A space can have several owners. The last one can neither leave nor get another role.
 - Editors and admins of the CMS may create spaces, and make anyone an owner. `[cms.spaces] create` (or
   `CmsBuilder::space_creators`) names another least role; `"viewer"` is everyone with a role.
@@ -400,8 +406,8 @@ of the one person: not in the audit log, webhooks, `Cms::subscribe`, export or M
 - Someone who is removed loses access at once; an event stream that is open ends within 5 minutes.
 - Pages link to pages of their own space and to shared collections. A link to a page of another space counts as
   missing. A file belongs to one space or to the shared library, whose files every space can use.
-- Saves in a shared space must carry `If-Match` (428 `revision_required`), so that nobody overwrites someone
-  else's edit unasked.
+- Saving and publishing in a shared space need `If-Match` (428 `revision_required`), so that nobody overwrites
+  someone else's edit unasked, or publishes what they have not seen.
 - Deleting a space deletes its pages and files for good. While it has any, that is refused with their number
   (409 `space_not_empty`) unless `?force=true`.
 - Deleting a user is refused (409 `owns_spaces`) while they are the only owner of a space with other members.
@@ -422,8 +428,8 @@ changes no OpenAPI spec: the space is a parameter. A Rust host has the same as f
 
 ### Public pages
 
-With `x-cms-share-url`, a page kept in a personal or shared space can be made readable by everyone, one page at
-a time. The setting is the address at which your site shows such a page:
+Everyone in a space reads what is published there. With `x-cms-share-url`, single pages of a personal or shared
+space can also be made readable by everyone else. The setting is the address at which your site shows such a page:
 
 ```yaml
 # models/wiki.yaml
@@ -431,28 +437,34 @@ spaces: true               # or personal: true
 x-cms-share-url: /s/{id}   # also {slug} and {locale}; a whole https:// address works too
 ```
 
-"Make public" in the admin publishes the page. The members of the space keep reading and editing the page as
-before, and visitors see the copy that was last published: "Publish changes" brings it up to date, and "Stop sharing"
-ends it. Whoever may edit a page may do this: the person in their personal space, owners and editors in a shared one.
+Publishing and making public are two choices. "Make public" in the admin opens the published copy of a page to
+everyone, now and whenever the page is published again; drafts stay with the people who edit it. "Stop sharing"
+ends that, and the page stays published in its space. Whoever may edit a page may do both: the person in their
+personal space, owners and editors in a shared one.
 
-- `GET /api/v1/wiki/{id}` returns the public copy, ready to show (`?md=tree` works, too). Nothing else does: lists,
+- `GET /api/v1/wiki/{id}` returns the public page, ready to show (`?md=tree` works, too). Nothing else does: lists,
   search, trees, backlinks, live events, webhooks, export and MCP leave these pages out. The address is permanent
   and cannot be guessed, but whoever has it can pass it on.
 - The answer does not say which space the page is in, where it sits there, or who wrote it. Pages below it stay
   private. A link to a page that is not public counts as missing, and says nothing about its target. A link to
   another public page leads to that page's own public address.
-- A file of the space is public while a public page of the same space uses it. Publishing is refused (422, with the
-  file's name) while the page uses a file of the shared library that is not public.
-- Each language is published on its own.
-- The audit log records who made which page public and who ended it, by the page's id, not its title.
-- The admin API has the same as `POST …/entries/{id}/publish` and `…/unpublish`, with `?space=`. In a shared space
-  `publish` needs `If-Match` (428 `revision_required`), so that nobody publishes what they have not seen.
+- A file of the space is public while the published copy of a public page of the same space uses it. While a page
+  uses a file of the shared library that is not public, it cannot be made public, and a public page cannot be
+  published with it (422, with the file's name).
+- Being public counts for all languages of a page, and each is there once it is published. Unpublishing the last
+  one, or deleting the page, ends it.
+- The admin API has `POST …/entries/{id}/share` and `…/unshare`, with `?space=`. Sharing a page of which nothing
+  is published answers 409 `not_published`. Entries, trees and `by-path` say `public: true` or `false`.
+- An app that publishes on every save should ask for `public` first. Once a page is public, publishing shows every
+  save to everyone, so it is better to save a draft then, and let the person publish.
+- The audit log records who made which page public, who published it since and who ended it, by the page's id, not
+  its title.
 - Taking `x-cms-share-url` out of the model closes all public pages at once. Putting it back opens them again, except
   for those whose sharing was stopped in the meantime.
 - If your app asks people to sign in before anything else, let visitors reach the page that shows
   `/s/{id}`, and also `/api/v1/wiki/*`, `/media/*` and `/img`. The CMS itself decides what is public there.
 - A Rust host can stop sharing a page, for example after a complaint, with `cms.stop_sharing(id, user_id)`. It works
-  whether or not that person is in the space, in all languages.
+  whether or not that person is in the space.
 
 ## APIs
 
@@ -490,11 +502,12 @@ honour `If-None-Match`.
 | `GET, POST /admin/api/collections/{c}/entries` | List (also `status=draft\|published`, and `q=` to search the title field), create. |
 | `GET, PATCH, DELETE …/entries/{id}` | PATCH replaces the fields it names; `null` removes one. Trees also take `parent_id` to move. |
 | `POST …/entries/{id}/publish`, `…/unpublish` | Copy the draft to the published copy, or remove it. |
+| `POST …/entries/{id}/share`, `…/unshare` | Let everyone read the published copy of a page of a space, or stop it ([Public pages](#public-pages)). |
 | `GET, PUT /admin/api/singletons/{name}` and `…/publish`, `…/unpublish` | Singletons. |
 | `GET /admin/api/collections/{tree}/tree`, `POST …/entries/{id}/move` | The whole tree with drafts, or with `published=true` the published pages only, for navigation; move a page (`{ "parent_id", "after" }`). |
 | `GET /admin/api/collections/{tree}/by-path?path=` | One page, ready to show on a site to someone signed in ([Pages for signed-in people](#pages-for-signed-in-people)). |
 | `GET /admin/api/changes?collections=a,b` (`limit`, `before`) | Recent changes, newest first: what was done to which entry, by whom, with the edit summary. Only collections the caller may read. |
-| `GET …/entries/{id}/backlinks`, `GET /admin/api/search?q=` | Drafts that link here; search drafts. The list also takes `links=broken\|orphans`. |
+| `GET …/entries/{id}/backlinks`, `GET /admin/api/search?q=` | Drafts that link here; search drafts. With `published=true`: published copies only. The list also takes `links=broken\|orphans`. |
 | `GET /admin/api/models`, `/admin/api/models/{name}` | Models with their compiled schemas. |
 | `POST /admin/api/media` (multipart `file`, `alt`) | Upload into the media library. `GET` lists it (`q`, `type=image`, `mine=true`, `cursor`). |
 | `GET, PATCH, DELETE /admin/api/media/{id}`, `…/usage` | One file: alt text and filename, where it is used, delete (409 while entries use it). |
@@ -521,10 +534,12 @@ so it must share the CMS's host:
 - `GET /admin/api/collections/{tree}/by-path?path=guides/setup` returns the published copy in the public
   API's shape: `breadcrumbs`, `links`, `?md=tree` for parsed Markdown, and `entry:` links as site URLs
   (`x-cms-url`). Links lead to published pages of every collection the person may read; any other link
-  counts as missing, and says nothing about its target. Pages that are not published are a 404.
-- `GET /admin/api/collections/{tree}/tree?published=true` lists the published pages for the navigation.
-- For a tree kept in spaces, they give the pages of the space (or of the personal one) as they are now
-  ([Personal collections and shared spaces](#personal-collections-and-shared-spaces)).
+  counts as missing, and says nothing about its target. Pages that are not published are a 404. People who may
+  edit the page also get `changed`: whether its draft has unpublished changes.
+- `GET /admin/api/collections/{tree}/tree?published=true` lists the published pages for the navigation. Without
+  `published=true`, the tree has the drafts' addresses, which `by-path` does not know until they are published.
+- `published=true` on search and on an entry's backlinks leaves drafts out of these, too.
+- For a tree kept in spaces, all of them take the [space](#personal-collections-and-shared-spaces).
 
 The answers are `Cache-Control: private, no-store`.
 

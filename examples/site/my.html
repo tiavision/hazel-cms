@@ -1,8 +1,10 @@
 <!-- The signed-in person's own wiki (models/notes.yaml, a personal collection): their top pages at /my, and
      each page by its path. It reads the admin API with their session, as the public API never serves
-     personal pages; everyone sees only their own here. Signed out, it offers to sign in. -->
+     this list; everyone sees only their own here, as published. Pages never published, and the drafts of the
+     others, are in the editor. Signed out, it offers to sign in. -->
 <site-layout data-sn-path="/my /my/:a /my/:a/:b /my/:a/:b/:c /my/:a/:b/:c/:d" data-sn-with="{ title: mine?.data.title ?? 'My wiki' }">
-  <sn-resource name="myTree" src="/admin/api/collections/notes/tree" select="items" key="id"></sn-resource>
+  <sn-resource name="myTree" src="/admin/api/collections/notes/tree?published=true" select="items" key="id"></sn-resource>
+  <sn-resource name="myDrafts" src="/admin/api/collections/notes/entries?status=draft&fields=title&limit=100" when="!$url.a"></sn-resource>
   <sn-resource name="mine" src="/admin/api/collections/notes/by-path?path={wiki.pathOf($url.a, $url.b, $url.c, $url.d)}&md=tree" when="$url.a"></sn-resource>
 
   <template data-sn-if="$meta.myTree.error">
@@ -23,9 +25,17 @@
     <p data-tm-muted>Only you see these pages, except for those you make public.</p>
     <ul data-tm-list>
       <template data-sn-for="p in myTree">
-        <li data-sn-style="{ '--depth': p.depth - 1 }" class="site-tree-link"><a data-sn-attr="{ href: wiki.myHref(p.path) }" data-sn-text="p.title ?? p.path"></a></li>
+        <li data-sn-style="{ '--depth': p.depth - 1 }" class="site-tree-link"><a data-sn-attr="{ href: wiki.myHref(p.path) }" data-sn-text="p.title ?? p.path"></a><template data-sn-if="p.changed"> <small data-tm-muted>unpublished changes</small></template></li>
       </template>
     </ul>
+    <template data-sn-if="myDrafts?.items.length">
+      <h2>Drafts</h2>
+      <ul data-tm-list>
+        <template data-sn-for="d in myDrafts?.items ?? []">
+          <li><a data-sn-href="/admin/c/notes/{d.id}" data-sn-text="d.data.title ?? d.id"></a></li>
+        </template>
+      </ul>
+    </template>
     <a href="/admin/c/notes/new">New page</a>
   </template>
   <template data-sn-else>
@@ -41,7 +51,7 @@
     <template data-sn-if="$meta.mine.error">
       <div role="alert" data-tm-callout data-tm-tone="warning">
         <strong>Page not found</strong>
-        <span>You have no page at this address.</span>
+        <span>You have no published page at this address.</span>
       </div>
     </template>
     <template data-sn-if="mine">
@@ -51,7 +61,11 @@
           <a slot="link" data-sn-attr="{ href: $slot.node.url, class: wiki.isMissing($slot.node.url) ? 'site-missing' : null, title: wiki.isMissing($slot.node.url) ? 'This page does not exist yet' : $slot.node.title }"><slot></slot></a>
         </md-doc>
       </article>
-      <a data-sn-href="/admin/c/notes/{mine.id}">Edit</a>
+      <p data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
+        <a data-sn-href="/admin/c/notes/{mine.id}">Edit</a>
+        <template data-sn-if="mine.changed"><small data-tm-muted>It has unpublished changes.</small></template>
+        <template data-sn-if="mine.public"><small data-tm-muted>Everyone can read it at <a data-sn-href="/s/{mine.id}">its public address</a>.</small></template>
+      </p>
     </template>
   </template>
 </site-layout>

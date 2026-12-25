@@ -3,13 +3,6 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
-
-- Public pages: with `x-cms-share-url: /s/{id}` in a model with `personal: true` or `spaces: true`, people can make
-  single pages readable by everyone, and stop it again. Visitors see the copy that was last published, at
-  `GET /api/v1/<collection>/<id>`; nothing lists it. Without the setting nothing changes. See "Public pages" in the
-  README. New for Rust hosts: `Cms::stop_sharing`.
-
 ## 0.2.0
 
 - Shared spaces: a collection with `spaces: true` has separate pages, files, search and history for every
@@ -17,6 +10,17 @@ section here says what to do. Patch versions do not.
   anything of it, and the audit log names only its owners. Editors and admins may create spaces
   (`[cms.spaces] create` names another role), and their owners add people by email. See "Personal
   collections and shared spaces" in the README.
+- Personal and shared spaces have drafts and a Publish step like everything else. Reading a page shows its published
+  copy to everyone, owners and editors included; editing shows the draft. Viewers of a space get published copies
+  only, also in search, history and files. **To do** for sites and apps that show personal pages: `by-path` now
+  returns the published copy (404 before the first publish), so publish after a save where people should not have
+  to, and use `tree?published=true` for the navigation. The first start publishes all personal pages once, as they
+  are, so nothing disappears; they stay private.
+- Public pages: with `x-cms-share-url: /s/{id}` in a model with `personal: true` or `spaces: true`, people can make
+  single published pages readable by everyone, and stop it again. Visitors read them at
+  `GET /api/v1/<collection>/<id>`; nothing lists them. Without the setting no page can be made public. See "Public
+  pages" in the README. New for Rust hosts: `Cms::stop_sharing`.
+- `published=true` on the admin API's search and backlinks leaves drafts out.
 - Deleting a user is refused (409 `owns_spaces`) while they are the only owner of a space with other members.
 - A fourth role, `viewer`: reads drafts and published content, changes nothing outside of their personal
   collections and the spaces where they may. In the admin, viewers see entries as text instead of forms.
@@ -28,11 +32,13 @@ section here says what to do. Patch versions do not.
   names every model. **To do:** tools that fetch it need a key now, or use `hazel-cms openapi --admin`.
 - The database is migrated at the first start. An older version does not open it afterwards, so back it up
   before you update.
-- **To do for Rust hosts:** `Role` has the variant `Viewer`, `MediaQuery` a field `scope`, and the `Store` trait the methods
-  `media_is_used` and `media_hash_is_used`. `Media` and `MediaQuery` name a `space` instead of `personal` and `viewer`, `upsert_user`
-  takes whether the email address is verified, and `PersonalData` is `SpaceData`. New: `Cms::delete_user`, which
-  a host should call when it deletes an account, and `Identity::find_person`, which it needs so that people can be
-  added to spaces by email. The specs are made with utoipa 6.
+- **To do for Rust hosts:** `Role` has the variant `Viewer`. `Media` and `MediaQuery` name a `space` instead of
+  `personal` and `viewer`, and `MediaQuery` has the fields `scope` and `published_in`. `Entry` and `TreeNode` have
+  the field `is_public`, and `TreeNode` also `changed`. `PersonalData` is `SpaceData`. The `Store` trait has the new methods
+  `media_is_used`, `media_hash_is_used` and `set_public`; `list_revisions`, `recent_changes` and
+  `media_is_published` take one more argument, and `upsert_user` takes whether the email address is verified. New:
+  `Cms::delete_user`, which a host should call when it deletes an account, and `Identity::find_person`, which it
+  needs so that people can be added to spaces by email. The specs are made with utoipa 6.
 
 ## 0.1.0
 

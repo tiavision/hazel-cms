@@ -276,7 +276,7 @@ runs every 30 seconds (`Cms::publish_due()` for hosts without the background tas
   log now keeps 30 days by default instead of 7. Deleting an entry writes its title on its events,
   so the list can still name it.
 - Someone's own wiki on a site: `by-path` for personal trees in the admin API, read with that
-  person's session, and `/my` in the example site. The public API still never serves them.
+  person's session, and `/my` in the example site. The public API serves only those made public.
 - The same `by-path` for shared trees, published copies only, so that a site can show an internal wiki to
   signed-in people, and the role `viewer` for those who only read.
 
@@ -287,8 +287,9 @@ number of shared ones, with owners, editors and viewers (README, "Personal colle
 Entries of a space are stored under `<collection>~<scope>`, as those of personal collections were before:
 the scope is a person's id, or a random one for a shared space, which no API shows.
 
-Single pages of a space can be made public with `x-cms-share-url` (README, "Public pages"). Publishing one is what
-makes it public, so there is no second state, and nothing had to be migrated.
+Two rules, decided by Tia: reading shows the published copy to everyone, and only editing shows the draft; and what
+is published is for the people of the space or, page by page, for everyone (`x-cms-share-url`, README, "Public
+pages"). An app that does not want to bother people with publishing does it for them.
 
 Left for later: public spaces, public links that expire or can be replaced, publishing a page with those below it, links between spaces, moving pages to another space, API keys, webhooks and
 export for spaces, invitation links.

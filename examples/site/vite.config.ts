@@ -20,9 +20,10 @@ export default defineConfig({
           openapi: 'specs/public.json',
           // The reader's own wiki (my.html) comes from the admin API with their session. That spec
           // depends on the models an installation has, and so do the pages people make public (shared.html):
-          // these three are typed in src/sinter.types.ts.
+          // these four are typed in src/sinter.types.ts.
           operations: {
-            'GET /admin/api/collections/notes/tree': { type: '{ items: MyTreePage[] }' },
+            'GET /admin/api/collections/notes/tree': { type: '{ items: MyTreePage[] }', query: ['published'] },
+            'GET /admin/api/collections/notes/entries': { type: '{ items: MyDraft[] }', query: ['status', 'fields', 'limit'] },
             'GET /admin/api/collections/notes/by-path': { type: 'MyPage', query: ['path', 'md'] },
             'GET /api/v1/notes/{id}': { type: 'SharedPage', query: ['md'] },
           },

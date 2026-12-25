@@ -55,16 +55,17 @@ wiki.example.com {
 
 Copy `models/notes.yaml` from here into the CMS's models folder and restart it. Everyone who signs
 in then has a private wiki, written in the admin ("Personal" in the rail) and shown by this site
-under `/my`. The site asks the admin API with the reader's session cookie
+under `/my` once a page is published; that keeps it private. Pages that were never published are listed
+apart, with links to the editor, and a page whose draft has unpublished changes says so. The site asks the admin API with the reader's session cookie
 (`/admin/api/collections/notes/by-path`), so it must be on the same host as the CMS. Signed out, the
 page links to `/auth/login?return_to=…`, which comes back to it; with several login providers, add
 `provider=<id>` to that link.
 
 The model's `x-cms-share-url: /s/{id}` lets a person make single pages public with "Make public" in the admin.
 The page then has a permanent address on this site, `/s/<id>`, which is listed nowhere. Visitors see the copy
-that was last published. Take the line out if people should not be able to do that.
+that was last published, like the person themselves. Take the line out if people should not be able to do that.
 
-These pages depend on a model that is not in the public spec, so the three requests are typed by hand
+These pages depend on a model that is not in the public spec, so the four requests are typed by hand
 in `src/sinter.types.ts`.
 
 ## When the models change

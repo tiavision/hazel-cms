@@ -9,7 +9,7 @@ slug_field: slug
 # Site URLs for links between a person's pages, and for links to pages that do not exist.
 x-cms-url: /my/{path}
 x-cms-missing-url: "#missing"
-# With this, a person can make single pages public: everyone can then read their published copies here.
+# With this, a person can make single published pages public: everyone can then read them here.
 x-cms-share-url: /s/{id}
 x-cms-revisions: all
 fields:
