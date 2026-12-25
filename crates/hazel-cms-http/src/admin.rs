@@ -397,6 +397,12 @@ pub async fn list_entries(
     let drafts = access.sees_drafts();
     if !drafts {
         parsed.query.source = hazel_cms_store::Source::Published;
+        // They see when it was published as `updated_at`; when the draft was saved is not for them.
+        if let hazel_cms_store::SortKey::Column(c) = &mut parsed.query.sort.key
+            && c == "updated_at"
+        {
+            *c = "published_at".to_owned();
+        }
     }
     let page = state.store().list_entries(&parsed.query).await?;
     let mut items: Vec<Value> = page

@@ -885,7 +885,7 @@ pub struct Backlink {
     pub fields: Vec<String>,
 }
 
-/// Admin list filters over the links table (drafts).
+/// Admin list filters over the links of the drafts, or of the published copies when the list is of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkFilter {
     /// Entries linking to an entry that no longer exists.
