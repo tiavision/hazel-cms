@@ -46,6 +46,7 @@ tempfile.workspace = true
 figment = { version = "0.10", features = ["toml", "env", "test"] }
 hazel-cms-store.workspace = true
 sqlx.workspace = true
+futures-util.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 openidconnect.workspace = true
 reqwest.workspace = true

@@ -610,8 +610,8 @@ async fn an_admin_helps_without_seeing_the_pages() {
         done,
         [
             "space.create",
-            "space.member.add",
-            "space.member.update",
+            // Ben becoming a viewer first is not: the admin cannot see who is in the space.
+            "space.owner.add",
             "space.delete"
         ]
     );

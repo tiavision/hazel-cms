@@ -66,6 +66,22 @@ pub(crate) async fn by_scope(pool: &SqlitePool, scope: &str) -> Result<Option<Sp
     space_where(pool, "s.scope = ?", scope).await
 }
 
+/// Fails when there is no space with this scope to put something of `by` in: a shared one may have been
+/// deleted since the caller looked. The personal space of `by` needs no row.
+pub(crate) async fn check_exists(tx: &mut SqliteConnection, scope: &str, by: &str) -> Result<()> {
+    if scope == by {
+        return Ok(());
+    }
+    let exists: i64 = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM hazel_spaces WHERE scope = ?)")
+        .bind(scope)
+        .fetch_one(&mut *tx)
+        .await?;
+    if exists == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
 /// Adds a member unless they are one already; returns whether it did.
 async fn insert_member(tx: &mut SqliteConnection, id: &str, m: &SpaceMember) -> Result<bool> {
     let done = sqlx::query(

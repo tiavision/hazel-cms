@@ -19,7 +19,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use hazel_cms_core::{FieldError, Model};
-use hazel_cms_store::{Media, MediaQuery, MediaScope, MediaUse};
+use hazel_cms_store::{Media, MediaQuery, MediaScope, MediaUse, StoreError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -296,11 +296,12 @@ async fn scope(state: &AppState, access: &Access) -> Result<Option<MediaScope>, 
 }
 
 /// `access` as it applies to `m`, when it is a file they may know of: those of the spaces they are
-/// in (with their role there), and the shared ones, for someone limited to some collections only
-/// those they uploaded or these collections use.
+/// in (with their role there, and unless a limit to some collections shuts them out), and the shared
+/// ones, for someone limited to some collections only those they uploaded or these collections use.
 async fn reach(state: &AppState, access: &Access, m: &Media) -> Result<Option<Access>, ApiError> {
     if let Some(space) = &m.space {
-        return crate::spaces::enter_scope(state, access, space).await;
+        let inside = crate::spaces::enter_scope(state, access, space).await?;
+        return Ok(inside.filter(|a| a.check(Action::ReadMedia).is_ok()));
     }
     let sees = match scope(state, access).await? {
         None => true,
@@ -476,6 +477,12 @@ pub async fn upload_media(
         }
         None => personal.then(|| access.id.clone()),
     };
+    // The file may have taken minutes to arrive: the caller must still be in the space.
+    if let Some(s) = &access.space {
+        crate::spaces::enter(&state, &access.outside(), &s.id)
+            .await?
+            .require(Action::UploadMedia)?;
+    }
     let media = store_media(&state, &blobs, None, filename, bytes, &alt, &access.id, space).await?;
     if media.space.is_none() {
         state
@@ -563,8 +570,28 @@ pub(crate) async fn store_media(
         alpha: image.as_ref().map(|i| i.alpha),
         space,
     };
-    state.store().create_media(media.clone()).await?;
-    Ok(media)
+    match state.store().create_media(media.clone()).await {
+        Ok(()) => Ok(media),
+        // Its space was deleted a moment ago, and the file goes with it.
+        Err(StoreError::NotFound) => {
+            if !state.store().media_hash_is_used(&media.hash).await? {
+                delete_file(state, &media.hash).await;
+            }
+            Err(ApiError::not_found("no such space"))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Deletes the bytes of a file that no media item uses any more, and its resized copies.
+pub(crate) async fn delete_file(state: &AppState, hash: &str) {
+    // The record is gone either way; a blob left behind is only wasted space.
+    if let Some(blobs) = state.blobs()
+        && let Err(e) = blobs.delete(hash).await
+    {
+        tracing::warn!(error = %e, %hash, "could not delete a media file");
+    }
+    crate::images::delete_variants(state, hash).await;
 }
 
 /// The media library, newest first.
@@ -878,14 +905,8 @@ pub async fn delete_media(
         });
     }
     let shared = state.store().delete_media(&m.id).await?;
-    if !shared && let Some(blobs) = state.blobs() {
-        // The record is gone either way; a blob left behind is only wasted space.
-        if let Err(e) = blobs.delete(&m.hash).await {
-            tracing::warn!(error = %e, hash = %m.hash, "could not delete a media file");
-        }
-    }
     if !shared {
-        crate::images::delete_variants(&state, &m.hash).await;
+        delete_file(&state, &m.hash).await;
     }
     if m.space.is_none() {
         state.audit(&access.id, "media.delete", None, Some(&m.id), None).await;

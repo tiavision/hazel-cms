@@ -15,7 +15,8 @@ pub mod validate;
 
 pub use entry::{Entry, EntryStatus, merge_data, slugify};
 pub use model::{
-    FieldKind, FieldValue, HOME_SPACE, Model, ModelError, ModelKind, Models, PageType, is_space_key, space_key_prefix,
+    FieldKind, FieldValue, HOME_SPACE, Model, ModelError, ModelKind, Models, PageType, is_space_key, scope_of_key,
+    space_key_prefix,
 };
 pub use role::{Role, SpaceRole};
 pub use validate::{FieldError, SchemaValidator};

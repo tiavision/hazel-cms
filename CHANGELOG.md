@@ -7,8 +7,8 @@ section here says what to do. Patch versions do not.
 
 - Shared spaces: a collection with `spaces: true` has separate pages, files, search and history for every
   space that people create, and for each person. Members are owners, editors or viewers; nobody else sees
-  anything of it. The admin lists your spaces and lets owners add people by email. See "Personal collections
-  and shared spaces" in the README.
+  anything of it, and the audit log names only its owners. The admin lists your spaces and lets owners add
+  people by email. See "Personal collections and shared spaces" in the README.
 - Deleting a user is refused (409 `owns_spaces`) while they are the only owner of a space with other members.
 - A fourth role, `viewer`: reads drafts and published content, changes nothing outside of their personal
   collections and the spaces where they may. In the admin, viewers see entries as text instead of forms.
@@ -20,8 +20,8 @@ section here says what to do. Patch versions do not.
   names every model. **To do:** tools that fetch it need a key now, or use `hazel-cms openapi --admin`.
 - The database is migrated at the first start. An older version does not open it afterwards, so back it up
   before you update.
-- **To do for Rust hosts:** `Role` has the variant `Viewer`, `MediaQuery` a field `scope`, and the `Store` trait a method
-  `media_is_used`. `Media` and `MediaQuery` name a `space` instead of `personal` and `viewer`, `upsert_user`
+- **To do for Rust hosts:** `Role` has the variant `Viewer`, `MediaQuery` a field `scope`, and the `Store` trait the methods
+  `media_is_used` and `media_hash_is_used`. `Media` and `MediaQuery` name a `space` instead of `personal` and `viewer`, `upsert_user`
   takes whether the email address is verified, and `PersonalData` is `SpaceData`. New: `Cms::delete_user`, which
   a host should call when it deletes an account, and `Identity::find_person`, which it needs so that people can be
   added to spaces by email. The specs are made with utoipa 6.
