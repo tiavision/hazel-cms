@@ -7,11 +7,6 @@ import temper from '@tiaforge-ui/temper/vite';
 // any mount point.
 export const BASE = '/__hazel__';
 
-// sinter 0.26 numbers the templates of the entry page differently in the page and in the script that draws it first, so
-// parts of the page came out in each other's place ("Discard changes" where a badge belongs). This turns off the step
-// that does it (it saves compile time only). Try without it at the next sinter update: `npm run e2e` notices.
-process.env.SN_UNITS2 = '0';
-
 export default defineConfig({
   base: `${BASE}/admin/`,
   // Committed and embedded into the binary by `include_dir!` (feature `admin-ui`).
