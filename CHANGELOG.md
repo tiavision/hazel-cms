@@ -23,6 +23,7 @@ section here says what to do. Patch versions do not.
   for each. Before, a changed date stayed the old one in the other languages until each was published again.
 - New for Rust hosts: `AppState::locales` and `default_locale` return owned values, and `Store` and `Publish` have more to
   implement and to fill in. `Cms` is used as before.
+- Admin: adding an entry no longer makes the browser ask whether to leave the page, nor does deleting one with unsaved edits.
 
 ## 0.2.0
 

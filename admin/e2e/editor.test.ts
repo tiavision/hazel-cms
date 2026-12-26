@@ -319,6 +319,73 @@ test('an author can save drafts but is not offered Publish', async () => {
   done();
 });
 
+test('leaving asks only while edits are not saved, not after adding, publishing or deleting', async () => {
+  const { page, done } = await signedIn('ana', false);
+  const asked: string[] = [];
+  let leave = true;
+  page.on('dialog', (d) => {
+    if (d.type() == 'beforeunload') asked.push(d.type());
+    void (d.type() == 'beforeunload' && !leave ? d.dismiss() : d.accept());
+  });
+  const entryPage = /\/c\/pages\/(?!new)[A-Z0-9]+(\?.*)?$/;
+  const fresh = async (title: string) => {
+    await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+    await page.getByLabel('Title').click();
+    await page.keyboard.type(title);
+  };
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+
+  // The form is saved, and the page goes on to the entry's own at once.
+  for (const name of ['Create draft', 'Create and publish']) {
+    await fresh(`Added with ${name}`);
+    await button(name).click();
+    await page.waitForURL(entryPage);
+    await button('Publish').waitFor();
+  }
+  await page.getByLabel('Summary').fill('Edited.');
+  await button('Publish').click();
+  await expect.poll(() => button('Save draft').isDisabled()).toBe(true);
+  await page.reload();
+  expect(await page.getByLabel('Summary').inputValue()).toBe('Edited.');
+  // Deleted: what was typed goes with it.
+  await page.getByLabel('Summary').fill('Never saved.');
+  await button('Delete').click();
+  await page.waitForURL(/\/c\/pages$/);
+  expect(asked).toEqual([]);
+
+  // Saved, but not published: nothing is lost by going on.
+  await page.route(/\/publish(\?|$)/, (r) => r.fulfill({ status: 500, contentType: 'application/problem+json', body: '{"detail":"No."}' }));
+  await fresh('Only saved');
+  await button('Create and publish').click();
+  await page.waitForURL(entryPage);
+  await page.getByText('Saved, but not published.').waitFor();
+  expect(asked).toEqual([]);
+  await page.unroute(/\/publish(\?|$)/);
+
+  // Not saved: a refused entry, and an edit. Staying keeps what was typed.
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  await page.getByLabel('Summary').click();
+  await page.keyboard.type('No title');
+  await button('Create and publish').click();
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Title: Required');
+  leave = false;
+  await page.evaluate(() => location.assign('./'));
+  await expect.poll(() => asked.length).toBe(1);
+  expect(await page.getByLabel('Summary').inputValue()).toBe('No title');
+  await page.getByLabel('Title').fill('Now with one');
+  await button('Create and publish').click();
+  await page.waitForURL(entryPage);
+  await button('Publish').waitFor();
+  expect(asked.length).toBe(1);
+  await page.getByLabel('Summary').click();
+  await page.keyboard.type(', edited');
+  await page.evaluate(() => location.assign('./'));
+  await expect.poll(() => asked.length).toBe(2);
+  done();
+  leave = true;
+  await page.close();
+});
+
 test('the history lists every save, shows an old revision and restores it as the draft', async () => {
   const { page, done } = await signedIn('ana');
   page.on('dialog', (d) => d.accept());

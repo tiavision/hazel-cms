@@ -1,5 +1,7 @@
-<!-- Asks before the page is left while `dirty`: a reload, a closed tab, a link. Renders nothing visible. -->
-<template data-sn-props="{ dirty: boolean }">
+<!-- Asks before the page is left (a reload, a closed tab, a link) when the handler of `leave` calls `preventDefault()`.
+     An event and not a prop: a handler reads the state as it is, while a prop still has the old value when `then`
+     cleans the form and navigates at once. Renders nothing visible. -->
+<template data-sn-props="{}" data-sn-emits="{ leave: null }">
   <span hidden></span>
 </template>
 
@@ -8,7 +10,7 @@
 
   export class CmsUnsaved extends CmsUnsavedComponent {
     #ask = (e: BeforeUnloadEvent) => {
-      if (!this.props.dirty) return;
+      if (this.emit('leave', null)) return;
       e.preventDefault();
       e.returnValue = '';
     };
