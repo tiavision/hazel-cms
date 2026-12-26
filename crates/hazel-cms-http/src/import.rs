@@ -11,6 +11,7 @@
 //!   model's main Markdown field.
 //! - An `id` that exists updates that entry; an unknown `id` creates the entry with it. A file
 //!   without one updates the entry at its path (trees) or slug (collections), else creates one.
+//!   In a folder of notes, an `id` of another shape is another program's and means nothing.
 //! - Folders are the tree: `guides/index.md` is the `guides` page and `guides/setup.md` its
 //!   child; a folder without `index.md` gets a page titled from the folder name.
 //! - `order` is a new tree page's place among its siblings; pages without it come after, by name.
@@ -566,6 +567,7 @@ pub(crate) async fn import_files(
                 &prefix(mi),
                 &key,
                 &f,
+                opts.collection.is_some(),
                 &mut report,
             )
             .await
@@ -584,7 +586,21 @@ pub(crate) async fn import_files(
     }
     for (mi, f, locale) in &singletons {
         let m = models[*mi];
-        match plan_entry(state, who, m, (*mi, usize::MAX), locale, from, "", "", f, &mut report).await {
+        match plan_entry(
+            state,
+            who,
+            m,
+            (*mi, usize::MAX),
+            locale,
+            from,
+            "",
+            "",
+            f,
+            opts.collection.is_some(),
+            &mut report,
+        )
+        .await
+        {
             Ok(Some(p)) => plan.push(p),
             Ok(None) => {}
             Err(msg) => report.skipped.push(ImportProblem {
@@ -925,6 +941,7 @@ async fn plan_entry(
     prefix: &str,
     key: &str,
     file: &str,
+    notes: bool,
     report: &mut ImportReport,
 ) -> Result<Option<Planned>, String> {
     let shown = if file.is_empty() {
@@ -956,6 +973,8 @@ async fn plan_entry(
     let id = match front.remove("id") {
         None | Some(Value::Null) => None,
         Some(Value::String(id)) if valid_id(&id) => Some(id),
+        // What another program calls its note.
+        Some(_) if notes => None,
         Some(_) => return Err("`id` must be an entry id (26 characters, as export writes it)".into()),
     };
     front.remove("path");
