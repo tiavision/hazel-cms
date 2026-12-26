@@ -265,6 +265,8 @@ export interface Column {
   system: boolean;
   /** Whether the list can be sorted by it. */
   sortable: boolean;
+  /** How a date is written: with its time, or the day alone. Null for other values. */
+  date: 'datetime' | 'date' | null;
 }
 
 const SYSTEM: { [k: string]: string } = {
@@ -276,18 +278,23 @@ const SYSTEM: { [k: string]: string } = {
   published_at: 'Published',
 };
 
+const dateOf = (f: Field): Column['date'] => (f.multiple || (f.widget != 'date' && f.widget != 'datetime') ? null : f.widget);
+
+/** The columns the model names; without any the title, its first date (when an event starts) and the last update. */
 export function columnsOf(model: ModelLike | null | undefined): Column[] {
   if (!model) return [];
   const list = (model.schema['x-cms-list'] ?? {}) as { columns?: string[] };
   const fields = fieldsOf(model);
-  const names = list.columns?.length ? list.columns : [model.title_field ?? fields[0]?.name ?? 'slug', 'updated_at'];
+  const title = model.title_field ?? fields[0]?.name ?? 'slug';
+  const date = fields.find((f) => f.name != title && dateOf(f))?.name;
+  const names = list.columns?.length ? list.columns : [title, ...(date ? [date] : []), 'updated_at'];
   const sortableTypes = ['string', 'integer', 'number'];
   return names.map((key) => {
     const f = fields.find((x) => x.name == key);
-    if (f) return { key, label: f.label, system: false, sortable: !f.multiple && sortableTypes.includes(f.type) };
+    if (f) return { key, label: f.label, system: false, sortable: !f.multiple && sortableTypes.includes(f.type), date: dateOf(f) };
     const tree = model.kind == 'tree';
     const sortable = key != 'status' && (key != 'path' || tree) && (key != 'slug' || !tree);
-    return { key, label: SYSTEM[key] ?? humanize(key), system: true, sortable };
+    return { key, label: SYSTEM[key] ?? humanize(key), system: true, sortable, date: key.endsWith('_at') ? 'datetime' : null };
   });
 }
 
@@ -313,11 +320,11 @@ export interface EntryLike {
   unpublish_at?: string | null;
 }
 
-/** The text of one cell. */
-export function cellText(entry: EntryLike, column: Column, locale = 'en'): string {
+/** The text of one cell. Dates are written like `31 Dec 2026, 20:00`. */
+export function cellText(entry: EntryLike, column: Column, locale = 'en-GB'): string {
   const v = column.system ? (entry as unknown as { [k: string]: unknown })[column.key] : entry.data[column.key];
   if (v == null || v === '') return '—';
-  if (column.system && column.key.endsWith('_at') && typeof v == 'string') return shortDate(v, locale);
+  if (column.date && typeof v == 'string') return column.date == 'date' ? shortDay(v, locale) : shortDate(v, locale);
   if (Array.isArray(v)) return v.join(', ');
   if (typeof v == 'boolean') return v ? 'Yes' : 'No';
   if (typeof v == 'object') return JSON.stringify(v);
@@ -328,6 +335,13 @@ export function shortDate(iso: string, locale = 'en'): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** A day without a time, the same in every time zone. */
+function shortDay(day: string, locale: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return day;
+  return d.toLocaleDateString(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 }
 
 /** The title of an entry: its title field, else its slug or id. */

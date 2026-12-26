@@ -7,6 +7,8 @@ section here says what to do. Patch versions do not.
 
 - Resized photos take far less memory to make (a phone's photo at 2560 px about 70 MB instead of 270) and about half
   the time. Their AVIF files have 4:2:0 chroma and 8 bits now, as sinter's do, and are a little smaller. Sizes made before are kept.
+- The admin's lists show when something takes place: a model with a date field and no `list.columns` gets a column with
+  its first date, next to the title, to sort by. Dates in lists are written like "31 Dec 2026, 20:00".
 
 ## 0.2.0
 

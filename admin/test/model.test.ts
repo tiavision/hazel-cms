@@ -101,6 +101,52 @@ describe('sorting', () => {
   });
 });
 
+describe('columns', () => {
+  const events = (more: object = {}): cms.ModelLike => ({
+    name: 'events', label: 'Events', kind: 'collection', title_field: 'title',
+    schema: {
+      properties: {
+        title: { type: 'string' },
+        starts_at: { type: 'string', format: 'date-time', 'x-cms-label': 'Starts at' },
+        ends_at: { type: 'string', format: 'date-time' },
+        day: { type: 'string', format: 'date' },
+      },
+      ...more,
+    },
+  });
+  const entry = (data: object): cms.EntryLike => ({ id: 'e1', status: 'draft', changed: false, data: { ...data } });
+  const local = (s: string) => cms.fromLocalInput(s);
+
+  test('without columns of its own, a list shows the first date next to the title', () => {
+    expect(cms.columnsOf(events()).map((c) => [c.key, c.label, c.sortable])).toEqual([
+      ['title', 'Title', true], ['starts_at', 'Starts at', true], ['updated_at', 'Updated', true],
+    ]);
+    expect(cms.listFields(events())).toBe('title,starts_at');
+    const plain = { ...events(), schema: { properties: { title: { type: 'string' } } } };
+    expect(cms.columnsOf(plain).map((c) => c.key)).toEqual(['title', 'updated_at']);
+    // A date that is the title already is not repeated.
+    const log = { ...plain, title_field: null, schema: { properties: { day: { type: 'string', format: 'date' } } } };
+    expect(cms.columnsOf(log).map((c) => c.key)).toEqual(['day', 'updated_at']);
+  });
+
+  test('columns the model names are kept', () => {
+    const own = events({ 'x-cms-list': { columns: ['title', 'day'] } });
+    expect(cms.columnsOf(own).map((c) => c.key)).toEqual(['title', 'day']);
+  });
+
+  test('dates are written for reading', () => {
+    const [, starts, updated] = cms.columnsOf(events());
+    const [day] = cms.columnsOf(events({ 'x-cms-list': { columns: ['day'] } }));
+    const at = local('2026-12-31T20:00') as string;
+    expect(cms.cellText(entry({ starts_at: at }), starts!)).toBe('31 Dec 2026, 20:00');
+    expect(cms.cellText({ ...entry({}), updated_at: at }, updated!)).toBe('31 Dec 2026, 20:00');
+    expect(cms.cellText(entry({ day: '2026-12-31' }), day!)).toBe('31 Dec 2026');
+    expect(cms.cellText(entry({}), starts!)).toBe('—');
+    expect(cms.cellText(entry({ starts_at: 'soon' }), starts!)).toBe('soon');
+    expect(cms.cellText(entry({ day: 'soon' }), day!)).toBe('soon');
+  });
+});
+
 describe('errors', () => {
   test('a 422 goes to its fields, a missing required field included', () => {
     const errors = cms.formErrors({

@@ -202,6 +202,8 @@ fields:
 
 Fields are JSON Schema plus one shorthand, `required: true`. Keywords starting with `x-cms-`
 (`x-cms-widget`, `x-cms-relation`, `x-cms-label`, `x-cms-help`, ...) pass through to the specs.
+`list` names the columns of the admin's list and its order. Without columns it shows the title, the first
+date field of the model (such as `starts_at` of an event) and the last update.
 `public: false` keeps a model out of the public API. Changing a model file means editing it
 and restarting; entries that no longer match are reported at startup.
 
