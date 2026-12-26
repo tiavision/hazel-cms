@@ -4,18 +4,24 @@
 //! ported to pure Rust so the server stays a single static binary: the same width ladder, the
 //! same photo/graphic rule, the same encoders per kind, and the same dominant-colour
 //! placeholder. sinter's pipeline is sharp (libvips); here decoding is `image`, resizing
-//! `fast_image_resize` (Lanczos3, like sharp), AVIF `ravif` (rav1e), JPEG `jpeg-encoder`.
+//! `fast_image_resize` (Lanczos3, like sharp), AVIF `rav1e` (through `ravif` for 4:4:4 chroma and
+//! alpha), JPEG `jpeg-encoder`.
 //!
-//! Differences from sharp that cannot be helped in pure Rust: ravif encodes AVIF only with
-//! 4:4:4 chroma (sinter uses 4:2:0 for photos), so photo AVIFs come out a little larger; JPEG is
-//! not mozjpeg (progressive with optimized Huffman tables instead).
+//! A difference from sharp that cannot be helped in pure Rust: JPEG is not mozjpeg (progressive
+//! with optimized Huffman tables instead).
+//!
+//! An image is large while it is worked on, so each step takes the one before and lets go of it.
 
+use std::borrow::Cow;
 use std::io::Cursor;
 
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbImage, RgbaImage};
 
-/// Bump when an encoder setting changes: cached variants are keyed by it, so they are made again.
+mod photo;
+
+/// Cached variants are keyed by it: raise it when they should all be made again. Not every change to an encoder is worth
+/// that (4:2:0 chroma for photos was not).
 pub const SETTINGS: u32 = 1;
 
 /// sinter's widths for a fluid image (`FLUID_WIDTHS`).
@@ -225,27 +231,28 @@ pub fn analyze(bytes: &[u8]) -> Result<Info> {
 
 /// A copy at most `max` px wide, RGB or RGBA.
 fn shrink(img: &DynamicImage, max: u32, alpha: bool) -> Result<DynamicImage> {
-    let src = to8(img, alpha);
+    let src = to8(Cow::Borrowed(img), alpha);
     if src.width() <= max {
-        return Ok(src);
+        return Ok(src.into_owned());
     }
     let h = ((f64::from(max) * f64::from(src.height()) / f64::from(src.width())).round() as u32).max(1);
     resized(&src, max, h)
 }
 
-fn to8(img: &DynamicImage, alpha: bool) -> DynamicImage {
-    match (img, alpha) {
-        (DynamicImage::ImageRgb8(_), false) | (DynamicImage::ImageRgba8(_), true) => img.clone(),
-        (_, true) => DynamicImage::ImageRgba8(img.to_rgba8()),
-        (_, false) => DynamicImage::ImageRgb8(img.to_rgb8()),
+/// As RGB or RGBA with 8 bits; the image itself where it is that already.
+fn to8(img: Cow<'_, DynamicImage>, alpha: bool) -> Cow<'_, DynamicImage> {
+    match (&*img, alpha) {
+        (DynamicImage::ImageRgb8(_), false) | (DynamicImage::ImageRgba8(_), true) => img,
+        (_, true) => Cow::Owned(DynamicImage::ImageRgba8(img.to_rgba8())),
+        (_, false) => Cow::Owned(DynamicImage::ImageRgb8(img.to_rgb8())),
     }
 }
 
 /// A copy at most `max` px wide made of the source's own pixels (nearest-neighbour).
 fn sample(img: &DynamicImage, max: u32, alpha: bool) -> DynamicImage {
-    let src = to8(img, alpha);
+    let src = to8(Cow::Borrowed(img), alpha);
     if src.width() <= max {
-        return src;
+        return src.into_owned();
     }
     let h = ((f64::from(max) * f64::from(src.height()) / f64::from(src.width())).round() as u32).max(1);
     src.resize_exact(max, h, image::imageops::FilterType::Nearest)
@@ -301,7 +308,7 @@ fn png(img: &DynamicImage) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn jpeg(img: &DynamicImage) -> Result<Vec<u8>> {
+fn jpeg(img: DynamicImage) -> Result<Vec<u8>> {
     // sinter flattens onto white
     let rgb = match img {
         DynamicImage::ImageRgba8(rgba) => {
@@ -313,7 +320,7 @@ fn jpeg(img: &DynamicImage) -> Result<Vec<u8>> {
             }
             out
         }
-        other => other.to_rgb8(),
+        other => other.into_rgb8(),
     };
     let (w, h) = (
         u16::try_from(rgb.width()).map_err(|_| Error::Encode("too wide for JPEG".into()))?,
@@ -354,21 +361,23 @@ fn avif(img: &DynamicImage, quality: f32, speed: u8) -> Result<Vec<u8>> {
 pub const AVIF_SPEED: u8 = 6;
 
 /// Encodes a `width`×`height` variant of `bytes` in `format`, with sinter's settings for its
-/// kind: AVIF quality 60 for photos (70 for graphics), lossless WebP, JPEG 82 on white, PNG at
+/// kind: AVIF quality 60 for photos, with 4:2:0 chroma (70 and 4:4:4 for graphics), lossless WebP, JPEG 82 on white, PNG at
 /// the highest compression. A ratio other than the source's is cropped from the centre.
 pub fn resize(bytes: &[u8], info: &Info, format: Format, width: u32, height: u32) -> Result<Vec<u8>> {
-    let img = decode(bytes)?;
     let alpha = info.alpha && format != Format::Jpeg;
-    let src = to8(&img, alpha);
+    let src = to8(Cow::Owned(decode(bytes)?), alpha).into_owned();
     let out = if (width, height) == (src.width(), src.height()) {
         src
     } else {
-        resized(&src, width, height)?
+        let out = resized(&src, width, height)?;
+        drop(src);
+        out
     };
     match format {
+        Format::Avif if info.kind == Kind::Photo && !alpha => photo::encode(out.into_rgb8()),
         Format::Avif => avif(&out, if info.kind == Kind::Photo { 60.0 } else { 70.0 }, AVIF_SPEED),
         Format::Webp => webp_lossless(&out),
-        Format::Jpeg => jpeg(&out),
+        Format::Jpeg => jpeg(out),
         Format::Png => png(&out),
     }
 }
@@ -492,6 +501,27 @@ mod tests {
                 (img.width(), img.height())
             };
             assert_eq!((w, h), (320, 160), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn photos_of_any_size() {
+        // Odd sides, one tile and several, smaller than the encoder's blocks, a crop.
+        let jpg = encode(DynamicImage::ImageRgb8(photo(1201, 801)), ImageFormat::Jpeg);
+        let info = analyze(&jpg).unwrap();
+        for (w, h) in [(1201, 801), (600, 400), (333, 1), (1, 1), (7, 9)] {
+            let out = resize(&jpg, &info, Format::Avif, w, h).unwrap();
+            let box_at = |name: &[u8; 4]| out.windows(4).position(|b| b == name).unwrap() + 4;
+            // The size that the file gives, after the box's version and flags.
+            let size = box_at(b"ispe") + 4;
+            assert_eq!(
+                out[size..size + 8],
+                [w.to_be_bytes(), h.to_be_bytes()].concat(),
+                "{w}x{h}"
+            );
+            // Main profile, 8 bits, 4:2:0.
+            let av1c = box_at(b"av1C");
+            assert_eq!((out[av1c + 1] >> 5, out[av1c + 2] & 0b0111_1100), (0, 0b0000_1100));
         }
     }
 

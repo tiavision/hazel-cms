@@ -1588,9 +1588,11 @@ dependencies = [
 name = "hazel-cms-images"
 version = "0.2.0"
 dependencies = [
+ "avif-serialize",
  "fast_image_resize",
  "image",
  "jpeg-encoder",
+ "rav1e",
  "ravif",
  "thiserror 2.0.21",
 ]

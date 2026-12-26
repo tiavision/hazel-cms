@@ -235,8 +235,8 @@ Resized, responsive images on request, cached by hash.
 - Formats follow sinter's `<picture>` per kind rather than "AVIF, then WebP": a photo is AVIF,
   else JPEG (PNG with alpha); a graphic is lossless WebP, else PNG.
 - `q` is accepted and checked (1–100) but not used: the qualities are sinter's fixed settings.
-- ravif encodes AVIF only with 4:4:4 chroma, so photos are 4:4:4 at quality 60 (sinter: 4:2:0),
-  a little larger. JPEG is progressive with optimised Huffman tables, not mozjpeg. AVIF speed 6
+- Photos are encoded by `rav1e` itself, since `ravif` only does 4:4:4 chroma with 10 bits: sinter's 4:2:0 with 8 bits
+  takes a third of the memory and half the time. JPEG is progressive with optimised Huffman tables, not mozjpeg. AVIF speed 6
   without assembly (no `nasm` needed to build): about 2 s for a 2560 px photo on 4 cores, once.
 - The photo/graphic test samples the PNG with nearest-neighbour instead of Lanczos: the pure-Rust
   lossless WebP encoder pays far more than libwebp for the colours smoothing adds to a graphic.
