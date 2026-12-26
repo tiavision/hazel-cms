@@ -16,6 +16,7 @@ section here says what to do. Patch versions do not.
 - Links to images and other files in an export are relative links between the files, so other programs show them.
 - `hazel-cms import --collection` takes files in a folder called `media` like those of any other folder, and a dry run counts
   a file that is used more than once as one.
+- A `<br>` in a table cell is a line break in the content's tree and in its plain text. It was shown as the letters `<br>`.
 - For Rust hosts: `ImportReport` lists the imported `entries`. For a `Store` of your own: `find_media` is told the space.
 
 ## 0.3.1

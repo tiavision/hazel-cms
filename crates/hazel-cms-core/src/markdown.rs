@@ -114,6 +114,14 @@ fn push_inline(out: &mut Vec<Value>, node: Value) {
     out.push(node);
 }
 
+/// Whether a tag is `<br>`, however it is written.
+fn is_break(tag: &str) -> bool {
+    tag.strip_prefix('<')
+        .and_then(|t| t.strip_suffix('>'))
+        .map(|t| t.strip_suffix('/').unwrap_or(t).trim_end())
+        .is_some_and(|t| t.eq_ignore_ascii_case("br"))
+}
+
 fn text_node(v: &str) -> Value {
     json!({ "type": "text", "value": v })
 }
@@ -156,6 +164,18 @@ impl<'s> Builder<'s> {
             }
         }
         None
+    }
+
+    fn in_cell(&self) -> bool {
+        self.stack.iter().any(|f| {
+            matches!(
+                f,
+                Frame::Inline {
+                    kind: InlineKind::Cell,
+                    ..
+                }
+            )
+        })
     }
 
     fn inline_text(&mut self, v: &str) {
@@ -798,9 +818,10 @@ pub fn tree(source: &str) -> Value {
                     s.push_str(&t);
                 }
             }
-            Event::InlineHtml(t) => b.inline_text(&t),
+            // A cell is one line, which has no other way to say where another one starts.
+            Event::InlineHtml(t) if !(b.in_cell() && is_break(&t)) => b.inline_text(&t),
             Event::SoftBreak => b.inline_text("\n"),
-            Event::HardBreak => {
+            Event::HardBreak | Event::InlineHtml(_) => {
                 if b.alt().is_some() {
                     b.inline_text("\n");
                 } else {
@@ -1352,6 +1373,20 @@ mod tests {
         assert_eq!(w.len(), 2);
         assert_eq!(w[0].target, "Getting started");
         assert_eq!(w[1].label, "the setup");
+    }
+
+    #[test]
+    fn breaks_in_cells() {
+        let t = tree("| a<br>b |\n| --- |\n| *c<BR />d* <bra> |\n\ne<br>f\n");
+        let cell = |row: usize| t["children"][0]["children"][row]["children"][0]["children"].clone();
+        assert_eq!(
+            cell(0),
+            json!([{ "type": "text", "value": "a" }, { "type": "break" }, { "type": "text", "value": "b" }])
+        );
+        assert_eq!(cell(1)[0]["children"][1]["type"], "break");
+        assert_eq!(cell(1)[1]["value"], " <bra>");
+        assert_eq!(t["children"][1]["children"][0]["value"], "e<br>f");
+        assert_eq!(plain_text("| a |\n| --- |\n| b<br>c |"), "a\nb c");
     }
 
     #[test]
