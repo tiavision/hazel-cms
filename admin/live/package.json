@@ -1,6 +1,6 @@
 {
   "name": "@tiavision/hazel-cms-live",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Live editing of hazel-cms entries in an app's own editor: the shared text, the others' cursors, who is there, saving and discarding.",
   "license": "MIT",
   "author": "Tia Heinrich",

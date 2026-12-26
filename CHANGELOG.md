@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.3.1
 
 - **Security:** a Markdown text with thousands of quotes, lists or emphasis inside each other, saved by someone who may write
   entries (or with an API key that may), used up the stack and ended the server. What is nested more than 50 levels deep now stays
