@@ -127,7 +127,21 @@ pub fn clean_filename(name: &str) -> String {
     }
 }
 
-fn percent_encode(s: &str) -> String {
+/// `Content-Disposition` for a file with this name.
+pub(crate) fn content_disposition(kind: &str, filename: &str) -> HeaderValue {
+    let ascii: String = filename
+        .chars()
+        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '_' })
+        .collect();
+    let value = format!(
+        "{kind}; filename=\"{}\"; filename*=UTF-8''{}",
+        ascii.replace(['"', '\\'], "_"),
+        percent_encode(filename)
+    );
+    HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("attachment"))
+}
+
+pub(crate) fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
@@ -522,7 +536,7 @@ pub async fn upload_media(
 }
 
 /// An uploaded photo without the position it was taken at: once an entry uses it, anyone can fetch the file.
-async fn without_location(bytes: Bytes) -> Result<Bytes, ApiError> {
+pub(crate) async fn without_location(bytes: Bytes) -> Result<Bytes, ApiError> {
     if !sniff(&bytes).is_some_and(|m| m.starts_with("image/")) {
         return Ok(bytes);
     }
@@ -1081,19 +1095,9 @@ pub async fn serve_file(
         not_found()
     })?;
     let disposition = if inline(&m.mime_type) { "inline" } else { "attachment" };
-    let ascii: String = m
-        .filename
-        .chars()
-        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '_' })
-        .collect();
-    let cd = format!(
-        "{disposition}; filename=\"{}\"; filename*=UTF-8''{}",
-        ascii.replace(['"', '\\'], "_"),
-        percent_encode(&m.filename)
-    );
     h.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&cd).unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+        content_disposition(disposition, &m.filename),
     );
     h.insert(
         header::CONTENT_TYPE,

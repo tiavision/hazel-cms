@@ -50,6 +50,7 @@ hyper = "1"
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
 utoipa = { version = "6", features = ["preserve_order"] }
 tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.release]
 strip = true
