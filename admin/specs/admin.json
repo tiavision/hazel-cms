@@ -577,6 +577,98 @@
         }
       }
     },
+    "/admin/api/locales": {
+      "put": {
+        "tags": [
+          "Models"
+        ],
+        "summary": "Set the content languages.",
+        "description": "The whole list, the default first. It starts with those of the config (`[cms] locales`), if\nany, which are changed there. The first language stays while a content type has a version per\nlanguage, and one that entries have versions in cannot be left out. In effect at once, also\nafter a restart. `GET /admin/api/models` lists the languages there are.",
+        "operationId": "putLocales",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Locales"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The languages from now on",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Locales"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admins and keys with `manage:models` only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A language is set in the config, or in use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a list of language tags",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/api/me": {
       "get": {
         "tags": [
@@ -1268,7 +1360,7 @@
           "Models"
         ],
         "summary": "Create or change a content type.",
-        "description": "The body is the model's definition, the same shape as a model file (`label`, `kind`,\n`title_field`, `slug_field`, `fields`, ...). Models from files cannot be changed here (409\n`defined_in_file`). `migrate` beside the definition says what happens to existing content:\n`{\"rename\": {\"venue\": \"place\"}, \"remove\": [\"seats\"], \"fill\": {\"price\": 0}}`. After that,\nevery entry (draft and published copy) must fit the new definition, or the change is refused,\nnaming the fields. For now a change must not touch\nwhat is built from stored content: a field's relation, media types, Markdown or search\nsettings, the kind, the title and slug fields, languages, or the page type rules of a tree with\npages. Anything else is refused with 422.",
+        "description": "The body is the model's definition, the same shape as a model file (`label`, `kind`,\n`title_field`, `slug_field`, `fields`, ...). Models from files cannot be changed here (409\n`defined_in_file`). `migrate` beside the definition says what happens to existing content:\n`{\"rename\": {\"venue\": \"place\"}, \"remove\": [\"seats\"], \"fill\": {\"price\": 0}}`. After that,\nevery entry (draft and published copy) must fit the new definition, or the change is refused,\nnaming the fields. For now a change must not touch\nwhat is built from stored content: a field's relation, media types, Markdown or search\nsettings, the kind, the title and slug fields, or the page type rules of a tree with\npages. Anything else is refused with 422.\n\n`localized` can be turned on: the entries there are become the default language's versions.\nMark fields that every language shares (`x-cms-localized: false`) in the same change; later,\na field can only stop being shared.",
         "operationId": "putModel",
         "parameters": [
           {
@@ -6105,6 +6197,26 @@
             "type": "string"
           }
         }
+      },
+      "Locales": {
+        "type": "object",
+        "description": "The content languages, the default first.",
+        "required": [
+          "locales"
+        ],
+        "properties": {
+          "locales": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "en",
+              "de"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "MeBody": {
         "type": "object",

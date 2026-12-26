@@ -340,8 +340,9 @@ impl CmsBuilder {
         self
     }
 
-    /// The content languages, the default first (e.g. `["en", "de"]`). Models with
-    /// `localized: true` keep one version per language and need at least one here.
+    /// The content languages that are always there, the default first (e.g. `["en", "de"]`). More can be
+    /// added while the CMS runs (`PUT /admin/api/locales`). Models with `localized: true` keep one version
+    /// per language and need at least one.
     pub fn locales<I, S>(mut self, locales: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -456,11 +457,13 @@ impl CmsBuilder {
         let base_path = normalize_base_path(&self.base_path);
         let auth_copy = self.auth.clone();
         let blobs = self.media.open()?;
+        let added = store.locales().await?;
         let state = AppState::new(
             store,
             blobs,
             models,
             stored,
+            added,
             self.identity,
             StateConfig {
                 base_path: base_path.clone(),
@@ -485,7 +488,7 @@ impl CmsBuilder {
         for m in hazel_cms_http::stored_models(&state).await? {
             let n = state
                 .store()
-                .normalize_locales(m.key(), m.localized, state.default_locale())
+                .normalize_locales(m.key(), m.localized, &state.default_locale())
                 .await?;
             if n > 0 {
                 tracing::info!(model = %m.name, entries = n, localized = m.localized, "updated entry languages");

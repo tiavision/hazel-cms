@@ -33,8 +33,9 @@ pub struct StateConfig {
     pub mcp: bool,
     /// People who edit an entry at the same time see each other type (over a WebSocket).
     pub live_editing: bool,
-    /// The content languages, the default first (e.g. `["en", "de"]`). Models with
-    /// `localized: true` keep one variant per language; they need at least one here.
+    /// The content languages that are always there, the default first (e.g. `["en", "de"]`).
+    /// More can be added while the CMS runs. Models with `localized: true` keep one variant per
+    /// language; they need at least one.
     pub locales: Vec<String>,
     /// The least role that may create shared spaces. `None`: everyone with a role.
     pub space_creators: Option<hazel_cms_core::Role>,
@@ -96,6 +97,8 @@ struct Inner {
 /// The models a CMS serves at one moment, with their request validators and both specs.
 pub(crate) struct Catalog {
     models: Models,
+    /// The content languages, the default first: the config's, then those added since.
+    locales: Arc<[String]>,
     apis: HashMap<String, ModelApi>,
     /// The names of the models kept in spaces.
     in_spaces: Arc<SpaceModels>,
@@ -110,13 +113,14 @@ impl Catalog {
     fn new(
         models: Models,
         stored: HashMap<String, serde_json::Value>,
+        locales: Arc<[String]>,
         config: &StateConfig,
     ) -> Result<Catalog, String> {
         if let Some(m) = models.iter().find(|m| m.localized)
-            && config.locales.is_empty()
+            && locales.is_empty()
         {
             return Err(format!(
-                "model `{}` is localized, but no locales are configured (`[cms] locales = [\"en\", \"de\"]`)",
+                "model `{}` is localized, but there are no languages (`[cms] locales = [\"en\", \"de\"]`, or `PUT /admin/api/locales`)",
                 m.name
             ));
         }
@@ -138,23 +142,20 @@ impl Catalog {
             );
         }
         let server = server_url(config);
+        // The spec names the languages, which can change without a model.
+        let languages: String = locales.iter().map(|l| format!("-{l}")).collect();
         let spec = |v: serde_json::Value, which: &str| {
             Arc::new(Spec {
                 json: serde_json::to_vec_pretty(&v).expect("spec serializes").into(),
-                etag: format!("\"{}-{which}\"", models.revision()),
+                etag: format!("\"{}{}-{which}\"", models.revision(), languages),
             })
         };
-        let public_spec = spec(
-            openapi::public_spec(&models, &server, &config.auth, &config.locales),
-            "public",
-        );
-        let admin_spec = spec(
-            openapi::admin_spec(&models, &server, &config.auth, &config.locales),
-            "admin",
-        );
+        let public_spec = spec(openapi::public_spec(&models, &server, &config.auth, &locales), "public");
+        let admin_spec = spec(openapi::admin_spec(&models, &server, &config.auth, &locales), "admin");
         Ok(Catalog {
             in_spaces: Arc::new(SpaceModels::of(&models)),
             models,
+            locales,
             apis,
             public_spec,
             admin_spec,
@@ -201,12 +202,13 @@ pub struct AppState(Arc<Inner>);
 
 impl AppState {
     /// `stored` holds the definitions of the models that come from the database (created through
-    /// the admin API).
+    /// the admin API), `added` the content languages kept there (see [`Store::locales`]).
     pub fn new(
         store: Arc<dyn Store>,
         blobs: Option<Arc<dyn hazel_cms_store::BlobStore>>,
         models: Models,
         stored: HashMap<String, serde_json::Value>,
+        added: Vec<String>,
         identity: Option<Arc<dyn Identity>>,
         config: StateConfig,
     ) -> Result<Self, String> {
@@ -215,7 +217,13 @@ impl AppState {
                 return Err(format!("locales: `{l}` is not a language tag such as `en` or `de-CH`"));
             }
         }
-        let catalog = Catalog::new(models, stored, &config)?;
+        let mut locales = config.locales.clone();
+        for l in added {
+            if !locales.contains(&l) {
+                locales.push(l);
+            }
+        }
+        let catalog = Catalog::new(models, stored, locales.into(), &config)?;
         let auth = auth_runtime(&config)?;
         Ok(Self(Arc::new(Inner {
             store,
@@ -242,7 +250,14 @@ impl AppState {
         models: Models,
         stored: HashMap<String, serde_json::Value>,
     ) -> Result<PreparedModels, String> {
-        Catalog::new(models, stored, &self.0.config).map(|c| PreparedModels(Arc::new(c)))
+        Catalog::new(models, stored, self.locales(), &self.0.config).map(|c| PreparedModels(Arc::new(c)))
+    }
+
+    /// The same models with these content languages.
+    pub(crate) fn prepare_locales(&self, locales: Vec<String>) -> Result<PreparedModels, String> {
+        let now = self.catalog();
+        Catalog::new(now.models.clone(), now.stored.clone(), locales.into(), &self.0.config)
+            .map(|c| PreparedModels(Arc::new(c)))
     }
 
     /// Serves prepared models from now on (after a content type was created, changed or
@@ -359,20 +374,25 @@ impl AppState {
         self.0.config.search_mode
     }
 
-    /// The configured content languages, the default first.
-    pub fn locales(&self) -> &[String] {
+    /// The content languages, the default first.
+    pub fn locales(&self) -> Arc<[String]> {
+        self.catalog().locales.clone()
+    }
+
+    /// Those of the config, which stay as they are.
+    pub(crate) fn config_locales(&self) -> &[String] {
         &self.0.config.locales
     }
 
-    /// The default language (`""` when none is configured).
     /// The time zone list filters work out `today` in.
     pub fn time_zone(&self) -> &jiff::tz::TimeZone {
         static UTC: jiff::tz::TimeZone = jiff::tz::TimeZone::UTC;
         self.0.config.time_zone.as_ref().unwrap_or(&UTC)
     }
 
-    pub fn default_locale(&self) -> &str {
-        self.0.config.locales.first().map(String::as_str).unwrap_or("")
+    /// The default language (`""` when there is none).
+    pub fn default_locale(&self) -> String {
+        self.locales().first().cloned().unwrap_or_default()
     }
 
     /// The variant a request asks for: `""` for a model that is not localized, else the
@@ -386,11 +406,11 @@ impl AppState {
             return Ok(String::new());
         }
         match requested.filter(|l| !l.is_empty()) {
-            None => Ok(self.default_locale().to_owned()),
-            Some(l) if self.0.config.locales.iter().any(|c| c == l) => Ok(l.to_owned()),
+            None => Ok(self.default_locale()),
+            Some(l) if self.locales().iter().any(|c| c == l) => Ok(l.to_owned()),
             Some(l) => Err(crate::error::ApiError::bad_request(format!(
                 "`locale`: `{l}` is not one of the languages: {}",
-                self.0.config.locales.join(", ")
+                self.locales().join(", ")
             ))),
         }
     }
@@ -404,7 +424,7 @@ impl AppState {
         }
         let d = self.default_locale();
         if !d.is_empty() && d != locale {
-            out.push(d.to_owned());
+            out.push(d);
         }
         out
     }

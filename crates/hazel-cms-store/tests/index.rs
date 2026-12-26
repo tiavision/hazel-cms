@@ -56,6 +56,7 @@ async fn publish(store: &SqliteStore, collection: &str, id: &str) {
             at: hazel_cms_core::time::now(),
             derived: doc(&e.data, "title"),
             md: None,
+            shared: Default::default(),
         })
         .await
         .unwrap();

@@ -368,7 +368,7 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
             }))
         }
         "ping" if !modern => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools(ctx.state.locales()) })),
+        "tools/list" => Ok(json!({ "tools": tools(&ctx.state.locales()) })),
         "tools/call" => call_tool(&ctx, &params).await,
         "resources/list" => list_resources(&ctx, &params).await,
         "resources/templates/list" => Ok(json!({ "resourceTemplates": [{
@@ -617,7 +617,7 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
         Some(Value::Object(a)) => a.clone(),
         Some(_) => return Err(RpcError::invalid_params("`arguments` must be an object")),
     };
-    let known = tools(ctx.state.locales());
+    let known = tools(&ctx.state.locales());
     let Some(def) = known.iter().find(|t| t["name"] == name) else {
         return Err(RpcError::invalid_params(format!("no tool `{name}`")));
     };

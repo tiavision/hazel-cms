@@ -533,3 +533,293 @@ async fn shared_fields_update_the_other_languages_index() {
         assert_eq!(r.body["items"][0]["locale"], locale, "{}", r.body);
     }
 }
+
+/// A CMS that starts without any language, as one for a site in one language does.
+async fn cms_at(dir: &std::path::Path, config: &[&str]) -> Router {
+    let cms = hazel_cms::Cms::builder()
+        .models(vec![hazel_cms::Model::from_yaml("notes", NOTES_MODEL).unwrap()])
+        .locales(config.iter().copied())
+        .database(hazel_cms::Database::path(dir.join("cms.db")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
+    cms.router()
+}
+
+async fn put(app: &Router, uri: &str, body: Value) -> Res {
+    send(app, Method::PUT, uri, Some(body), &[]).await
+}
+
+fn shows() -> Value {
+    json!({
+        "label": "Shows",
+        "kind": "collection",
+        "title_field": "title",
+        "slug_field": "slug",
+        "fields": {
+            "title": { "type": "string", "minLength": 1, "required": true },
+            "slug": { "type": "string" },
+            "on": { "type": "string", "format": "date" },
+            "about": { "type": "string", "x-cms-widget": "markdown", "x-cms-search": true }
+        }
+    })
+}
+
+#[tokio::test]
+async fn languages_are_added_while_the_cms_runs_and_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = cms_at(dir.path(), &[]).await;
+    let etag = get(&app, "/api/v1/openapi.json").await.headers["etag"].clone();
+
+    let r = put(&app, "/admin/api/locales", json!({ "locales": ["de", "en"] })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        get(&app, "/admin/api/models").await.body["locales"],
+        json!(["de", "en"])
+    );
+
+    for (bad, at) in [
+        (json!({ "locales": ["German"] }), "/locales/0"),
+        (json!({ "locales": ["de", "de"] }), "/locales/1"),
+        (json!({ "locales": "de" }), ""),
+        (json!(["de"]), ""),
+    ] {
+        let r = put(&app, "/admin/api/locales", bad).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+        assert_eq!(r.body["errors"][0]["path"], at, "{}", r.body);
+    }
+    let author = &[("x-test-user", "ann"), ("x-test-role", "author")];
+    let r = send(
+        &app,
+        Method::PUT,
+        "/admin/api/locales",
+        Some(json!({ "locales": [] })),
+        author,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+
+    // A new type in several languages, and its spec names them.
+    let mut def = shows();
+    def["localized"] = json!(true);
+    let r = put(&app, "/admin/api/models/shows", def).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let spec = get(&app, "/api/v1/openapi.json").await;
+    assert_ne!(spec.headers["etag"], etag);
+    assert!(
+        spec.body["paths"]["/api/v1/shows"]
+            .to_string()
+            .contains(r#"["de","en"]"#)
+    );
+
+    // The first language stays now, and so does one that is in use.
+    let e = post(
+        &app,
+        "/admin/api/collections/shows/entries",
+        json!({ "data": { "title": "Lear" } }),
+    )
+    .await;
+    let id = e.body["id"].as_str().unwrap();
+    let uri = format!("/admin/api/collections/shows/entries/{id}/translations");
+    assert_eq!(
+        post(&app, &uri, json!({ "locale": "en" })).await.status,
+        StatusCode::CREATED
+    );
+    for list in [json!(["en", "de"]), json!([]), json!(["de"])] {
+        let r = put(&app, "/admin/api/locales", json!({ "locales": list })).await;
+        assert_eq!(
+            (r.status, &r.body["code"]),
+            (StatusCode::CONFLICT, &json!("in_use")),
+            "{}",
+            r.body
+        );
+    }
+    let r = put(&app, "/admin/api/locales", json!({ "locales": ["de", "en", "fr"] })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_ne!(
+        get(&app, "/api/v1/openapi.json").await.headers["etag"],
+        spec.headers["etag"]
+    );
+    let r = put(&app, "/admin/api/locales", json!({ "locales": ["de", "en"] })).await;
+    assert_eq!(r.status, StatusCode::OK, "nothing is in French: {}", r.body);
+
+    // After a restart they are there without a word in the config.
+    let app = cms_at(dir.path(), &[]).await;
+    assert_eq!(
+        get(&app, "/admin/api/models").await.body["locales"],
+        json!(["de", "en"])
+    );
+}
+
+#[tokio::test]
+async fn the_languages_of_the_config_come_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = cms_at(dir.path(), &["en"]).await;
+    let r = put(&app, "/admin/api/locales", json!({ "locales": ["de", "en"] })).await;
+    assert_eq!(r.body["code"], "defined_in_config", "{}", r.body);
+    let r = put(&app, "/admin/api/locales", json!({ "locales": ["en", "de"] })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // Named in the config later, it isn't there twice.
+    let app = cms_at(dir.path(), &["en", "de"]).await;
+    assert_eq!(
+        get(&app, "/admin/api/models").await.body["locales"],
+        json!(["en", "de"])
+    );
+}
+
+#[tokio::test]
+async fn a_type_with_entries_gets_a_version_per_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = cms_at(dir.path(), &[]).await;
+    let uri = "/admin/api/models/shows";
+    assert_eq!(put(&app, uri, shows()).await.status, StatusCode::CREATED);
+    let entries = "/admin/api/collections/shows/entries";
+    let e = post(
+        &app,
+        entries,
+        json!({ "data": { "title": "Lear", "on": "2030-01-02", "about": "A king" } }),
+    )
+    .await;
+    let id = e.body["id"].as_str().unwrap().to_owned();
+    let one = format!("{entries}/{id}");
+    assert_eq!(
+        post(&app, &format!("{one}/publish"), json!({})).await.status,
+        StatusCode::OK
+    );
+
+    let mut def = shows();
+    def["localized"] = json!(true);
+    def["fields"]["on"]["x-cms-localized"] = json!(false);
+    let r = put(&app, uri, def.clone()).await;
+    assert_eq!(
+        r.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "there are no languages: {}",
+        r.body
+    );
+    assert_eq!(r.body["errors"][0]["path"], "/localized");
+
+    put(&app, "/admin/api/locales", json!({ "locales": ["de", "en"] })).await;
+    let r = put(&app, &format!("{uri}?dry_run=true"), def.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(
+        r.body["changes"][0].as_str().unwrap().contains("default language"),
+        "{}",
+        r.body
+    );
+    let r = put(&app, uri, def.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // What was online stays online, as the German version; search finds it there.
+    let r = get(&app, "/api/v1/shows").await;
+    assert_eq!(r.body["items"][0]["locale"], "de", "{}", r.body);
+    assert_eq!(get(&app, "/api/v1/shows?locale=en").await.body["items"], json!([]));
+    assert_eq!(
+        get(&app, "/api/v1/search?q=king&locale=de").await.body["items"][0]["id"],
+        id.as_str()
+    );
+    let r = post(&app, &format!("{one}/translations"), json!({ "locale": "en" })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+
+    // A field can stop being shared; one that isn't can't become it, and the languages stay.
+    let mut own = def.clone();
+    own["fields"]["on"].as_object_mut().unwrap().remove("x-cms-localized");
+    assert_eq!(put(&app, uri, own).await.status, StatusCode::OK);
+    let r = put(&app, uri, def).await;
+    assert_eq!(r.body["errors"][0]["path"], "/fields/on", "{}", r.body);
+    let r = put(&app, uri, shows()).await;
+    assert_eq!(r.body["errors"][0]["path"], "/localized", "{}", r.body);
+}
+
+#[tokio::test]
+async fn a_shared_field_goes_online_in_every_language_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = cms_at(dir.path(), &["de", "en"]).await;
+    let mut def = shows();
+    def["localized"] = json!(true);
+    def["fields"]["on"]["x-cms-localized"] = json!(false);
+    def["fields"]["note"] =
+        json!({ "type": "string", "x-cms-widget": "markdown", "x-cms-search": true, "x-cms-localized": false });
+    assert_eq!(
+        put(&app, "/admin/api/models/shows", def).await.status,
+        StatusCode::CREATED
+    );
+    let entries = "/admin/api/collections/shows/entries";
+    let e = post(
+        &app,
+        entries,
+        json!({ "data": { "title": "Lear", "on": "2030-01-02" } }),
+    )
+    .await;
+    let one = format!("{entries}/{}", e.body["id"].as_str().unwrap());
+    let to = |locale: &'static str, action: &str| format!("{one}{action}?locale={locale}");
+    let save = async |locale, data: Value| {
+        let r = send(&app, Method::PATCH, &to(locale, ""), Some(json!({ "data": data })), &[]).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    };
+    let id = e.body["id"].as_str().unwrap();
+    let online = async |locale: &str| get(&app, &format!("/api/v1/shows/{id}?locale={locale}")).await;
+    assert_eq!(
+        post(&app, &format!("{one}/translations"), json!({ "locale": "en" }))
+            .await
+            .status,
+        StatusCode::CREATED
+    );
+    for l in ["de", "en"] {
+        assert_eq!(post(&app, &to(l, "/publish"), json!({})).await.status, StatusCode::OK);
+    }
+
+    // Nothing else is waiting in English: it is up to date afterwards.
+    save(
+        "de",
+        json!({ "on": "2030-02-03", "title": "König Lear", "note": "Moved" }),
+    )
+    .await;
+    assert_eq!(online("en").await.body["data"]["on"], "2030-01-02", "a draft so far");
+    assert_eq!(
+        post(&app, &to("de", "/publish"), json!({})).await.status,
+        StatusCode::OK
+    );
+    let en = online("en").await.body;
+    assert_eq!(
+        (&en["data"]["on"], &en["data"]["title"]),
+        (&json!("2030-02-03"), &json!("Lear"))
+    );
+    let r = get(&app, &to("en", "")).await.body;
+    assert_eq!(r["changed"], false, "{r}");
+    let hits = get(&app, "/api/v1/search?q=moved&locale=en").await.body;
+    assert_eq!(hits["items"].as_array().unwrap().len(), 1, "{hits}");
+    let r = get(&app, &format!("{}&published=true", to("en", "/revisions")))
+        .await
+        .body;
+    assert_eq!(r["items"].as_array().unwrap().len(), 2, "{r}");
+
+    // An English text that waits goes on waiting.
+    save("en", json!({ "title": "King Lear" })).await;
+    save("de", json!({ "on": "2030-03-04" })).await;
+    assert_eq!(
+        post(&app, &to("de", "/publish"), json!({})).await.status,
+        StatusCode::OK
+    );
+    let en = online("en").await.body;
+    assert_eq!(
+        (&en["data"]["on"], &en["data"]["title"]),
+        (&json!("2030-03-04"), &json!("Lear"))
+    );
+    let r = get(&app, &to("en", "")).await.body;
+    assert_eq!(r["data"]["title"], "King Lear");
+    assert_eq!(r["changed"], true, "{r}");
+
+    // A version that isn't online stays so.
+    assert_eq!(
+        post(&app, &to("en", "/unpublish"), json!({})).await.status,
+        StatusCode::OK
+    );
+    save("de", json!({ "on": "2030-05-06" })).await;
+    assert_eq!(
+        post(&app, &to("de", "/publish"), json!({})).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(online("en").await.status, StatusCode::NOT_FOUND);
+}

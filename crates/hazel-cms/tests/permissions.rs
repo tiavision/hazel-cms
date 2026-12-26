@@ -285,6 +285,13 @@ fn cases() -> Vec<Case> {
             &[Admin],
         ),
         c(Method::DELETE, "/admin/api/models/{name}", None, &[Admin]),
+        // Not a language, so nothing changes: an admin gets 422.
+        c(
+            Method::PUT,
+            "/admin/api/locales",
+            Some(json!({ "locales": ["not a language"] })),
+            &[Admin],
+        ),
         c(
             Method::GET,
             "/admin/api/events",

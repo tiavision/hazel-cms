@@ -253,8 +253,8 @@ The content, what is built from it (links, search, parsed Markdown) and the defi
 one transaction; saves, scheduled publishing and imports wait for it. Revision numbers and dates
 stay, and no events or webhooks are sent. What no longer fits after that is refused with 422 and
 a sentence per field (`"1 entry would no longer fit `price`: …"`), as are, for now, changes to
-what a field links to, its media types, Markdown or search settings, the kind, `localized`,
-`personal`, and the page type rules of a tree. Types kept in spaces (`personal`, `spaces`) are defined in files only.
+what a field links to, its media types, Markdown or search settings, the kind,
+`personal`, turning `localized` off, and the page type rules of a tree. Types kept in spaces (`personal`, `spaces`) are defined in files only.
 
 Restoring an older version leaves out fields the model no longer has.
 
@@ -635,10 +635,16 @@ fields:
   owner: { type: string, x-cms-localized: false }   # the same in every language
 ```
 
+Languages can also be added while the CMS runs, by admins and by API keys with `manage:models`:
+`PUT /admin/api/locales` with `{ "locales": ["en", "de"] }`. They are kept in the database and come
+after those of the config. The first language stays while a content type has a version per language,
+and one that entries have versions in cannot be left out (409 `in_use`).
+
 An entry keeps one id, and each language is a version of its own: its own draft, publish, slug
 and history. The page tree is one for every language. German can be published while English is still a draft. Fields with
 `x-cms-localized: false` are shared: a save writes them into every language's draft (as a new
-revision there, so a published version shows as changed).
+revision there), and publishing one language puts them online in every language that is published. The
+rest of the other languages' drafts stays where it is; one with nothing else to publish is up to date.
 
 - Every entry route takes `?locale=de` (the default language without it). A version that does
   not exist yet is a 404 with `code: not_translated` and the languages it has;
@@ -663,8 +669,10 @@ revision there, so a published version shows as changed).
 - The admin shows a badge per language on the entry (click to switch), offers "Copy from …" for
   a missing language, and gives lists a language filter.
 
-Turning `localized` on for a model with entries moves them to the default language; turning it
-off keeps the default language's versions (the others stay in the database, unused).
+Turning `localized` on for a model with entries moves them to the default language, in a model file
+at the next start, and for a [stored content type](#content-types-in-the-admin-api) at once. Name its
+shared fields in the same change: later a field can stop being shared, but not start. In a model file,
+turning it off keeps the default language's versions (the others stay in the database, unused).
 
 ## Wiki
 

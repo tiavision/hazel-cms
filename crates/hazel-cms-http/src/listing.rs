@@ -218,7 +218,7 @@ impl ParsedList {
     pub fn resolve_locale(&mut self, state: &crate::state::AppState, model: &Model) -> Result<String, ApiError> {
         let locale = state.locale_for(model, self.locale.as_deref())?;
         if self.fallback && !locale.is_empty() {
-            self.query.fallback = Some(state.default_locale().to_owned());
+            self.query.fallback = Some(state.default_locale());
         }
         self.query.locale = Some(locale.clone());
         Ok(locale)

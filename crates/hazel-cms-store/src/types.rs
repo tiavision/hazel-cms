@@ -124,9 +124,12 @@ pub struct SharedFields {
     /// What a variant's draft derives once it holds the values; without it the variant's links
     /// and search rows stay as they were.
     pub derive: Option<DeriveFn>,
+    /// The Markdown fields as parsed trees ([`Publish::md`]), for a variant's published copy.
+    pub md: Option<MdFn>,
 }
 
 pub type DeriveFn = std::sync::Arc<dyn Fn(&Map<String, Value>) -> Derived + Send + Sync>;
+pub type MdFn = std::sync::Arc<dyn Fn(&Map<String, Value>) -> Option<String> + Send + Sync>;
 
 impl std::fmt::Debug for SharedFields {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -833,6 +836,9 @@ pub struct Publish {
     pub derived: Derived,
     /// The published Markdown fields as parsed trees (JSON), or `None`.
     pub md: Option<String>,
+    /// Localized models: shared fields to put online in the entry's other published language
+    /// variants, in the same transaction.
+    pub shared: SharedFields,
 }
 
 /// A search request.

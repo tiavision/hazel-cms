@@ -481,6 +481,96 @@ async fn write_shared(
     Ok(())
 }
 
+/// Puts shared field values online in the entry's other published language variants, after `e` was
+/// published: only those fields, whatever else their drafts hold. A variant with nothing else to
+/// publish is up to date then. Returns the last event's number.
+async fn publish_shared(
+    conn: &mut SqliteConnection,
+    e: &Entry,
+    shared: &SharedFields,
+    by: &str,
+    at: &str,
+) -> Result<Option<i64>> {
+    if shared.values.is_empty() || e.locale.is_empty() {
+        return Ok(None);
+    }
+    let others: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM hazel_entries WHERE entry_id = ? AND id <> ? AND published IS NOT NULL ORDER BY locale",
+    )
+    .bind(&e.id)
+    .bind(&e.row_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut last = None;
+    for row in others {
+        let Some(other) = fetch_one_entry(conn, &e.collection, &row).await? else {
+            continue;
+        };
+        let Some(before) = &other.published else { continue };
+        let published = shared.apply(before);
+        if published == *before {
+            continue;
+        }
+        let md = match &shared.md {
+            Some(md) => md(&published),
+            None => {
+                sqlx::query_scalar("SELECT published_md FROM hazel_entries WHERE id = ?")
+                    .bind(&row)
+                    .fetch_one(&mut *conn)
+                    .await?
+            }
+        };
+        sqlx::query("UPDATE hazel_entries SET published = ?, published_md = ?, published_at = ? WHERE id = ?")
+            .bind(serde_json::to_string(&published).expect("JSON serializes"))
+            .bind(&md)
+            .bind(at)
+            .bind(&row)
+            .execute(&mut *conn)
+            .await?;
+        // Nothing else is waiting in its draft: that is what is online now.
+        let current = sqlx::query(
+            "UPDATE hazel_entries SET published_rev = rev WHERE id = ? AND slug IS published_slug \
+             AND parent_id IS published_parent_id AND page_type IS published_page_type AND ?",
+        )
+        .bind(&row)
+        .bind(published == other.data)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected()
+            > 0;
+        if current {
+            sqlx::query("UPDATE hazel_revisions SET published = 1 WHERE entry_id = ? AND rev = ?")
+                .bind(&row)
+                .bind(other.rev)
+                .execute(&mut *conn)
+                .await?;
+        }
+        if let Some(derive) = &shared.derive {
+            write_derived(conn, &other, "published", &derive(&published)).await?;
+        }
+        last = Some(
+            record_event(
+                conn,
+                NewEvent {
+                    op: "publish",
+                    collection: &other.collection,
+                    entry_id: &other.id,
+                    row_id: &other.row_id,
+                    locale: &other.locale,
+                    rev: if current { Some(other.rev) } else { other.published_rev },
+                    path: other.published_path.as_deref(),
+                    old_path: None,
+                    by,
+                    at,
+                    public: true,
+                },
+            )
+            .await?,
+        );
+    }
+    Ok(last)
+}
+
 /// A page has one type in every language: writes the other versions' drafts after `e`'s type
 /// changed, each as a new revision with an update event.
 async fn write_retyped(conn: &mut SqliteConnection, e: &Entry, retyped: &[Retyped], meta: &RevisionMeta) -> Result<()> {
@@ -1735,8 +1825,9 @@ impl Store for SqliteStore {
             },
         )
         .await?;
+        let shared = publish_shared(&mut tx, &entry, &p.shared, by, at).await?;
         tx.commit().await?;
-        self.committed(seq);
+        self.committed(shared.unwrap_or(seq));
         Ok(entry)
     }
 
@@ -1984,6 +2075,41 @@ impl Store for SqliteStore {
         crate::sqlite_tree::repath(&mut tx, collection, default_locale).await?;
         tx.commit().await?;
         Ok(done)
+    }
+
+    async fn locales(&self) -> Result<Vec<String>> {
+        let kept: Option<String> = sqlx::query_scalar("SELECT value FROM hazel_meta WHERE key = 'locales'")
+            .fetch_optional(&self.pool)
+            .await?;
+        kept.map_or(Ok(Vec::new()), |v| {
+            serde_json::from_str(&v).map_err(|e| StoreError::Corrupt(format!("locales: {e}")))
+        })
+    }
+
+    async fn set_locales(&self, added: &[String], default_locale: &str) -> Result<()> {
+        let _turn = self.turn().await;
+        sqlx::query(
+            "INSERT INTO hazel_meta (key, value) VALUES ('locales', ?) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(serde_json::to_string(added).expect("JSON serializes"))
+        .execute(&self.pool)
+        .await?;
+        if let Ok(mut d) = self.default_locale.write() {
+            *d = default_locale.to_owned();
+        }
+        Ok(())
+    }
+
+    async fn count_locale(&self, collections: &[String], locale: &str) -> Result<u64> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM hazel_entries WHERE locale = ? AND collection IN (SELECT value FROM json_each(?))",
+        )
+        .bind(locale)
+        .bind(serde_json::to_string(collections).expect("JSON serializes"))
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(n as u64)
     }
 
     async fn move_entry(&self, mv: EntryMove) -> Result<Entry> {

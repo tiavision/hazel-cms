@@ -307,7 +307,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 "`{l}` is not one of the configured languages"
             )));
         }
-        None => state.default_locale().to_owned(),
+        None => state.default_locale(),
     };
     let locale_of = |m: &Model, folder: Option<&str>| -> String {
         match (m.localized, folder) {
@@ -1249,6 +1249,7 @@ async fn write_entry(
                 at: hazel_cms_core::time::now(),
                 derived: crate::wiki::derive(state.search_mode(), m, &entry.data),
                 md: crate::wiki::md_trees(m, &entry.data),
+                shared: crate::admin::shared_fields(state, m, &entry.data),
             })
             .await
             .map_err(|err| {

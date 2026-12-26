@@ -1029,7 +1029,7 @@ async fn run_search(
                 state.locales().join(", ")
             )));
         }
-        None => state.default_locale().to_owned(),
+        None => state.default_locale(),
     };
     let Some(expr) = mode.match_expr(&p.q) else {
         return Ok((vec![], None, HashMap::new()));

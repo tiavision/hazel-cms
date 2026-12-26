@@ -92,6 +92,16 @@ pub trait Store: Send + Sync + 'static {
     /// default language's variants. Returns how many rows changed.
     async fn normalize_locales(&self, collection: &str, localized: bool, default_locale: &str) -> Result<u64>;
 
+    /// The languages added while the CMS runs, as [`Store::set_locales`] left them.
+    async fn locales(&self) -> Result<Vec<String>>;
+
+    /// Keeps the languages added while the CMS runs, and which one is the default from now on
+    /// (`""` for none).
+    async fn set_locales(&self, added: &[String], default_locale: &str) -> Result<()>;
+
+    /// How many entries of these collections have a variant in `locale`.
+    async fn count_locale(&self, collections: &[String], locale: &str) -> Result<u64>;
+
     /// The stored collection keys that start with `prefix` (see `Model::key`): one per space with
     /// entries in a model kept in spaces.
     async fn space_keys(&self, prefix: &str) -> Result<Vec<String>>;
@@ -170,6 +180,7 @@ pub trait Store: Send + Sync + 'static {
             at: at.to_owned(),
             derived: Derived::default(),
             md: None,
+            shared: SharedFields::default(),
         })
         .await
     }

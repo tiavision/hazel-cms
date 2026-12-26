@@ -10,7 +10,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
 use hazel_cms_core::{Entry, FieldError, Model, merge_data, slugify};
-use hazel_cms_store::{DeriveFn, EntryUpdate, Lookup, NewEntry, SharedFields, SingletonPut, StoreError};
+use hazel_cms_store::{DeriveFn, EntryUpdate, Lookup, MdFn, NewEntry, SharedFields, SingletonPut, StoreError};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -262,12 +262,12 @@ pub(crate) fn shared_fields(state: &AppState, m: &Model, data: &Map<String, Valu
         .map(|f| (f.to_owned(), data.get(f).cloned().unwrap_or(Value::Null)))
         .collect();
     let mode = state.search_mode();
-    let derive = state
-        .models()
-        .get(&m.name)
-        .cloned()
+    let model = state.models().get(&m.name).cloned();
+    let derive = model
+        .clone()
         .map(|m| -> DeriveFn { Arc::new(move |data: &Map<String, Value>| crate::wiki::derive(mode, &m, data)) });
-    SharedFields { values, derive }
+    let md = model.map(|m| -> MdFn { Arc::new(move |data: &Map<String, Value>| crate::wiki::md_trees(&m, data)) });
+    SharedFields { values, derive, md }
 }
 
 /// Keeps a caller who may not publish (an author) within their own work. Refuses a change to
@@ -966,6 +966,7 @@ pub(crate) async fn publish_now(
             at: hazel_cms_core::time::now(),
             derived: crate::wiki::derive(state.search_mode(), m, &e.data),
             md: crate::wiki::md_trees(m, &e.data),
+            shared: shared_fields(state, m, &e.data),
         })
         .await
         .map_err(|err| store_error(m, err))?;

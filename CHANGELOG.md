@@ -9,6 +9,15 @@ section here says what to do. Patch versions do not.
   the time. Their AVIF files have 4:2:0 chroma and 8 bits now, as sinter's do, and are a little smaller. Sizes made before are kept.
 - The admin's lists show when something takes place: a model with a date field and no `list.columns` gets a column with
   its first date, next to the title, to sort by. Dates in lists are written like "31 Dec 2026, 20:00".
+- Languages can be added while the CMS runs: `PUT /admin/api/locales` (admins, and API keys with `manage:models`).
+  They are kept in the database, after those of `[cms] locales`.
+- `localized` can be turned on for a content type that is stored in the database, through
+  `PUT /admin/api/models/{name}`: its entries become the default language's versions. Fields can be shared
+  (`x-cms-localized: false`) in the same change, and a shared field can become one per language later.
+- Shared fields go online in every published language at once when one language is published, with a `publish` event
+  for each. Before, a changed date stayed the old one in the other languages until each was published again.
+- New for Rust hosts: `AppState::locales` and `default_locale` return owned values, and `Store` and `Publish` have more to
+  implement and to fill in. `Cms` is used as before.
 
 ## 0.2.0
 

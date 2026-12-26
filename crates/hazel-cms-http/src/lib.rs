@@ -159,6 +159,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/admin/api/media/{id}/usage", get(media::media_usage))
         .route("/admin/api/models", get(admin::list_models))
+        .route("/admin/api/locales", put(locales::put_locales))
         .route(
             "/admin/api/models/{name}",
             get(admin::get_model)

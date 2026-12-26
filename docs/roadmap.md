@@ -193,6 +193,10 @@ written to every variant in the same transaction.
 - Search covers one language at a time. Export writes `<locale>/<model>/…`; import reads it back
   (`--locale` for loose files). MCP tools take `locale`; MCP resources stay default-language only.
 - Startup moves rows when `localized` is switched on (to the default language) or off.
+- Added later, for Bindery's sites in several languages (approved by Tia): languages are added while the CMS runs
+  (`PUT /admin/api/locales`, kept in `hazel_meta`, after the config's); `localized` is turned on for a stored content
+  type with its entries moved at once; and publishing one language puts the shared fields online in every published
+  one, so a moved date is never right in one language only.
 
 **What the milestones before M11 leave room for:** webhook payloads, the links table and the search index get a
 `locale` field or column from the start (always the default until M11), so M11 changes no public

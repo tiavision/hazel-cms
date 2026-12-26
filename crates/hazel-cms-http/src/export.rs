@@ -178,7 +178,7 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
         .map(|(m, e)| ((e.id.clone(), e.locale.clone()), file_of(m, e, &parents)))
         .collect();
     // A link goes to the target in the linking page's language, else the default one.
-    let default = state.default_locale().to_owned();
+    let default = state.default_locale();
     let target = |id: &str, locale: &str| {
         [locale, default.as_str(), ""]
             .iter()

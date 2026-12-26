@@ -178,8 +178,12 @@ pub struct ChangeParams {
 /// every entry (draft and published copy) must fit the new definition, or the change is refused,
 /// naming the fields. For now a change must not touch
 /// what is built from stored content: a field's relation, media types, Markdown or search
-/// settings, the kind, the title and slug fields, languages, or the page type rules of a tree with
+/// settings, the kind, the title and slug fields, or the page type rules of a tree with
 /// pages. Anything else is refused with 422.
+///
+/// `localized` can be turned on: the entries there are become the default language's versions.
+/// Mark fields that every language shares (`x-cms-localized: false`) in the same change; later,
+/// a field can only stop being shared.
 #[utoipa::path(
     put,
     path = "/admin/api/models/{name}",
@@ -262,6 +266,12 @@ pub async fn put_model(
     stored.insert(name.clone(), definition.clone());
 
     let mut problems = migrate.problems(old.as_deref(), &new);
+    if new.localized && state.locales().is_empty() {
+        problems.push(FieldError::new(
+            "/localized",
+            "there are no languages yet: set them with `PUT /admin/api/locales` (or `[cms] locales`)",
+        ));
+    }
     if !problems.is_empty() {
         return Err(ApiError::validation(problems));
     }
@@ -302,6 +312,8 @@ pub async fn put_model(
         updated_by: access.id.clone(),
         updated_at: now,
     };
+    // A type that has a version per language from now on: its entries are the default language's.
+    let localizes = new.localized && old.as_ref().is_some_and(|m| !m.localized);
     let migration = (!migrate.is_empty()).then(|| migration(&state, &new, &migrate, model.clone(), !params.dry_run));
     if params.dry_run {
         if let Some(migration) = migration {
@@ -314,7 +326,7 @@ pub async fn put_model(
     // On a task of its own: a caller that hangs up must not leave the content rewritten and
     // the old models served.
     let task = tokio::spawn({
-        let state = state.clone();
+        let (state, name) = (state.clone(), name.clone());
         async move {
             let _guard = guard;
             let report = match migration {
@@ -324,6 +336,13 @@ pub async fn put_model(
                     MigrationReport::default()
                 }
             };
+            if localizes {
+                // Stopped before this, the next start does it.
+                state
+                    .store()
+                    .normalize_locales(&name, true, &state.default_locale())
+                    .await?;
+            }
             state.install_models(prepared);
             Ok::<_, StoreError>(report)
         }
@@ -513,7 +532,7 @@ fn signature(schema: &Value) -> BTreeMap<String, Value> {
                 for (k, x) in map {
                     let here = format!("{at}/{k}");
                     match k.as_str() {
-                        "x-cms-relation" | "x-cms-media" | "x-cms-search" | "x-cms-localized" => {
+                        "x-cms-relation" | "x-cms-media" | "x-cms-search" => {
                             out.insert(here, x.clone());
                         }
                         "x-cms-widget" if x == "markdown" => {
@@ -566,8 +585,8 @@ fn structural_problems(old: &Model, new: &Model, migrate: &Migrate) -> Vec<Field
     if named(&old.slug_field) != new.slug_field {
         not_yet("/slug_field", "the slug field");
     }
-    if old.localized != new.localized {
-        not_yet("/localized", "whether entries have a version per language");
+    if old.localized && !new.localized {
+        not_yet("/localized", "that entries have a version per language");
     }
     if old.personal != new.personal {
         not_yet("/personal", "whether the content type is personal");
@@ -607,7 +626,16 @@ fn structural_problems(old: &Model, new: &Model, migrate: &Migrate) -> Vec<Field
         if signature(&before[old_name]) != signature(schema) {
             p.push(FieldError::new(
                 format!("/fields/{name}"),
-                format!("`{name}`: what it links to, the files it takes, Markdown, search and sharing between languages cannot be changed yet"),
+                format!("`{name}`: what it links to, the files it takes, Markdown and search cannot be changed yet"),
+            ));
+        }
+        // From shared to one per language is fine: every version has the value already. The other
+        // way, versions could differ, unless there is only one of each entry yet.
+        let shared = |s: &Value| s.get("x-cms-localized") == Some(&Value::Bool(false));
+        if old.localized && shared(schema) && !shared(&before[old_name]) {
+            p.push(FieldError::new(
+                format!("/fields/{name}"),
+                format!("`{name}` can differ between languages already, so it cannot be shared by them any more"),
             ));
         }
     }
@@ -787,6 +815,13 @@ fn change_sentences(old: &Model, new: &Model, migrate: &Migrate, content: &Conte
             "People can make single entries readable by everyone".to_owned()
         } else {
             "Entries that people made readable by everyone no longer are".to_owned()
+        });
+    }
+    if new.localized && !old.localized {
+        out.push(if content.variants == 0 {
+            "Entries have a version per language".to_owned()
+        } else {
+            "Entries have a version per language; those there are become the default language’s".to_owned()
         });
     }
     let before = field_schemas(old);
