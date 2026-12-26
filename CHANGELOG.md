@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.4.0
 
 - Files that nothing uses can be deleted on their own: `delete_unused_after_days` in `[cms.media]`, or
   `CmsBuilder::delete_unused_media_after`. A file goes once no entry has used it for that long, in its draft, its published copy,
