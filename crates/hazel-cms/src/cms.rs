@@ -262,6 +262,14 @@ impl CmsBuilder {
         self
     }
 
+    /// Deletes a file once no entry has used it for this long: not in its draft, its published copy, a version in its
+    /// history or a text people are typing. The time is for texts that are not saved yet. `None` (the default) keeps
+    /// unused files in the library. [`Cms::run`] looks every hour.
+    pub fn delete_unused_media_after(mut self, time: Option<std::time::Duration>) -> Self {
+        self.media_settings.delete_unused_after = time;
+        self
+    }
+
     /// Who is calling the admin API, decided by the host app (its own sessions). Without one,
     /// the CMS uses its built-in OIDC login (see [`CmsBuilder::auth`]). API keys work either
     /// way.
@@ -377,6 +385,10 @@ impl CmsBuilder {
             })
             .media_max_bytes(config.media.max_size_mb.saturating_mul(1024 * 1024))
             .media_types(config.media.allowed_types.clone())
+            .delete_unused_media_after(match config.media.delete_unused_after_days {
+                0 => None,
+                days => Some(std::time::Duration::from_secs(u64::from(days) * 86_400)),
+            })
             .auth(config.auth.clone())
             .admin_ui(config.admin_ui)
             .keep_revisions(config.keep_revisions)
@@ -677,14 +689,16 @@ impl Cms {
     /// Runs the CMS's background work until `shutdown` is cancelled. Spawn it once.
     ///
     /// It sends webhook deliveries (retrying failed ones), runs scheduled publishes and unpublishes
-    /// (checked every 30 seconds), prunes expired sessions, abandoned logins, old events, old
+    /// (checked every 30 seconds), deletes unused files every hour if
+    /// [asked to](CmsBuilder::delete_unused_media_after), prunes expired sessions, abandoned logins, old events, old
     /// webhook deliveries and expired preview links every 15 minutes, feeds
     /// [`Cms::subscribe`], and on shutdown ends the open event streams (with a hint to reconnect)
     /// so that graceful shutdown does not wait for them.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), Error> {
         let webhooks = hazel_cms_http::run_webhooks(self.inner.state.clone(), shutdown.clone());
         let schedules = hazel_cms_http::run_schedules(self.inner.state.clone(), shutdown.clone());
-        let ((), (), result) = tokio::join!(webhooks, schedules, self.clone().run_main(shutdown));
+        let files = hazel_cms_http::run_media_cleanup(self.inner.state.clone(), shutdown.clone());
+        let ((), (), (), result) = tokio::join!(webhooks, schedules, files, self.clone().run_main(shutdown));
         result
     }
 
@@ -778,6 +792,13 @@ impl Cms {
     /// can call it itself.
     pub async fn publish_due(&self) -> usize {
         hazel_cms_http::publish_due(&self.inner.state).await
+    }
+
+    /// Deletes the files that nothing has used for as long as [`CmsBuilder::delete_unused_media_after`] says; returns how
+    /// many. A file is first noted as unused, and deleted by a later call. [`Cms::run`] calls it every hour; a host that
+    /// does not run the background tasks can call it itself.
+    pub async fn delete_unused_media(&self) -> usize {
+        hazel_cms_http::delete_unused_media(&self.inner.state).await
     }
 
     /// Creates an API key, e.g. for a first machine client before anyone has signed in.

@@ -69,6 +69,7 @@ fields:
         .identity(TestIdentity)
         .space_creators(Role::Viewer)
         .live_editing(live)
+        .delete_unused_media_after(Some(Duration::ZERO))
         .build()
         .await
         .unwrap()
@@ -701,4 +702,37 @@ async fn a_kept_text_that_cannot_be_read_does_not_lock_the_page() {
         .unwrap();
     assert_eq!(done.rows_affected(), 1);
     assert_eq!(f.join(&page, &ANN).await.body(), "One two three.");
+}
+
+/// A file that is only in a text nobody has saved yet is not deleted as unused.
+#[tokio::test]
+async fn a_file_in_a_text_being_typed_is_used() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut files = vec![];
+    for name in ["typed.png", "forgotten.png"] {
+        let to = format!("/admin/api/media?space={}", f.space);
+        let r = upload_to(&f.app, &to, name, &png(3, 2, name.len()), &ANN).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+        files.push(r.body["url"].as_str().unwrap().to_owned());
+    }
+    let mut ann = f.join(&page, &ANN).await;
+    let mut ben = f.join(&page, &BEN).await;
+    let typed = format!(" ![]({})", files[0]);
+    ann.type_in(14, &typed).await;
+    ben.sees(&format!("One two three.{typed}")).await;
+    f.cms.delete_unused_media().await;
+    assert_eq!(f.cms.delete_unused_media().await, 1);
+    assert_eq!(get_raw(&f.app, &files[0], &ANN).await.0, StatusCode::OK);
+    assert_eq!(get_raw(&f.app, &files[1], &ANN).await.0, StatusCode::NOT_FOUND);
+
+    // Thrown away, it is unused.
+    for socket in [&mut ann.socket, &mut ben.socket] {
+        socket.close(None).await.unwrap();
+        while next(socket).await.is_some() {}
+    }
+    let r = f.call(Method::DELETE, &format!("{page}/live"), None, &ANN).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    f.cms.delete_unused_media().await;
+    assert_eq!(f.cms.delete_unused_media().await, 1);
 }

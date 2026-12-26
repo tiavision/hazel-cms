@@ -46,7 +46,10 @@ pub use export::{ExportError, ExportReport, export};
 pub use identity::{BackLink, Identity, Principal};
 pub use import::{ImportChange, ImportError, ImportOptions, ImportProblem, ImportReport, ImportedEntry, import};
 pub use live::{LiveSaveBody, keep_live_drafts};
-pub use media::{DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings};
+pub use media::{
+    DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings, delete_unused as delete_unused_media,
+    run_cleanup as run_media_cleanup,
+};
 pub use schedule::{CHECK_EVERY, PREVIEW_SECONDS, publish_due, run as run_schedules};
 pub use state::{AppState, CurrentModels, StateConfig, server_url as state_server_url};
 pub use webhooks::{

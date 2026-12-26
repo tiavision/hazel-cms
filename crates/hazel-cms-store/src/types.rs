@@ -646,6 +646,14 @@ pub struct PersonSpaces {
     pub media: u64,
 }
 
+/// What [`Store::delete_unused_media`](crate::Store::delete_unused_media) deleted.
+#[derive(Debug, Clone, Default)]
+pub struct DeletedMedia {
+    pub files: Vec<Media>,
+    /// The bytes that no other record holds, for the caller to delete.
+    pub unused_hashes: Vec<String>,
+}
+
 /// An entry that refers to a media item, in its draft or its published copy.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct MediaUse {

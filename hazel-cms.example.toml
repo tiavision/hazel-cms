@@ -42,6 +42,9 @@ models_dir = "models"
 # max_size_mb = 20
 # Accepted types, read from the file's bytes ("image/*" allows a family).
 # allowed_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf"]
+# Delete a file once no entry has used it for this many days, in its draft, its published copy, its history or a text being
+# typed. 0 keeps unused files in the library.
+# delete_unused_after_days = 0
 
 # Keep media in S3 (or an S3-compatible store) instead of media_dir.
 # [cms.media.s3]

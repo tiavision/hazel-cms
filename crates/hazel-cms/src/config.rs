@@ -151,6 +151,9 @@ pub struct MediaConfig {
     pub max_size_mb: u64,
     /// Accepted types, sniffed from the bytes: `image/png`, or `image/*` for a family.
     pub allowed_types: Vec<String>,
+    /// Deletes a file once no entry has used it for this many days: not in its draft, its published copy, a version in its
+    /// history or a text people are typing. 0 (the default) keeps unused files in the library.
+    pub delete_unused_after_days: u32,
     /// Keep media in S3 (or an S3-compatible store) instead of `media_dir`.
     pub s3: Option<crate::S3Media>,
 }
@@ -163,6 +166,7 @@ impl Default for MediaConfig {
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
+            delete_unused_after_days: 0,
             s3: None,
         }
     }

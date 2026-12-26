@@ -721,6 +721,9 @@ pub(crate) async fn import_files(
         if let Some(m) = known.filter(|m| m.space.is_none() || m.space == who.scope)
             && (m.space == who.scope || may_use(state, who, &m).await)
         {
+            if !opts.dry_run {
+                still_wanted(state, &m).await?;
+            }
             uploaded.insert(f.clone(), Some(m));
             continue;
         }
@@ -1272,6 +1275,9 @@ async fn media_for(
         .find_media(&hash, &crate::media::clean_filename(name), who.scope.as_deref())
         .await?;
     let found = if let Some(m) = known {
+        if !dry_run {
+            still_wanted(state, &m).await?;
+        }
         Some(m)
     } else if dry_run {
         report.media += 1;
@@ -1293,6 +1299,19 @@ async fn media_for(
     };
     uploaded.insert(file.to_owned(), found.clone());
     Ok(found)
+}
+
+/// Keeps a file that was there before from being deleted as unused until the entries that use it are written.
+async fn still_wanted(state: &AppState, m: &hazel_cms_store::Media) -> Result<(), hazel_cms_store::StoreError> {
+    match state
+        .store()
+        .update_media(&m.id, &m.alt, &m.filename, &m.updated_at)
+        .await
+    {
+        // Deleted a moment ago; the entries name a file that is missing, as if it had been deleted after the import.
+        Ok(_) | Err(hazel_cms_store::StoreError::NotFound) => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 async fn add_media(

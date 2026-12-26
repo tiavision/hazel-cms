@@ -5,6 +5,10 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
+- Files that nothing uses can be deleted on their own: `delete_unused_after_days` in `[cms.media]`, or
+  `CmsBuilder::delete_unused_media_after`. A file goes once no entry has used it for that long, in its draft, its published copy,
+  its history or a text being typed. Off by default: unused files stay in the library, as before. New for Rust hosts:
+  `Store::delete_unused_media`, for storage backends of their own.
 - Entries can be titled with emoji or in another script alone. Saving one failed, since no slug could be made from the title;
   now the slug spells it out: `👋` becomes `waving-hand`, `Привет` becomes `privet`, and a title of punctuation only `page` (or
   `entry` in a collection). A second one in the same place gets a number (`waving-hand-2`). Titles that gave a slug before give the

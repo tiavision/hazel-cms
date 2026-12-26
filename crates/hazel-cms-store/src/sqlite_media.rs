@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use futures_util::TryStreamExt;
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
 use crate::types::*;
 use crate::{Result, StoreError};
@@ -184,13 +184,14 @@ pub(crate) async fn is_used(pool: &SqlitePool, id: &str, collections: &[String])
 }
 
 pub(crate) async fn update(pool: &SqlitePool, id: &str, alt: &str, filename: &str, at: &str) -> Result<Media> {
-    let done = sqlx::query("UPDATE hazel_media SET alt = ?, filename = ?, updated_at = ? WHERE id = ?")
-        .bind(alt)
-        .bind(filename)
-        .bind(at)
-        .bind(id)
-        .execute(pool)
-        .await?;
+    let done =
+        sqlx::query("UPDATE hazel_media SET alt = ?, filename = ?, updated_at = ?, unused_since = NULL WHERE id = ?")
+            .bind(alt)
+            .bind(filename)
+            .bind(at)
+            .bind(id)
+            .execute(pool)
+            .await?;
     if done.rows_affected() == 0 {
         return Err(StoreError::NotFound);
     }
@@ -297,4 +298,106 @@ pub(crate) async fn take_variants(pool: &SqlitePool, hash: &str) -> Result<Vec<S
             .fetch_all(pool)
             .await?,
     )
+}
+
+/// Those of the files `among` that an entry mentions: in its draft, its published copy, a revision, or in what people are
+/// typing into it.
+async fn mentioned(conn: &mut SqliteConnection, among: &HashSet<String>) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    let mut ids = HashSet::new();
+    for sql in [
+        "SELECT data FROM hazel_entries",
+        "SELECT published FROM hazel_entries WHERE published IS NOT NULL",
+        "SELECT data FROM hazel_revisions",
+        "SELECT content FROM hazel_live_drafts",
+    ] {
+        let mut rows = sqlx::query_scalar::<_, String>(sql).fetch(&mut *conn);
+        while let Some(text) = rows.try_next().await? {
+            hazel_cms_core::entry::collect_ids(&text, &mut ids);
+            out.extend(ids.drain().filter(|id| among.contains(id)));
+        }
+    }
+    Ok(out)
+}
+
+/// What a look at all files found.
+pub(crate) struct Unused {
+    /// Not used, and not marked so yet.
+    new: Vec<String>,
+    /// Marked, but used again.
+    used_again: Vec<String>,
+    /// Unused for long enough.
+    due: HashSet<String>,
+}
+
+/// Reads every entry with its history, so without keeping others from writing.
+pub(crate) async fn find_unused(pool: &SqlitePool, before: &str) -> Result<Unused> {
+    // One transaction: a text that is saved meanwhile moves from the live draft to the entry.
+    let mut tx = pool.begin().await?;
+    let files: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, unused_since FROM hazel_media")
+        .fetch_all(&mut *tx)
+        .await?;
+    let mut found = Unused {
+        new: vec![],
+        used_again: vec![],
+        due: HashSet::new(),
+    };
+    if files.is_empty() {
+        return Ok(found);
+    }
+    let ids = files.iter().map(|(id, _)| id.clone()).collect();
+    let used = mentioned(&mut tx, &ids).await?;
+    for (id, since) in files {
+        match since {
+            None if !used.contains(&id) => found.new.push(id),
+            Some(_) if used.contains(&id) => found.used_again.push(id),
+            Some(since) if since.as_str() <= before => {
+                found.due.insert(id);
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+/// Marks what [`find_unused`] found, and deletes what is due and still unused.
+pub(crate) async fn delete_unused(pool: &SqlitePool, found: Unused, before: &str, now: &str) -> Result<DeletedMedia> {
+    let mut gone = DeletedMedia::default();
+    if found.new.is_empty() && found.used_again.is_empty() && found.due.is_empty() {
+        return Ok(gone);
+    }
+    let list = |ids: &[String]| serde_json::to_string(ids).expect("strings serialize");
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    for (since, ids) in [(Some(now), &found.new), (None, &found.used_again)] {
+        if !ids.is_empty() {
+            sqlx::query("UPDATE hazel_media SET unused_since = ? WHERE id IN (SELECT value FROM json_each(?))")
+                .bind(since)
+                .bind(list(ids))
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    if !found.due.is_empty() {
+        // Again, now that nobody can write: someone may just have put one of them into an entry.
+        let used = mentioned(&mut tx, &found.due).await?;
+        let due: Vec<String> = found.due.difference(&used).cloned().collect();
+        gone.files = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM hazel_media WHERE id IN (SELECT value FROM json_each(?)) AND unused_since <= ? RETURNING {COLUMNS}"
+        )))
+        .bind(list(&due))
+        .bind(before)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut hashes: Vec<String> = gone.files.iter().map(|m| m.hash.clone()).collect();
+        hashes.sort();
+        hashes.dedup();
+        gone.unused_hashes = sqlx::query_scalar(
+            "SELECT value FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM hazel_media WHERE hash = value)",
+        )
+        .bind(list(&hashes))
+        .fetch_all(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(gone)
 }

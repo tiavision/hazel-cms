@@ -25,6 +25,7 @@ use hazel_cms_store::{Media, MediaQuery, MediaScope, MediaUse, StoreError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 use utoipa::ToSchema;
 
 use crate::auth::{Access, Action, PublicAccess};
@@ -42,13 +43,18 @@ pub const DEFAULT_ALLOWED_TYPES: &[&str] = &[
     "application/pdf",
 ];
 
-/// Upload limits.
+/// How often unused files are looked for. It reads every entry with its history.
+const CLEAN_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Upload limits, and what happens to files that nothing uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaSettings {
     /// The largest upload, in bytes (default 20 MB).
     pub max_bytes: u64,
     /// Accepted media types, as sniffed from the bytes: `image/png`, or `image/*` for a family.
     pub allowed_types: Vec<String>,
+    /// Files that nothing has used for this long are deleted. `None`: they stay.
+    pub delete_unused_after: Option<std::time::Duration>,
 }
 
 impl Default for MediaSettings {
@@ -56,6 +62,7 @@ impl Default for MediaSettings {
         Self {
             max_bytes: 20 * 1024 * 1024,
             allowed_types: DEFAULT_ALLOWED_TYPES.iter().map(|s| s.to_string()).collect(),
+            delete_unused_after: None,
         }
     }
 }
@@ -611,6 +618,8 @@ pub(crate) async fn store_media(
     }
     let hash = format!("{:x}", Sha256::digest(&bytes));
     let size = bytes.len() as i64;
+    // Until the record is there, nobody may delete the same bytes as unused.
+    let storing = state.storing_files().await;
     blobs.put(&hash, bytes).await?;
     let now = hazel_cms_core::time::now();
     let media = Media {
@@ -630,21 +639,30 @@ pub(crate) async fn store_media(
         alpha: image.as_ref().map(|i| i.alpha),
         space,
     };
-    match state.store().create_media(media.clone()).await {
+    let created = state.store().create_media(media.clone()).await;
+    drop(storing);
+    match created {
         Ok(()) => Ok(media),
         // Its space was deleted a moment ago, and the file goes with it.
         Err(StoreError::NotFound) => {
-            if !state.store().media_hash_is_used(&media.hash).await? {
-                delete_file(state, &media.hash).await;
-            }
+            delete_file(state, &media.hash).await;
             Err(ApiError::not_found("no such space"))
         }
         Err(e) => Err(e.into()),
     }
 }
 
-/// Deletes the bytes of a file that no media item uses any more, and its resized copies.
+/// Deletes the bytes of a file and its resized copies, unless a media item has them (again).
 pub(crate) async fn delete_file(state: &AppState, hash: &str) {
+    let _alone = state.deleting_file().await;
+    match state.store().media_hash_is_used(hash).await {
+        Ok(false) => {}
+        Ok(true) => return,
+        Err(e) => {
+            tracing::warn!(error = %e, %hash, "could not look up whether a media file is still used");
+            return;
+        }
+    }
     // The record is gone either way; a blob left behind is only wasted space.
     if let Some(blobs) = state.blobs()
         && let Err(e) = blobs.delete(hash).await
@@ -652,6 +670,62 @@ pub(crate) async fn delete_file(state: &AppState, hash: &str) {
         tracing::warn!(error = %e, %hash, "could not delete a media file");
     }
     crate::images::delete_variants(state, hash).await;
+}
+
+/// Deletes the files that nothing has used for as long as the settings say; returns how many. Does nothing when they
+/// say that unused files stay.
+pub async fn delete_unused(state: &AppState) -> usize {
+    let Some(after) = state.media_settings().delete_unused_after else {
+        return 0;
+    };
+    // What was typed in the last second counts, too.
+    crate::live::keep_live_drafts(state).await;
+    let Some(before) = hazel_cms_core::time::ago(after) else {
+        return 0;
+    };
+    let now = hazel_cms_core::time::now();
+    let gone = match state.store().delete_unused_media(&before, &now).await {
+        Ok(g) => g,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not delete unused media files");
+            return 0;
+        }
+    };
+    for hash in &gone.unused_hashes {
+        delete_file(state, hash).await;
+    }
+    for m in gone.files.iter().filter(|m| m.space.is_none()) {
+        state
+            .audit(
+                "system",
+                "media.delete",
+                None,
+                Some(&m.id),
+                Some(json!({ "unused": true })),
+            )
+            .await;
+    }
+    if !gone.files.is_empty() {
+        tracing::info!(files = gone.files.len(), "deleted unused media files");
+    }
+    gone.files.len()
+}
+
+/// Runs [`delete_unused`] every hour until `shutdown`, when the settings ask for it.
+pub async fn run_cleanup(state: AppState, shutdown: CancellationToken) {
+    if state.media_settings().delete_unused_after.is_none() {
+        return;
+    }
+    let mut tick = tokio::time::interval(CLEAN_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = shutdown.cancelled() => return,
+            _ = tick.tick() => {
+                delete_unused(&state).await;
+            }
+        }
+    }
 }
 
 /// The media library, newest first.

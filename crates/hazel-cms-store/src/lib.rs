@@ -391,12 +391,15 @@ pub trait Store: Send + Sync + 'static {
     async fn find_media(&self, hash: &str, filename: &str, space: Option<&str>) -> Result<Option<Media>>;
     /// Newest first.
     async fn list_media(&self, query: &MediaQuery) -> Result<Vec<Media>>;
-    /// Sets the alt text and filename.
+    /// Sets the alt text and filename. The time it has been unused starts again.
     async fn update_media(&self, id: &str, alt: &str, filename: &str, at: &str) -> Result<Media>;
     /// Deletes the record, unless an entry still refers to it (`Err` with the uses then is not
     /// used: check [`Store::media_uses`] first). Returns whether another record still holds the
     /// same bytes; when none does, the caller deletes the blob.
     async fn delete_media(&self, id: &str) -> Result<bool>;
+    /// Notes since when each media item is unused, and deletes the records of those unused since `before` or longer. An
+    /// item is used while an entry mentions it in its draft, its published copy, a stored revision or a live draft.
+    async fn delete_unused_media(&self, before: &str, now: &str) -> Result<DeletedMedia>;
     /// Entries whose draft or published copy mention the media id.
     async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>>;
     /// Whether an entry in one of `collections` mentions the media id, in its draft or published
