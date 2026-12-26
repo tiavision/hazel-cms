@@ -598,3 +598,118 @@ async fn without_media_storage_the_endpoints_say_so() {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert!(r.body["message"].as_str().unwrap().contains("no media storage"));
 }
+
+/// How many files lie in the media directory.
+fn stored(s: &Setup) -> usize {
+    fn count(dir: &std::path::Path) -> usize {
+        let Ok(items) = std::fs::read_dir(dir) else { return 0 };
+        items
+            .map(|f| f.unwrap().path())
+            .map(|p| if p.is_dir() { count(&p) } else { 1 })
+            .sum()
+    }
+    count(&s.dir.path().join("media"))
+}
+
+async fn page_with(app: &Router, text: &str) -> String {
+    let r = post(app, POSTS, json!({ "data": { "title": text } })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    format!("{POSTS}/{}", r.body["id"].as_str().unwrap())
+}
+
+async fn delete_page(app: &Router, page: &str) {
+    let r = send(app, Method::DELETE, page, None, &[]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+}
+
+const SOON: std::time::Duration = std::time::Duration::from_millis(300);
+
+async fn wait() {
+    tokio::time::sleep(SOON + std::time::Duration::from_millis(20)).await;
+}
+
+/// With the last entry that used it in any version, a file goes, and so does one that never got into an entry.
+#[tokio::test]
+async fn unused_files_are_deleted_when_asked_to() {
+    let s = setup(|b| b.delete_unused_media_after(Some(SOON))).await;
+    let app = &s.app;
+    let (_, both) = file(app, "both.png", &[]).await;
+    let (_, old) = file(app, "old version.png", &[]).await;
+    let (_, only) = file(app, "only here.png", &[]).await;
+    let (cover, _) = file(app, "a cover image.png", &[]).await;
+    file(app, "never.png", &[]).await;
+    let first = page_with(app, &format!("![]({both}) ![]({only})")).await;
+    let second = page_with(app, &format!("![]({both}) ![]({old})")).await;
+    let r = send(
+        app,
+        Method::PATCH,
+        &second,
+        Some(json!({ "data": { "title": both, "cover": cover } })),
+        &[("if-match", "\"1\"")],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    delete_page(app, &first).await;
+    assert_eq!(stored(&s), 5);
+
+    assert_eq!(s.cms.delete_unused_media().await, 0, "only noted as unused");
+    wait().await;
+    assert_eq!(s.cms.delete_unused_media().await, 2);
+    assert_eq!(
+        library(app, &[]).await,
+        ["a cover image.png", "old version.png", "both.png"]
+    );
+    assert_eq!(stored(&s), 3);
+    assert_eq!(get_raw(app, &only, &[]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get_raw(app, &old, &[]).await.0, StatusCode::OK);
+
+    delete_page(app, &second).await;
+    s.cms.delete_unused_media().await;
+    wait().await;
+    assert_eq!(s.cms.delete_unused_media().await, 3);
+    assert_eq!(stored(&s), 0);
+}
+
+/// A file that was used in between has its whole time again.
+#[tokio::test]
+async fn a_file_used_again_stays() {
+    let s = setup(|b| b.delete_unused_media_after(Some(SOON))).await;
+    let app = &s.app;
+    let (_, url) = file(app, "a.png", &[]).await;
+    assert_eq!(s.cms.delete_unused_media().await, 0);
+    wait().await;
+    // It would go now.
+    let page = page_with(app, &format!("![]({url})")).await;
+    assert_eq!(s.cms.delete_unused_media().await, 0);
+    delete_page(app, &page).await;
+    assert_eq!(s.cms.delete_unused_media().await, 0);
+    wait().await;
+    assert_eq!(s.cms.delete_unused_media().await, 1);
+}
+
+/// The same bytes can be there twice, as in two spaces: they stay for the one that is still used.
+#[tokio::test]
+async fn bytes_that_another_file_has_stay() {
+    let s = setup(|b| b.delete_unused_media_after(Some(SOON))).await;
+    let app = &s.app;
+    let (_, used) = file(app, "one.png", &[]).await;
+    file(app, "two.png", &[]).await;
+    assert_eq!(stored(&s), 1);
+    page_with(app, &format!("![]({used})")).await;
+    s.cms.delete_unused_media().await;
+    wait().await;
+    assert_eq!(s.cms.delete_unused_media().await, 1);
+    assert_eq!(get_raw(app, &used, &[]).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn unused_files_stay_otherwise() {
+    for after in [None, Some(std::time::Duration::from_secs(3600))] {
+        let s = setup(|b| b.delete_unused_media_after(after)).await;
+        file(&s.app, "a.png", &[]).await;
+        for _ in 0..2 {
+            assert_eq!(s.cms.delete_unused_media().await, 0);
+        }
+        assert_eq!(library(&s.app, &[]).await, ["a.png"]);
+    }
+}

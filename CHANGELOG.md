@@ -3,6 +3,13 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- Files that nothing uses can be deleted on their own: `delete_unused_after_days` in `[cms.media]`, or
+  `CmsBuilder::delete_unused_media_after`. A file goes once no entry has used it for that long, in its draft, its published copy,
+  its history or a text being typed. Off by default: unused files stay in the library, as before. New for Rust hosts:
+  `Store::delete_unused_media`, for storage backends of their own.
+
 ## 0.3.1
 
 - **Security:** a Markdown text with thousands of quotes, lists or emphasis inside each other, saved by someone who may write

@@ -396,6 +396,9 @@ pub trait Store: Send + Sync + 'static {
     /// used: check [`Store::media_uses`] first). Returns whether another record still holds the
     /// same bytes; when none does, the caller deletes the blob.
     async fn delete_media(&self, id: &str) -> Result<bool>;
+    /// Notes since when each media item is unused, and deletes the records of those unused since `before` or longer. An
+    /// item is used while an entry mentions it in its draft, its published copy, a stored revision or a live draft.
+    async fn delete_unused_media(&self, before: &str, now: &str) -> Result<DeletedMedia>;
     /// Entries whose draft or published copy mention the media id.
     async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>>;
     /// Whether an entry in one of `collections` mentions the media id, in its draft or published

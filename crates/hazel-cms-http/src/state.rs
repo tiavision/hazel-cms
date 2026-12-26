@@ -85,6 +85,9 @@ struct Inner {
     /// Read-locked while content is written, write-locked while a model change is checked and
     /// applied: so no entry is saved against a model that is being replaced.
     content: Arc<tokio::sync::RwLock<()>>,
+    /// Read-locked while an upload's bytes and its record are stored, write-locked while the bytes of a deleted file go: the
+    /// same bytes may be uploaded again at that moment.
+    files: tokio::sync::RwLock<()>,
     identity: Option<Arc<dyn Identity>>,
     config: StateConfig,
     auth: AuthRuntime,
@@ -230,6 +233,7 @@ impl AppState {
             blobs,
             catalog: RwLock::new(Arc::new(catalog)),
             content: Default::default(),
+            files: Default::default(),
             identity,
             config,
             auth,
@@ -287,6 +291,14 @@ impl AppState {
     /// Where media bytes are stored; `None` when the CMS has no media storage.
     pub fn blobs(&self) -> Option<&Arc<dyn hazel_cms_store::BlobStore>> {
         self.0.blobs.as_ref()
+    }
+
+    pub(crate) async fn storing_files(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.0.files.read().await
+    }
+
+    pub(crate) async fn deleting_file(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        self.0.files.write().await
     }
 
     pub fn media_settings(&self) -> &crate::media::MediaSettings {

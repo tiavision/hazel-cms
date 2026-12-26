@@ -758,6 +758,11 @@ region = "eu-central-1"
   exist and have an accepted type. Markdown refers to a file by its URL: the editor's
   "Insert file" puts `![alt](/media/<id>/<name>)` at the cursor. Deleting a file that an entry
   still uses, in its draft or its published copy, is refused with the list of those entries.
+- **Unused files** stay in the library, unless `delete_unused_after_days` in `[cms.media]` is set (`0`, the default, is off):
+  then a file is deleted once no entry has used it for that many days, whether its entry was deleted or it was uploaded and
+  never used. An entry uses the files in its draft, its published copy, every version in its history, and what people are
+  typing into it. The days are for texts that are open somewhere and not saved yet. Leave it off if anything outside
+  the CMS links to its files. In Rust: `CmsBuilder::delete_unused_media_after`.
 - **Roles.** Admins and editors manage every file. Authors upload, and edit or delete only
   their own uploads. Viewers only look. API keys need `write:media` (or `write:*`) to upload.
 - **Collection limits.** Someone limited to some collections sees, in the library and by URL, the files

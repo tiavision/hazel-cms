@@ -22,6 +22,12 @@ pub fn from_now(seconds: i64) -> String {
     format(OffsetDateTime::now_utc() + time::Duration::seconds(seconds))
 }
 
+/// The time `d` ago, in the same format as [`now`]; `None` when no date is that far back.
+pub fn ago(d: std::time::Duration) -> Option<String> {
+    let d = time::Duration::try_from(d).ok()?;
+    OffsetDateTime::now_utc().checked_sub(d).map(format)
+}
+
 /// Whole seconds from now until `s` (negative when it has passed; 0 when it does not parse).
 pub fn seconds_until(s: &str) -> i64 {
     parse(s).map_or(0, |t| (t - OffsetDateTime::now_utc()).whole_seconds())
@@ -46,5 +52,7 @@ mod tests {
         assert!(s.ends_with('Z'));
         assert!(super::from_now(-60) < s && s < super::from_now(60));
         assert!(super::parse(&s).is_some());
+        assert!(super::ago(std::time::Duration::from_secs(60)).unwrap() < s);
+        assert_eq!(super::ago(std::time::Duration::MAX), None);
     }
 }
