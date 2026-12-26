@@ -65,6 +65,8 @@ async function signedIn(user: string): Promise<{ page: Page; done: () => void }>
 const api = (page: Page, path: string) => page.request.get(`${ORIGIN}/cms/admin/api${path}`).then((r) => r.json());
 const post = (page: Page, path: string, data: unknown) =>
   page.request.post(`${ORIGIN}/cms/admin/api${path}`, { data, headers: { 'x-cms-request': '1' } }).then((r) => r.json());
+/** What visitors get of an entry in the default language. */
+const published = (page: Page, id: string) => page.request.get(`${ORIGIN}/cms/api/v1/docs/${id}`).then(async (r) => (await r.json()).data);
 
 test('each language: switch, copy a missing one, save and publish it alone, shared fields', async () => {
   const { page, done } = await signedIn('eli');
@@ -97,13 +99,15 @@ test('each language: switch, copy a missing one, save and publish it alone, shar
   expect(en.data.title).toBe('Install');
   expect(en.data.owner).toBe('team');
 
-  // Publishing German leaves English as it was.
+  // Publishing German puts the shared owner online in English, too; nothing else of English changes.
+  expect((await published(page, doc.id)).owner).toBe('ops');
   await page.getByRole('button', { name: 'Publish' }).click();
-  await expect.poll(() => languages.getByRole('link').allInnerTexts()).toEqual(['EN · Changed', 'DE · Published']);
+  await expect.poll(() => languages.getByRole('link').allInnerTexts()).toEqual(['EN · Published', 'DE · Published']);
+  expect(await published(page, doc.id)).toMatchObject({ title: 'Install', owner: 'team' });
   expect((await api(page, `/collections/docs/entries/${doc.id}?locale=de`)).status).toBe('published');
 
   // Back in English, the form shows the English version again.
-  await languages.getByRole('link', { name: 'EN · Changed' }).click();
+  await languages.getByRole('link', { name: 'EN · Published' }).click();
   await expect.poll(() => page.getByLabel('Title').inputValue()).toBe('Install');
   done();
 });
