@@ -333,6 +333,19 @@ fn cases() -> Vec<Case> {
             Some(json!({ "publish_at": "2999-01-01T00:00:00Z" })),
             &[],
         ),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/export",
+            None,
+            READ,
+        ),
+        // JSON is not an archive (400), but only after the permission check.
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/import",
+            Some(json!({})),
+            WRITE,
+        ),
         c(Method::GET, "/admin/api/search?q=plan&space={space}", None, READ),
         c(Method::GET, "/admin/api/changes?space={space}", None, READ),
         c(Method::GET, "/admin/api/events?space={space}", None, READ),
@@ -410,6 +423,7 @@ async fn check(case: Case) -> Vec<String> {
                 // An empty upload, a space that is not empty, and a file in use.
                 let refused = [StatusCode::BAD_REQUEST, StatusCode::CONFLICT];
                 let fine = (case.path.starts_with("/admin/api/media?") && r.status == refused[0])
+                    || (case.path.contains("/wiki/import") && r.status == refused[0])
                     || (case.path == "/admin/api/spaces/{space}" && r.status == refused[1])
                     || (case.method == Method::DELETE && by_id && r.status == refused[1]);
                 let socket = case.path.contains("/live") && r.status == StatusCode::UPGRADE_REQUIRED;

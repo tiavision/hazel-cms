@@ -32,6 +32,7 @@ mod shared_text;
 mod shared_update;
 pub mod spaces;
 mod state;
+mod transfer;
 mod tree;
 mod webhooks;
 mod wiki;
@@ -43,7 +44,7 @@ pub use error::{ApiError, ConflictBody, ErrorBody, FieldErrorBody, Unauthenticat
 pub use events::{ContentEventBody, HEARTBEAT};
 pub use export::{ExportError, ExportReport, export};
 pub use identity::{BackLink, Identity, Principal};
-pub use import::{ImportError, ImportOptions, ImportProblem, ImportReport, import};
+pub use import::{ImportChange, ImportError, ImportOptions, ImportProblem, ImportReport, ImportedEntry, import};
 pub use live::{LiveSaveBody, keep_live_drafts};
 pub use media::{
     DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings, delete_unused as delete_unused_media,
@@ -266,6 +267,17 @@ fn collection_routes() -> Router<AppState> {
                 .delete(admin::delete_entry),
         )
         .route("/admin/api/collections/{collection}/tree", get(tree::admin_tree))
+        .route(
+            "/admin/api/collections/{collection}/export",
+            get(transfer::export_collection),
+        )
+        .route(
+            "/admin/api/collections/{collection}/import",
+            post(transfer::import_collection).layer(axum::extract::DefaultBodyLimit::max(
+                // The form around the archive, too.
+                transfer::MAX_ARCHIVE as usize + 64 * 1024,
+            )),
+        )
         .route("/admin/api/collections/{collection}/by-path", get(reading::by_path))
         .route(
             "/admin/api/collections/{collection}/entries/{id}/backlinks",
@@ -333,7 +345,9 @@ async fn content_writes(
         && (path.starts_with("/admin/api/collections/")
             || path.starts_with("/admin/api/singletons/")
             || (path.starts_with("/admin/api/spaces/") && path.contains("/collections/")));
-    if !writes {
+    // An archive is not held in memory; its import waits by itself once it has arrived.
+    let archive = path.ends_with("/import") && !path.contains("/entries/");
+    if !writes || archive {
         return next.run(req).await;
     }
     // Read the body first: a slow upload must not keep a change waiting.

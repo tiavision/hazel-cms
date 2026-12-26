@@ -12,8 +12,8 @@ async-trait.workspace = true
 futures-util.workspace = true
 imagesize = "0.15"
 infer = { version = "0.22", default-features = false }
-tokio.workspace = true
-tokio-util.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tokio-util = { workspace = true, features = ["io"] }
 getrandom.workspace = true
 openidconnect = { workspace = true, optional = true }
 reqwest.workspace = true
@@ -40,6 +40,8 @@ tower.workspace = true
 jiff.workspace = true
 similar.workspace = true
 yrs.workspace = true
+tempfile.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 sqlx.workspace = true

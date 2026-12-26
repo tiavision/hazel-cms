@@ -70,12 +70,13 @@ pub(crate) async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Media>> {
     .await?)
 }
 
-pub(crate) async fn find(pool: &SqlitePool, hash: &str, filename: &str) -> Result<Option<Media>> {
+pub(crate) async fn find(pool: &SqlitePool, hash: &str, filename: &str, space: Option<&str>) -> Result<Option<Media>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM hazel_media WHERE hash = ? AND filename = ? AND space IS NULL ORDER BY created_at, id LIMIT 1"
+        "SELECT {COLUMNS} FROM hazel_media WHERE hash = ? AND filename = ? AND space IS ? ORDER BY created_at, id LIMIT 1"
     )))
     .bind(hash)
     .bind(filename)
+    .bind(space)
     .fetch_optional(pool)
     .await?)
 }
@@ -183,13 +184,14 @@ pub(crate) async fn is_used(pool: &SqlitePool, id: &str, collections: &[String])
 }
 
 pub(crate) async fn update(pool: &SqlitePool, id: &str, alt: &str, filename: &str, at: &str) -> Result<Media> {
-    let done = sqlx::query("UPDATE hazel_media SET alt = ?, filename = ?, updated_at = ? WHERE id = ?")
-        .bind(alt)
-        .bind(filename)
-        .bind(at)
-        .bind(id)
-        .execute(pool)
-        .await?;
+    let done =
+        sqlx::query("UPDATE hazel_media SET alt = ?, filename = ?, updated_at = ?, unused_since = NULL WHERE id = ?")
+            .bind(alt)
+            .bind(filename)
+            .bind(at)
+            .bind(id)
+            .execute(pool)
+            .await?;
     if done.rows_affected() == 0 {
         return Err(StoreError::NotFound);
     }
@@ -359,7 +361,7 @@ pub(crate) async fn find_unused(pool: &SqlitePool, before: &str) -> Result<Unuse
 }
 
 /// Marks what [`find_unused`] found, and deletes what is due and still unused.
-pub(crate) async fn delete_unused(pool: &SqlitePool, found: Unused, now: &str) -> Result<DeletedMedia> {
+pub(crate) async fn delete_unused(pool: &SqlitePool, found: Unused, before: &str, now: &str) -> Result<DeletedMedia> {
     let mut gone = DeletedMedia::default();
     if found.new.is_empty() && found.used_again.is_empty() && found.due.is_empty() {
         return Ok(gone);
@@ -380,9 +382,10 @@ pub(crate) async fn delete_unused(pool: &SqlitePool, found: Unused, now: &str) -
         let used = mentioned(&mut tx, &found.due).await?;
         let due: Vec<String> = found.due.difference(&used).cloned().collect();
         gone.files = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "DELETE FROM hazel_media WHERE id IN (SELECT value FROM json_each(?)) RETURNING {COLUMNS}"
+            "DELETE FROM hazel_media WHERE id IN (SELECT value FROM json_each(?)) AND unused_since <= ? RETURNING {COLUMNS}"
         )))
         .bind(list(&due))
+        .bind(before)
         .fetch_all(&mut *tx)
         .await?;
         let mut hashes: Vec<String> = gone.files.iter().map(|m| m.hash.clone()).collect();

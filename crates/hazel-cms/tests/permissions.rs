@@ -557,6 +557,14 @@ fn cases() -> Vec<Case> {
         ),
         c(Method::DELETE, "/admin/api/api-keys/{key}", None, &[Admin]),
         c(Method::GET, "/admin/api/audit", None, &[Admin]),
+        c(Method::GET, "/admin/api/collections/pages/export", None, readers),
+        // JSON is not an archive (400), but only after the permission check. An import brings files along, too.
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/import",
+            Some(json!({})),
+            &[Admin, Editor],
+        ),
         c(Method::GET, "/admin/api/webhooks", None, &[Admin]),
         c(
             Method::POST,

@@ -36,7 +36,7 @@ pub mod config;
 
 pub use cms::{Cms, CmsBuilder, Database, Error, Media, S3Media};
 pub use config::Config;
-pub use hazel_cms_http::{ExportReport, ImportOptions, ImportProblem, ImportReport};
+pub use hazel_cms_http::{ExportReport, ImportChange, ImportOptions, ImportProblem, ImportReport, ImportedEntry};
 pub use hazel_cms_http::{SecretKey, WebhookEvent, WebhookPayload, signature as webhook_signature};
 
 pub use hazel_cms_http::spaces::SpaceError;
@@ -70,6 +70,7 @@ pub mod openapi {
 
     fn server(config: &crate::Config) -> String {
         state_server_url(&StateConfig {
+            temp_dir: None,
             base_path: crate::cms::normalize_base_path(&config.base_path),
             public_url: config.public_url.clone(),
             auth: config.auth.clone(),

@@ -2580,8 +2580,8 @@ impl Store for SqliteStore {
         crate::sqlite_media::get(&self.pool, id).await
     }
 
-    async fn find_media(&self, hash: &str, filename: &str) -> Result<Option<Media>> {
-        crate::sqlite_media::find(&self.pool, hash, filename).await
+    async fn find_media(&self, hash: &str, filename: &str, space: Option<&str>) -> Result<Option<Media>> {
+        crate::sqlite_media::find(&self.pool, hash, filename, space).await
     }
 
     async fn get_media_many(&self, ids: &[String]) -> Result<Vec<Media>> {
@@ -2605,7 +2605,7 @@ impl Store for SqliteStore {
     async fn delete_unused_media(&self, before: &str, now: &str) -> Result<DeletedMedia> {
         let found = crate::sqlite_media::find_unused(&self.pool, before).await?;
         let _turn = self.turn().await;
-        crate::sqlite_media::delete_unused(&self.pool, found, now).await
+        crate::sqlite_media::delete_unused(&self.pool, found, before, now).await
     }
 
     async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>> {

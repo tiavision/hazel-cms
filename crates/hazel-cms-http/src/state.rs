@@ -11,6 +11,8 @@ use crate::openapi;
 /// Settings the router needs beyond the store and models.
 #[derive(Debug, Clone, Default)]
 pub struct StateConfig {
+    /// Where archives are kept while they are exported or imported (default: the system's temporary directory).
+    pub temp_dir: Option<std::path::PathBuf>,
     /// Where the router is nested, e.g. `/cms`, or empty for the root.
     pub base_path: String,
     /// The public origin, e.g. `https://cms.example.com`. Required for the OIDC login, whose
@@ -349,6 +351,11 @@ impl AppState {
 
     pub(crate) fn webhook_wake(&self) -> crate::webhooks::Wake {
         self.0.webhook_wake.clone()
+    }
+
+    /// Where files that are needed for one request are kept; `None`: the system's directory for them.
+    pub(crate) fn temp_dir(&self) -> Option<&std::path::Path> {
+        self.0.config.temp_dir.as_deref()
     }
 
     pub(crate) fn closing(&self) -> &tokio_util::sync::CancellationToken {

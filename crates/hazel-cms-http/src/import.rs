@@ -6,13 +6,15 @@
 //! [`ImportOptions::collection`], the whole folder is one collection instead (a folder of notes,
 //! an Obsidian vault).
 //!
-//! - Front matter: `id`, `path`, `type` and `published_at` are system keys; the rest are fields.
+//! - Front matter: `id`, `path`, `type`, `order` and `published_at` are system keys; the rest are fields.
 //!   Keys that are not fields of the model are ignored (and reported). The body goes into the
 //!   model's main Markdown field.
 //! - An `id` that exists updates that entry; an unknown `id` creates the entry with it. A file
 //!   without one updates the entry at its path (trees) or slug (collections), else creates one.
+//!   In a folder of notes, an `id` of another shape is another program's and means nothing.
 //! - Folders are the tree: `guides/index.md` is the `guides` page and `guides/setup.md` its
 //!   child; a folder without `index.md` gets a page titled from the folder name.
+//! - `order` is a new tree page's place among its siblings; pages without it come after, by name.
 //! - Every entry gets its id before anything is written, so relative links to imported `.md`
 //!   files and `[[Page]]` links to imported pages become `entry:` links in one pass.
 //! - `media/<id>/<file>` is added with that id unless it exists; `![[file.png]]` embeds and
@@ -20,13 +22,17 @@
 //! - A file whose content equals the entry's draft changes nothing, so importing an export again
 //!   writes nothing.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
+use bytes::Bytes;
 use hazel_cms_core::{Entry, Model, markdown, slugify};
 use hazel_cms_store::{EntryUpdate, Lookup, NewEntry, RevisionMeta, SingletonPut, StoreError};
 use serde_json::{Map, Value};
 
+use crate::auth::Access;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -56,6 +62,26 @@ pub struct ImportReport {
     pub skipped: Vec<ImportProblem>,
     /// Things worth knowing that did not stop a file (ignored keys, links left as typed).
     pub notes: Vec<ImportProblem>,
+    /// Every entry that was read, parents first, and what became of it.
+    pub entries: Vec<ImportedEntry>,
+}
+
+/// An entry of an [`ImportReport`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedEntry {
+    /// The file it was read from, relative to the import folder (a folder that got a page of its own ends in `/`).
+    pub file: String,
+    pub title: String,
+    /// Trees: the page's path.
+    pub path: Option<String>,
+    pub change: ImportChange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportChange {
+    Created,
+    Updated,
+    Unchanged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,8 +105,48 @@ pub enum ImportError {
     Invalid(String),
 }
 
-/// Who imports: recorded as `created_by` / `updated_by`.
-const BY: &str = "import";
+/// Who imports, and into what.
+pub(crate) struct Importer<'a> {
+    /// Recorded as `created_by` / `updated_by`.
+    pub by: &'a str,
+    /// Their name in the history of the entries.
+    pub by_name: Option<&'a str>,
+    /// Someone who asked for it through the admin API: only what they may read is linked or used. `None` for the
+    /// operator, on the command line.
+    pub access: Option<&'a Access>,
+    /// The collections that can be imported; those kept in spaces bound to the space.
+    pub models: Vec<Arc<Model>>,
+    /// The scope of that space. Its entries and files are new ones unless the space has them already: an id in a
+    /// file may be that of an entry of another space, or of one that was deleted there.
+    pub scope: Option<String>,
+    /// Publish every imported entry, not only those that were published when they were exported.
+    pub publish_all: bool,
+}
+
+/// Where the files are read from.
+pub(crate) trait Files: Send + Sync {
+    /// Their names, relative and `/`-separated, without hidden ones.
+    fn names(&self) -> Result<Vec<String>, ImportError>;
+    fn read(&self, name: &str) -> std::io::Result<Vec<u8>>;
+}
+
+/// A folder of the server.
+struct Folder<'a>(&'a Path);
+
+impl Files for Folder<'_> {
+    fn names(&self) -> Result<Vec<String>, ImportError> {
+        let mut out = Vec::new();
+        walk(self.0, self.0, &mut out)?;
+        Ok(out)
+    }
+
+    fn read(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        std::fs::read(self.0.join(name))
+    }
+}
+
+/// Media of this run by file: `None` for one that was not stored (a dry run, or a file that is not accepted).
+type Uploaded = HashMap<String, Option<hazel_cms_store::Media>>;
 
 /// One entry to write.
 struct Planned {
@@ -92,6 +158,10 @@ struct Planned {
     /// The language variant it writes (`""` for models that are not localized).
     locale: String,
     id: String,
+    /// The `id` in the file, when it is not (yet) the entry's.
+    file_id: Option<String>,
+    /// Trees: the place among its siblings.
+    place: Option<i64>,
     existing: Option<Entry>,
     /// Trees: the folder key of the parent page (`guides` for `guides/setup.md`).
     parent_key: Option<String>,
@@ -133,7 +203,7 @@ fn describe(e: &ApiError) -> String {
     }
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 26
         && id
             .bytes()
@@ -216,9 +286,10 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
+        // (`get`: what follows may be a part of a character)
         if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && let Some(hex) = s.get(i + 1..i + 3)
+            && let Ok(b) = u8::from_str_radix(hex, 16)
         {
             out.push(b);
             i += 3;
@@ -287,16 +358,38 @@ fn same_data(m: &Model, a: &Map<String, Value>, b: &Map<String, Value>) -> bool 
     norm(a) == norm(b)
 }
 
+/// Whether a file is a media item as export writes it, `media/<id>/<file>`.
+pub(crate) fn is_exported_media(file: &str) -> bool {
+    let parts: Vec<&str> = file.split('/').collect();
+    matches!(parts[..], ["media", id, _] if valid_id(id))
+}
+
 /// Reads `from` into the CMS. See the module docs.
 pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Result<ImportReport, ImportError> {
     if !from.is_dir() {
         return Err(ImportError::Invalid(format!("{} is not a folder", from.display())));
     }
+    let importer = Importer {
+        by: "import",
+        by_name: Some("Import"),
+        access: None,
+        models: state.models().iter().filter(|m| !m.is_scoped()).cloned().collect(),
+        scope: None,
+        publish_all: false,
+    };
+    import_files(state, &importer, &Folder(from), opts).await
+}
+
+/// Reads `from` into the collections of `who`.
+pub(crate) async fn import_files(
+    state: &AppState,
+    who: &Importer<'_>,
+    from: &dyn Files,
+    opts: &ImportOptions,
+) -> Result<ImportReport, ImportError> {
     let _guard = state.lock_content().await;
-    let current = state.models();
-    let models: Vec<&Model> = current.iter().map(|m| m.as_ref()).collect();
-    let mut files = Vec::new();
-    walk(from, from, &mut files)?;
+    let models: Vec<&Model> = who.models.iter().map(|m| m.as_ref()).collect();
+    let files = from.names()?;
     let mut report = ImportReport::default();
 
     // Localized entries outside a language folder are in this language.
@@ -332,11 +425,18 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
         }
     };
     let mut singletons: Vec<(usize, String, String)> = Vec::new();
-    let in_media = |f: &str| f.starts_with("media/");
+    // In a folder of notes, `media` may be any folder.
+    let in_media = |f: &str| {
+        if opts.collection.is_some() {
+            is_exported_media(f)
+        } else {
+            f.starts_with("media/")
+        }
+    };
     if let Some(name) = &opts.collection {
         let i = models
             .iter()
-            .position(|m| &m.name == name && !m.is_singleton() && !m.is_scoped())
+            .position(|m| &m.name == name && !m.is_singleton())
             .ok_or_else(|| ImportError::Invalid(format!("there is no shared collection `{name}`")))?;
         let g = group_of(&mut groups, i, locale_of(models[i], None), String::new());
         groups[g].3 = files
@@ -372,10 +472,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 }
                 continue;
             }
-            match models
-                .iter()
-                .position(|m| m.name == head && !m.is_singleton() && !m.is_scoped())
-            {
+            match models.iter().position(|m| m.name == head && !m.is_singleton()) {
                 Some(i) if folder.is_some() && !models[i].localized => report.skipped.push(ImportProblem {
                     file: f.clone(),
                     message: format!("{} is not localized, so it has no language folders", models[i].name),
@@ -460,7 +557,21 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             } else {
                 format!("{}{f}", prefix(mi))
             };
-            match plan_entry(state, m, (mi, gi), locale, from, &prefix(mi), &key, &f, &mut report).await {
+            match plan_entry(
+                state,
+                who,
+                m,
+                (mi, gi),
+                locale,
+                from,
+                &prefix(mi),
+                &key,
+                &f,
+                opts.collection.is_some(),
+                &mut report,
+            )
+            .await
+            {
                 Ok(Some(p)) => {
                     folders[gi].insert(key, plan.len());
                     plan.push(p);
@@ -475,7 +586,21 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
     }
     for (mi, f, locale) in &singletons {
         let m = models[*mi];
-        match plan_entry(state, m, (*mi, usize::MAX), locale, from, "", "", f, &mut report).await {
+        match plan_entry(
+            state,
+            who,
+            m,
+            (*mi, usize::MAX),
+            locale,
+            from,
+            "",
+            "",
+            f,
+            opts.collection.is_some(),
+            &mut report,
+        )
+        .await
+        {
             Ok(Some(p)) => plan.push(p),
             Ok(None) => {}
             Err(msg) => report.skipped.push(ImportProblem {
@@ -487,7 +612,10 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
 
     // Paths and placement in the trees, parents first.
     let mut order: Vec<usize> = (0..plan.len()).collect();
-    order.sort_by_key(|&i| plan[i].parent_key.as_ref().map_or(0, |k| k.matches('/').count() + 1));
+    order.sort_by_key(|&i| {
+        let depth = plan[i].parent_key.as_ref().map_or(0, |k| k.matches('/').count() + 1);
+        (depth, plan[i].place.unwrap_or(i64::MAX))
+    });
     let mut dropped: HashSet<usize> = HashSet::new();
     for &i in &order {
         let m = models[plan[i].model];
@@ -543,9 +671,9 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
         let m = models[plan[i].model];
         let locale = plan[i].locale.clone();
         let found = if let Some(p) = &plan[i].path {
-            state.store().get_entry(&m.name, &locale, Lookup::Path(p)).await?
+            state.store().get_entry(m.key(), &locale, Lookup::Path(p)).await?
         } else if m.is_singleton() {
-            state.store().get_entry(&m.name, &locale, Lookup::Singleton).await?
+            state.store().get_entry(m.key(), &locale, Lookup::Singleton).await?
         } else {
             let slug = m
                 .slug_field
@@ -553,7 +681,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 .and_then(|f| plan[i].data.get(f))
                 .and_then(Value::as_str);
             match slug {
-                Some(s) => state.store().get_entry(&m.name, &locale, Lookup::Slug(s)).await?,
+                Some(s) => state.store().get_entry(m.key(), &locale, Lookup::Slug(s)).await?,
                 None => None,
             }
         };
@@ -566,7 +694,15 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
         }
     }
 
+    // What a file calls an entry or a media item that has another id here.
+    let mut renamed: HashMap<String, String> = plan
+        .iter()
+        .filter_map(|p| Some((p.file_id.clone()?, p.id.clone())))
+        .filter(|(old, new)| old != new)
+        .collect();
+
     // Media from media/<id>/<file>.
+    let mut uploaded: Uploaded = HashMap::new();
     let mut media_ids: HashSet<String> = HashSet::new();
     for f in files.iter().filter(|f| in_media(f)) {
         let parts: Vec<&str> = f.split('/').collect();
@@ -581,21 +717,40 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             continue;
         }
         media_ids.insert(id.to_owned());
-        if state.store().get_media(id).await?.is_some() {
+        let known = state.store().get_media(id).await?;
+        if let Some(m) = known.filter(|m| m.space.is_none() || m.space == who.scope)
+            && (m.space == who.scope || may_use(state, who, &m).await)
+        {
+            if !opts.dry_run {
+                still_wanted(state, &m).await?;
+            }
+            uploaded.insert(f.clone(), Some(m));
+            continue;
+        }
+        if who.scope.is_some() {
+            if let Some(m) = media_for(state, who, from, f, opts.dry_run, &mut uploaded, &mut report).await? {
+                renamed.insert(id.to_owned(), m.id);
+            }
             continue;
         }
         if opts.dry_run {
             report.media += 1;
+            uploaded.insert(f.clone(), None);
             continue;
         }
-        let path = from.join(f);
-        let bytes = std::fs::read(&path).map_err(io(&path))?;
-        match add_media(state, Some(id.to_owned()), name, bytes).await {
-            Ok(_) => report.media += 1,
-            Err(msg) => report.skipped.push(ImportProblem {
-                file: f.clone(),
-                message: msg,
-            }),
+        let bytes = from.read(f).map_err(io(Path::new(f)))?;
+        match add_media(state, who, Some(id.to_owned()), name, bytes.into()).await {
+            Ok(m) => {
+                report.media += 1;
+                uploaded.insert(f.clone(), Some(m));
+            }
+            Err(msg) => {
+                uploaded.insert(f.clone(), None);
+                report.skipped.push(ImportProblem {
+                    file: f.clone(),
+                    message: msg,
+                });
+            }
         }
     }
 
@@ -647,7 +802,6 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 acc
             });
     let all_files: HashSet<&str> = files.iter().map(String::as_str).collect();
-    let mut uploaded: HashMap<String, hazel_cms_store::Media> = HashMap::new();
 
     // Write, parents first.
     let any_published = plan.iter().any(|p| p.published_at);
@@ -667,13 +821,18 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
             dir
         };
         let mut data = plan[i].data.clone();
+        if !renamed.is_empty() {
+            data.values_mut().for_each(|v| rename_ids(v, &renamed));
+        }
         // Markdown fields, and those of block items (from the front matter).
         let spots: Vec<String> = m.markdown_values(&data).into_iter().map(|v| v.pointer).collect();
         for pointer in spots {
-            let Some(Value::String(src)) = crate::wiki::data_at(&data, &pointer) else {
+            // The text as the file has it: its links name the files by their ids there.
+            let Some(Value::String(src)) = crate::wiki::data_at(&plan[i].data, &pointer) else {
                 continue;
             };
             let ctx = LinkCtx {
+                who,
                 from,
                 dir: &dir,
                 file: &file,
@@ -681,6 +840,7 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
                 by_name: &by_name,
                 other_files: &other_files,
                 files: &all_files,
+                renamed: &renamed,
             };
             match rewrite_links(state, &ctx, src, opts.dry_run, &mut uploaded, &mut report).await {
                 Ok(new) => {
@@ -700,14 +860,20 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
         } else {
             None
         };
-        let publish = opts.publish && (plan[i].published_at || !any_published);
-        match write_entry(state, m, &plan[i], data, parent_id, publish, opts.dry_run).await {
+        let publish = opts.publish && (plan[i].published_at || !any_published || who.publish_all);
+        match write_entry(state, who, m, &plan[i], data, parent_id, publish, opts.dry_run).await {
             Ok(outcome) => {
                 match outcome.0 {
-                    Written::Created => report.created += 1,
-                    Written::Updated => report.updated += 1,
-                    Written::Unchanged => report.unchanged += 1,
+                    ImportChange::Created => report.created += 1,
+                    ImportChange::Updated => report.updated += 1,
+                    ImportChange::Unchanged => report.unchanged += 1,
                 }
+                report.entries.push(ImportedEntry {
+                    file,
+                    title: plan[i].title.clone(),
+                    path: plan[i].path.clone(),
+                    change: outcome.0,
+                });
                 report.published += usize::from(outcome.1);
             }
             Err(msg) => {
@@ -719,17 +885,66 @@ pub async fn import(state: &AppState, from: &Path, opts: &ImportOptions) -> Resu
     Ok(report)
 }
 
+/// The place of a tree page among its siblings, in the front matter.
+pub(crate) const PLACE: &str = "order";
+
+/// Puts the new id wherever `value` has the old one of an entry or file: relations, media fields, URLs in HTML.
+fn rename_ids(value: &mut Value, renamed: &HashMap<String, String>) {
+    match value {
+        Value::String(s) => {
+            if let Cow::Owned(new) = with_new_ids(s, renamed) {
+                *s = new;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| rename_ids(v, renamed)),
+        Value::Object(fields) => fields.values_mut().for_each(|v| rename_ids(v, renamed)),
+        _ => {}
+    }
+}
+
+/// `text` with the new id wherever it has an old one. Each is replaced once: a new id may be another entry's old one.
+fn with_new_ids<'a>(text: &'a str, renamed: &HashMap<String, String>) -> Cow<'a, str> {
+    const LEN: usize = 26;
+    let (mut out, mut done, mut at) = (String::new(), 0, 0);
+    while !renamed.is_empty() && at + LEN <= text.len() {
+        match text.get(at..at + LEN).and_then(|id| renamed.get(id)) {
+            Some(new) => {
+                out.push_str(&text[done..at]);
+                out.push_str(new);
+                at += LEN;
+                done = at;
+            }
+            None => at += 1,
+        }
+    }
+    if done == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[done..]);
+    Cow::Owned(out)
+}
+
+/// Whether the importer may use a file of the shared library.
+async fn may_use(state: &AppState, who: &Importer<'_>, m: &hazel_cms_store::Media) -> bool {
+    match who.access {
+        Some(a) => crate::media::may_fetch(state, Ok(a.clone()), m).await.unwrap_or(false),
+        None => true,
+    }
+}
+
 /// Reads one file (or makes up a folder's page) into a [`Planned`] entry.
 #[allow(clippy::too_many_arguments)]
 async fn plan_entry(
     state: &AppState,
+    who: &Importer<'_>,
     m: &Model,
     (mi, group): (usize, usize),
     locale: &str,
-    from: &Path,
+    from: &dyn Files,
     prefix: &str,
     key: &str,
     file: &str,
+    notes: bool,
     report: &mut ImportReport,
 ) -> Result<Option<Planned>, String> {
     let shown = if file.is_empty() {
@@ -740,8 +955,8 @@ async fn plan_entry(
     let (mut front, body) = if file.is_empty() {
         (Map::new(), String::new())
     } else {
-        let path = from.join(&shown);
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read it: {e}"))?;
+        let bytes = from.read(&shown).map_err(|e| format!("cannot read it: {e}"))?;
+        let text = String::from_utf8(bytes).map_err(|_| "cannot read it: it is not UTF-8 text".to_owned())?;
         split_front_matter(&text)?
     };
     let mut body = clean_body(&body);
@@ -761,11 +976,17 @@ async fn plan_entry(
     let id = match front.remove("id") {
         None | Some(Value::Null) => None,
         Some(Value::String(id)) if valid_id(&id) => Some(id),
+        // What another program calls its note.
+        Some(_) if notes => None,
         Some(_) => return Err("`id` must be an entry id (26 characters, as export writes it)".into()),
     };
     front.remove("path");
     // The folder decides the language (export writes it as a hint).
     front.remove("locale");
+    let place = match m.is_tree() && !m.fields.iter().any(|f| f.name == PLACE) {
+        true => front.remove(PLACE).and_then(|v| v.as_i64()),
+        false => None,
+    };
     let published_at = front.remove("published_at").is_some_and(|v| !v.is_null());
     let page_type = match front.remove("type") {
         None | Some(Value::Null) => m.default_type().map(str::to_owned),
@@ -835,10 +1056,14 @@ async fn plan_entry(
     let existing = match &id {
         Some(id) => state
             .store()
-            .get_entry(&m.name, locale, Lookup::Id(id))
+            .get_entry(m.key(), locale, Lookup::Id(id))
             .await
             .map_err(|e| e.to_string())?,
         None => None,
+    };
+    let (id, file_id) = match id {
+        Some(id) if existing.is_none() && who.scope.is_some() => (None, Some(id)),
+        id => (id, None),
     };
     Ok(Some(Planned {
         file: shown,
@@ -846,6 +1071,8 @@ async fn plan_entry(
         group,
         locale: locale.to_owned(),
         id: id.unwrap_or_default(),
+        file_id,
+        place,
         existing,
         parent_key: if m.is_tree() {
             key.rsplit_once('/').map(|(p, _)| p.to_owned())
@@ -863,7 +1090,8 @@ async fn plan_entry(
 }
 
 struct LinkCtx<'a> {
-    from: &'a Path,
+    who: &'a Importer<'a>,
+    from: &'a dyn Files,
     /// The file's folder, relative to the import folder.
     dir: &'a str,
     file: &'a str,
@@ -872,6 +1100,8 @@ struct LinkCtx<'a> {
     other_files: &'a HashMap<String, Vec<String>>,
     /// Every file of the folder: no hidden ones, nothing behind a symbolic link.
     files: &'a HashSet<&'a str>,
+    /// What the files call an entry or media item by, and its id here.
+    renamed: &'a HashMap<String, String>,
 }
 
 impl LinkCtx<'_> {
@@ -896,13 +1126,14 @@ impl LinkCtx<'_> {
 }
 
 /// Rewrites the links of one Markdown text: relative links to imported files and `[[…]]` links
-/// to imported pages become `entry:` links, embeds and relative images become media.
+/// to imported pages become `entry:` links, embeds and relative images become media. In the rest of the text, ids that
+/// are others here ([`LinkCtx::renamed`]) are replaced.
 async fn rewrite_links(
     state: &AppState,
     ctx: &LinkCtx<'_>,
     src: &str,
     dry_run: bool,
-    uploaded: &mut HashMap<String, hazel_cms_store::Media>,
+    uploaded: &mut Uploaded,
     report: &mut ImportReport,
 ) -> Result<String, ImportError> {
     // (range, replacement), applied last first.
@@ -942,7 +1173,7 @@ async fn rewrite_links(
         }
         if !path.ends_with(".md")
             && let Some(f) = ctx.find_file(&path)
-            && let Some(m) = media_for(state, ctx, &f, dry_run, uploaded, report).await?
+            && let Some(m) = media_for(state, ctx.who, ctx.from, &f, dry_run, uploaded, report).await?
         {
             edits.push((d.range.clone(), crate::media::media_url(state, &m)));
         }
@@ -958,7 +1189,7 @@ async fn rewrite_links(
             });
             continue;
         };
-        if let Some(m) = media_for(state, ctx, &f, dry_run, uploaded, report).await? {
+        if let Some(m) = media_for(state, ctx.who, ctx.from, &f, dry_run, uploaded, report).await? {
             let url = crate::media::media_url(state, &m);
             let url = if url.contains([' ', ')']) {
                 format!("<{url}>")
@@ -996,105 +1227,121 @@ async fn rewrite_links(
         }
     }
     edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-    let mut out = src.to_owned();
-    let mut last = usize::MAX;
+    let mut kept: Vec<(std::ops::Range<usize>, String)> = Vec::new();
     for (r, new) in edits {
-        if r.end > last {
-            continue; // overlaps an edit already made
+        // One that overlaps an edit after it is left out.
+        if kept.last().is_none_or(|(next, _)| r.end <= next.start) {
+            kept.push((r, new));
         }
-        last = r.start;
-        out.replace_range(r, &new);
     }
+    let mut out = String::with_capacity(src.len());
+    let mut at = 0;
+    for (r, new) in kept.into_iter().rev() {
+        out.push_str(&with_new_ids(&src[at..r.start], ctx.renamed));
+        out.push_str(&new);
+        at = r.end;
+    }
+    out.push_str(&with_new_ids(&src[at..], ctx.renamed));
     Ok(out)
 }
 
 /// The media item for a file of the import folder: uploaded once per run.
 async fn media_for(
     state: &AppState,
-    ctx: &LinkCtx<'_>,
+    who: &Importer<'_>,
+    from: &dyn Files,
     file: &str,
     dry_run: bool,
-    uploaded: &mut HashMap<String, hazel_cms_store::Media>,
+    uploaded: &mut Uploaded,
     report: &mut ImportReport,
 ) -> Result<Option<hazel_cms_store::Media>, ImportError> {
     if let Some(m) = uploaded.get(file) {
-        return Ok(Some(m.clone()));
+        return Ok(m.clone());
     }
-    let path = ctx.from.join(file);
-    let bytes = std::fs::read(&path).map_err(io(&path))?;
+    let bytes: Bytes = from.read(file).map_err(io(Path::new(file)))?.into();
+    // As an upload: a page can be made public, and the photo with it.
+    let bytes = match who.access {
+        Some(_) => crate::media::without_location(bytes.clone()).await.unwrap_or(bytes),
+        None => bytes,
+    };
     let name = file.rsplit('/').next().unwrap_or(file);
     // The same file imported before: use that item.
     let hash = {
         use sha2::{Digest, Sha256};
         format!("{:x}", Sha256::digest(&bytes))
     };
-    if let Some(m) = state
+    let known = state
         .store()
-        .find_media(&hash, &crate::media::clean_filename(name))
-        .await?
-    {
-        uploaded.insert(file.to_owned(), m.clone());
-        return Ok(Some(m));
-    }
-    if dry_run {
+        .find_media(&hash, &crate::media::clean_filename(name), who.scope.as_deref())
+        .await?;
+    let found = if let Some(m) = known {
+        if !dry_run {
+            still_wanted(state, &m).await?;
+        }
+        Some(m)
+    } else if dry_run {
         report.media += 1;
-        return Ok(None);
-    }
-    match add_media(state, None, name, bytes).await {
-        Ok(m) => {
-            report.media += 1;
-            uploaded.insert(file.to_owned(), m.clone());
-            Ok(Some(m))
+        None
+    } else {
+        match add_media(state, who, None, name, bytes).await {
+            Ok(m) => {
+                report.media += 1;
+                Some(m)
+            }
+            Err(msg) => {
+                report.notes.push(ImportProblem {
+                    file: file.to_owned(),
+                    message: format!("not uploaded: {msg}"),
+                });
+                None
+            }
         }
-        Err(msg) => {
-            report.notes.push(ImportProblem {
-                file: file.to_owned(),
-                message: format!("not uploaded: {msg}"),
-            });
-            Ok(None)
-        }
+    };
+    uploaded.insert(file.to_owned(), found.clone());
+    Ok(found)
+}
+
+/// Keeps a file that was there before from being deleted as unused until the entries that use it are written.
+async fn still_wanted(state: &AppState, m: &hazel_cms_store::Media) -> Result<(), hazel_cms_store::StoreError> {
+    match state
+        .store()
+        .update_media(&m.id, &m.alt, &m.filename, &m.updated_at)
+        .await
+    {
+        // Deleted a moment ago; the entries name a file that is missing, as if it had been deleted after the import.
+        Ok(_) | Err(hazel_cms_store::StoreError::NotFound) => Ok(()),
+        Err(e) => Err(e),
     }
 }
 
 async fn add_media(
     state: &AppState,
+    who: &Importer<'_>,
     id: Option<String>,
     name: &str,
-    bytes: Vec<u8>,
+    bytes: Bytes,
 ) -> Result<hazel_cms_store::Media, String> {
     let Some(blobs) = state.blobs() else {
         return Err("media storage is not configured".into());
     };
-    crate::media::store_media(
-        state,
-        blobs,
-        id,
-        crate::media::clean_filename(name),
-        bytes.into(),
-        "",
-        BY,
-        None,
-    )
-    .await
-    .map_err(|e| describe(&e))
-}
-
-enum Written {
-    Created,
-    Updated,
-    Unchanged,
+    let name = crate::media::clean_filename(name);
+    crate::media::store_media(state, blobs, id, name, bytes, "", who.by, who.scope.clone())
+        .await
+        .map_err(|e| describe(&e))
 }
 
 /// Saves one entry as the admin API would (validation, links, search), and publishes it.
+#[allow(clippy::too_many_arguments)]
 async fn write_entry(
     state: &AppState,
+    who: &Importer<'_>,
     m: &Model,
     p: &Planned,
     mut data: Map<String, Value>,
     parent_id: Option<String>,
     publish: bool,
     dry_run: bool,
-) -> Result<(Written, bool), String> {
+) -> Result<(ImportChange, bool), String> {
     let errors = m.validate_typed(p.page_type.as_deref(), &Value::Object(data.clone()), "/data");
     if !errors.is_empty() {
         return Err(describe(&ApiError::validation(errors)));
@@ -1103,7 +1350,7 @@ async fn write_entry(
         // A page has one type in every language: a new language version keeps the entry's.
         let variants = state
             .store()
-            .entry_variants(&m.name, &p.id)
+            .entry_variants(m.key(), &p.id)
             .await
             .map_err(|e| e.to_string())?;
         if let Some(other) = variants
@@ -1122,12 +1369,17 @@ async fn write_entry(
             .await
             .map_err(|e| describe(&e))?;
     }
-    crate::wiki::prepare_save(state, None, m, &p.locale, &mut data)
+    crate::wiki::prepare_save(state, who.access, m, &p.locale, &mut data)
         .await
         .map_err(|e| describe(&e))?;
+    if let Some(access) = who.access {
+        crate::media::check_media_reach(state, access, &data)
+            .await
+            .map_err(|e| describe(&e))?;
+    }
     let slug = crate::admin::ensure_slug(m, &mut data).map_err(|e| describe(&e))?;
     let revision = RevisionMeta {
-        by_name: Some("Import".into()),
+        by_name: who.by_name.map(str::to_owned),
         also_by: Vec::new(),
         message: Some("Imported".into()),
         keep: m.revisions_kept().unwrap_or(state.keep_revisions()),
@@ -1140,9 +1392,9 @@ async fn write_entry(
     let wants_publish = |e: &Entry| publish && (e.published.is_none() || e.published_rev != Some(e.rev));
     if dry_run {
         let written = match (&p.existing, unchanged) {
-            (None, _) => Written::Created,
-            (Some(_), true) => Written::Unchanged,
-            (Some(_), false) => Written::Updated,
+            (None, _) => ImportChange::Created,
+            (Some(_), true) => ImportChange::Unchanged,
+            (Some(_), false) => ImportChange::Updated,
         };
         let pubs = publish && p.existing.as_ref().is_none_or(|e| !unchanged || wants_publish(e));
         return Ok((written, pubs));
@@ -1150,24 +1402,24 @@ async fn write_entry(
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let now = hazel_cms_core::time::now();
     let (entry, written) = match &p.existing {
-        Some(e) if unchanged => (e.clone(), Written::Unchanged),
+        Some(e) if unchanged => (e.clone(), ImportChange::Unchanged),
         Some(e) if m.is_singleton() => {
             let (e, _) = state
                 .store()
                 .put_singleton(SingletonPut {
-                    collection: m.name.clone(),
+                    collection: m.key().to_owned(),
                     locale: p.locale.clone(),
                     shared: crate::admin::shared_fields(state, m, &data),
                     expected_rev: Some(e.rev),
                     data,
-                    by: BY.into(),
+                    by: who.by.to_owned(),
                     at: now,
                     revision,
                     derived,
                 })
                 .await
                 .map_err(|err| describe(&crate::admin::store_error(m, err)))?;
-            (e, Written::Updated)
+            (e, ImportChange::Updated)
         }
         Some(e) => {
             let retyped = crate::page_types::retype_others(state, m, e, p.page_type.as_deref(), &data)
@@ -1180,39 +1432,39 @@ async fn write_entry(
                     page_type: p.page_type.clone(),
                     locale: p.locale.clone(),
                     shared: crate::admin::shared_fields(state, m, &data),
-                    collection: m.name.clone(),
+                    collection: m.key().to_owned(),
                     id: e.id.clone(),
                     expected_rev: Some(e.rev),
                     data,
                     slug,
                     tree: m.is_tree(),
                     parent_id: (e.parent_id != parent_id).then(|| parent_id.clone()),
-                    by: BY.into(),
+                    by: who.by.to_owned(),
                     at: now,
                     revision,
                     derived,
                 })
                 .await
                 .map_err(|err| describe(&crate::admin::store_error(m, err)))?;
-            (e, Written::Updated)
+            (e, ImportChange::Updated)
         }
         None if m.is_singleton() => {
             let (e, _) = state
                 .store()
                 .put_singleton(SingletonPut {
-                    collection: m.name.clone(),
+                    collection: m.key().to_owned(),
                     locale: p.locale.clone(),
                     shared: crate::admin::shared_fields(state, m, &data),
                     expected_rev: None,
                     data,
-                    by: BY.into(),
+                    by: who.by.to_owned(),
                     at: now,
                     revision,
                     derived,
                 })
                 .await
                 .map_err(|err| describe(&crate::admin::store_error(m, err)))?;
-            (e, Written::Created)
+            (e, ImportChange::Created)
         }
         None => {
             let e = state
@@ -1220,20 +1472,20 @@ async fn write_entry(
                 .create_entry(NewEntry {
                     id: p.id.clone(),
                     locale: p.locale.clone(),
-                    collection: m.name.clone(),
+                    collection: m.key().to_owned(),
                     slug,
                     data,
                     tree: m.is_tree(),
                     parent_id,
                     page_type: p.page_type.clone(),
-                    by: BY.into(),
+                    by: who.by.to_owned(),
                     at: now,
                     revision,
                     derived,
                 })
                 .await
                 .map_err(|err| describe(&crate::admin::store_error(m, err)))?;
-            (e, Written::Created)
+            (e, ImportChange::Created)
         }
     };
     let mut published = false;
@@ -1241,11 +1493,11 @@ async fn write_entry(
         state
             .store()
             .publish(hazel_cms_store::Publish {
-                collection: m.name.clone(),
+                collection: m.key().to_owned(),
                 id: entry.id.clone(),
                 locale: entry.locale.clone(),
                 expected_rev: entry.rev,
-                by: BY.into(),
+                by: who.by.to_owned(),
                 at: hazel_cms_core::time::now(),
                 derived: crate::wiki::derive(state.search_mode(), m, &entry.data),
                 md: crate::wiki::md_trees(m, &entry.data),
@@ -1289,6 +1541,12 @@ mod tests {
         assert_eq!(normalize("pages/guides/../about.md").as_deref(), Some("pages/about.md"));
         assert_eq!(normalize("../x"), None);
         assert_eq!(percent_decode("Setup%20Guide.md"), "Setup Guide.md");
+        assert_eq!(percent_decode("100%aä %C3%A4%"), "100%aä ä%");
+        assert_eq!(percent_decode("a%29"), "a)");
+        // Two entries that swap their ids.
+        let (a, b) = ("01MASQ3XSJTT2BSV79KFQDVRWM", "01MASQ3XSGV00BTH8A8XREH39Y");
+        let swap = HashMap::from([(a.to_owned(), b.to_owned()), (b.to_owned(), a.to_owned())]);
+        assert_eq!(with_new_ids(&format!("ä {a}/{b}"), &swap), format!("ä {b}/{a}"));
         assert_eq!(title_from_name("getting-started"), "Getting started");
         assert!(valid_id("01JFZ8Q4T3V9M2K7XWYH5RB6CD"));
         assert!(!valid_id("nope"));

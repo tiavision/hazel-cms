@@ -295,8 +295,8 @@ Two rules, decided by Tia: reading shows the published copy to everyone, and onl
 is published is for the people of the space or, page by page, for everyone (`x-cms-share-url`, README, "Public
 pages"). An app that does not want to bother people with publishing does it for them.
 
-Left for later: public spaces, public links that expire or can be replaced, publishing a page with those below it, links between spaces, moving pages to another space, API keys, webhooks and
-export for spaces, invitation links.
+Left for later: public spaces, public links that expire or can be replaced, publishing a page with those below it, links between spaces, moving pages to another space (exporting and
+importing copies them), API keys and webhooks for spaces, invitation links.
 
 ## Live collaboration
 

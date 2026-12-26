@@ -687,6 +687,21 @@ async fn a_file_used_again_stays() {
     assert_eq!(s.cms.delete_unused_media().await, 1);
 }
 
+/// Whoever changes a file wants it still: an import does so with one it finds there, before it writes the entries.
+#[tokio::test]
+async fn a_changed_file_has_its_time_again() {
+    let s = setup(|b| b.delete_unused_media_after(Some(SOON))).await;
+    let (id, _) = file(&s.app, "a.png", &[]).await;
+    s.cms.delete_unused_media().await;
+    wait().await;
+    let one = format!("/admin/api/media/{id}");
+    let r = send(&s.app, Method::PATCH, &one, Some(json!({ "alt": "A" })), &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(s.cms.delete_unused_media().await, 0);
+    wait().await;
+    assert_eq!(s.cms.delete_unused_media().await, 1);
+}
+
 /// The same bytes can be there twice, as in two spaces: they stay for the one that is still used.
 #[tokio::test]
 async fn bytes_that_another_file_has_stay() {
