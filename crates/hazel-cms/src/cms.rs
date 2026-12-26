@@ -415,6 +415,10 @@ impl CmsBuilder {
                 _ => None,
             },
         };
+        let temp_dir = match &self.database {
+            Some(Database::Path(p)) => p.parent().filter(|d| !d.as_os_str().is_empty()).map(Into::into),
+            _ => None,
+        };
         let store: Arc<dyn Store> = match self.database {
             Some(Database::Path(p)) => Arc::new(SqliteStore::open(&p).await?),
             Some(Database::Pool(pool)) => Arc::new(SqliteStore::from_pool(pool)),
@@ -466,6 +470,7 @@ impl CmsBuilder {
             added,
             self.identity,
             StateConfig {
+                temp_dir,
                 base_path: base_path.clone(),
                 public_url: self.public_url,
                 auth: self.auth,

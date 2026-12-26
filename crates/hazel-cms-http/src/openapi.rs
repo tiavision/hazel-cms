@@ -128,6 +128,11 @@ struct PublicFixed;
         crate::webhooks::DeliveryList,
         crate::webhooks::WebhookPayload,
         crate::webhooks::WebhookEvent,
+        crate::transfer::ImportBody,
+        crate::transfer::ImportedEntryBody,
+        crate::transfer::ImportChangeName,
+        crate::transfer::ImportProblemBody,
+        crate::transfer::ImportUpload,
         crate::tree::AdminTreeNodeBody,
         crate::tree::AdminTreeBody,
         crate::wiki::AdminBacklinkBody,
@@ -1417,6 +1422,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 "409": linked_conflict(),
             },
         });
+        transfer_ops(paths, m, &t, &tags);
         publish_ops(paths, &item, &t, &m.label, &entry, &tags, true, m.public);
         if m.is_scoped() {
             paths[format!("{item}/publish")]["post"]["description"] = json!(
@@ -1591,6 +1597,57 @@ fn add_space_paths(paths: &mut Value, bases: &[String]) {
         })
         .collect();
     all.extend(copies);
+}
+
+/// `…/export` and `…/import` of a collection.
+fn transfer_ops(paths: &mut Value, m: &Model, t: &str, tags: &Value) {
+    let base = format!("/admin/api/collections/{}", m.name);
+    let flag = |name: &str, description: &str| {
+        json!({ "name": name, "in": "query", "description": description,
+                "schema": { "type": "string", "enum": ["true", "false"] } })
+    };
+    paths[format!("{base}/export")]["get"] = json!({
+        "operationId": format!("export{t}"),
+        "summary": format!("What is published of {} as a zip archive of Markdown files", m.label),
+        "description": "One file per entry, its fields as YAML front matter, with the images and other files they use under `media/`. Links between them are relative links between the files. `import` reads it again.",
+        "tags": tags,
+        "responses": {
+            "200": {
+                "description": "The archive",
+                "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } },
+            },
+            "401": resp_ref("Unauthenticated"),
+        },
+    });
+    let mut params = vec![
+        flag("dry_run", "`true` says what the import would do, and writes nothing."),
+        flag("publish", "`true` publishes what is imported."),
+    ];
+    if m.localized {
+        params.push(json!({ "name": "locale", "in": "query",
+            "description": "The language of a folder of notes (default: the default language). An export has a folder per language.",
+            "schema": { "type": "string" } }));
+    }
+    paths[format!("{base}/import")]["post"] = json!({
+        "operationId": format!("import{t}"),
+        "summary": format!("Import Markdown files into {}", m.label),
+        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "tags": tags,
+        "parameters": params,
+        "requestBody": {
+            "required": true,
+            "content": { "multipart/form-data": { "schema": schema_ref("ImportUpload") } },
+        },
+        "responses": {
+            "200": ok_json("What was imported", schema_ref("ImportBody"), false),
+            "400": {
+                "description": "`not_an_archive`, `no_markdown`, or not a form with a `file`",
+                "content": json_content(schema_ref("ErrorBody")),
+            },
+            "401": resp_ref("Unauthenticated"),
+            "413": { "description": "The archive is too large", "content": json_content(schema_ref("ErrorBody")) },
+        },
+    });
 }
 
 /// The admin tree and the move operation of a tree collection under `base`

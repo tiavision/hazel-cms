@@ -3,6 +3,17 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- A collection, or a shared or personal space, can be exported as a zip archive of Markdown files and imported from one:
+  `GET /admin/api/collections/{collection}/export` and `POST …/import`, with `?space=` for a space. An import takes a zipped
+  folder of notes (an Obsidian vault), too, and with `?dry_run=true` only says what it would do.
+- An export has the place of each page among its siblings (`order` in the front matter), and an import into a new tree keeps it.
+- Links to images and other files in an export are relative links between the files, so other programs show them.
+- `hazel-cms import --collection` takes files in a folder called `media` like those of any other folder, and a dry run counts
+  a file that is used more than once as one.
+- For Rust hosts: `ImportReport` lists the imported `entries`. For a `Store` of your own: `find_media` is told the space.
+
 ## 0.3.1
 
 - **Security:** a Markdown text with thousands of quotes, lists or emphasis inside each other, saved by someone who may write

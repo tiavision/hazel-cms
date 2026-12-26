@@ -70,12 +70,13 @@ pub(crate) async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Media>> {
     .await?)
 }
 
-pub(crate) async fn find(pool: &SqlitePool, hash: &str, filename: &str) -> Result<Option<Media>> {
+pub(crate) async fn find(pool: &SqlitePool, hash: &str, filename: &str, space: Option<&str>) -> Result<Option<Media>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM hazel_media WHERE hash = ? AND filename = ? AND space IS NULL ORDER BY created_at, id LIMIT 1"
+        "SELECT {COLUMNS} FROM hazel_media WHERE hash = ? AND filename = ? AND space IS ? ORDER BY created_at, id LIMIT 1"
     )))
     .bind(hash)
     .bind(filename)
+    .bind(space)
     .fetch_optional(pool)
     .await?)
 }
