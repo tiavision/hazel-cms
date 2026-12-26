@@ -10,15 +10,17 @@
 //!
 //! The body of each file is the model's main Markdown field (`body` if it has one, else its
 //! first Markdown field); the other fields go into the front matter. `entry:` links to exported
-//! entries become relative file links; links to anything else are left as they are.
+//! entries, and those to the media, become relative file links; links to anything else are left as
+//! they are. A tree page has its place among its siblings as `order`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use hazel_cms_core::{Entry, Model, markdown};
-use hazel_cms_store::{ListQuery, MediaQuery, Sort, SortKey, Source, StoreError};
+use hazel_cms_store::{ListQuery, Media, Sort, SortKey, Source, StoreError};
 use serde_json::{Map, Value};
 
+use crate::import::PLACE;
 use crate::state::AppState;
 
 /// What [`export`] wrote.
@@ -42,7 +44,26 @@ pub enum ExportError {
     Yaml(String),
 }
 
-fn io(path: &Path) -> impl FnOnce(std::io::Error) -> ExportError + '_ {
+/// Where the files are written.
+pub(crate) trait Output: Send {
+    /// `at` is when the content was last published or, for media, uploaded (RFC 3339).
+    fn write(&mut self, path: &Path, bytes: &[u8], at: Option<&str>) -> Result<(), ExportError>;
+}
+
+/// A folder of the server.
+struct Folder<'a>(&'a Path);
+
+impl Output for Folder<'_> {
+    fn write(&mut self, path: &Path, bytes: &[u8], _at: Option<&str>) -> Result<(), ExportError> {
+        let path = self.0.join(path);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(io(dir))?;
+        }
+        std::fs::write(&path, bytes).map_err(io(&path))
+    }
+}
+
+pub(crate) fn io(path: &Path) -> impl FnOnce(std::io::Error) -> ExportError + '_ {
     move |source| ExportError::Io {
         path: path.to_owned(),
         source,
@@ -57,7 +78,7 @@ async fn all_entries(state: &AppState, m: &Model) -> Result<Vec<Entry>, StoreErr
         let page = state
             .store()
             .list_entries(&ListQuery {
-                collection: m.name.clone(),
+                collection: m.key().to_owned(),
                 locale: None,
                 fallback: None,
                 source: Source::Draft,
@@ -145,13 +166,77 @@ fn main_field(m: &Model) -> Option<&str> {
     fields.iter().find(|f| **f == "body").or(fields.first()).copied()
 }
 
+/// The name a media item is written under: without what some file systems do not allow.
+fn media_name(m: &Media) -> String {
+    let name: String = m
+        .filename
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"/\:*?"<>|"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    match name.trim_start_matches('.') {
+        "" => "file".to_owned(),
+        n => n.to_owned(),
+    }
+}
+
+/// Each page's place among its published siblings, from 1.
+fn places(entries: &[(&Model, Entry)]) -> HashMap<String, usize> {
+    let mut siblings: HashMap<(&str, &str, Option<&str>), Vec<&Entry>> = HashMap::new();
+    for (m, e) in entries.iter().filter(|(m, _)| m.is_tree()) {
+        let parent = e.published_parent_id.as_deref();
+        siblings.entry((m.key(), &e.locale, parent)).or_default().push(e);
+    }
+    let mut out = HashMap::new();
+    for mut list in siblings.into_values() {
+        list.sort_by(|a, b| (&a.position, &a.id).cmp(&(&b.position, &b.id)));
+        out.extend(list.iter().enumerate().map(|(i, e)| (e.row_id.clone(), i + 1)));
+    }
+    out
+}
+
+/// Links to exported media (`<base>/media/<id>/<file>`) as relative file links.
+fn relative_media(state: &AppState, source: &str, from: &Path, media: &HashMap<String, PathBuf>) -> String {
+    let prefix = state.url("/media/");
+    let mut out = source.to_owned();
+    let mut dests = markdown::link_dests(source);
+    dests.sort_by_key(|d| std::cmp::Reverse(d.range.start));
+    for d in dests {
+        let id = d
+            .url
+            .strip_prefix(&prefix)
+            .and_then(|u| u.split(['/', '?', '#']).next());
+        if let Some(to) = id.and_then(|id| media.get(id)) {
+            let to = relative(from, to);
+            let to: Vec<String> = to.split('/').map(crate::media::percent_encode).collect();
+            out.replace_range(d.range, &to.join("/"));
+        }
+    }
+    out
+}
+
 /// Writes every published entry of `state`'s models, and the media they mention, under `out`.
 pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, ExportError> {
     std::fs::create_dir_all(out).map_err(io(out))?;
+    let models = state.models();
+    let models: Vec<&Model> = models.iter().map(|m| m.as_ref()).filter(|m| !m.is_scoped()).collect();
+    export_to(state, &models, &mut Folder(out)).await
+}
+
+/// [`export`] of some models. One that is kept in spaces is bound to the space whose entries to write.
+pub(crate) async fn export_to(
+    state: &AppState,
+    models: &[&Model],
+    out: &mut dyn Output,
+) -> Result<ExportReport, ExportError> {
     // Published entries and where each goes.
     let mut entries: Vec<(&Model, Entry)> = Vec::new();
-    let models = state.models();
-    for m in models.iter().filter(|m| !m.is_scoped()) {
+    for &m in models {
         for e in all_entries(state, m).await? {
             if e.published.is_some() {
                 entries.push((m, e));
@@ -186,16 +271,45 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
     };
 
     let mut report = ExportReport::default();
-    let mut mentioned = String::new();
+
+    // Media that a published entry mentions (the same rule that makes media public): shared files, and those
+    // of the space.
+    let mut mentioned = HashSet::new();
+    for (_, e) in &entries {
+        let data = Value::Object(e.published.clone().unwrap_or_default());
+        hazel_cms_core::entry::collect_ids(&data.to_string(), &mut mentioned);
+    }
+    let mut mentioned: Vec<String> = mentioned.into_iter().collect();
+    mentioned.sort();
+    let mut media_files: HashMap<String, PathBuf> = HashMap::new();
+    if let Some(blobs) = state.blobs() {
+        for ids in mentioned.chunks(100) {
+            for media in state.store().get_media_many(ids).await? {
+                if media.space.is_some() && !models.iter().any(|m| m.scope() == media.space.as_deref()) {
+                    continue;
+                }
+                let Some(bytes) = blobs.get(&media.hash).await? else {
+                    tracing::warn!(media = %media.id, "media file missing from storage; not exported");
+                    continue;
+                };
+                let path = Path::new("media").join(&media.id).join(media_name(&media));
+                out.write(&path, &bytes, Some(&media.created_at))?;
+                media_files.insert(media.id, path);
+                report.media += 1;
+            }
+        }
+    }
+
+    let places = places(&entries);
     for (m, e) in &entries {
         let file = &files[&(e.id.clone(), e.locale.clone())];
         let mut data: Map<String, Value> = e.published.clone().unwrap_or_default();
-        mentioned.push_str(&Value::Object(data.clone()).to_string());
         // Markdown fields, and those of block items (which stay in the front matter).
         let spots: Vec<String> = m.markdown_values(&data).into_iter().map(|v| v.pointer).collect();
         for pointer in spots {
             if let Some(Value::String(s)) = crate::wiki::data_at_mut(&mut data, &pointer) {
                 *s = markdown::rewrite_entry_refs(s, |r| target(&r.id, &e.locale).map(|to| relative(file, to)));
+                *s = relative_media(state, s, file, &media_files);
             }
         }
         let body = main_field(m)
@@ -215,6 +329,11 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
         if let Some(t) = m.type_or_default(e.published_page_type.as_deref().or(e.page_type.as_deref())) {
             front.insert("type".into(), Value::String(t));
         }
+        if let Some(place) = places.get(&e.row_id)
+            && !m.fields.iter().any(|f| f.name == PLACE)
+        {
+            front.insert(PLACE.into(), Value::from(*place));
+        }
         if let Some(at) = &e.published_at {
             front.insert("published_at".into(), Value::String(at.clone()));
         }
@@ -224,55 +343,8 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
             "---\n{yaml}---\n\n{body}{}",
             if body.ends_with('\n') { "" } else { "\n" }
         );
-        let path = out.join(file);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(io(dir))?;
-        }
-        std::fs::write(&path, text).map_err(io(&path))?;
+        out.write(file, text.as_bytes(), e.published_at.as_deref())?;
         report.entries += 1;
-    }
-
-    // Media that a published entry mentions (the same rule that makes media public).
-    if let Some(blobs) = state.blobs() {
-        let mut before = None;
-        loop {
-            let page = state
-                .store()
-                .list_media(&MediaQuery {
-                    search: None,
-                    mime_prefix: None,
-                    created_by: None,
-                    scope: None,
-                    space: None,
-                    published_in: None,
-                    space_only: false,
-                    limit: 100,
-                    before: before.clone(),
-                })
-                .await?;
-            let Some(last) = page.last() else { break };
-            before = Some(last.id.clone());
-            for media in &page {
-                if !mentioned.contains(&media.id) {
-                    continue;
-                }
-                let Some(name) = safe_segment(&media.filename) else {
-                    continue;
-                };
-                let Some(bytes) = blobs.get(&media.hash).await? else {
-                    tracing::warn!(media = %media.id, "media file missing from storage; not exported");
-                    continue;
-                };
-                let dir = out.join("media").join(&media.id);
-                std::fs::create_dir_all(&dir).map_err(io(&dir))?;
-                let path = dir.join(name);
-                std::fs::write(&path, &bytes).map_err(io(&path))?;
-                report.media += 1;
-            }
-            if page.len() < 100 {
-                break;
-            }
-        }
     }
     Ok(report)
 }

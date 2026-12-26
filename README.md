@@ -337,7 +337,8 @@ fields:
 - `/admin/api/collections/notes/...` (entries, tree, revisions, backlinks) always means the
   caller's own entries. Slugs and paths are unique per person, so everyone can have a `home`.
 - Nobody else gets them, admins included: not by id, in lists, search, backlinks, live events, the
-  audit log, webhooks, `Cms::subscribe`, `hazel-cms export` or MCP. An API key belongs to nobody, so
+  audit log, webhooks, `Cms::subscribe`, `hazel-cms export` or MCP. (They export and import them
+  [themselves](#export-and-import-as-a-zip-archive).) An API key belongs to nobody, so
   it gets 403 `personal`, and so does MCP called with a key. They are not encrypted: whoever can
   read the database file can read them.
 - Everyone with a role can write in their own, viewers included; a user limited to some collections needs
@@ -711,7 +712,8 @@ The `pages` model is a wiki: a tree with Markdown bodies that link to each other
   entries linking to it), or `"all"` above 500.
 - **Export.** `hazel-cms export --out dir` writes each published entry as Markdown with YAML front
   matter: `pages/guides/index.md` for a page with children, `pages/guides/setup.md` for one
-  without, `entry:` links as relative file links, and the media they use under `media/`.
+  without, `entry:` links as relative file links, and the media they use under `media/`, linked the same way. The
+  front matter has a page's place among its siblings as `order`.
 - **Import.** `hazel-cms import --from dir` reads an export back (into another instance, or after
   editing the files with scripts); `--collection pages` reads any folder of Markdown notes, such as
   an Obsidian vault, into one collection. Folders become the page tree (a folder without
@@ -722,6 +724,22 @@ The `pages` model is a wiki: a tree with Markdown bodies that link to each other
   are imported. `--publish` publishes what the export had published (all, for files without
   `published_at`), `--dry-run` writes nothing. Importing the same files again changes nothing.
   In Rust: `cms.import(dir, &ImportOptions { .. })`.
+
+#### Export and import as a zip archive
+
+`GET /admin/api/collections/{collection}/export` and `POST …/import` do the same over the admin API, for one collection or,
+with `?space=`, for one space: a zip archive of the same files.
+
+- Whoever reads a collection or a space can export what is published there. Importing takes who may create, change and
+  publish its entries: an editor, or in a space its editors and owners.
+- `import` takes a form with a `file` (up to 500 MB, 10,000 files, 2 MB per Markdown file): an archive that `export` made, or
+  any folder of notes, zipped. With `?dry_run=true` it says what it would do and writes nothing; `?publish=true` publishes
+  every entry it imports.
+- The answer lists each entry with what became of it (`created`, `updated`, `unchanged`), the files that were `skipped`, and why.
+- An entry that is replaced gets a new revision, so the one before can be restored.
+- In a space, entries and files get new ids unless the space has them already, and links between them follow. So a wiki can be
+  copied from one space to another.
+- The archive is kept beside the database while it is read or written.
 
 ## Media
 

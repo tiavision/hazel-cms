@@ -386,8 +386,9 @@ pub trait Store: Send + Sync + 'static {
     async fn media_hash_is_used(&self, hash: &str) -> Result<bool>;
     async fn get_media(&self, id: &str) -> Result<Option<Media>>;
     async fn get_media_many(&self, ids: &[String]) -> Result<Vec<Media>>;
-    /// The oldest media item with these bytes (by SHA-256) and this filename.
-    async fn find_media(&self, hash: &str, filename: &str) -> Result<Option<Media>>;
+    /// The oldest media item with these bytes (by SHA-256) and this filename, in the space with the scope `space`, or
+    /// for `None` in the shared library.
+    async fn find_media(&self, hash: &str, filename: &str, space: Option<&str>) -> Result<Option<Media>>;
     /// Newest first.
     async fn list_media(&self, query: &MediaQuery) -> Result<Vec<Media>>;
     /// Sets the alt text and filename.

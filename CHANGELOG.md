@@ -9,6 +9,14 @@ section here says what to do. Patch versions do not.
   now the slug spells it out: `👋` becomes `waving-hand`, `Привет` becomes `privet`, and a title of punctuation only `page` (or
   `entry` in a collection). A second one in the same place gets a number (`waving-hand-2`). Titles that gave a slug before give the
   same one. Imported files with such names are no longer skipped.
+- A collection, or a shared or personal space, can be exported as a zip archive of Markdown files and imported from one:
+  `GET /admin/api/collections/{collection}/export` and `POST …/import`, with `?space=` for a space. An import takes a zipped
+  folder of notes (an Obsidian vault), too, and with `?dry_run=true` only says what it would do.
+- An export has the place of each page among its siblings (`order` in the front matter), and an import into a new tree keeps it.
+- Links to images and other files in an export are relative links between the files, so other programs show them.
+- `hazel-cms import --collection` takes files in a folder called `media` like those of any other folder, and a dry run counts
+  a file that is used more than once as one.
+- For Rust hosts: `ImportReport` lists the imported `entries`. For a `Store` of your own: `find_media` is told the space.
 
 ## 0.3.1
 
