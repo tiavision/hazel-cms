@@ -13,7 +13,12 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, LinkType, Op
 use serde_json::{Map, Value, json};
 
 /// Bump when the tree [`tree`] builds changes for any input.
-pub const PARSER_VERSION: u32 = 1;
+pub const PARSER_VERSION: u32 = 2;
+
+/// How deep quotes, lists (two levels each: the list and its item) and inline formatting may be nested; what is deeper
+/// stays the text it was written as. A tree is walked, dropped and written as JSON by recursion, so without a limit a
+/// small text could use up the stack. JSON takes two levels for each of these, and serde_json reads up to 128.
+const DEEPEST: usize = 50;
 
 fn options() -> Options {
     // Subscript is on only so that a single `~` is not strikethrough, as in markdown-it; the
@@ -87,6 +92,8 @@ struct Builder<'s> {
     source: &'s str,
     stack: Vec<Frame>,
     ids: std::collections::HashSet<String>,
+    /// For a heading that was there before: the number to try next.
+    repeats: std::collections::HashMap<String, usize>,
 }
 
 /// Appends phrasing content, merging adjacent text.
@@ -424,7 +431,7 @@ impl<'s> Builder<'s> {
                         }
                     }
                     InlineKind::Heading(depth) => {
-                        let slug = slug(&inline_text(&out), &mut self.ids);
+                        let slug = numbered_slug(&inline_text(&out), &mut self.ids, &mut self.repeats);
                         self.add_block(json!({ "type": "heading", "depth": depth, "slug": slug, "children": out }));
                     }
                     InlineKind::Cell => {
@@ -736,7 +743,23 @@ fn autolinks(s: &str) -> Vec<(usize, usize, String)> {
     out
 }
 
-/// The tree `md.parse(source)` returns: `{ "type": "root", "children": [...] }`.
+/// Whether a tag can have others like it inside, to any depth.
+fn nests(tag: &Tag<'_>) -> bool {
+    matches!(
+        tag,
+        Tag::BlockQuote(_)
+            | Tag::List(_)
+            | Tag::Emphasis
+            | Tag::Strong
+            | Tag::Strikethrough
+            | Tag::Subscript
+            | Tag::Superscript
+            | Tag::Link { .. }
+            | Tag::Image { .. }
+    )
+}
+
+/// The tree `md.parse(source)` returns, except for what is nested deeper than `DEEPEST`: `{ "type": "root", "children": [...] }`.
 pub fn tree(source: &str) -> Value {
     let mut b = Builder {
         source,
@@ -745,9 +768,27 @@ pub fn tree(source: &str) -> Value {
             out: Vec::new(),
         }],
         ids: Default::default(),
+        repeats: Default::default(),
     };
+    // Inside something nested too deep: how many of its tags are open.
+    let mut beyond = 0usize;
     for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        if beyond > 0 {
+            match event {
+                Event::Start(_) => beyond += 1,
+                Event::End(_) => beyond -= 1,
+                _ => {}
+            }
+            continue;
+        }
         match event {
+            Event::Start(tag) if b.stack.len() >= DEEPEST && nests(&tag) => {
+                if matches!(tag, Tag::BlockQuote(_) | Tag::List(_)) {
+                    b.close_implicit();
+                }
+                b.inline_text(source[range].trim_end());
+                beyond = 1;
+            }
             Event::Start(tag) => b.start(tag, range),
             Event::End(tag) => b.end(tag),
             Event::Text(t) => b.inline_text(&t),
@@ -797,6 +838,16 @@ pub fn tree(source: &str) -> Value {
 /// The anchor of a heading, as sinter-markdown's `slug` makes it: lower case, punctuation
 /// removed, spaces as `-`, `-1`, `-2`, … for repeats.
 pub fn slug(value: &str, taken: &mut std::collections::HashSet<String>) -> String {
+    numbered_slug(value, taken, &mut Default::default())
+}
+
+/// [`slug`] for one heading after another: `repeats` keeps how far each has been counted, so that thousands of the same
+/// are not counted from the start each time.
+fn numbered_slug(
+    value: &str,
+    taken: &mut std::collections::HashSet<String>,
+    repeats: &mut std::collections::HashMap<String, usize>,
+) -> String {
     let lower = value.to_lowercase();
     let base: String = lower
         .trim()
@@ -806,10 +857,12 @@ pub fn slug(value: &str, taken: &mut std::collections::HashSet<String>) -> Strin
         .collect();
     let base = if base.is_empty() { "section".to_owned() } else { base };
     let mut id = base.clone();
-    let mut i = 1;
-    while taken.contains(&id) {
-        id = format!("{base}-{i}");
-        i += 1;
+    if taken.contains(&id) {
+        let next = repeats.entry(base.clone()).or_insert(1);
+        while taken.contains(&id) {
+            id = format!("{base}-{next}");
+            *next += 1;
+        }
     }
     taken.insert(id.clone());
     id
@@ -1196,6 +1249,63 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn deep_nesting_stays_text() {
+        fn depth(n: &Value) -> usize {
+            1 + n["children"]
+                .as_array()
+                .map_or(0, |c| c.iter().map(depth).max().unwrap_or(0))
+        }
+        let n = 20_000;
+        for (what, src) in [
+            ("quotes", format!("{}end", ">".repeat(n))),
+            ("lists", format!("{}end", "- ".repeat(n))),
+            ("numbered", format!("{}end", "1. ".repeat(n))),
+            (
+                "emphasis",
+                format!("{}end{}", "*a **b ".repeat(n / 4), "** *".repeat(n / 4)),
+            ),
+            (
+                "strikethrough",
+                format!("{}end{}", "~~a *b ".repeat(n / 4), "* ~~".repeat(n / 4)),
+            ),
+            ("images", format!("{}end{}", "![".repeat(n), "](x)".repeat(n))),
+            ("quoted lists", format!("{}end", "> - ".repeat(n))),
+        ] {
+            let t = tree(&src);
+            assert!(depth(&t) <= DEEPEST + 4, "{what}: {}", depth(&t));
+            assert!(plain_text(&src).contains("end"), "{what} keep their text");
+            let json = t.to_string();
+            assert_eq!(
+                serde_json::from_str::<Value>(&json).unwrap(),
+                t,
+                "{what} can be read back"
+            );
+        }
+        // As deep as anyone writes: unchanged.
+        let quotes = tree(&format!("{}end", "> ".repeat(40)));
+        assert_eq!(depth(&quotes), 43);
+        // What comes after is formatted again.
+        let t = tree(&format!("{}*x*\n\n*y*", "> ".repeat(60)));
+        assert_eq!(t["children"][1]["children"][0]["type"], "emphasis");
+    }
+
+    #[test]
+    fn repeated_headings_are_numbered() {
+        let slugs = |src: &str| -> Vec<String> {
+            let t = tree(src);
+            let all = t["children"].as_array().unwrap();
+            all.iter().map(|h| h["slug"].as_str().unwrap().to_owned()).collect()
+        };
+        assert_eq!(
+            slugs("# a\n# a\n# a-2\n# b\n# a\n# a\n# b\n# a-2\n"),
+            ["a", "a-1", "a-2", "b", "a-3", "a-4", "b-1", "a-2-1"]
+        );
+        // In a moment, not in minutes.
+        let many = slugs(&"# a\n".repeat(50_000));
+        assert_eq!(many.last().unwrap(), "a-49999");
+    }
 
     #[test]
     fn basic_tree() {

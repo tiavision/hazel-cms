@@ -3,6 +3,14 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- **Security:** a Markdown text with thousands of quotes, lists or emphasis inside each other, saved by someone who may write
+  entries (or with an API key that may), used up the stack and ended the server. What is nested more than 50 levels deep now stays
+  the text it was written as. Everyone should update; there is nothing else to do.
+- **Security:** a Markdown text with thousands of identical headings kept the server busy for minutes. It is read in a moment
+  now, with the same anchors.
+
 ## 0.3.0
 
 - Resized photos take far less memory to make (a phone's photo at 2560 px about 70 MB instead of 270) and about half
