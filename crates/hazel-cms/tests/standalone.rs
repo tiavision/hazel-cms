@@ -216,7 +216,7 @@ async fn validation_errors_have_paths() {
     let r = post(&app, PAGES, json!({ "data": { "title": "x", "slug": "Not a slug" } })).await;
     assert_eq!(r.body["errors"][0]["path"], "/data/slug");
 
-    let r = post(&app, PAGES, json!({ "data": { "title": "!!!" } })).await;
+    let r = post(&app, PAGES, json!({ "data": { "title": " " } })).await;
     assert_eq!(
         r.status,
         StatusCode::UNPROCESSABLE_ENTITY,

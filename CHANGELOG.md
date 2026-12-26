@@ -5,6 +5,10 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
+- Entries can be titled with emoji or in another script alone. Saving one failed, since no slug could be made from the title;
+  now the slug spells it out: `👋` becomes `waving-hand`, `Привет` becomes `privet`, and a title of punctuation only `page` (or
+  `entry` in a collection). A second one in the same place gets a number (`waving-hand-2`). Titles that gave a slug before give the
+  same one. Imported files with such names are no longer skipped.
 - A collection, or a shared or personal space, can be exported as a zip archive of Markdown files and imported from one:
   `GET /admin/api/collections/{collection}/export` and `POST …/import`, with `?space=` for a space. An import takes a zipped
   folder of notes (an Obsidian vault), too, and with `?dry_run=true` only says what it would do.

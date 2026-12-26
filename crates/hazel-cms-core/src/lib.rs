@@ -13,7 +13,7 @@ pub mod search;
 pub mod time;
 pub mod validate;
 
-pub use entry::{Entry, EntryStatus, merge_data, slugify};
+pub use entry::{Entry, EntryStatus, merge_data, slug_is_spelled_out, slugify};
 pub use model::{
     FieldKind, FieldValue, HOME_SPACE, Model, ModelError, ModelKind, Models, PageType, is_space_key, scope_of_key,
     space_key_prefix,

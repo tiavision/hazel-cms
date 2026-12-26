@@ -9,7 +9,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
-use hazel_cms_core::{Entry, FieldError, Model, merge_data, slugify};
+use hazel_cms_core::{Entry, FieldError, Model, merge_data, slug_is_spelled_out, slugify};
 use hazel_cms_store::{DeriveFn, EntryUpdate, Lookup, MdFn, NewEntry, SharedFields, SingletonPut, StoreError};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::Serialize;
@@ -335,29 +335,88 @@ pub(crate) fn store_error(m: &Model, e: StoreError) -> ApiError {
 }
 
 /// Fills an empty slug from the title, and reads the slug back.
+///
+/// A title without a letter or digit for it (emoji, another script, punctuation) gives a slug that is
+/// only approximate, at worst `page` or `entry`. [`free_slug`] keeps those apart.
 pub(crate) fn ensure_slug(m: &Model, data: &mut Map<String, Value>) -> Result<Option<String>, ApiError> {
     let Some(slug_field) = &m.slug_field else {
         return Ok(None);
     };
     let current = data.get(slug_field).and_then(Value::as_str).unwrap_or("");
     if current.is_empty() {
-        let title = m
-            .title_field
-            .as_ref()
-            .and_then(|t| data.get(t))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let slug = slugify(title);
+        let title = title_of(m, data);
+        let mut slug = slugify(title);
         if slug.is_empty() {
-            return Err(ApiError::field(
-                format!("/data/{slug_field}"),
-                "enter a slug; none could be made from the title",
-            ));
+            if title.trim().is_empty() {
+                return Err(ApiError::field(
+                    format!("/data/{slug_field}"),
+                    "enter a slug; none could be made from the title",
+                ));
+            }
+            slug = if m.is_tree() { "page" } else { "entry" }.to_owned();
         }
         data.insert(slug_field.clone(), Value::String(slug));
     }
     Ok(data.get(slug_field).and_then(Value::as_str).map(str::to_owned))
 }
+
+fn title_of<'a>(m: &Model, data: &'a Map<String, Value>) -> &'a str {
+    m.title_field
+        .as_ref()
+        .and_then(|t| data.get(t))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+/// [`ensure_slug`] for a new entry. A slug that is only approximate gets a number when another
+/// entry there has it (`page-2`): the titles may well differ, and nobody chose the slug. A slug
+/// that was given or is in the title's own letters is refused by the store when it is taken.
+async fn free_slug(
+    state: &AppState,
+    m: &Model,
+    locale: &str,
+    parent_id: Option<&str>,
+    data: &mut Map<String, Value>,
+) -> Result<Option<String>, ApiError> {
+    let given = m
+        .slug_field
+        .as_ref()
+        .and_then(|f| data.get(f))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    let slug = ensure_slug(m, data)?;
+    let (Some(field), Some(base)) = (&m.slug_field, &slug) else {
+        return Ok(slug);
+    };
+    if given || !slug_is_spelled_out(title_of(m, data)) {
+        return Ok(slug);
+    }
+    let above = match parent_id.filter(|_| m.is_tree()) {
+        Some(id) => match state.store().get_entry(m.key(), locale, Lookup::Id(id)).await? {
+            Some(Entry { path: Some(p), .. }) => format!("{p}/"),
+            // No such parent: creating the entry says so.
+            _ => return Ok(slug),
+        },
+        None => String::new(),
+    };
+    for n in 1..=MAX_NUMBERED {
+        let slug = if n == 1 { base.clone() } else { format!("{base}-{n}") };
+        let path = format!("{above}{slug}");
+        let at = if m.is_tree() {
+            Lookup::Path(&path)
+        } else {
+            Lookup::Slug(&slug)
+        };
+        if state.store().get_entry(m.key(), locale, at).await?.is_none() {
+            data.insert(field.clone(), Value::String(slug.clone()));
+            return Ok(Some(slug));
+        }
+    }
+    Ok(slug)
+}
+
+/// How many entries with the same spelled-out slug get a number.
+const MAX_NUMBERED: u32 = 200;
 
 pub(crate) fn check(m: &Model, data: &Map<String, Value>) -> Result<(), ApiError> {
     let errors: Vec<FieldError> = m.validate(&Value::Object(data.clone()), "/data");
@@ -462,7 +521,7 @@ pub async fn create_entry(
     let at = if requested.is_some() { "/type" } else { "/parent_id" };
     let page_type = requested.or_else(|| m.default_type().map(str::to_owned));
     crate::page_types::check_place(&state, m, parent_id.as_deref(), &locale, page_type.as_deref(), at).await?;
-    let slug = ensure_slug(m, &mut data)?;
+    let slug = free_slug(&state, m, &locale, parent_id.as_deref(), &mut data).await?;
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;

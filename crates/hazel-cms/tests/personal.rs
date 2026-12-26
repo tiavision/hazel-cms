@@ -95,6 +95,51 @@ async fn everyone_has_their_own_tree() {
 }
 
 #[tokio::test]
+async fn titles_without_latin_letters_get_a_slug() {
+    let f = fixture().await;
+    let top = create(&f.app, NOTES, json!({ "title": "👋" }), &ANN).await;
+    assert_eq!(
+        (&top["path"], &top["data"]["title"]),
+        (&json!("waving-hand"), &json!("👋"))
+    );
+    for (title, path) in [
+        ("👋", "waving-hand-2"),
+        ("👋🏽", "waving-hand-3"),
+        ("👋 Welcome", "welcome"),
+        ("Привет", "privet"),
+        ("!!!", "page"),
+        ("???", "page-2"),
+    ] {
+        assert_eq!(
+            create(&f.app, NOTES, json!({ "title": title }), &ANN).await["path"],
+            path
+        );
+    }
+    // Under another page the slug is free again, and someone else's tree is their own.
+    let post = async |parent: &str, title: &str| {
+        let body = json!({ "parent_id": parent, "data": { "title": title } });
+        send(&f.app, Method::POST, NOTES, Some(body), &ANN).await
+    };
+    let parent = id(&top);
+    assert_eq!(post(&parent, "👋").await.body["path"], "waving-hand/waving-hand");
+    assert_eq!(post(&parent, "👋").await.body["path"], "waving-hand/waving-hand-2");
+    assert_eq!(
+        create(&f.app, NOTES, json!({ "title": "👋" }), &BEN).await["path"],
+        "waving-hand"
+    );
+
+    // A slug that was typed, or is in the title's own letters, is refused when it is taken.
+    for data in [
+        json!({ "title": "👋", "slug": "waving-hand" }),
+        json!({ "title": "Welcome" }),
+    ] {
+        let r = send(&f.app, Method::POST, NOTES, Some(json!({ "data": data })), &ANN).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+        assert_eq!(r.body["errors"][0]["path"], "/data/slug");
+    }
+}
+
+#[tokio::test]
 async fn an_author_owns_their_notes_fully() {
     let f = fixture().await;
     let a = id(&create(&f.app, NOTES, json!({ "title": "A" }), &ANN).await);
