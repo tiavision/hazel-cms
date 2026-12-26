@@ -288,7 +288,7 @@ async fn a_zipped_vault_becomes_a_tree() {
         ("Vault/Start.md", b"[[Lisbon]] ![[dot.png]] ![same](media/dot.png)"),
         (
             "Vault/Trips/Lisbon.md",
-            b"# Lisbon in spring\n\nBack to [start](../Start.md).",
+            b"---\nid: 202612261749\ntype: note\n---\n# Lisbon in spring\n\nBack to [start](../Start.md).",
         ),
         ("Vault/media/dot.png", &png(1, 1, 0)),
         ("Vault/media/notes.md", b"a page like any other"),
