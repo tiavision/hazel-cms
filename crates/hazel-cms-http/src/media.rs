@@ -485,6 +485,7 @@ pub async fn upload_media(
     if bytes.is_empty() {
         return Err(ApiError::bad_request("the file is empty"));
     }
+    let bytes = without_location(bytes).await?;
     let space = match &access.space {
         Some(s) if personal && !s.is_home() => {
             return Err(ApiError::bad_request(
@@ -520,6 +521,26 @@ pub async fn upload_media(
     Ok(res)
 }
 
+/// An uploaded photo without the position it was taken at: once an entry uses it, anyone can fetch the file.
+async fn without_location(bytes: Bytes) -> Result<Bytes, ApiError> {
+    if !sniff(&bytes).is_some_and(|m| m.starts_with("image/")) {
+        return Ok(bytes);
+    }
+    tokio::task::spawn_blocking(move || hazel_cms_images::without_location(&bytes).map_or(bytes, Bytes::from))
+        .await
+        .map_err(|e| ApiError::internal(format!("reading an image stopped: {e}")))
+}
+
+/// HEIC, as phones make it, or TIFF, which most cameras' RAW files are, too.
+fn is_camera_format(bytes: &[u8]) -> bool {
+    let brand = bytes.get(4..12).unwrap_or_default();
+    bytes.starts_with(b"II*\0")
+        || bytes.starts_with(b"MM\0*")
+        || [b"ftyphei", b"ftyphev", b"ftypmif", b"ftypcrx"]
+            .iter()
+            .any(|b| brand.starts_with(*b))
+}
+
 /// Checks and stores an uploaded file as a new media item (with `id`, or a new one).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn store_media(
@@ -550,10 +571,12 @@ pub(crate) async fn store_media(
     let mime = sniff(&bytes)
         .filter(|m| allowed.iter().any(|p| type_matches(p, m)))
         .ok_or_else(|| {
-            ApiError::unsupported_type(format!(
-                "this file type is not accepted; allowed: {}",
-                allowed.join(", ")
-            ))
+            ApiError::unsupported_type(if is_camera_format(&bytes) {
+                "browsers cannot show this kind of photo (HEIC, TIFF, RAW); export it as JPEG and upload that"
+                    .to_owned()
+            } else {
+                format!("this file type is not accepted; allowed: {}", allowed.join(", "))
+            })
         })?;
     let (mut width, mut height) = if mime.starts_with("image/") {
         imagesize::blob_size(&bytes)
@@ -1141,6 +1164,15 @@ pub(crate) async fn check_media_fields(state: &AppState, m: &Model, data: &Map<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_formats_get_a_hint() {
+        assert!(is_camera_format(b"\0\0\0\x18ftypheic\0\0\0\0"));
+        assert!(is_camera_format(b"II*\0\x08\0\0\0"));
+        for other in [&b"\0\0\0\x18ftypavif\0\0\0\0"[..], b"<svg", b""] {
+            assert!(!is_camera_format(other));
+        }
+    }
 
     #[test]
     fn sniffing() {

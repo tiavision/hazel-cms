@@ -744,6 +744,9 @@ region = "eu-central-1"
 - **Types.** An upload's type is read from its bytes, never from the client's header or
   filename, and must be on `allowed_types` (`image/*` allows a family). SVG and HTML can be
   allowed, but are always served as downloads.
+- **Location.** An uploaded picture loses the position it was taken at (GPS, in its EXIF and XMP data), since the file
+  becomes public with the entry that uses it. Every other byte stays: the picture, its colour profile, copyright and camera
+  data. Files uploaded by an earlier version, and those an import brings along, stay as they are.
 - **Serving.** Files are served with `X-Content-Type-Options: nosniff`, a
   `Content-Disposition` (inline only for raster images, PDF, audio and video), a sandboxing
   `Content-Security-Policy` and the hash as `ETag`.
@@ -787,14 +790,16 @@ sinter({ images: { remote: {
 - **Only this CMS's media.** `url` is a `/media/<id>/…` URL of this CMS (root-relative or
   absolute); nothing is fetched from elsewhere. Who may fetch the file may fetch its sizes.
 - **Sizes.** The width rounds up to the next of 64, 96, 128, 192, 256, 320, 384, 480, 640, 768,
-  960, 1200, 1440, 1920, 2560 (sinter's fluid widths and steps for small boxes), and never past
+  960, 1200, 1440, 1920, 2560, 3840 (sinter's fluid widths, steps for small boxes, and one for 4K screens), and never past
   the original's width, so each image has a bounded number of sizes.
 - **Formats and quality are sinter's.** On upload, a JPEG, PNG or WebP image is analysed as
   sinter's build analyses static images: a PNG whose lossless WebP costs over twice its AVIF is
   a `photo`, other PNGs are `graphic`s, JPEG and WebP are photos; the dominant colour
   (`color`, for a placeholder) and alpha are read too. The media APIs return `kind` and `color`.
   A photo is sent as AVIF (quality 60) to browsers that accept it, else JPEG (82; PNG with
-  alpha); a graphic as lossless WebP, else PNG. `q` is accepted but the quality is fixed.
+  alpha); a graphic as lossless WebP, else PNG. `q` is accepted but not used; `quality=high`,
+  for photos shown for their own sake, makes AVIF at quality 90 and JPEG at 92, with two to three times the bytes.
+  Sizes are sRGB: colours of a photo with another profile (Display P3, Adobe RGB) are converted. The original keeps its profile.
   GIF, AVIF and SVG files are redirected to the file as it is.
 - **Caching.** Each size is encoded once (at most two at a time) and stored in the media storage
   next to the original; at most 100 per image are stored. Responses carry `Vary: Accept` and an

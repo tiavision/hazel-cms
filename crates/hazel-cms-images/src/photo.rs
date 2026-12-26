@@ -7,10 +7,15 @@
 use image::RgbImage;
 use rav1e::prelude::*;
 
-use crate::{Error, Result};
+use crate::{Error, Quality, Result};
 
-/// `ravif`'s step for quality 60.
-const QUANTIZER: usize = 147;
+/// `ravif`'s steps for quality 60 and 90.
+fn quantizer(quality: Quality) -> u8 {
+    match quality {
+        Quality::Standard => 147,
+        Quality::High => 66,
+    }
+}
 /// The picture is encoded in tiles of about this many pixels, each on one core. The encoder keeps a tile's symbols until
 /// the tile is done, so fewer large ones take more memory; many small ones make the file larger (1 to 2 % at this size).
 const TILE: usize = 512 * 512;
@@ -40,7 +45,7 @@ fn settings() -> SpeedSettings {
 }
 
 /// Encodes a photo, which is let go of as soon as the encoder has it.
-pub(crate) fn encode(photo: RgbImage) -> Result<Vec<u8>> {
+pub(crate) fn encode(photo: RgbImage, quality: Quality) -> Result<Vec<u8>> {
     let failed = |e: &dyn std::fmt::Display| Error::Encode(format!("AVIF: {e}"));
     let (width, height) = (photo.width(), photo.height());
     let (w, h) = (width as usize, height as usize);
@@ -57,8 +62,8 @@ pub(crate) fn encode(photo: RgbImage) -> Result<Vec<u8>> {
         }),
         still_picture: true,
         low_latency: false,
-        quantizer: QUANTIZER,
-        min_quantizer: QUANTIZER as u8,
+        quantizer: quantizer(quality).into(),
+        min_quantizer: quantizer(quality),
         tiles: (w * h).div_ceil(TILE),
         speed_settings: settings(),
         ..Default::default()

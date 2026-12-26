@@ -14,7 +14,7 @@
 //! host, since only the id is used), so this is no open proxy. Who may read the file may read its
 //! variants. Widths round up to the steps of [`hazel_cms_images::WIDTHS`] and never exceed the
 //! original, and the encoder settings are sinter's (see `hazel-cms-images`), so `q` is accepted for
-//! the template's sake but not used. Each variant is encoded once and kept in the blob store
+//! the template's sake but not used. `quality=high` is for photos shown for their own sake. Each variant is encoded once and kept in the blob store
 //! beside the original.
 
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use bytes::Bytes;
-use hazel_cms_images::{Format, Info, Kind};
+use hazel_cms_images::{Format, Info, Kind, Quality};
 use hazel_cms_store::{Media, MediaImageInfo};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -90,6 +90,7 @@ pub struct ImgQuery {
     w: Option<String>,
     h: Option<String>,
     fit: Option<String>,
+    quality: Option<String>,
     q: Option<String>,
 }
 
@@ -178,12 +179,15 @@ pub(crate) async fn analyze(bytes: Bytes) -> Option<MediaImageInfo> {
 }
 
 /// The blob key of a variant: a SHA-256 of the original's hash and every setting that changes it.
-pub fn variant_key(hash: &str, format: Format, width: u32, height: u32, kind: Kind) -> String {
+pub fn variant_key(hash: &str, format: Format, width: u32, height: u32, kind: Kind, quality: Quality) -> String {
+    // Only a photo's lossy formats have a choice.
+    let high = quality == Quality::High && kind == Kind::Photo && matches!(format, Format::Avif | Format::Jpeg);
     let id = format!(
-        "hazel-cms-img/{}/{hash}/{}/{}/{width}x{height}",
+        "hazel-cms-img/{}/{hash}/{}/{}/{width}x{height}{}",
         hazel_cms_images::SETTINGS,
         kind.as_str(),
-        format.as_str()
+        format.as_str(),
+        if high { "/high" } else { "" }
     );
     format!("{:x}", Sha256::digest(id.as_bytes()))
 }
@@ -206,7 +210,7 @@ pub(crate) async fn delete_variants(state: &AppState, hash: &str) {
     }
 }
 
-/// `GET /img?url=…&w=…[&h=…&fit=cover][&q=…]`
+/// `GET /img?url=…&w=…[&h=…&fit=cover][&quality=high][&q=…]`
 pub async fn image(
     State(state): State<AppState>,
     access: Result<Access, ApiError>,
@@ -230,6 +234,11 @@ pub async fn image(
         (Some("cover"), None) => return Err(ApiError::bad_request("`fit=cover` needs `h`")),
         (None, Some(_)) => return Err(ApiError::bad_request("`h` is only used with `fit=cover`")),
         (Some(_), _) => return Err(ApiError::bad_request("`fit` is `cover` or left out")),
+    };
+    let quality = match q.quality.as_deref() {
+        None => Quality::Standard,
+        Some("high") => Quality::High,
+        Some(_) => return Err(ApiError::bad_request("`quality` is `high` or left out")),
     };
     if let Some(qv) = q.q.as_deref() {
         number("q", qv, 100)?;
@@ -278,7 +287,7 @@ pub async fn image(
     };
     let format = hazel_cms_images::pick_format(&info, accepts(&headers, "image/avif"), accepts(&headers, "image/webp"));
     let (vw, vh) = hazel_cms_images::variant_size(&info, w, cover);
-    let key = variant_key(&m.hash, format, vw, vh, info.kind);
+    let key = variant_key(&m.hash, format, vw, vh, info.kind, quality);
 
     let etag = format!("\"{key}\"");
     let mut h = HeaderMap::new();
@@ -329,7 +338,7 @@ pub async fn image(
     let started = std::time::Instant::now();
     let encoded = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        hazel_cms_images::resize(&source, &info, format, vw, vh)
+        hazel_cms_images::resize_with(&source, &info, format, vw, vh, quality)
     })
     .await
     .map_err(|e| ApiError::internal(format!("image encode stopped: {e}")))?

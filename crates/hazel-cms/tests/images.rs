@@ -167,6 +167,53 @@ async fn uploads_are_analysed_and_variants_follow_sinters_rules() {
 }
 
 #[tokio::test]
+async fn photos_in_high_quality() {
+    let s = setup().await;
+    let r = upload(&s.app, "beach.jpg", "image/jpeg", &photo(1200, 800), None, &[]).await;
+    let url = r.body["url"].as_str().unwrap().to_owned();
+    let (_, plain, small) = get_raw(&s.app, &img_url(&url, "w=960"), &[OLD_BROWSER]).await;
+    let (status, high, large) = get_raw(&s.app, &img_url(&url, "w=960&quality=high"), &[OLD_BROWSER]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(size(&large), (960, 640));
+    assert!(large.len() > small.len() * 5 / 4, "{} {}", large.len(), small.len());
+    assert_ne!(plain["etag"], high["etag"]);
+    let (status, _, _) = get_raw(&s.app, &img_url(&url, "w=960&quality=best"), &[OLD_BROWSER]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A graphic is exact either way.
+    let r = upload(&s.app, "chart.png", "image/png", &graphic(800, 400), None, &[]).await;
+    let url = r.body["url"].as_str().unwrap().to_owned();
+    let (_, plain, _) = get_raw(&s.app, &img_url(&url, "w=400"), &[BROWSER]).await;
+    let (_, high, _) = get_raw(&s.app, &img_url(&url, "w=400&quality=high"), &[BROWSER]).await;
+    assert_eq!(plain["etag"], high["etag"]);
+}
+
+#[tokio::test]
+async fn an_upload_loses_its_position_only() {
+    let s = setup().await;
+    let photo = photo(100, 100);
+    let xmp = |at: &str| {
+        let data = [
+            b"http://ns.adobe.com/xap/1.0/\0<x exif:GPSLatitude=\"",
+            at.as_bytes(),
+            b"\" by=\"Me\"/>",
+        ]
+        .concat();
+        let length = (data.len() as u16 + 2).to_be_bytes();
+        [&photo[..2], b"\xff\xe1", &length, &data, &photo[2..]].concat()
+    };
+    let file = xmp("52,31.2N");
+    let r = upload(&s.app, "home.jpg", "image/jpeg", &file, None, &[]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let (_, _, kept) = get_raw(&s.app, r.body["url"].as_str().unwrap(), &[]).await;
+    let kept = kept.to_vec();
+    assert_eq!(kept.len(), file.len());
+    assert!(!kept.windows(8).any(|w| w == b"52,31.2N"));
+    assert!(kept.windows(7).any(|w| w == b"by=\"Me\""));
+    assert_eq!(kept[kept.len() - photo.len() + 2..], photo[2..]);
+}
+
+#[tokio::test]
 async fn graphics_are_lossless_webp_or_png() {
     let s = setup().await;
     let r = upload(&s.app, "chart.png", "image/png", &graphic(800, 400), None, &[]).await;

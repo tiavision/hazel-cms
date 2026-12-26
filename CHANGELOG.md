@@ -6,7 +6,12 @@ section here says what to do. Patch versions do not.
 ## Unreleased
 
 - Resized photos take far less memory to make (a phone's photo at 2560 px about 70 MB instead of 270) and about half
-  the time. Their AVIF files have 4:2:0 chroma and 8 bits now, as sinter's do, and are a little smaller. Sizes made before are kept.
+  the time. Their AVIF files have 4:2:0 chroma and 8 bits now, as sinter's do, and are a little smaller.
+- Resized photos have the right colours: those with a colour profile other than sRGB (Display P3 from a phone, Adobe RGB)
+  came out pale. All sizes are made again when they are next asked for.
+- `/img?…&quality=high` makes photos with hardly any visible loss, and widths go up to 3840.
+- Uploaded pictures lose the GPS position they were taken at, and nothing else. Files uploaded before keep it: upload
+  them again where that matters.
 - The admin's lists show when something takes place: a model with a date field and no `list.columns` gets a column with
   its first date, next to the title, to sort by. Dates in lists are written like "31 Dec 2026, 20:00".
 - Languages can be added while the CMS runs: `PUT /admin/api/locales` (admins, and API keys with `manage:models`).

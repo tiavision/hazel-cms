@@ -14,6 +14,7 @@ rav1e = { version = "0.8.1", default-features = false, features = ["threading"] 
 avif-serialize = "0.8.6"
 ravif = { version = "0.13", default-features = false, features = ["threading"] }
 jpeg-encoder = "0.7"
+moxcms = "0.8"
 thiserror.workspace = true
 
 [dev-dependencies]

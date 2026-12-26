@@ -1592,6 +1592,7 @@ dependencies = [
  "fast_image_resize",
  "image",
  "jpeg-encoder",
+ "moxcms",
  "rav1e",
  "ravif",
  "thiserror 2.0.21",

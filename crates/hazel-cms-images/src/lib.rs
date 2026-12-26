@@ -18,21 +18,25 @@ use std::io::Cursor;
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbImage, RgbaImage};
 
+mod color;
+mod location;
 mod photo;
 
+pub use location::without_location;
+
 /// Cached variants are keyed by it: raise it when they should all be made again. Not every change to an encoder is worth
-/// that (4:2:0 chroma for photos was not).
-pub const SETTINGS: u32 = 1;
+/// that (4:2:0 chroma for photos was not). 2: colours are converted to sRGB.
+pub const SETTINGS: u32 = 2;
 
 /// sinter's widths for a fluid image (`FLUID_WIDTHS`).
 pub const FLUID_WIDTHS: [u32; 5] = [480, 960, 1440, 1920, 2560];
 
 /// The widths a variant may have. sinter asks for its fluid widths, and for fixed boxes 1x, 2x
 /// and 3x of the box; a requested width is rounded up to the next step here (each at most 1.5
-/// times the one before), so a site's images make a bounded number of files. The top is
-/// sinter's largest fluid width.
-pub const WIDTHS: [u32; 15] = [
-    64, 96, 128, 192, 256, 320, 384, 480, 640, 768, 960, 1200, 1440, 1920, 2560,
+/// times the one before), so a site's images make a bounded number of files. Above
+/// sinter's largest fluid width there is one more, for photos on 4K screens.
+pub const WIDTHS: [u32; 16] = [
+    64, 96, 128, 192, 256, 320, 384, 480, 640, 768, 960, 1200, 1440, 1920, 2560, 3840,
 ];
 
 /// A PNG whose lossless WebP is more than this times its AVIF is a photo (sinter's `PHOTO_RATIO`).
@@ -121,6 +125,32 @@ impl Format {
     }
 }
 
+/// How much of a photo a variant keeps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Quality {
+    /// sinter's settings.
+    #[default]
+    Standard,
+    /// For photos shown for their own sake: AVIF quality 90, JPEG 92. Two to three times the bytes.
+    High,
+}
+
+impl Quality {
+    fn avif(self) -> f32 {
+        match self {
+            Quality::Standard => 60.0,
+            Quality::High => 90.0,
+        }
+    }
+
+    fn jpeg(self) -> u8 {
+        match self {
+            Quality::Standard => 82,
+            Quality::High => 92,
+        }
+    }
+}
+
 /// Whether [`analyze`] and [`resize`] read this media type.
 pub fn resizable(mime: &str) -> bool {
     matches!(mime, "image/jpeg" | "image/png" | "image/webp")
@@ -166,7 +196,8 @@ pub fn variant_size(info: &Info, requested: u32, cover_height: Option<u32>) -> (
     (w, h)
 }
 
-fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+/// The image, and its colour profile.
+fn decode(bytes: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>)> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| Error::Decode(e.to_string()))?;
@@ -183,9 +214,11 @@ fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(|e| Error::Decode(e.to_string()))?;
     let orientation = decoder.orientation().map_err(|e| Error::Decode(e.to_string()))?;
+    // One that cannot be read is as good as none.
+    let profile = decoder.icc_profile().ok().flatten();
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| Error::Decode(e.to_string()))?;
     img.apply_orientation(orientation);
-    Ok(img)
+    Ok((img, profile))
 }
 
 fn is_png(bytes: &[u8]) -> bool {
@@ -195,13 +228,14 @@ fn is_png(bytes: &[u8]) -> bool {
 /// Reads the image's size (after EXIF orientation), alpha, kind and dominant colour, as sinter's
 /// `analyzeOne` does.
 pub fn analyze(bytes: &[u8]) -> Result<Info> {
-    let img = decode(bytes)?;
+    let (img, profile) = decode(bytes)?;
     let (width, height) = (img.width(), img.height());
     let alpha = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
     // sinter: the dominant colour of a 16-bins-per-channel histogram, at the middle of its bin.
     // Counted on a copy at most 256 px wide (sharp counts every pixel; this is close enough for
     // a placeholder and much faster).
-    let small = shrink(&img, 256, alpha)?;
+    let mut small = shrink(&img, 256, alpha)?;
+    color::to_srgb(&mut small, profile.as_deref());
     let color = (!alpha).then(|| dominant(&small));
     // sinter: only a PNG may be a graphic; it is one unless its exact pixels cost far more
     // than a high-quality AVIF.
@@ -308,7 +342,7 @@ fn png(img: &DynamicImage) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn jpeg(img: DynamicImage) -> Result<Vec<u8>> {
+fn jpeg(img: DynamicImage, quality: u8) -> Result<Vec<u8>> {
     // sinter flattens onto white
     let rgb = match img {
         DynamicImage::ImageRgba8(rgba) => {
@@ -327,7 +361,7 @@ fn jpeg(img: DynamicImage) -> Result<Vec<u8>> {
         u16::try_from(rgb.height()).map_err(|_| Error::Encode("too high for JPEG".into()))?,
     );
     let mut out = Vec::new();
-    let mut enc = jpeg_encoder::Encoder::new(&mut out, 82);
+    let mut enc = jpeg_encoder::Encoder::new(&mut out, quality);
     enc.set_progressive(true);
     enc.set_optimized_huffman_tables(true);
     enc.encode(rgb.as_raw(), w, h, jpeg_encoder::ColorType::Rgb)
@@ -362,22 +396,40 @@ pub const AVIF_SPEED: u8 = 6;
 
 /// Encodes a `width`×`height` variant of `bytes` in `format`, with sinter's settings for its
 /// kind: AVIF quality 60 for photos, with 4:2:0 chroma (70 and 4:4:4 for graphics), lossless WebP, JPEG 82 on white, PNG at
-/// the highest compression. A ratio other than the source's is cropped from the centre.
+/// the highest compression. A ratio other than the source's is cropped from the centre. Its colours are sRGB.
 pub fn resize(bytes: &[u8], info: &Info, format: Format, width: u32, height: u32) -> Result<Vec<u8>> {
+    resize_with(bytes, info, format, width, height, Quality::Standard)
+}
+
+/// [`resize`] with a choice of quality, which only a photo as AVIF or JPEG has.
+pub fn resize_with(
+    bytes: &[u8],
+    info: &Info,
+    format: Format,
+    width: u32,
+    height: u32,
+    quality: Quality,
+) -> Result<Vec<u8>> {
     let alpha = info.alpha && format != Format::Jpeg;
-    let src = to8(Cow::Owned(decode(bytes)?), alpha).into_owned();
-    let out = if (width, height) == (src.width(), src.height()) {
+    let (img, profile) = decode(bytes)?;
+    let src = to8(Cow::Owned(img), alpha).into_owned();
+    let mut out = if (width, height) == (src.width(), src.height()) {
         src
     } else {
         let out = resized(&src, width, height)?;
         drop(src);
         out
     };
+    color::to_srgb(&mut out, profile.as_deref());
     match format {
-        Format::Avif if info.kind == Kind::Photo && !alpha => photo::encode(out.into_rgb8()),
-        Format::Avif => avif(&out, if info.kind == Kind::Photo { 60.0 } else { 70.0 }, AVIF_SPEED),
+        Format::Avif if info.kind == Kind::Photo && !alpha => photo::encode(out.into_rgb8(), quality),
+        Format::Avif => avif(
+            &out,
+            if info.kind == Kind::Photo { quality.avif() } else { 70.0 },
+            AVIF_SPEED,
+        ),
         Format::Webp => webp_lossless(&out),
-        Format::Jpeg => jpeg(out),
+        Format::Jpeg => jpeg(out, if info.kind == Kind::Photo { quality.jpeg() } else { 82 }),
         Format::Png => png(&out),
     }
 }
@@ -418,7 +470,7 @@ mod tests {
         assert_eq!(round_width(480, 4000), 480);
         assert_eq!(round_width(500, 4000), 640);
         assert_eq!(round_width(1, 4000), 64);
-        assert_eq!(round_width(9000, 4000), 2560);
+        assert_eq!(round_width(9000, 6000), 3840);
         assert_eq!(round_width(960, 800), 800);
         // every step is at most 1.5 times the one before
         assert!(WIDTHS.windows(2).all(|p| p[1] * 2 <= p[0] * 3));
@@ -547,5 +599,29 @@ mod tests {
         let gif = encode(DynamicImage::ImageRgb8(photo(10, 10)), ImageFormat::Gif);
         assert!(matches!(analyze(&gif), Err(Error::Unsupported)));
         assert!(analyze(b"not an image").is_err());
+    }
+
+    #[test]
+    fn high_quality_and_colors() {
+        let img = photo(600, 400);
+        let mut jpg = Vec::new();
+        let mut to = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 95);
+        let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        image::ImageEncoder::set_icc_profile(&mut to, p3).unwrap();
+        to.encode_image(&RgbImage::from_pixel(600, 400, image::Rgb([200, 60, 50])))
+            .unwrap();
+        let info = analyze(&jpg).unwrap();
+        assert_eq!(info.color.as_deref(), Some("#d82828"), "sRGB, not #c83838");
+        let made = image::load_from_memory(&resize(&jpg, &info, Format::Jpeg, 480, 320).unwrap())
+            .unwrap()
+            .to_rgb8();
+        let [r, g, b] = made.get_pixel(100, 100).0;
+        assert!(r > 212 && g < 48 && b < 44, "{r} {g} {b}");
+
+        let jpg = encode(DynamicImage::ImageRgb8(img), ImageFormat::Jpeg);
+        for format in [Format::Avif, Format::Jpeg] {
+            let size = |q| resize_with(&jpg, &info, format, 480, 320, q).unwrap().len();
+            assert!(size(Quality::High) > size(Quality::Standard) * 3 / 2, "{format:?}");
+        }
     }
 }
