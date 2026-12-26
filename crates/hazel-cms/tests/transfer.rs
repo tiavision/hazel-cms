@@ -152,7 +152,7 @@ fn counts(r: &Res) -> [u64; 4] {
 #[tokio::test]
 async fn a_space_goes_into_another_and_back() {
     let f = fixture().await;
-    let (media, url) = picture(&f, ANN, &f.team, "a plan (1).png", 1).await;
+    let (media, url) = picture(&f, ANN, &f.team, "a plän (1).png", 1).await;
     // Not in the order of their names.
     let work = page(&f, ANN, &f.team, "Work", None, "").await;
     let home = page(
@@ -161,7 +161,7 @@ async fn a_space_goes_into_another_and_back() {
         &f.team,
         "Home",
         None,
-        &format!("See [Work](entry:{work}).\n\n![plan](<{url}>)"),
+        &format!("See [Work](entry:{work}) ![plan]({url})"),
     )
     .await;
     page(
@@ -184,7 +184,7 @@ async fn a_space_goes_into_another_and_back() {
     let zip = export(&f, BEN, &f.team).await;
     let files = unzip(zip.clone());
     let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
-    let picture_file = format!("media/{media}/a plan (1).png");
+    let picture_file = format!("media/{media}/a plän (1).png");
     assert_eq!(
         names,
         [
@@ -199,7 +199,7 @@ async fn a_space_goes_into_another_and_back() {
     assert!(home_text.contains("title: Home\n"), "{home_text}");
     assert!(home_text.contains("[Work](work/index.md)"), "{home_text}");
     assert!(
-        home_text.contains(&format!("![plan](<../media/{media}/a%20plan%20%281%29.png>)")),
+        home_text.contains(&format!("![plan](../media/{media}/a%20pl%C3%A4n%20%281%29.png)")),
         "{home_text}"
     );
 
@@ -226,6 +226,7 @@ async fn a_space_goes_into_another_and_back() {
     }
     let body = |path: &str| theirs.iter().find(|(p, _)| p == path).unwrap().1.clone();
     assert!(body("home").contains("[Work](entry:"), "{}", body("home"));
+    assert!(body("home").contains("![plan](/media/"), "{}", body("home"));
     assert!(body("work/zebra").contains("#top)"), "{}", body("work/zebra"));
     let src = body("work/apple").split('"').nth(1).unwrap().to_owned();
     assert_eq!(get_raw(&f.app, &src, &BEN).await.0, StatusCode::OK, "{src}");

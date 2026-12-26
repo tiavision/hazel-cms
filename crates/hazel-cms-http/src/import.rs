@@ -21,6 +21,7 @@
 //! - A file whose content equals the entry's draft changes nothing, so importing an export again
 //!   writes nothing.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -284,9 +285,10 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
+        // (`get`: what follows may be a part of a character)
         if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && let Some(hex) = s.get(i + 1..i + 3)
+            && let Ok(b) = u8::from_str_radix(hex, 16)
         {
             out.push(b);
             i += 3;
@@ -806,7 +808,8 @@ pub(crate) async fn import_files(
         // Markdown fields, and those of block items (from the front matter).
         let spots: Vec<String> = m.markdown_values(&data).into_iter().map(|v| v.pointer).collect();
         for pointer in spots {
-            let Some(Value::String(src)) = crate::wiki::data_at(&data, &pointer) else {
+            // The text as the file has it: its links name the files by their ids there.
+            let Some(Value::String(src)) = crate::wiki::data_at(&plan[i].data, &pointer) else {
                 continue;
             };
             let ctx = LinkCtx {
@@ -818,6 +821,7 @@ pub(crate) async fn import_files(
                 by_name: &by_name,
                 other_files: &other_files,
                 files: &all_files,
+                renamed: &renamed,
             };
             match rewrite_links(state, &ctx, src, opts.dry_run, &mut uploaded, &mut report).await {
                 Ok(new) => {
@@ -869,16 +873,36 @@ pub(crate) const PLACE: &str = "order";
 fn rename_ids(value: &mut Value, renamed: &HashMap<String, String>) {
     match value {
         Value::String(s) => {
-            let mut ids = HashSet::new();
-            hazel_cms_core::entry::collect_ids(s, &mut ids);
-            for (old, new) in ids.iter().filter_map(|id| renamed.get_key_value(id)) {
-                *s = s.replace(old.as_str(), new);
+            if let Cow::Owned(new) = with_new_ids(s, renamed) {
+                *s = new;
             }
         }
         Value::Array(items) => items.iter_mut().for_each(|v| rename_ids(v, renamed)),
         Value::Object(fields) => fields.values_mut().for_each(|v| rename_ids(v, renamed)),
         _ => {}
     }
+}
+
+/// `text` with the new id wherever it has an old one. Each is replaced once: a new id may be another entry's old one.
+fn with_new_ids<'a>(text: &'a str, renamed: &HashMap<String, String>) -> Cow<'a, str> {
+    const LEN: usize = 26;
+    let (mut out, mut done, mut at) = (String::new(), 0, 0);
+    while !renamed.is_empty() && at + LEN <= text.len() {
+        match text.get(at..at + LEN).and_then(|id| renamed.get(id)) {
+            Some(new) => {
+                out.push_str(&text[done..at]);
+                out.push_str(new);
+                at += LEN;
+                done = at;
+            }
+            None => at += 1,
+        }
+    }
+    if done == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[done..]);
+    Cow::Owned(out)
 }
 
 /// Whether the importer may use a file of the shared library.
@@ -1054,6 +1078,8 @@ struct LinkCtx<'a> {
     other_files: &'a HashMap<String, Vec<String>>,
     /// Every file of the folder: no hidden ones, nothing behind a symbolic link.
     files: &'a HashSet<&'a str>,
+    /// What the files call an entry or media item by, and its id here.
+    renamed: &'a HashMap<String, String>,
 }
 
 impl LinkCtx<'_> {
@@ -1078,7 +1104,8 @@ impl LinkCtx<'_> {
 }
 
 /// Rewrites the links of one Markdown text: relative links to imported files and `[[…]]` links
-/// to imported pages become `entry:` links, embeds and relative images become media.
+/// to imported pages become `entry:` links, embeds and relative images become media. In the rest of the text, ids that
+/// are others here ([`LinkCtx::renamed`]) are replaced.
 async fn rewrite_links(
     state: &AppState,
     ctx: &LinkCtx<'_>,
@@ -1178,15 +1205,21 @@ async fn rewrite_links(
         }
     }
     edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-    let mut out = src.to_owned();
-    let mut last = usize::MAX;
+    let mut kept: Vec<(std::ops::Range<usize>, String)> = Vec::new();
     for (r, new) in edits {
-        if r.end > last {
-            continue; // overlaps an edit already made
+        // One that overlaps an edit after it is left out.
+        if kept.last().is_none_or(|(next, _)| r.end <= next.start) {
+            kept.push((r, new));
         }
-        last = r.start;
-        out.replace_range(r, &new);
     }
+    let mut out = String::with_capacity(src.len());
+    let mut at = 0;
+    for (r, new) in kept.into_iter().rev() {
+        out.push_str(&with_new_ids(&src[at..r.start], ctx.renamed));
+        out.push_str(&new);
+        at = r.end;
+    }
+    out.push_str(&with_new_ids(&src[at..], ctx.renamed));
     Ok(out)
 }
 
@@ -1470,6 +1503,12 @@ mod tests {
         assert_eq!(normalize("pages/guides/../about.md").as_deref(), Some("pages/about.md"));
         assert_eq!(normalize("../x"), None);
         assert_eq!(percent_decode("Setup%20Guide.md"), "Setup Guide.md");
+        assert_eq!(percent_decode("100%aä %C3%A4%"), "100%aä ä%");
+        assert_eq!(percent_decode("a%29"), "a)");
+        // Two entries that swap their ids.
+        let (a, b) = ("01MASQ3XSJTT2BSV79KFQDVRWM", "01MASQ3XSGV00BTH8A8XREH39Y");
+        let swap = HashMap::from([(a.to_owned(), b.to_owned()), (b.to_owned(), a.to_owned())]);
+        assert_eq!(with_new_ids(&format!("ä {a}/{b}"), &swap), format!("ä {b}/{a}"));
         assert_eq!(title_from_name("getting-started"), "Getting started");
         assert!(valid_id("01JFZ8Q4T3V9M2K7XWYH5RB6CD"));
         assert!(!valid_id("nope"));
