@@ -264,7 +264,8 @@ types) sees the change on its next fetch. `hazel-cms openapi` reads model files 
 `/api/v1/openapi.json` from a running CMS to include stored types.
 
 A **tree** keeps `parent_id`, a sibling `position` and a `path` (slugs joined by `/`) per entry.
-Slugs are unique among siblings; renaming or moving a page rewrites the paths of its whole
+A title in emoji or another script gives a slug that spells it out (`👋` is `waving-hand`, `Привет`
+is `privet`), with a number when that is taken. Slugs are unique among siblings; renaming or moving a page rewrites the paths of its whole
 subtree in one transaction, and a move below its own descendant is refused.
 
 **Page types** give one tree several forms. The fields above are shared by every page; each type

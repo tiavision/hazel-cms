@@ -132,7 +132,64 @@ pub fn collect_ids(text: &str, out: &mut std::collections::HashSet<String>) {
 
 /// A URL slug from free text: lowercase ASCII letters and digits joined by single hyphens.
 /// Common Latin accents and German umlauts are transliterated; other characters separate words.
+/// A text that leaves nothing that way is spelled out: emoji by their names, other scripts in Latin
+/// letters. Empty when there is still nothing (only punctuation, say).
 pub fn slugify(text: &str) -> String {
+    let slug = latin_slug(text);
+    if slug.is_empty() {
+        latin_slug(&spell_out(text))
+    } else {
+        slug
+    }
+}
+
+/// Whether [`slugify`] has to spell the text out: it has no letter or digit a slug keeps. Such
+/// slugs are approximate, so different texts may share one.
+pub fn slug_is_spelled_out(text: &str) -> bool {
+    latin_slug(text).is_empty()
+}
+
+/// Emoji as their English names, everything else in ASCII as well as it goes.
+fn spell_out(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        // An emoji may be several characters (skin tones, families, flags): the longest that is one.
+        // None has more than 10.
+        let emoji = (!c.is_ascii())
+            .then(|| {
+                let ends: Vec<usize> = rest.char_indices().map(|(i, c)| i + c.len_utf8()).take(10).collect();
+                ends.into_iter()
+                    .rev()
+                    .find_map(|end| emojis::get(&rest[..end]).map(|e| (e, end)))
+            })
+            .flatten();
+        match emoji {
+            Some((e, end)) => {
+                out.push(' ');
+                let plain = e.with_skin_tone(emojis::SkinTone::Default).unwrap_or(e);
+                out.push_str(plain.name());
+                out.push(' ');
+                rest = &rest[end..];
+            }
+            None => {
+                // Up to the next character that may start an emoji: words are read as a whole.
+                let end = rest
+                    .char_indices()
+                    .skip(1)
+                    .find(|&(i, _)| {
+                        emojis::get(&rest[i..i + rest[i..].chars().next().map_or(0, char::len_utf8)]).is_some()
+                    })
+                    .map_or(rest.len(), |(i, _)| i);
+                out.push_str(&deunicode::deunicode(&rest[..end]));
+                rest = &rest[end..];
+            }
+        }
+    }
+    out
+}
+
+fn latin_slug(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pending_dash = false;
     for c in text.chars() {
@@ -201,6 +258,33 @@ mod tests {
         assert_eq!(slugify("Über Größe"), "ueber-groesse");
         assert_eq!(slugify("C++ & Rust 2026"), "c-rust-2026");
         assert_eq!(slugify("!!!"), "");
+    }
+
+    #[test]
+    fn slugs_spelled_out() {
+        for (text, slug) in [
+            ("👋", "waving-hand"),
+            ("👋🏽", "waving-hand"),
+            ("⭐", "star"),
+            ("☀️", "sun"),
+            ("❤", "red-heart"),
+            ("🎄🎁", "christmas-tree-wrapped-gift"),
+            ("👨‍👩‍👧", "family-man-woman-girl"),
+            ("🇩🇪", "flag-germany"),
+            ("Привет мир", "privet-mir"),
+            ("👋 Привет", "waving-hand-privet"),
+            ("北京", "bei-jing"),
+            ("Ελλάδα", "ellada"),
+            // Whatever has a slug of its own keeps it.
+            ("👋 Welcome", "welcome"),
+            ("2026 北京", "2026"),
+            ("\u{200d}\u{fe0f}", ""),
+        ] {
+            assert_eq!(slugify(text), slug, "{text}");
+        }
+        assert!(slug_is_spelled_out("👋") && slug_is_spelled_out("!!!"));
+        assert!(!slug_is_spelled_out("👋 Welcome"));
+        assert!(slugify(&"北".repeat(500)).len() <= 120);
     }
 
     #[test]

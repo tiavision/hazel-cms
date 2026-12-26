@@ -3,6 +3,13 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- Entries can be titled with emoji or in another script alone. Saving one failed, since no slug could be made from the title;
+  now the slug spells it out: `👋` becomes `waving-hand`, `Привет` becomes `privet`, and a title of punctuation only `page` (or
+  `entry` in a collection). A second one in the same place gets a number (`waving-hand-2`). Titles that gave a slug before give the
+  same one. Imported files with such names are no longer skipped.
+
 ## 0.3.1
 
 - **Security:** a Markdown text with thousands of quotes, lists or emphasis inside each other, saved by someone who may write
