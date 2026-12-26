@@ -3,12 +3,12 @@
   "info": {
     "title": "hazel-cms admin API (generic)",
     "description": "Entries with drafts, publishing and models. Writes take `If-Match: <rev>` for optimistic locking.",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
     },
-    "x-hazel-version": "0.2.0"
+    "x-hazel-version": "0.3.0"
   },
   "paths": {
     "/admin/api/api-keys": {

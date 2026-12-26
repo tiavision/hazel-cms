@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.3.0
 
 - Resized photos take far less memory to make (a phone's photo at 2560 px about 70 MB instead of 270) and about half
   the time. Their AVIF files have 4:2:0 chroma and 8 bits now, as sinter's do, and are a little smaller.
