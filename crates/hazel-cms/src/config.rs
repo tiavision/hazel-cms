@@ -34,6 +34,9 @@ pub struct Config {
     /// Days the event log keeps changes, for the admin's "Recent changes" and for clients that
     /// reconnect (the SSE streams resume from it). 0 keeps all.
     pub event_retention_days: u32,
+    /// Days that deleted entries stay in the trash, with their history. 0 keeps them until someone deletes them for
+    /// good.
+    pub trash_days: u32,
     /// The key that encrypts webhook signing secrets, 32 bytes in base64 (e.g. from
     /// `openssl rand -base64 32`). Best set from the environment (`HAZEL_CMS__SECRET_KEY`).
     /// Without it, the key is kept in `secret_key_file`.
@@ -130,6 +133,7 @@ impl Default for Config {
             admin_ui: true,
             keep_revisions: 50,
             event_retention_days: 30,
+            trash_days: 30,
             secret_key: None,
             secret_key_file: None,
             search: SearchConfig::default(),
@@ -152,7 +156,7 @@ pub struct MediaConfig {
     /// Accepted types, sniffed from the bytes: `image/png`, or `image/*` for a family.
     pub allowed_types: Vec<String>,
     /// Deletes a file once no entry has used it for this many days: not in its draft, its published copy, a version in its
-    /// history or a text people are typing. 0 (the default) keeps unused files in the library.
+    /// history or a text people are typing. One in the trash uses its files, too. 0 (the default) keeps unused files in the library.
     pub delete_unused_after_days: u32,
     /// Keep media in S3 (or an S3-compatible store) instead of `media_dir`.
     pub s3: Option<crate::S3Media>,

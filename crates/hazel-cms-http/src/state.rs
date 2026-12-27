@@ -35,6 +35,8 @@ pub struct StateConfig {
     pub mcp: bool,
     /// People who edit an entry at the same time see each other type (over a WebSocket).
     pub live_editing: bool,
+    /// Days that deleted entries stay in the trash; 0 keeps them until someone deletes them for good.
+    pub trash_days: u32,
     /// The content languages that are always there, the default first (e.g. `["en", "de"]`).
     /// More can be added while the CMS runs. Models with `localized: true` keep one variant per
     /// language; they need at least one.
@@ -329,6 +331,18 @@ impl AppState {
 
     pub(crate) fn live(&self) -> &crate::live::Live {
         &self.0.live
+    }
+
+    pub(crate) fn trash_days(&self) -> u32 {
+        self.0.config.trash_days
+    }
+
+    /// When something that was deleted at `at` leaves the trash by itself.
+    pub(crate) fn purge_at(&self, at: &str) -> Option<String> {
+        match self.trash_days() {
+            0 => None,
+            days => hazel_cms_core::time::after(at, i64::from(days) * 86_400),
+        }
     }
 
     pub(crate) fn live_editing(&self) -> bool {

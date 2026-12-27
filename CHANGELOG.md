@@ -3,6 +3,16 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- Deleted entries go to a trash, and come back from it with their history. Each collection has its trash in the admin, and
+  `GET /admin/api/collections/{collection}/trash`, `POST …/trash/{id}/restore` and `DELETE …/trash/{id}` in the API. What is restored is
+  a draft with its old id. Entries deleted before this version are not in it.
+- **What changes for you:** a deleted entry stays in the database for 30 days, and keeps the files it uses from being deleted as
+  unused. `trash_days` (in Rust: `CmsBuilder::trash_days`) sets another number, 0 for keeping it until someone deletes it for good.
+- For a `Store` of your own: `delete_entry` takes an `EntryDelete`, and `list_trash`, `get_trashed`, `restore_entry`,
+  `delete_trashed` and `prune_trash` are new, as is `StoreError::Exists`.
+
 ## 0.4.0
 
 - Files that nothing uses can be deleted on their own: `delete_unused_after_days` in `[cms.media]`, or

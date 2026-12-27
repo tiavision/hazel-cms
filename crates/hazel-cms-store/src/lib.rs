@@ -14,6 +14,7 @@ mod sqlite_media;
 mod sqlite_models;
 mod sqlite_search;
 mod sqlite_spaces;
+mod sqlite_trash;
 mod sqlite_tree;
 mod sqlite_webhooks;
 mod types;
@@ -32,6 +33,9 @@ use serde_json::{Map, Value};
 pub enum StoreError {
     #[error("not found")]
     NotFound,
+    /// What would be restored from the trash is there already.
+    #[error("this entry exists again; delete that one first")]
+    Exists,
     /// The entry changed since the revision the caller expected. Carries the current entry.
     #[error("the entry was changed by someone else (now at rev {})", .0.rev)]
     Conflict(Box<Entry>),
@@ -148,16 +152,28 @@ pub trait Store: Send + Sync + 'static {
     /// Creates or replaces a singleton's draft. Returns the entry and whether it was created.
     async fn put_singleton(&self, put: SingletonPut) -> Result<(Entry, bool)>;
 
-    /// Deletes an entry's variant in `locale`. Refused for a tree page with children.
-    async fn delete_entry(
-        &self,
-        collection: &str,
-        id: &str,
-        locale: &str,
-        expected_rev: Option<i64>,
-        by: &str,
-        at: &str,
-    ) -> Result<()>;
+    /// Moves an entry's variant in a language to the trash, with its history and what is typed into it. Refused for a
+    /// tree page with children.
+    async fn delete_entry(&self, delete: EntryDelete) -> Result<()>;
+
+    // --- Trash ---
+
+    /// The deleted variants of a collection, the latest first.
+    async fn list_trash(&self, query: &TrashQuery) -> Result<Vec<Trashed>>;
+
+    /// One of them, with the data its draft had.
+    async fn get_trashed(&self, collection: &str, id: &str) -> Result<Option<(Trashed, Map<String, Value>)>>;
+
+    /// Brings a deleted variant back under its entry id, as a draft and with its history. `NotFound` when it is not in
+    /// the trash, `Exists` when the entry has a variant in that language again. When it exists in other languages, it
+    /// takes their place in the tree and their type.
+    async fn restore_entry(&self, restore: TrashRestore) -> Result<Entry>;
+
+    /// Deletes something in the trash for good; `NotFound` when it is not there.
+    async fn delete_trashed(&self, collection: &str, id: &str) -> Result<()>;
+
+    /// Deletes for good what was deleted before `before`; returns how many variants.
+    async fn prune_trash(&self, before: &str) -> Result<u64>;
 
     /// Copies the draft to the published copy, if the draft is still at `expected_rev`, and
     /// with it the slug, parent and path the public API serves. In a tree, published
@@ -398,7 +414,8 @@ pub trait Store: Send + Sync + 'static {
     /// same bytes; when none does, the caller deletes the blob.
     async fn delete_media(&self, id: &str) -> Result<bool>;
     /// Notes since when each media item is unused, and deletes the records of those unused since `before` or longer. An
-    /// item is used while an entry mentions it in its draft, its published copy, a stored revision or a live draft.
+    /// item is used while an entry mentions it in its draft, its published copy, a stored revision or a live draft,
+    /// and while an entry in the trash does.
     async fn delete_unused_media(&self, before: &str, now: &str) -> Result<DeletedMedia>;
     /// Entries whose draft or published copy mention the media id.
     async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>>;

@@ -1815,6 +1815,58 @@ export function isSingleton(c: Change, models: readonly ModelLike[]): boolean {
   return models.some((m) => m.name == c.collection && m.kind == 'singleton');
 }
 
+// --- The trash -------------------------------------------------------------------------------------
+
+/** A deleted entry (or language version of one), as `GET …/trash` lists it. */
+export interface Trashed {
+  id: string;
+  entry_id: string;
+  title?: string | null;
+  slug?: string | null;
+  path?: string | null;
+  locale?: string | null;
+  deleted_by: string;
+  deleted_by_name?: string | null;
+  deleted_at: string;
+  purge_at?: string | null;
+}
+
+export function trashTitle(t: Trashed): string {
+  return t.title || t.slug || t.entry_id;
+}
+
+/** Who deleted it and when, and how long it is kept: `Deleted by Ana, Mar 1, 2030, 9:00 AM · kept for 29 more days`. */
+export function trashText(t: Trashed, now = new Date(), locale = 'en'): string {
+  const who = t.deleted_by_name || (t.deleted_by.startsWith('key:') ? 'an API key' : t.deleted_by);
+  const deleted = `Deleted by ${who}, ${shortDate(t.deleted_at, locale)}`;
+  if (!t.purge_at) return deleted;
+  const left = (new Date(t.purge_at).getTime() - now.getTime()) / 86_400_000;
+  const days = Math.round(left);
+  return `${deleted} · ${left < 1 ? 'kept for less than a day' : days == 1 ? 'kept for 1 more day' : `kept for ${days} more days`}`;
+}
+
+/** What the trash page links to once something is back. */
+export interface Restored {
+  id: string;
+  locale: string;
+  title: string;
+}
+
+export function notRestored(): Restored | null {
+  return null;
+}
+
+export function restoredFrom(t: Trashed): Restored {
+  return { id: t.entry_id, locale: t.locale ?? '', title: trashTitle(t) };
+}
+
+/** Why something could not be restored; for a content type that changed since, with the fields that do not fit it. */
+export function restoreError(t: Trashed, error: Failure & { detail?: string | null; message: string }): string {
+  const errors = formErrors(error);
+  const fields = Object.entries(errors.fields).map(([name, message]) => `${name}: ${message}`);
+  return `“${trashTitle(t)}” was not restored. ${[...errors.general, ...fields].join('; ') || error.detail || error.message}`;
+}
+
 // --- Users ---------------------------------------------------------------------------------------
 
 export interface UserLike {

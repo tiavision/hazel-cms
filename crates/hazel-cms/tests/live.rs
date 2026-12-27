@@ -736,3 +736,33 @@ async fn a_file_in_a_text_being_typed_is_used() {
     f.cms.delete_unused_media().await;
     assert_eq!(f.cms.delete_unused_media().await, 1);
 }
+
+/// Nobody saved it, but it was there when the page was deleted.
+#[tokio::test]
+async fn what_is_typed_comes_back_from_the_trash() {
+    let f = fixture().await;
+    let page = f.page(&f.wiki(), &ANN).await;
+    let mut ann = f.join(&page, &ANN).await;
+    let mut ben = f.join(&page, &BEN).await;
+    ann.type_in(14, " Four.").await;
+    ben.sees("One two three. Four.").await;
+    // At once: before the text is kept by itself.
+    let r = f.call(Method::DELETE, &page, None, &ANN).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    assert_eq!(ann.end().await, 4404);
+    assert_eq!(ben.end().await, 4404);
+
+    let trash = f.wiki().replace("/entries", "/trash");
+    let item = f.call(Method::GET, &trash, None, &ANN).await.body["items"][0]["id"].clone();
+    let restore = format!("{trash}/{}/restore", item.as_str().unwrap());
+    let r = f.call(Method::POST, &restore, None, &BEN).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["data"]["body"], "One two three.", "no version was made of it");
+    assert_eq!(f.join(&page, &ANN).await.body(), "One two three. Four.");
+    // Saved, it names who typed it.
+    let r = f
+        .call(Method::POST, &format!("{page}/live"), Some(json!({})), &BEN)
+        .await;
+    assert_eq!(r.body["data"]["body"], "One two three. Four.", "{}", r.body);
+    assert_eq!(f.revisions(&page).await[0]["also_by"], json!(["ann"]));
+}

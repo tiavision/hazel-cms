@@ -814,3 +814,35 @@ async fn saves_during_a_change_never_miss_it() {
         assert!(e["data"].get("place").is_none(), "{e}");
     }
 }
+
+#[tokio::test]
+async fn what_is_in_the_trash_follows_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    put(&app, SHOWS, shows()).await;
+    let data = json!({ "data": { "title": "Hamlet", "venue": "Globe" } });
+    let e = post(&app, "/admin/api/collections/shows/entries", data).await;
+    let entry = format!(
+        "/admin/api/collections/shows/entries/{}",
+        e.body["id"].as_str().unwrap()
+    );
+    send(&app, Method::DELETE, &entry, None, &[]).await;
+    let mut renamed = shows();
+    renamed["fields"]["place"] = renamed["fields"].as_object_mut().unwrap().remove("venue").unwrap();
+    let r = put(
+        &app,
+        SHOWS,
+        migrating(renamed, json!({ "rename": { "venue": "place" } })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let trash = get(&app, "/admin/api/collections/shows/trash").await;
+    let item = trash.body["items"][0]["id"].as_str().unwrap().to_owned();
+    let restore = format!("/admin/api/collections/shows/trash/{item}/restore");
+    let r = send(&app, Method::POST, &restore, None, &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["data"]["place"], "Globe");
+    let old = get(&app, &format!("{entry}/revisions/1")).await;
+    assert_eq!(old.body["data"]["place"], "Globe", "{}", old.body);
+}

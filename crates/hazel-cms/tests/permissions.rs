@@ -45,6 +45,9 @@ struct Fixture {
     app: Router,
     admin_page: String,
     author_page: String,
+    /// In the trash: a page of the admin's and one of the author's.
+    admin_trashed: String,
+    author_trashed: String,
     victim_user: String,
     victim_key: String,
     media: String,
@@ -92,6 +95,19 @@ async fn fixture() -> Fixture {
     )
     .await;
     let author_page = r.body["id"].as_str().unwrap().to_owned();
+    let mut trashed = vec![];
+    for who in ["admin", "author"] {
+        let headers = [("x-test-user", who), ("x-test-role", who)];
+        let body = json!({ "data": { "title": format!("Deleted by {who}") } });
+        let r = send(&app, Method::POST, pages, Some(body), &headers).await;
+        let page = format!("{pages}/{}", r.body["id"].as_str().unwrap());
+        let r = send(&app, Method::DELETE, &page, None, &headers).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+        let trash = as_admin(&app, Method::GET, "/admin/api/collections/pages/trash", None).await;
+        trashed.push(trash.body["items"][0]["id"].as_str().unwrap().to_owned());
+    }
+    let author_trashed = trashed.pop().unwrap();
+    let admin_trashed = trashed.pop().unwrap();
     as_admin(
         &app,
         Method::PUT,
@@ -192,6 +208,8 @@ async fn fixture() -> Fixture {
         app,
         admin_page,
         author_page,
+        admin_trashed,
+        author_trashed,
         victim_user,
         victim_key,
         media,
@@ -222,7 +240,7 @@ async fn call(f: &Fixture, who: Who, method: Method, uri: &str, body: Option<Val
 
 struct Case {
     method: Method,
-    /// With `{admin_page}`, `{author_page}`, `{user}` and `{key}` placeholders.
+    /// With `{admin_page}`, `{author_page}`, `{admin_trashed}`, `{author_trashed}`, `{user}` and `{key}` placeholders.
     path: &'static str,
     body: Option<Value>,
     allowed: &'static [Who],
@@ -432,6 +450,37 @@ fn cases() -> Vec<Case> {
             None,
             &[Admin, Editor, Author, KeyWritePages],
         ),
+        // The trash: whoever may delete an entry.
+        c(
+            Method::GET,
+            "/admin/api/collections/pages/trash",
+            None,
+            &[Admin, Editor, Author, KeyWritePages],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/trash/{admin_trashed}/restore",
+            None,
+            page_writers,
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/collections/pages/trash/{admin_trashed}",
+            None,
+            page_writers,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/trash/{author_trashed}/restore",
+            None,
+            &[Admin, Editor, Author, KeyWritePages],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/collections/pages/trash/{author_trashed}",
+            None,
+            &[Admin, Editor, Author, KeyWritePages],
+        ),
         c(
             Method::POST,
             "/admin/api/collections/pages/entries/{admin_page}/publish",
@@ -611,6 +660,8 @@ async fn check(case: Case) -> Vec<String> {
             .path
             .replace("{admin_page}", &f.admin_page)
             .replace("{author_page}", &f.author_page)
+            .replace("{admin_trashed}", &f.admin_trashed)
+            .replace("{author_trashed}", &f.author_trashed)
             .replace("{user}", &f.victim_user)
             .replace("{key}", &f.victim_key)
             .replace("{media}", &f.media)
@@ -663,6 +714,8 @@ async fn matrix_covers_every_admin_operation() {
                 .path
                 .replace("{admin_page}", "{id}")
                 .replace("{author_page}", "{id}")
+                .replace("{admin_trashed}", "{id}")
+                .replace("{author_trashed}", "{id}")
                 .replace("{user}", "{id}")
                 .replace("{key}", "{id}")
                 .replace("{media}", "{id}")

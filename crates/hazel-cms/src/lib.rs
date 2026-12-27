@@ -82,6 +82,7 @@ pub mod openapi {
             webhook_debounce: Default::default(),
             space_creators: None,
             live_editing: false,
+            trash_days: 0,
             mcp: false,
             locales: Vec::new(),
             time_zone: Default::default(),

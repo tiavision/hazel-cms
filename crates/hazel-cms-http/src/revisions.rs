@@ -163,7 +163,7 @@ pub async fn get_entry_revision(
 
 /// An older version may hold fields the model has lost since (the history keeps their content):
 /// they are left out of what is restored.
-fn drop_removed_fields(m: &Model, page_type: Option<&str>, data: &mut serde_json::Map<String, Value>) {
+pub(crate) fn drop_removed_fields(m: &Model, page_type: Option<&str>, data: &mut serde_json::Map<String, Value>) {
     let fields = m.fields_for(page_type);
     data.retain(|k, _| fields.iter().any(|f| f.name == *k));
 }

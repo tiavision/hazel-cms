@@ -27,6 +27,8 @@ models_dir = "models"
 # keep_revisions = 50
 # Days the event log keeps changes, for "Recent changes" and event streams that reconnect (0 = keep all).
 # event_retention_days = 30
+# Days a deleted entry stays in the trash, where it can be restored with its history (0 = until someone deletes it for good).
+# trash_days = 30
 
 # People who edit an entry at the same time see each other type (over a WebSocket, which a proxy has to pass on).
 # false: what they save is merged instead.
@@ -43,7 +45,7 @@ models_dir = "models"
 # Accepted types, read from the file's bytes ("image/*" allows a family).
 # allowed_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf"]
 # Delete a file once no entry has used it for this many days, in its draft, its published copy, its history or a text being
-# typed. 0 keeps unused files in the library.
+# typed. An entry in the trash uses its files, too. 0 keeps unused files in the library.
 # delete_unused_after_days = 0
 
 # Keep media in S3 (or an S3-compatible store) instead of media_dir.

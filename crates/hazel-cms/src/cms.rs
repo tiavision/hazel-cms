@@ -202,6 +202,7 @@ pub struct CmsBuilder {
     admin_ui: bool,
     keep_revisions: u32,
     event_retention_days: u32,
+    trash_days: u32,
     media_settings: hazel_cms_http::MediaSettings,
     secret_key: Option<SecretKeySource>,
     search_mode: Result<hazel_cms_core::search::SearchMode, String>,
@@ -305,6 +306,13 @@ impl CmsBuilder {
         self
     }
 
+    /// Days that deleted entries stay in the trash, where people can restore them (default 30; 0 keeps them until
+    /// someone deletes them for good). [`Cms::run`] looks every 15 minutes.
+    pub fn trash_days(mut self, days: u32) -> Self {
+        self.trash_days = days;
+        self
+    }
+
     /// The key that encrypts webhook signing secrets in the database. Default: a file next to
     /// the database (`<name>.key`, created on first start) with [`Database::Path`]; with
     /// another database, webhooks are unavailable until a key is set.
@@ -393,6 +401,7 @@ impl CmsBuilder {
             .admin_ui(config.admin_ui)
             .keep_revisions(config.keep_revisions)
             .event_retention_days(config.event_retention_days)
+            .trash_days(config.trash_days)
             .webhook_debounce(std::time::Duration::from_millis(config.webhooks.debounce_ms))
             .space_creators(config.spaces.create)
             .live_editing(config.live_editing)
@@ -494,6 +503,7 @@ impl CmsBuilder {
                 webhook_debounce: self.webhook_debounce,
                 space_creators: Some(self.space_creators),
                 live_editing: self.live_editing,
+                trash_days: self.trash_days,
                 mcp: self.mcp,
                 locales: self.locales,
                 time_zone: Some(time_zone),
@@ -642,6 +652,7 @@ impl Cms {
             admin_ui: true,
             keep_revisions: 50,
             event_retention_days: 30,
+            trash_days: 30,
             media_settings: hazel_cms_http::MediaSettings::default(),
             secret_key: None,
             search_mode: Ok(Default::default()),
@@ -690,8 +701,8 @@ impl Cms {
     ///
     /// It sends webhook deliveries (retrying failed ones), runs scheduled publishes and unpublishes
     /// (checked every 30 seconds), deletes unused files every hour if
-    /// [asked to](CmsBuilder::delete_unused_media_after), prunes expired sessions, abandoned logins, old events, old
-    /// webhook deliveries and expired preview links every 15 minutes, feeds
+    /// [asked to](CmsBuilder::delete_unused_media_after), prunes expired sessions, abandoned logins, old events, what has
+    /// been in the trash for [long enough](CmsBuilder::trash_days), old webhook deliveries and expired preview links every 15 minutes, feeds
     /// [`Cms::subscribe`], and on shutdown ends the open event streams (with a hint to reconnect)
     /// so that graceful shutdown does not wait for them.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), Error> {
@@ -777,6 +788,9 @@ impl Cms {
             if let Err(e) = store.prune_events(&before).await {
                 tracing::warn!(error = %e, "could not prune the event log");
             }
+        }
+        if let Err(e) = hazel_cms_http::prune_trash(&self.inner.state).await {
+            tracing::warn!(error = %e, "could not empty the trash of what is due");
         }
         let before = hazel_cms_core::time::from_now(-(WEBHOOK_LOG_DAYS * 86_400));
         if let Err(e) = store.prune_webhook_deliveries(&before).await {

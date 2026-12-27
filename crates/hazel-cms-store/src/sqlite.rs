@@ -216,6 +216,42 @@ impl SqliteStore {
         let tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         Ok(WriteTx { tx, _turn: turn })
     }
+
+    /// Records the first revision after [`insert_draft`], what the draft derives and the event, and commits.
+    async fn finish_new(
+        &self,
+        mut tx: WriteTx,
+        collection: &str,
+        row_id: &str,
+        revision: &RevisionMeta,
+        derived: &Derived,
+    ) -> Result<Entry> {
+        let entry = fetch_one_entry(&mut tx, collection, row_id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        record_revision(&mut tx, &entry, revision).await?;
+        write_derived(&mut tx, &entry, "draft", derived).await?;
+        let seq = record_event(
+            &mut tx,
+            NewEvent {
+                op: "create",
+                collection: &entry.collection,
+                entry_id: &entry.id,
+                row_id: &entry.row_id,
+                locale: &entry.locale,
+                rev: Some(entry.rev),
+                path: entry.path.as_deref(),
+                old_path: None,
+                by: &entry.updated_by,
+                at: &entry.updated_at,
+                public: false,
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        self.committed(seq);
+        Ok(entry)
+    }
 }
 
 /// A write transaction, and its turn among the writes of this process.
@@ -796,6 +832,131 @@ async fn keep_first_row(conn: &mut SqliteConnection, collection: &str, id: &str,
     Ok(())
 }
 
+/// A row to add to `hazel_entries`: an entry, or another language of one.
+struct Draft<'a> {
+    id: &'a str,
+    locale: &'a str,
+    collection: &'a str,
+    slug: Option<&'a str>,
+    data: &'a serde_json::Map<String, Value>,
+    tree: bool,
+    parent_id: Option<&'a str>,
+    /// Its place among the pages under its parent, if that is free; else it goes last.
+    position: Option<&'a str>,
+    page_type: Option<&'a str>,
+    rev: i64,
+    /// By whom and when.
+    created: (&'a str, &'a str),
+    updated: (&'a str, &'a str),
+}
+
+/// Whether no page under `parent` has this position.
+async fn is_free(conn: &mut SqliteConnection, collection: &str, parent: Option<&str>, position: &str) -> Result<bool> {
+    let taken: bool = sqlx::query_scalar(match parent {
+        Some(_) => {
+            "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE +collection = ? AND parent_id = ? AND position = ?)"
+        }
+        None => {
+            "SELECT EXISTS (SELECT 1 FROM hazel_entries INDEXED BY hazel_entries_tree \
+             WHERE collection = ? AND parent_id IS ? AND path IS NOT NULL AND position = ?)"
+        }
+    })
+    .bind(collection)
+    .bind(parent)
+    .bind(position)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(!taken)
+}
+
+/// Adds the row, in its place in the tree, and returns its key.
+async fn insert_draft(conn: &mut SqliteConnection, new: Draft<'_>, default_locale: &str) -> Result<String> {
+    if let Some(scope) = hazel_cms_core::scope_of_key(new.collection) {
+        crate::sqlite_spaces::check_exists(conn, scope, new.updated.0).await?;
+    }
+    let row_id = new_row_id(conn, new.id, new.locale).await?;
+    // The tree is shared by every language: a new language version takes the entry's place;
+    // a new entry goes last under its parent. Paths are filled in by `repath` below.
+    let (parent_id, path, position) = if new.tree {
+        if new.slug.is_none() {
+            return Err(StoreError::Corrupt("a tree entry needs a slug".into()));
+        }
+        let place: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT parent_id, position FROM hazel_entries WHERE +collection = ? AND entry_id = ? \
+             AND path IS NOT NULL ORDER BY id LIMIT 1",
+        )
+        .bind(new.collection)
+        .bind(new.id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let provisional = Some(format!("\u{1}{row_id}"));
+        match place {
+            Some((parent, position)) => (parent, provisional, position),
+            None => {
+                if let Some(p) = new.parent_id {
+                    crate::sqlite_tree::parent_exists(conn, new.collection, p).await?;
+                }
+                let position = match new.position {
+                    Some(p) if is_free(conn, new.collection, new.parent_id, p).await? => p.to_owned(),
+                    _ => {
+                        let last = crate::sqlite_tree::last_position(conn, new.collection, new.parent_id).await?;
+                        fractional::key_after(last.as_deref())
+                    }
+                };
+                (new.parent_id.map(str::to_owned), provisional, Some(position))
+            }
+        }
+    } else {
+        (None, None, None)
+    };
+    // A page has one type in every language: a new language version takes the entry's.
+    let existing_type: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT page_type FROM hazel_entries WHERE +collection = ? AND entry_id = ? ORDER BY id LIMIT 1",
+    )
+    .bind(new.collection)
+    .bind(new.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let page_type = existing_type.unwrap_or_else(|| new.page_type.map(str::to_owned));
+    // Nor does it matter in which language someone made it public.
+    let is_public: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND is_public)",
+    )
+    .bind(new.collection)
+    .bind(new.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let data = serde_json::to_string(new.data).expect("JSON serializes");
+    sqlx::query(
+        "INSERT INTO hazel_entries (id, entry_id, locale, collection, slug, status, data, rev, parent_id, position, \
+         path, created_by, updated_by, created_at, updated_at, page_type, is_public) \
+         VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&row_id)
+    .bind(new.id)
+    .bind(new.locale)
+    .bind(new.collection)
+    .bind(new.slug)
+    .bind(&data)
+    .bind(new.rev)
+    .bind(&parent_id)
+    .bind(&position)
+    .bind(&path)
+    .bind(new.created.0)
+    .bind(new.updated.0)
+    .bind(new.created.1)
+    .bind(new.updated.1)
+    .bind(&page_type)
+    .bind(is_public)
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| map_unique(e, new.tree))?;
+    if new.tree {
+        crate::sqlite_tree::repath(conn, new.collection, default_locale).await?;
+    }
+    Ok(row_id)
+}
+
 /// Removes what the published copy derived (on unpublish).
 async fn clear_published(conn: &mut SqliteConnection, e: &Entry) -> Result<()> {
     sqlx::query("DELETE FROM hazel_links WHERE source_id = ? AND state = 'published'")
@@ -1033,112 +1194,27 @@ impl Store for SqliteStore {
 
     async fn create_entry(&self, new: NewEntry) -> Result<Entry> {
         let mut tx = self.begin_write().await?;
-        if let Some(scope) = hazel_cms_core::scope_of_key(&new.collection) {
-            crate::sqlite_spaces::check_exists(&mut tx, scope, &new.by).await?;
-        }
-        let row_id = new_row_id(&mut tx, &new.id, &new.locale).await?;
-        // The tree is shared by every language: a new language version takes the entry's place;
-        // a new entry goes last under its parent. Paths are filled in by `repath` below.
-        let (parent_id, path, position) = if new.tree {
-            if new.slug.is_none() {
-                return Err(StoreError::Corrupt("a tree entry needs a slug".into()));
-            }
-            let place: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-                "SELECT parent_id, position FROM hazel_entries WHERE +collection = ? AND entry_id = ? \
-                 AND path IS NOT NULL ORDER BY id LIMIT 1",
-            )
-            .bind(&new.collection)
-            .bind(&new.id)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let provisional = Some(format!("\u{1}{row_id}"));
-            match place {
-                Some((parent, position)) => (parent, provisional, position),
-                None => {
-                    if let Some(p) = &new.parent_id {
-                        crate::sqlite_tree::parent_exists(&mut tx, &new.collection, p).await?;
-                    }
-                    let last =
-                        crate::sqlite_tree::last_position(&mut tx, &new.collection, new.parent_id.as_deref()).await?;
-                    (
-                        new.parent_id.clone(),
-                        provisional,
-                        Some(fractional::key_after(last.as_deref())),
-                    )
-                }
-            }
-        } else {
-            (None, None, None)
-        };
-        // A page has one type in every language: a new language version takes the entry's.
-        let existing_type: Option<Option<String>> = sqlx::query_scalar(
-            "SELECT page_type FROM hazel_entries WHERE +collection = ? AND entry_id = ? ORDER BY id LIMIT 1",
-        )
-        .bind(&new.collection)
-        .bind(&new.id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let page_type = existing_type.unwrap_or_else(|| new.page_type.clone());
-        // Nor does it matter in which language someone made it public.
-        let is_public: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND is_public)",
-        )
-        .bind(&new.collection)
-        .bind(&new.id)
-        .fetch_one(&mut *tx)
-        .await?;
-        let data = serde_json::to_string(&new.data).expect("JSON serializes");
-        sqlx::query(
-            "INSERT INTO hazel_entries (id, entry_id, locale, collection, slug, status, data, rev, parent_id, position, \
-             path, created_by, updated_by, created_at, updated_at, page_type, is_public) \
-             VALUES (?, ?, ?, ?, ?, 'draft', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&row_id)
-        .bind(&new.id)
-        .bind(&new.locale)
-        .bind(&new.collection)
-        .bind(&new.slug)
-        .bind(&data)
-        .bind(&parent_id)
-        .bind(&position)
-        .bind(&path)
-        .bind(&new.by)
-        .bind(&new.by)
-        .bind(&new.at)
-        .bind(&new.at)
-        .bind(&page_type)
-        .bind(is_public)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| map_unique(e, new.tree))?;
-        if new.tree {
-            crate::sqlite_tree::repath(&mut tx, &new.collection, &self.default_locale()).await?;
-        }
-        let entry = fetch_one_entry(&mut tx, &new.collection, &row_id)
-            .await?
-            .ok_or(StoreError::NotFound)?;
-        record_revision(&mut tx, &entry, &new.revision).await?;
-        write_derived(&mut tx, &entry, "draft", &new.derived).await?;
-        let seq = record_event(
+        let row_id = insert_draft(
             &mut tx,
-            NewEvent {
-                op: "create",
-                collection: &entry.collection,
-                entry_id: &entry.id,
-                row_id: &entry.row_id,
-                locale: &entry.locale,
-                rev: Some(entry.rev),
-                path: entry.path.as_deref(),
-                old_path: None,
-                by: &new.by,
-                at: &new.at,
-                public: false,
+            Draft {
+                id: &new.id,
+                locale: &new.locale,
+                collection: &new.collection,
+                slug: new.slug.as_deref(),
+                data: &new.data,
+                tree: new.tree,
+                parent_id: new.parent_id.as_deref(),
+                position: None,
+                page_type: new.page_type.as_deref(),
+                rev: 1,
+                created: (&new.by, &new.at),
+                updated: (&new.by, &new.at),
             },
+            &self.default_locale(),
         )
         .await?;
-        tx.commit().await?;
-        self.committed(seq);
-        Ok(entry)
+        self.finish_new(tx, &new.collection, &row_id, &new.revision, &new.derived)
+            .await
     }
 
     async fn get_entry(&self, collection: &str, locale: &str, lookup: Lookup<'_>) -> Result<Option<Entry>> {
@@ -1623,15 +1699,9 @@ impl Store for SqliteStore {
         Ok((entry, created))
     }
 
-    async fn delete_entry(
-        &self,
-        collection: &str,
-        id: &str,
-        locale: &str,
-        expected_rev: Option<i64>,
-        by: &str,
-        at: &str,
-    ) -> Result<()> {
+    async fn delete_entry(&self, d: EntryDelete) -> Result<()> {
+        let (collection, id, locale) = (d.collection.as_str(), d.id.as_str(), d.locale.as_str());
+        let (expected_rev, by, at) = (d.expected_rev, d.by.as_str(), d.at.as_str());
         let mut tx = self.begin_write().await?;
         let current = fetch_variant(&mut tx, collection, id, locale)
             .await?
@@ -1665,6 +1735,14 @@ impl Store for SqliteStore {
         .bind(locale)
         .fetch_optional(&mut *tx)
         .await?;
+        let title = title.filter(|t| !t.is_empty());
+        let deleted = crate::sqlite_trash::Deleted {
+            title: title.as_deref(),
+            by,
+            by_name: d.by_name.as_deref(),
+            at,
+        };
+        crate::sqlite_trash::put(&mut tx, &current, deleted).await?;
         crate::sqlite_search::remove(&mut tx, id, locale, None).await?;
         if versions > 1 && current.row_id == id {
             // Subpages point at the entry's first row (a foreign key): another version takes it over.
@@ -1704,7 +1782,7 @@ impl Store for SqliteStore {
         )
         .await?;
         sqlx::query("UPDATE hazel_events SET title = ? WHERE entry_id = ? AND locale = ? AND collection = ?")
-            .bind(title.filter(|t| !t.is_empty()))
+            .bind(title)
             .bind(id)
             .bind(locale)
             .bind(collection)
@@ -1713,6 +1791,80 @@ impl Store for SqliteStore {
         tx.commit().await?;
         self.committed(seq);
         Ok(())
+    }
+
+    async fn list_trash(&self, query: &TrashQuery) -> Result<Vec<Trashed>> {
+        crate::sqlite_trash::list(&self.pool, query).await
+    }
+
+    async fn get_trashed(
+        &self,
+        collection: &str,
+        id: &str,
+    ) -> Result<Option<(Trashed, serde_json::Map<String, Value>)>> {
+        let found = crate::sqlite_trash::get(&mut *self.pool.acquire().await?, collection, id).await?;
+        let Some(item) = found else { return Ok(None) };
+        match crate::sqlite_trash::data(&self.pool, &item).await {
+            Ok(data) => Ok(Some((item, data))),
+            Err(StoreError::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn restore_entry(&self, r: TrashRestore) -> Result<Entry> {
+        let mut tx = self.begin_write().await?;
+        let item = crate::sqlite_trash::get(&mut tx, &r.collection, &r.id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        // The id is that of one entry in one collection.
+        let taken: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE entry_id = ? AND (locale = ? OR collection <> ?))",
+        )
+        .bind(&item.entry_id)
+        .bind(&r.locale)
+        .bind(&r.collection)
+        .fetch_one(&mut *tx)
+        .await?;
+        if taken {
+            return Err(StoreError::Exists);
+        }
+        let row_id = insert_draft(
+            &mut tx,
+            Draft {
+                id: &item.entry_id,
+                locale: &r.locale,
+                collection: &r.collection,
+                slug: r.slug.as_deref(),
+                data: &r.data,
+                tree: r.tree,
+                parent_id: r.parent_id.as_deref(),
+                position: item.position.as_deref().filter(|_| r.parent_id == item.parent_id),
+                page_type: r.page_type.as_deref(),
+                rev: item.rev + 1,
+                created: (&item.created_by, &item.created_at),
+                updated: (&r.by, &r.at),
+            },
+            &self.default_locale(),
+        )
+        .await?;
+        crate::sqlite_trash::take(&mut tx, &item.id, &row_id, &r.collection, &r.at).await?;
+        self.finish_new(tx, &r.collection, &row_id, &r.revision, &r.derived)
+            .await
+    }
+
+    async fn delete_trashed(&self, collection: &str, id: &str) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        if !crate::sqlite_trash::delete(&mut tx, collection, id).await? {
+            return Err(StoreError::NotFound);
+        }
+        tx.commit().await
+    }
+
+    async fn prune_trash(&self, before: &str) -> Result<u64> {
+        let mut tx = self.begin_write().await?;
+        let n = crate::sqlite_trash::prune(&mut tx, before).await?;
+        tx.commit().await?;
+        Ok(n)
     }
 
     async fn publish(&self, p: Publish) -> Result<Entry> {
@@ -2712,6 +2864,7 @@ impl Store for SqliteStore {
                     .await?;
             }
         }
+        crate::sqlite_trash::migrate(&mut tx, &model.name, &rewrite_revision).await?;
         crate::sqlite_models::put(&mut tx, model).await?;
         if commit {
             tx.commit().await?;
