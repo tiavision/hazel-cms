@@ -1,9 +1,18 @@
 @import '@tiaforge-ui/temper/all.css';
 @import 'virtual:temper-icons.css';
 
-/* Links in the Markdown editor, as everywhere here. */
+/* The Markdown editor in the colors used everywhere here: its links, the cell one writes in, the menus of a table. */
 :root {
   --rt-link: var(--tm-accent);
+  --rt-accent: var(--tm-accent);
+  --rt-on-accent: var(--tm-surface);
+  --rt-surface: var(--tm-surface-raised);
+}
+
+/* The Markdown is at least 12 lines high. Not <rt-visual>'s `rows`, which sinter-richtext 0.4.0 takes for the rows of a new
+   table, too: its picker then says "3 × 12" for each size. */
+rt-visual textarea {
+  min-block-size: calc(12 * 1.5em + 20px);
 }
 
 /* A media preview: a fixed box, the image fitted inside it. */

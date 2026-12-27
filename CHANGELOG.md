@@ -10,6 +10,9 @@ section here says what to do. Patch versions do not.
   Agents cannot publish or delete with them, and a page that was changed since the agent read it is not overwritten.
 - `get_page` over MCP says which revision (`rev`) it returns, and errors name the field they are about.
 - For Rust hosts that fill in `StateConfig` themselves: it has a new field, `mcp_write_drafts`.
+- Tables in Markdown fields are edited as tables, no longer as Markdown: type into the cells, add, move, align and delete columns
+  and rows from the menus at their edges, and paste cells from a spreadsheet. A table nobody edits stays as it was written. When
+  several people edit a page, a column or row someone else is writing in cannot be moved or deleted.
 
 ## 0.4.0
 

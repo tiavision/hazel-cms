@@ -157,7 +157,9 @@ drop come from [sinter-alloy](https://github.com/tiavision/sinter-alloy). A sear
 a flat table with paths. Markdown fields show the text as it will look, with buttons for headings, lists, links
 and so on; "Markdown" switches to the Markdown with a live preview beside it, and each person's last choice is
 kept in their browser. A save changes only the parts of the text that were edited: the rest stays as it was
-written. Tables and HTML are shown as Markdown in place. Markdown fields have "Link page" (find a page, insert an `entry:` link);
+written. Tables are edited as tables: type into the cells, add, move, align and delete columns and rows from the menus at
+their edges, or paste cells from a spreadsheet. HTML, and a table inside a list or a quote, is shown as Markdown in place.
+Markdown fields have "Link page" (find a page, insert an `entry:` link);
 the form shows which pages link here ("Linked from") and asks before deleting a linked page. The
 list filters pages with broken links and pages nothing links to, and Search (in the rail) searches
 all content.
