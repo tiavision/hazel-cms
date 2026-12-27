@@ -178,6 +178,38 @@ test('each sees where the other writes, by name, as text and as Markdown', async
   await setup.page.close();
 });
 
+test('two people write in one table: a column someone is in stays, and both cells are saved', async () => {
+  const setup = await signedIn('eli');
+  const id = await newPage(setup.page, { title: 'Table', slug: 'table', body: '| Day | Who |\n| --- | --- |\n| Mon | Mia |\n| Tue | Ben |' });
+  const { eli, ana, close } = await together(id);
+  const cell = (page: Page, row: number, column: number) => text(page).locator(`tr:nth-child(${row}) > td:nth-child(${column})`);
+  await cell(ana.page, 2, 2).click();
+  await ana.page.keyboard.press('End');
+  await cell(eli.page, 2, 2).locator('.rt-cursor').waitFor();
+  await cell(eli.page, 1, 2).locator('[data-rt-handle=column]').click();
+  const menu = eli.page.locator('#cms-body .pop');
+  await menu.getByText('Ana Admin is writing in this column').waitFor();
+  expect(await menu.getByText('Delete column', { exact: true }).getAttribute('aria-disabled')).toBe('true');
+  await eli.page.keyboard.press('Escape');
+
+  await cell(eli.page, 3, 2).click();
+  await eli.page.keyboard.press('End');
+  await Promise.all([eli.page.keyboard.type(' and Zoe', { delay: 15 }), ana.page.keyboard.type(' and Tom', { delay: 15 })]);
+  for (const { page } of [eli, ana]) await expect.poll(() => text(page).innerText()).toMatch(/Mia and Tom[^]*Ben and Zoe/);
+
+  // A new column by one while the other goes on writing.
+  await cell(eli.page, 1, 1).locator('[data-rt-handle=column]').click();
+  await Promise.all([menu.getByText('Add column right', { exact: true }).click(), ana.page.keyboard.type(' too', { delay: 15 })]);
+  await expect.poll(() => text(ana.page).locator('tr').first().locator('td').count()).toBe(3);
+  await expect.poll(() => text(eli.page).innerText()).toContain('Mia and Tom too');
+  await save(eli.page);
+  await expect.poll(async () => (await api(setup.page, `/collections/pages/entries/${id}`)).data.body).toBe(
+    '| Day |  | Who |\n| --- | --- | --- |\n| Mon |  | Mia and Tom too |\n| Tue |  | Ben and Zoe |',
+  );
+  await close();
+  await setup.page.close();
+});
+
 test('what is typed stays without a save, can be discarded, and an invalid draft is not saved', async () => {
   const { page, done } = await signedIn('eli');
   page.on('dialog', (d) => d.accept());

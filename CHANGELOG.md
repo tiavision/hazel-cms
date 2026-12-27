@@ -3,6 +3,12 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- Tables in Markdown fields are edited as tables, no longer as Markdown: type into the cells, add, move, align and delete columns
+  and rows from the menus at their edges, and paste cells from a spreadsheet. A table nobody edits stays as it was written. When
+  several people edit a page, a column or row someone else is writing in cannot be moved or deleted.
+
 ## 0.4.0
 
 - Files that nothing uses can be deleted on their own: `delete_unused_after_days` in `[cms.media]`, or

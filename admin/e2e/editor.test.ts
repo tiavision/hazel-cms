@@ -515,3 +515,62 @@ test('a text is saved as it was written, but for the part that was edited', asyn
   done();
   await page.close();
 });
+
+test('a table is made, filled, changed by its menus and pasted from a spreadsheet, and saved as Markdown', async () => {
+  const { page, done } = await signedIn('eli');
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/new`);
+  await page.getByLabel('Title').fill('Prices');
+  const text = page.getByRole('textbox', { name: 'Body' });
+  await text.click();
+  await page.keyboard.type('What it costs');
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  const sizes = page.getByRole('dialog', { name: 'Table' });
+  const size = sizes.getByRole('button', { name: '2 columns, 2 rows', exact: true });
+  await size.hover();
+  await sizes.getByText('2 × 2', { exact: true }).waitFor();
+  await size.click();
+  await page.keyboard.type('Plan');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Price');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Small');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('team');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('5');
+  // After the last cell comes a new row.
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Large');
+  await save(page);
+  await page.waitForURL(/\/c\/pages\/(?!new)[^/]+$/);
+  const id = new URL(page.url()).pathname.split('/').pop()!;
+  const body = async () => (await api(page, `/collections/pages/entries/${id}`)).data.body;
+  const table = '| Plan | Price |\n| --- | --- |\n| Small<br>team | 5 |\n| Large |  |';
+  expect((await body()).trimEnd()).toBe(`What it costs\n\n${table}`);
+
+  // The page is opened anew: the menus of the second column, then cells from a spreadsheet, which make the table larger.
+  await page.reload();
+  const cell = (row: number, column: number) => text.locator(`tr:nth-child(${row}) > td:nth-child(${column})`);
+  const inMenu = async (name: string) => {
+    await cell(1, 2).locator('[data-rt-handle=column]').click();
+    await page.locator('#cms-body .pop').getByText(name, { exact: true }).click();
+  };
+  await inMenu('Align right');
+  await cell(3, 2).click();
+  await text.evaluate((el) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', '20\tyearly\n50\tmonthly');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await save(page);
+  await expect.poll(async () => (await body()).trimEnd()).toBe(
+    'What it costs\n\n| Plan | Price |  |\n| --- | ---: | --- |\n| Small<br>team | 5 |  |\n| Large | 20 | yearly |\n|  | 50 | monthly |',
+  );
+  await inMenu('Delete column');
+  await save(page);
+  await expect.poll(async () => (await body()).trimEnd()).toBe(
+    'What it costs\n\n| Plan |  |\n| --- | --- |\n| Small<br>team |  |\n| Large | yearly |\n|  | monthly |',
+  );
+  done();
+  await page.close();
+});

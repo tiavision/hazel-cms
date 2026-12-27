@@ -20,7 +20,7 @@
               data-sn-attr="{ 'aria-label': 'Insert an image or file into ' + field.label }"
               data-sn-on-click="emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })">Insert file</button>
     </div>
-    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', rows: 12, maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error, cursors: cursors ?? [] }"
+    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error, cursors: cursors ?? [] }"
                data-sn-on-mode="mode = $event.detail"
                data-sn-on-change="typeof $event.detail === 'string' && emit('edit', $event.detail)">
       <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: md.parse(String(value ?? '')) }"></md-doc>
