@@ -24,7 +24,7 @@
     </div>
     <div role="status">
       <template data-sn-if="back">
-        <div data-tm-callout data-tm-tone="success">Restored <a data-sn-href="/__hazel__/admin/c/{collection}/{back?.id}?locale={back?.locale || null}&space={$url.space || null}" data-sn-text="back?.title"></a> as a draft.</div>
+        <div data-tm-callout data-tm-tone="success"><span>Restored <a data-sn-href="/__hazel__/admin/c/{collection}/{back?.id}?locale={back?.locale || null}&space={$url.space || null}" data-sn-text="back?.title"></a> as a draft.</span></div>
       </template>
       <template data-sn-if="gone"><p data-tm-muted data-sn-text="'“' + gone + '” was deleted for good.'"></p></template>
     </div>

@@ -109,6 +109,9 @@ fn page_params(query: Option<&str>) -> Result<(u32, Option<String>), ApiError> {
                 })?;
             }
             "before" => before = Some(v),
+            // Sent by the admin UI's pager.
+            "direction" if v == "first" || v == "next" => {}
+            "direction" => return Err(ApiError::bad_request("`direction` is first or next")),
             _ => {}
         }
     }

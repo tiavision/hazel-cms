@@ -5,6 +5,9 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
+- Tables in Markdown fields are edited as tables, no longer as Markdown: type into the cells, add, move, align and delete columns
+  and rows from the menus at their edges, and paste cells from a spreadsheet. A table nobody edits stays as it was written. When
+  several people edit a page, a column or row someone else is writing in cannot be moved or deleted.
 - Deleted entries go to a trash, and come back from it with their history. Each collection has its trash in the admin, and
   `GET /admin/api/collections/{collection}/trash`, `POST …/trash/{id}/restore` and `DELETE …/trash/{id}` in the API. What is restored is
   a draft with its old id. Entries deleted before this version are not in it.
