@@ -209,6 +209,7 @@ pub struct CmsBuilder {
     space_creators: Role,
     live_editing: bool,
     mcp: bool,
+    mcp_write_drafts: bool,
     locales: Vec<String>,
     time_zone: Option<String>,
 }
@@ -367,9 +368,17 @@ impl CmsBuilder {
         self
     }
 
-    /// Serves the read-only MCP endpoint at `{base_path}/mcp`, for AI agents (default off).
+    /// Serves the MCP endpoint at `{base_path}/mcp`, for AI agents (default off). It only reads,
+    /// unless [`mcp_write_drafts`](Self::mcp_write_drafts) is on.
     pub fn mcp(mut self, enabled: bool) -> Self {
         self.mcp = enabled;
+        self
+    }
+
+    /// Lets AI agents create pages and change drafts over MCP, as far as the caller's role or API
+    /// key allows (default off). They cannot publish, move published pages or delete.
+    pub fn mcp_write_drafts(mut self, enabled: bool) -> Self {
+        self.mcp_write_drafts = enabled;
         self
     }
 
@@ -397,6 +406,7 @@ impl CmsBuilder {
             .space_creators(config.spaces.create)
             .live_editing(config.live_editing)
             .mcp(config.mcp.enabled)
+            .mcp_write_drafts(config.mcp.write_drafts)
             .locales(config.locales.clone());
         b.time_zone = config.time_zone.clone();
         b.public_url = config.public_url.clone();
@@ -495,6 +505,7 @@ impl CmsBuilder {
                 space_creators: Some(self.space_creators),
                 live_editing: self.live_editing,
                 mcp: self.mcp,
+                mcp_write_drafts: self.mcp_write_drafts,
                 locales: self.locales,
                 time_zone: Some(time_zone),
             },
@@ -649,6 +660,7 @@ impl Cms {
             space_creators: Role::Editor,
             live_editing: true,
             mcp: false,
+            mcp_write_drafts: false,
             locales: Vec::new(),
             time_zone: None,
         }

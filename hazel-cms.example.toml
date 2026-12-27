@@ -93,5 +93,7 @@ models_dir = "models"
 # create = "editor"
 
 [cms.mcp]
-# A read-only MCP server at <base_path>/mcp, so AI agents can search and read the content.
+# An MCP server at <base_path>/mcp, so AI agents can search and read the content.
 # enabled = false
+# Agents may also create pages and change drafts, as far as their API key or role allows. People publish.
+# write_drafts = false

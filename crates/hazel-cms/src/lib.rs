@@ -83,6 +83,7 @@ pub mod openapi {
             space_creators: None,
             live_editing: false,
             mcp: false,
+            mcp_write_drafts: false,
             locales: Vec::new(),
             time_zone: Default::default(),
         })

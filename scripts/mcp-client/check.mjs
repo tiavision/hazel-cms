@@ -21,7 +21,8 @@ const names = tools.map((t) => t.name);
 for (const t of ['search', 'get_page', 'tree', 'list_children', 'backlinks', 'list_models', 'describe_model']) {
   if (!names.includes(t)) fail(`tools/list lacks ${t}: ${names}`);
 }
-if (!tools.every((t) => t.annotations?.readOnlyHint)) fail('every tool should be read-only');
+const writing = tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name);
+if (writing.join() != 'create_page,update_page') fail(`the tools that write should be create_page and update_page: ${writing}`);
 
 const text = (r) => r.content.map((c) => c.text).join('\n');
 const page = await client.callTool({ name: 'get_page', arguments: { path: 'guides' } });
@@ -32,6 +33,24 @@ const found = await client.callTool({ name: 'search', arguments: { query: 'guide
 if (found.isError || !text(found).includes('Guides')) fail(`search: ${text(found)}`);
 const bad = await client.callTool({ name: 'get_page', arguments: { path: 'no/such/page' } });
 if (!bad.isError) fail('a missing page should be a tool error');
+
+// Writing: a draft that readers do not see.
+const pages = { collection: 'pages' };
+const made = await client.callTool({
+  name: 'create_page',
+  arguments: { ...pages, parent: 'guides', data: { title: 'By an agent', body: 'First draft.' } },
+});
+if (made.isError || made.structuredContent.path != 'guides/by-an-agent') fail(`create_page: ${text(made)}`);
+const { id, rev } = made.structuredContent;
+const edits = [{ old_text: 'First', new_text: 'Second' }];
+const saved = await client.callTool({ name: 'update_page', arguments: { ...pages, id, rev, edits } });
+if (saved.isError || saved.structuredContent.rev != rev + 1) fail(`update_page: ${text(saved)}`);
+const stale = await client.callTool({ name: 'update_page', arguments: { ...pages, id, rev, edits } });
+if (!stale.isError || !text(stale).startsWith('conflict')) fail(`a stale update_page: ${text(stale)}`);
+const draft = await client.callTool({ name: 'get_page', arguments: { ...pages, id, drafts: true } });
+if (!text(draft).includes('Second draft.')) fail(`get_page of the draft: ${text(draft)}`);
+const unseen = await client.callTool({ name: 'get_page', arguments: { ...pages, id } });
+if (!unseen.isError) fail('a draft should not be readable as published content');
 
 const { resources } = await client.listResources();
 if (!resources.some((r) => r.uri === 'hazel-cms://pages/guides')) fail(`resources: ${JSON.stringify(resources)}`);

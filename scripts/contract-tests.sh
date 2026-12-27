@@ -18,6 +18,7 @@ if [[ ! -x "$bin" ]]; then
 fi
 
 export HAZEL_CMS__DATA_DIR="$work/data" HAZEL_CMS__MODELS_DIR="$root/models" HAZEL_CMS__MCP__ENABLED=true
+export HAZEL_CMS__MCP__WRITE_DRAFTS=true
 # The admin API needs a key (or a session); this one may do everything a key can.
 key=$("$bin" api-key create --name contract-tests \
   --scope read:public --scope read:drafts --scope 'write:*' 2>/dev/null)
