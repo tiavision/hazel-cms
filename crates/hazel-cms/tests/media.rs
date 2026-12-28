@@ -492,6 +492,8 @@ async fn library_lists_searches_and_edits() {
             upload(&s.app, name, mime, &bytes, Some(alt), &[]).await.status,
             StatusCode::CREATED
         );
+        // The list goes by id, and ids made in the same millisecond have no order.
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
     }
     let names = |uri: &str| {
         let app = s.app.clone();
