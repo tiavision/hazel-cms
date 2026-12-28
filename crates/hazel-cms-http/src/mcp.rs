@@ -245,12 +245,16 @@ async fn reader(
                 .map(|s| s.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
             let drafts = if me["via"] == "api_key" {
-                scopes.iter().any(|s| *s == "read:drafts" || s.starts_with("write:"))
+                scopes
+                    .iter()
+                    .any(|s| *s == "read:drafts" || s.starts_with("write:") || s.starts_with("draft:"))
             } else {
                 !me["role"].is_null()
             };
             let writes = if me["via"] == "api_key" {
-                scopes.iter().any(|s| s.starts_with("write:") && *s != "write:media")
+                scopes
+                    .iter()
+                    .any(|s| (s.starts_with("write:") && *s != "write:media") || s.starts_with("draft:"))
             } else {
                 match me["role"].as_str() {
                     None => false,
@@ -690,7 +694,7 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
     };
     if !ctx.writes && write::is_write(name) {
         return Ok(tool_error(
-            "not allowed: writing needs a signed-in role that may write, or an API key with a `write:` scope".into(),
+            "not allowed: writing needs a signed-in role that may write, or an API key with a `draft:` or `write:` scope".into(),
         ));
     }
     let validator = hazel_cms_core::SchemaValidator::new(&def["inputSchema"]).expect("tool schemas compile");

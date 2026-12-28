@@ -23,6 +23,8 @@ enum Who {
     Viewer,
     KeyReadDrafts,
     KeyWritePages,
+    /// Drafts of everything.
+    KeyDrafts,
     KeyReadPublic,
 }
 
@@ -38,6 +40,7 @@ const EVERYONE: &[Who] = &[
     Viewer,
     KeyReadDrafts,
     KeyWritePages,
+    KeyDrafts,
     KeyReadPublic,
 ];
 
@@ -182,6 +185,7 @@ async fn fixture() -> Fixture {
     for (who, scopes) in [
         (KeyReadDrafts, json!(["read:drafts"])),
         (KeyWritePages, json!(["write:pages"])),
+        (KeyDrafts, json!(["draft:*"])),
         (KeyReadPublic, json!(["read:public"])),
     ] {
         let r = as_admin(
@@ -230,7 +234,7 @@ async fn call(f: &Fixture, who: Who, method: Method, uri: &str, body: Option<Val
         EditorSettingsOnly => vec![("x-test-user", "limited"), ("x-test-role", "table")],
         Author => vec![("x-test-user", "author"), ("x-test-role", "author")],
         Viewer => vec![("x-test-user", "viewer"), ("x-test-role", "viewer")],
-        KeyReadDrafts | KeyWritePages | KeyReadPublic => {
+        KeyReadDrafts | KeyWritePages | KeyDrafts | KeyReadPublic => {
             bearer = format!("Bearer {}", f.keys.iter().find(|(w, _)| *w == who).unwrap().1);
             vec![("authorization", bearer.as_str())]
         }
@@ -253,7 +257,7 @@ fn cases() -> Vec<Case> {
         body,
         allowed,
     };
-    let readers: &[Who] = &[Admin, Editor, Author, Viewer, KeyReadDrafts, KeyWritePages];
+    let readers: &[Who] = &[Admin, Editor, Author, Viewer, KeyReadDrafts, KeyWritePages, KeyDrafts];
     let media_readers: &[Who] = &[
         Admin,
         Editor,
@@ -262,9 +266,12 @@ fn cases() -> Vec<Case> {
         Viewer,
         KeyReadDrafts,
         KeyWritePages,
+        KeyDrafts,
     ];
     let page_writers: &[Who] = &[Admin, Editor, KeyWritePages];
+    let page_drafters: &[Who] = &[Admin, Editor, KeyWritePages, KeyDrafts];
     let settings_editors: &[Who] = &[Admin, Editor, EditorSettingsOnly];
+    let settings_drafters: &[Who] = &[Admin, Editor, EditorSettingsOnly, KeyDrafts];
     let signed_in: &[Who] = &[
         NoRole,
         Admin,
@@ -274,6 +281,7 @@ fn cases() -> Vec<Case> {
         Viewer,
         KeyReadDrafts,
         KeyWritePages,
+        KeyDrafts,
         KeyReadPublic,
     ];
     vec![
@@ -291,6 +299,7 @@ fn cases() -> Vec<Case> {
                 Viewer,
                 KeyReadDrafts,
                 KeyWritePages,
+                KeyDrafts,
             ],
         ),
         c(Method::GET, "/admin/api/models/{name}", None, readers),
@@ -322,6 +331,7 @@ fn cases() -> Vec<Case> {
                 Viewer,
                 KeyReadDrafts,
                 KeyWritePages,
+                KeyDrafts,
             ],
         ),
         c(Method::GET, "/admin/api/events?collections=pages", None, readers),
@@ -369,19 +379,19 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/collections/pages/entries/{admin_page}/move",
             Some(json!({ "parent_id": null })),
-            page_writers,
+            page_drafters,
         ),
         c(
             Method::POST,
             "/admin/api/collections/pages/entries/{author_page}/move",
             Some(json!({ "parent_id": null })),
-            &[Admin, Editor, Author, KeyWritePages],
+            &[Admin, Editor, Author, KeyWritePages, KeyDrafts],
         ),
         c(
             Method::POST,
             "/admin/api/collections/pages/entries",
             Some(json!({ "data": { "title": "New" } })),
-            &[Admin, Editor, Author, KeyWritePages],
+            &[Admin, Editor, Author, KeyWritePages, KeyDrafts],
         ),
         c(
             Method::GET,
@@ -393,13 +403,13 @@ fn cases() -> Vec<Case> {
             Method::PATCH,
             "/admin/api/collections/pages/entries/{admin_page}",
             Some(json!({ "data": { "summary": "x" } })),
-            page_writers,
+            page_drafters,
         ),
         c(
             Method::PATCH,
             "/admin/api/collections/pages/entries/{author_page}",
             Some(json!({ "data": { "summary": "x" } })),
-            &[Admin, Editor, Author, KeyWritePages],
+            &[Admin, Editor, Author, KeyWritePages, KeyDrafts],
         ),
         // Editing live is for people; keys save with `PATCH`.
         c(
@@ -509,7 +519,7 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/collections/pages/entries/{admin_page}/preview",
             None,
-            &[Admin, Editor, Author, KeyReadDrafts, KeyWritePages],
+            &[Admin, Editor, Author, KeyReadDrafts, KeyWritePages, KeyDrafts],
         ),
         c(
             Method::PUT,
@@ -521,19 +531,27 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/singletons/settings/preview",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts],
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyReadDrafts, KeyDrafts],
         ),
         c(
             Method::GET,
             "/admin/api/singletons/settings",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyReadDrafts],
+            &[
+                Admin,
+                Editor,
+                EditorSettingsOnly,
+                Author,
+                Viewer,
+                KeyReadDrafts,
+                KeyDrafts,
+            ],
         ),
         c(
             Method::PUT,
             "/admin/api/singletons/settings",
             Some(json!({ "data": { "site_title": "T" } })),
-            settings_editors,
+            settings_drafters,
         ),
         c(
             Method::POST,
@@ -563,31 +581,47 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/collections/pages/entries/{admin_page}/revisions/1/restore",
             None,
-            page_writers,
+            page_drafters,
         ),
         c(
             Method::POST,
             "/admin/api/collections/pages/entries/{author_page}/revisions/1/restore",
             None,
-            &[Admin, Editor, Author, KeyWritePages],
+            &[Admin, Editor, Author, KeyWritePages, KeyDrafts],
         ),
         c(
             Method::GET,
             "/admin/api/singletons/settings/revisions",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyReadDrafts],
+            &[
+                Admin,
+                Editor,
+                EditorSettingsOnly,
+                Author,
+                Viewer,
+                KeyReadDrafts,
+                KeyDrafts,
+            ],
         ),
         c(
             Method::GET,
             "/admin/api/singletons/settings/revisions/1",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyReadDrafts],
+            &[
+                Admin,
+                Editor,
+                EditorSettingsOnly,
+                Author,
+                Viewer,
+                KeyReadDrafts,
+                KeyDrafts,
+            ],
         ),
         c(
             Method::POST,
             "/admin/api/singletons/settings/revisions/1/restore",
             None,
-            settings_editors,
+            settings_drafters,
         ),
         c(Method::GET, "/admin/api/users", None, &[Admin]),
         c(
@@ -887,4 +921,79 @@ async fn audit_log_records_admin_actions() {
     .await
     .body;
     assert!(older["items"][0]["seq"].as_i64().unwrap() < page["items"][1]["seq"].as_i64().unwrap() + 1);
+}
+
+/// A key for drafts only gets nothing online: not with a change either that a publish which is due would take along,
+/// nor by moving what readers see.
+#[tokio::test]
+async fn a_key_for_drafts_changes_nothing_readers_see() {
+    let f = fixture().await;
+    let pages = "/admin/api/collections/pages/entries";
+    let settings = "/admin/api/singletons/settings";
+    let page = format!("{pages}/{}", f.admin_page);
+    let publish = |uri: String| {
+        let app = f.app.clone();
+        async move { as_admin(&app, Method::POST, &format!("{uri}/publish"), None).await }
+    };
+    let refused = |method: Method, uri: String, body: Option<Value>, code: &'static str| {
+        let f = &f;
+        async move {
+            let r = call(f, KeyDrafts, method, &uri, body).await;
+            assert_eq!(
+                (r.status, &r.body["code"]),
+                (StatusCode::FORBIDDEN, &json!(code)),
+                "{uri}: {}",
+                r.body
+            );
+        }
+    };
+    let other = format!("{pages}/{}", f.author_page);
+    let place = json!({ "parent_id": f.author_page });
+
+    // A draft moves; what is published stays where it is, whichever route asks.
+    let r = call(&f, KeyDrafts, Method::PATCH, &page, Some(place.clone())).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    as_admin(&f.app, Method::PATCH, &page, Some(json!({ "parent_id": null }))).await;
+    publish(page.clone()).await;
+    publish(other.clone()).await;
+    refused(Method::PATCH, page.clone(), Some(place.clone()), "published").await;
+    refused(Method::POST, format!("{page}/move"), Some(place), "published").await;
+    let reorder = json!({ "parent_id": null, "after": f.author_page });
+    refused(Method::POST, format!("{page}/move"), Some(reorder), "published").await;
+
+    // Its draft can change, and readers do not see it.
+    let change = json!({ "data": { "title": "Changed", "slug": "changed" } });
+    let r = call(&f, KeyDrafts, Method::PATCH, &page, Some(change.clone())).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let public = get(&f.app, &format!("/api/v1/pages/{}", f.admin_page)).await;
+    assert_eq!(public.body["data"]["title"], "By admin", "{}", public.body);
+    assert_eq!(public.body["path"], "by-admin");
+
+    // What is scheduled is left alone.
+    let due = json!({ "publish_at": "2999-01-01T00:00:00Z" });
+    as_admin(&f.app, Method::PUT, &format!("{page}/schedule"), Some(due.clone())).await;
+    refused(Method::PATCH, page.clone(), Some(change), "scheduled").await;
+    refused(Method::POST, format!("{page}/revisions/1/restore"), None, "scheduled").await;
+    let title = json!({ "data": { "site_title": "By key" } });
+    let r = call(&f, KeyDrafts, Method::PUT, settings, Some(title.clone())).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    as_admin(&f.app, Method::PUT, &format!("{settings}/schedule"), Some(due)).await;
+    refused(Method::PUT, settings.into(), Some(title), "scheduled").await;
+    refused(
+        Method::POST,
+        format!("{settings}/revisions/1/restore"),
+        None,
+        "scheduled",
+    )
+    .await;
+
+    // Scopes name collections that exist and that a key can reach.
+    for (scopes, status) in [
+        (json!(["draft:pages"]), StatusCode::CREATED),
+        (json!(["draft:nope"]), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!(["draft:media"]), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let r = post(&f.app, "/admin/api/api-keys", json!({ "name": "k", "scopes": scopes })).await;
+        assert_eq!(r.status, status, "{}", r.body);
+    }
 }

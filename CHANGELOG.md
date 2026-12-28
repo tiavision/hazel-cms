@@ -6,8 +6,10 @@ section here says what to do. Patch versions do not.
 ## Unreleased
 
 - AI agents can write drafts over MCP, once `write_drafts = true` is set in `[cms.mcp]` (or `CmsBuilder::mcp_write_drafts`): the tools
-  `create_page`, `update_page` and `start_translation`, for API keys with a `write:` scope and signed-in roles that may write.
+  `create_page`, `update_page` and `start_translation`, for API keys with a `draft:` or `write:` scope and signed-in roles that may write.
   Agents cannot publish or delete with them, and a page that was changed since the agent read it is not overwritten.
+- API keys for drafts only: the scopes `draft:<collection>` and `draft:*` read, create entries and save drafts, but cannot publish,
+  schedule or delete, in the admin API as over MCP. See "Sign-in, roles and API keys" in the README.
 - `get_page` over MCP says which revision (`rev`) it returns, and errors name the field they are about.
 - For Rust hosts that fill in `StateConfig` themselves: it has a new field, `mcp_write_drafts`.
 - Tables in Markdown fields are edited as tables, no longer as Markdown: type into the cells, add, move, align and delete columns

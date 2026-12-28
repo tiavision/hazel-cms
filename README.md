@@ -112,10 +112,16 @@ way in: any role will do, and what someone may do there depends on the space.
 
 **API keys** (`Authorization: Bearer hazel_…`, only a hash is stored) carry scopes:
 `read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing),
-`write:media`, and `manage:models` to create and change [content types](#content-types-in-the-admin-api).
+`draft:*` or `draft:<collection>`, `write:media`, and `manage:models` to create and change [content types](#content-types-in-the-admin-api).
 Keys never manage users, keys or the audit log. Create them with the CLI, `Cms::create_api_key`,
 or `POST /admin/api/api-keys`. Set `public_api_key_required = true` to make the public API need
 a key with `read:public`.
+
+A key with `draft:<collection>` is for an AI agent or a script whose work a person looks over. It reads the
+collection with its drafts, creates entries and saves drafts, and that is all: it cannot publish, schedule, delete, use the trash,
+import, or upload files. Nor can it change what readers see in other ways: a draft that is scheduled to be published, and
+the place of a page that is published, are refused (403 `scheduled`, `published`). With several scopes, a key may do
+what any of them allows, so do not give it `write:` for the same collection.
 
 | Admin route | |
 |---|---|
@@ -928,7 +934,7 @@ CMSs get it too: `Cms::builder().mcp(true)`). Point an agent at it to let it rea
   key may pass `drafts: true`. `public_api_key_required` applies here too.
 - **Writing drafts** is off until you set `write_drafts = true` in `[cms.mcp]` (or
   `CmsBuilder::mcp_write_drafts(true)`), and then it is for callers who may write in the admin API: a
-  key with `write:pages` (or `write:*`), or a signed-in role, which writes what it may write in the admin. `create_page`
+  key with `draft:pages` (or `draft:*`; `write:` works, too), or a signed-in role, which writes what it may write in the admin. `create_page`
   adds a page, `update_page` changes fields or replaces passages of a text, and `start_translation` adds a
   language version. Each save is a version in the page's history, with the key's or person's name, and
   each answer has the page's address in the admin to pass on to whoever reviews it.
@@ -936,8 +942,8 @@ CMSs get it too: `Cms::builder().mcp(true)`). Point an agent at it to let it rea
     that is published, are left to people.
   - `update_page` needs the `rev` the agent has read, so it cannot overwrite what someone changed since.
   - Shared spaces, settings (singletons) and files cannot be written.
-  - This is about the MCP tools only: with the same key, the admin API can also publish and delete. Keep it in the MCP
-    client's settings, out of the reach of an agent that can send requests of its own.
+  - Give an agent a `draft:` key. With a `write:` key it could still publish and delete through the admin API, if it can
+    send requests of its own.
   - A caller with a session or the host's sign-in instead of a key sends `X-CMS-Request: 1`, as everywhere in the admin API.
 - **Protocol**: stateless. Both the current revision (2026-07-28, per-request `_meta`, with the
   `Mcp-Method`/`Mcp-Name` header checks) and the `initialize`-based revisions 2025-03-26 to
