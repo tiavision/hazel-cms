@@ -467,17 +467,37 @@ async fn link_targets(
         .collect())
 }
 
-/// Of the published entries `found`, those in the space of `source`, as visitors see them.
-fn shared_targets(state: &AppState, source: &Model, found: &HashMap<String, Entry>) -> HashMap<String, LinkInfo> {
+/// The models with the entries of the space of `source` of which single ones can be public; none outside of spaces.
+fn shareable_beside(state: &AppState, source: &Model) -> Vec<Model> {
     let Some(scope) = source.scope() else {
-        return HashMap::new();
+        return vec![];
     };
-    let models: Vec<Model> = state
+    state
         .models()
         .iter()
         .filter(|m| m.is_shareable())
         .filter_map(|m| m.holding(&(hazel_cms_core::space_key_prefix(&m.name) + scope)))
-        .collect();
+        .collect()
+}
+
+/// The models whose published entries `reader` may read from an entry of `source`, the same ones links lead to. For a
+/// visitor (`None`), entries of the space of `source` count only if they are public themselves.
+pub(crate) fn readable_targets(state: &AppState, reader: Option<&Access>, source: &Model) -> Vec<Arc<Model>> {
+    let mut out = match reader {
+        Some(_) => linkable(state, reader, source),
+        None => shareable_beside(state, source).into_iter().map(Arc::new).collect(),
+    };
+    for m in state.models().iter().filter(|m| m.public) {
+        if !out.iter().any(|o| o.key() == m.key()) {
+            out.push(m.clone());
+        }
+    }
+    out
+}
+
+/// Of the published entries `found`, those in the space of `source`, as visitors see them.
+fn shared_targets(state: &AppState, source: &Model, found: &HashMap<String, Entry>) -> HashMap<String, LinkInfo> {
+    let models = shareable_beside(state, source);
     found
         .iter()
         .filter(|(_, e)| e.is_public)
@@ -519,20 +539,9 @@ fn own_targets(
         .collect()
 }
 
-/// Adds `links` (and with `?md=tree`, `md`) to public entries of a model with Markdown fields,
+/// Adds `links` (and with `?md=tree`, `md`) to published entries of a model with Markdown fields,
 /// and rewrites `entry:` hrefs to site URLs unless `?links=raw`. `sources` are the entries the
-/// values were made from, in the same order.
-pub(crate) async fn decorate(
-    state: &AppState,
-    m: &Model,
-    sources: &[&Entry],
-    values: &mut [Value],
-    opts: ViewOptions,
-) -> Result<(), ApiError> {
-    decorate_for(state, None, m, sources, values, opts).await
-}
-
-/// [`decorate`] for a signed-in `reader`, whose links lead to all they may read.
+/// values were made from, in the same order. Links lead to all that `reader`, or a visitor, may read.
 pub(crate) async fn decorate_for(
     state: &AppState,
     reader: Option<&Access>,

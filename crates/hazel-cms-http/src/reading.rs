@@ -3,26 +3,25 @@
 
 use axum::Json;
 use axum::extract::{Path, RawQuery, State};
-use hazel_cms_core::Model;
 use hazel_cms_store::Lookup;
 use serde_json::{Value, json};
 
 use crate::admin::collection_api;
 use crate::auth::{Access, Action};
-use crate::entry_json::public_entry;
 use crate::error::ApiError;
-use crate::locales::{LocaleParams, add_locales};
-use crate::public::{find_published, path_param, with_published_relations};
+use crate::locales::LocaleParams;
+use crate::public::{find_published, path_param, show};
+use crate::related::{self, add_related};
 use crate::state::AppState;
 use crate::tree::breadcrumbs;
-use crate::wiki::{ViewOptions, decorate_for};
+use crate::wiki::ViewOptions;
 
 /// `GET /admin/api/collections/{collection}/by-path?path=guides/setup`: a page of a tree the
 /// caller may read.
 ///
 /// It is the published copy for everyone, as the public API shows one, also for who may edit the page:
 /// they learn from `changed` that there is more in the draft. Links lead to the published pages of every
-/// collection the caller may read, and in a space to those of that space.
+/// collection the caller may read, and in a space to those of that space. So do the entries in `related`.
 pub async fn by_path(
     State(state): State<AppState>,
     access: Access,
@@ -37,26 +36,14 @@ pub async fn by_path(
         return Err(ApiError::not_found(format!("`{name}` is not a tree")));
     }
     let opts = ViewOptions::parse(query.as_deref())?;
+    let related = related::parse(&state, m, false, query.as_deref())?;
     let path = path_param(query.as_deref())?;
-    Ok(Json(published_page(&state, &access, m, &path, opts, &lp).await?))
-}
-
-async fn published_page(
-    state: &AppState,
-    access: &Access,
-    m: &Model,
-    path: &str,
-    opts: ViewOptions,
-    lp: &LocaleParams,
-) -> Result<Value, ApiError> {
-    let found = find_published(state, m, Lookup::PublishedPath(path), lp).await?;
+    let found = find_published(&state, m, Lookup::PublishedPath(&path), &lp).await?;
     let (e, moved_from) = found.ok_or_else(|| ApiError::not_found("no published page at this path"))?;
-    let v = public_entry(m, &e, None).expect("published");
-    let mut v = with_published_relations(state, m, [v]).await?;
-    decorate_for(state, Some(access), m, &[&e], &mut v, opts).await?;
-    add_locales(state, m, &mut v, true).await?;
-    let [mut v] = v;
-    v["breadcrumbs"] = json!(breadcrumbs(state, m, &e.id, &e.locale).await?);
+    let mut v = show(&state, Some(&access), m, &[&e], None, opts).await?;
+    add_related(&state, Some(&access), m, &[&e], &mut v, &related, opts).await?;
+    let mut v = v.remove(0);
+    v["breadcrumbs"] = json!(breadcrumbs(&state, m, &e.id, &e.locale).await?);
     if let Some(a) = moved_from {
         v["moved_from"] = json!(a);
     }
@@ -70,5 +57,5 @@ async fn published_page(
     if m.is_shareable() {
         v["public"] = json!(e.is_public);
     }
-    Ok(v)
+    Ok(Json(v))
 }

@@ -1,5 +1,6 @@
 //! The public read API (`/api/v1`): published content only.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -11,13 +12,14 @@ use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::auth::PublicAccess;
+use crate::auth::{Access, PublicAccess};
 use crate::entry_json::{drop_unpublished_relations, public_entry, relation_ids};
 use crate::error::ApiError;
 use crate::listing;
 use crate::locales::{LocaleParams, add_locales};
+use crate::related::{self, add_related};
 use crate::state::AppState;
-use crate::wiki::{ViewOptions, decorate};
+use crate::wiki::{ViewOptions, decorate_for};
 
 /// A JSON response with a strong ETag; 304 when `If-None-Match` matches.
 pub(crate) fn json_with_etag(headers: &HeaderMap, value: &Value) -> Response {
@@ -93,19 +95,45 @@ pub async fn collection(
     if m.is_singleton() {
         return one(&state, &headers, &m, Lookup::Singleton, query.as_deref(), &lp).await;
     }
+    let related = related::parse(&state, &m, true, query.as_deref())?;
     let mut parsed = listing::parse(&m, query.as_deref(), false, state.time_zone())?;
     parsed.resolve_locale(&state, &m)?;
     let page = state.store().list_entries(&parsed.query).await?;
     let sources: Vec<&hazel_cms_core::Entry> = page.items.iter().filter(|e| e.published.is_some()).collect();
-    let items: Vec<Value> = sources
-        .iter()
-        .filter_map(|e| public_entry(&m, e, parsed.fields.as_deref()))
-        .collect();
-    let mut items = with_published_relations(&state, &m, items).await?;
-    decorate(&state, &m, &sources, &mut items, opts).await?;
-    add_locales(&state, &m, &mut items, true).await?;
+    let mut items = show(&state, None, &m, &sources, parsed.fields.as_deref(), opts).await?;
+    add_related(&state, None, &m, &sources, &mut items, &related, opts).await?;
     let next = page.next.map(|p| listing::encode_cursor(&parsed.sort, &p));
     Ok(json_with_etag(&headers, &json!({ "items": items, "next": next })))
+}
+
+/// Published entries (those of `sources`, in their order) as the API returns them to `reader`, or to a visitor: with
+/// links that lead where they may read, and without relations to what is not published. `fields` limits the data.
+///
+/// Whether they may read the entries themselves is up to the caller. Of an entry of a space, a visitor does not learn
+/// where it is: neither the space, nor the pages around it.
+pub(crate) async fn show(
+    state: &AppState,
+    reader: Option<&Access>,
+    m: &Model,
+    sources: &[&Entry],
+    fields: Option<&[String]>,
+    opts: ViewOptions,
+) -> Result<Vec<Value>, ApiError> {
+    let mut items: Vec<Value> = sources
+        .iter()
+        .map(|e| public_entry(m, e, fields).expect("published"))
+        .collect();
+    let hide_place = reader.is_none() && m.is_scoped();
+    drop_relations(state, m, &mut items, hide_place).await?;
+    decorate_for(state, reader, m, sources, &mut items, opts).await?;
+    add_locales(state, m, &mut items, true).await?;
+    if hide_place {
+        for o in items.iter_mut().filter_map(Value::as_object_mut) {
+            o.remove("parent_id");
+            o.remove("path");
+        }
+    }
+    Ok(items)
 }
 
 /// A published entry in the first language of the request that has one. An address nothing is published at any more
@@ -146,6 +174,16 @@ async fn one(
     lp: &LocaleParams,
 ) -> Result<Response, ApiError> {
     let opts = ViewOptions::parse(query)?;
+    let related = related::parse(state, m, true, query)?;
+    let show_one = async |e: &Entry| {
+        let mut v = show(state, None, m, &[e], None, opts).await?;
+        add_related(state, None, m, &[e], &mut v, &related, opts).await?;
+        let mut v = v.remove(0);
+        if m.is_tree() {
+            v["breadcrumbs"] = json!(crate::tree::breadcrumbs(state, m, &e.id, &e.locale).await?);
+        }
+        Ok::<_, ApiError>(v)
+    };
     // A preview link serves its entry's draft, never cached.
     let token = serde_urlencoded::from_str::<Vec<(String, String)>>(query.unwrap_or(""))
         .ok()
@@ -153,15 +191,7 @@ async fn one(
     if let Some(token) = token
         && let Some(e) = crate::schedule::preview_draft(state, m, &token, lookup).await?
     {
-        let v = public_entry(m, &e, None).expect("a preview has a published copy");
-        let [mut v] = with_published_relations(state, m, [v]).await?;
-        decorate(state, m, &[&e], std::slice::from_mut(&mut v), opts).await?;
-        if m.is_tree() {
-            v["breadcrumbs"] =
-                serde_json::to_value(crate::tree::breadcrumbs(state, m, &e.id, &e.locale).await?).expect("serializes");
-        }
-        add_locales(state, m, std::slice::from_mut(&mut v), true).await?;
-        let mut r = axum::Json(v).into_response();
+        let mut r = axum::Json(show_one(&e).await?).into_response();
         r.headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
         return Ok(r);
@@ -175,35 +205,38 @@ async fn one(
             "no such published entry"
         })
     })?;
-    let v = public_entry(m, &e, None).expect("published");
-    let [mut v] = with_published_relations(state, m, [v]).await?;
-    decorate(state, m, &[&e], std::slice::from_mut(&mut v), opts).await?;
-    if m.is_tree() {
-        let id = v["id"].as_str().unwrap_or_default().to_owned();
-        v["breadcrumbs"] =
-            serde_json::to_value(crate::tree::breadcrumbs(state, m, &id, &e.locale).await?).expect("serializes");
-    }
-    add_locales(state, m, std::slice::from_mut(&mut v), true).await?;
+    let mut v = show_one(&e).await?;
     if let Some(a) = moved_from {
         v["moved_from"] = json!(a);
     }
     Ok(json_with_etag(headers, &v))
 }
 
-/// Public entries never point at unpublished ones: relations to them are dropped.
-pub(crate) async fn with_published_relations<C>(state: &AppState, m: &Model, mut entries: C) -> Result<C, ApiError>
-where
-    C: AsMut<[Value]>,
-{
-    let ids = relation_ids(m, entries.as_mut());
+/// Public entries never point at unpublished ones: relations to them are dropped. With `only_public`, so are those to
+/// entries of a space that are published there, but not for everyone.
+async fn drop_relations(state: &AppState, m: &Model, items: &mut [Value], only_public: bool) -> Result<(), ApiError> {
+    let ids = relation_ids(m, items);
     if ids.is_empty() {
-        return Ok(entries);
+        return Ok(());
     }
-    let published = state.store().published_ids(&ids).await?;
-    for e in entries.as_mut() {
-        drop_unpublished_relations(m, e, &published);
+    let mut keep = state.store().published_ids(&ids).await?;
+    if only_public {
+        let mut locales = state.locales().to_vec();
+        locales.push(String::new());
+        let open: HashSet<String> = state
+            .store()
+            .get_entries(&ids, &locales)
+            .await?
+            .into_iter()
+            .filter(|e| e.is_public || !hazel_cms_core::is_space_key(&e.collection))
+            .map(|e| e.id)
+            .collect();
+        keep.retain(|id| open.contains(id));
     }
-    Ok(entries)
+    for v in items {
+        drop_unpublished_relations(m, v, &keep);
+    }
+    Ok(())
 }
 
 pub async fn by_id(
@@ -224,28 +257,7 @@ pub async fn by_id(
     one(&state, &headers, &m, Lookup::Id(&id), query.as_deref(), &lp).await
 }
 
-/// Drops relations to entries of the space that are published there, but not for everyone.
-async fn drop_private_relations(state: &AppState, m: &Model, v: &mut Value) -> Result<(), ApiError> {
-    let ids = relation_ids(m, std::slice::from_ref(v));
-    if ids.is_empty() {
-        return Ok(());
-    }
-    let mut locales = state.locales().to_vec();
-    locales.push(String::new());
-    let open = state
-        .store()
-        .get_entries(&ids, &locales)
-        .await?
-        .into_iter()
-        .filter(|e| e.is_public || !hazel_cms_core::is_space_key(&e.collection))
-        .map(|e| e.id)
-        .collect();
-    drop_unpublished_relations(m, v, &open);
-    Ok(())
-}
-
-/// A single entry of a space that someone made public. It says nothing of where it is: neither the
-/// space, nor the pages around it.
+/// A single entry of a space that someone made public.
 async fn shared(
     state: &AppState,
     headers: &HeaderMap,
@@ -255,6 +267,7 @@ async fn shared(
     lp: &LocaleParams,
 ) -> Result<Response, ApiError> {
     let opts = ViewOptions::parse(query)?;
+    let related = related::parse(state, m, true, query)?;
     let ids = [id.to_owned()];
     let mut found = None;
     for locale in lp.chain(state, m)? {
@@ -270,16 +283,9 @@ async fn shared(
         }
     }
     let (m, e) = found.ok_or_else(|| ApiError::not_found("no such published entry"))?;
-    let v = public_entry(&m, &e, None).expect("published");
-    let [mut v] = with_published_relations(state, &m, [v]).await?;
-    drop_private_relations(state, &m, &mut v).await?;
-    decorate(state, &m, &[&e], std::slice::from_mut(&mut v), opts).await?;
-    add_locales(state, &m, std::slice::from_mut(&mut v), true).await?;
-    if let Some(o) = v.as_object_mut() {
-        o.remove("parent_id");
-        o.remove("path");
-    }
-    Ok(json_with_etag(headers, &v))
+    let mut v = show(state, None, &m, &[&e], None, opts).await?;
+    add_related(state, None, &m, &[&e], &mut v, &related, opts).await?;
+    Ok(json_with_etag(headers, &v[0]))
 }
 
 pub async fn by_slug(

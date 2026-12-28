@@ -27,6 +27,7 @@ pub mod openapi;
 mod page_types;
 mod public;
 mod reading;
+mod related;
 mod revisions;
 mod schedule;
 mod shared_text;

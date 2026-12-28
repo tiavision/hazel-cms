@@ -343,6 +343,15 @@
                 "tree"
               ]
             }
+          },
+          {
+            "name": "related",
+            "in": "query",
+            "description": "Comma-separated fields whose related entries to return in full, in `related`: steps.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(steps)(,(steps))*$"
+            }
           }
         ],
         "responses": {
@@ -412,6 +421,15 @@
               "enum": [
                 "tree"
               ]
+            }
+          },
+          {
+            "name": "related",
+            "in": "query",
+            "description": "Comma-separated fields whose related entries to return in full, in `related`: steps.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(steps)(,(steps))*$"
             }
           },
           {
@@ -721,6 +739,15 @@
                 "tree"
               ]
             }
+          },
+          {
+            "name": "related",
+            "in": "query",
+            "description": "Comma-separated fields whose related entries to return in full, in `related`: steps.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(steps)(,(steps))*$"
+            }
           }
         ],
         "responses": {
@@ -791,6 +818,15 @@
               "enum": [
                 "tree"
               ]
+            }
+          },
+          {
+            "name": "related",
+            "in": "query",
+            "description": "Comma-separated fields whose related entries to return in full, in `related`: steps.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(steps)(,(steps))*$"
             }
           },
           {
@@ -897,6 +933,37 @@
             "$ref": "#/components/parameters/IfNoneMatch"
           },
           {
+            "name": "links",
+            "in": "query",
+            "description": "`raw` keeps `entry:` links in Markdown as stored.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "raw"
+              ]
+            }
+          },
+          {
+            "name": "md",
+            "in": "query",
+            "description": "`tree` adds `md`: the Markdown fields as parsed trees.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tree"
+              ]
+            }
+          },
+          {
+            "name": "related",
+            "in": "query",
+            "description": "Comma-separated fields whose related entries to return in full, in `related`: home_page.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(home_page)(,(home_page))*$"
+            }
+          },
+          {
             "name": "preview",
             "in": "query",
             "description": "A preview token from the admin API: serves this entry's draft instead (never cached).",
@@ -926,6 +993,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "403": {
             "description": "The preview token is unknown or has expired.",
@@ -2040,6 +2110,29 @@
                 "type": "string",
                 "const": "page",
                 "description": "Page"
+              },
+              "related": {
+                "type": "object",
+                "description": "With `related=`: the entries the named fields point to, as reading them one by one returns them. An entry that is not published, or that the caller may not read, is left out.",
+                "properties": {
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: the entries its fields point to, or null when there are none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "page": {
+                          "$ref": "#/components/schemas/PagesRelated"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -2141,6 +2234,29 @@
                 "type": "string",
                 "const": "runbook",
                 "description": "Runbook"
+              },
+              "related": {
+                "type": "object",
+                "description": "With `related=`: the entries the named fields point to, as reading them one by one returns them. An entry that is not published, or that the caller may not read, is left out.",
+                "properties": {
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: the entries its fields point to, or null when there are none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "page": {
+                          "$ref": "#/components/schemas/PagesRelated"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -2518,6 +2634,29 @@
                 "type": "string",
                 "const": "page",
                 "description": "Page"
+              },
+              "related": {
+                "type": "object",
+                "description": "With `related=`: the entries the named fields point to, as reading them one by one returns them. An entry that is not published, or that the caller may not read, is left out.",
+                "properties": {
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: the entries its fields point to, or null when there are none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "page": {
+                          "$ref": "#/components/schemas/PagesRelated"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -2607,6 +2746,29 @@
                 "type": "string",
                 "const": "runbook",
                 "description": "Runbook"
+              },
+              "related": {
+                "type": "object",
+                "description": "With `related=`: the entries the named fields point to, as reading them one by one returns them. An entry that is not published, or that the caller may not read, is left out.",
+                "properties": {
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: the entries its fields point to, or null when there are none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "page": {
+                          "$ref": "#/components/schemas/PagesRelated"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -2690,9 +2852,201 @@
           },
           "data": {
             "$ref": "#/components/schemas/SettingsData"
+          },
+          "related": {
+            "type": "object",
+            "description": "With `related=`: the entries the named fields point to, as reading them one by one returns them. An entry that is not published, or that the caller may not read, is left out.",
+            "properties": {
+              "home_page": {
+                "$ref": "#/components/schemas/PagesRelated"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
+      },
+      "PagesRelated": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "collection",
+              "slug",
+              "rev",
+              "published_at",
+              "parent_id",
+              "path",
+              "data",
+              "links",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "collection": {
+                "type": "string",
+                "const": "pages"
+              },
+              "slug": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rev": {
+                "type": "integer",
+                "description": "The revision that was published."
+              },
+              "published_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "parent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "data": {
+                "$ref": "#/components/schemas/PagesPageData"
+              },
+              "links": {
+                "type": "object",
+                "description": "Every entry its Markdown fields link to, by id.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LinkInfo"
+                }
+              },
+              "md": {
+                "type": "object",
+                "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+                "properties": {
+                  "body": {
+                    "$ref": "#/components/schemas/MdRoot"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: its Markdown fields as trees, or null when it has none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "body": {
+                          "$ref": "#/components/schemas/MdRoot"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "page",
+                "description": "Page"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "collection",
+              "slug",
+              "rev",
+              "published_at",
+              "parent_id",
+              "path",
+              "data",
+              "links",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "collection": {
+                "type": "string",
+                "const": "pages"
+              },
+              "slug": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rev": {
+                "type": "integer",
+                "description": "The revision that was published."
+              },
+              "published_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "parent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "data": {
+                "$ref": "#/components/schemas/PagesRunbookData"
+              },
+              "links": {
+                "type": "object",
+                "description": "Every entry its Markdown fields link to, by id.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LinkInfo"
+                }
+              },
+              "md": {
+                "type": "object",
+                "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+                "properties": {
+                  "body": {
+                    "$ref": "#/components/schemas/MdRoot"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "description": "One entry per item: its Markdown fields as trees, or null when it has none.",
+                    "items": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "body": {
+                          "$ref": "#/components/schemas/MdRoot"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "runbook",
+                "description": "Runbook"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
       },
       "MdRoot": {
         "type": "object",

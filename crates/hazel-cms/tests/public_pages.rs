@@ -348,7 +348,7 @@ async fn nothing_else_of_the_space_comes_with_it() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 
     // The page, with links that work where they lead to something public.
-    let seen = f.visit(&format!("/api/v1/wiki/{page}?md=tree")).await;
+    let seen = f.visit(&format!("/api/v1/wiki/{page}?md=tree&related=see")).await;
     assert_eq!(seen.status, StatusCode::OK);
     let v = &seen.body;
     let text = v["data"]["body"].as_str().unwrap();
@@ -364,6 +364,8 @@ async fn nothing_else_of_the_space_comes_with_it() {
         json!({ "url": null, "title": null, "exists": false })
     );
     assert_eq!(v["data"]["see"], json!([friend]));
+    let friend_alone = f.visit(&format!("/api/v1/wiki/{friend}?md=tree")).await;
+    assert_eq!(v["related"]["see"], json!([friend_alone.body]));
     assert!(v["md"]["body"].to_string().contains(&format!("/s/{friend}#x")));
 
     // Its schema says the same of it.

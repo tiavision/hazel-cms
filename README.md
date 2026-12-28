@@ -502,6 +502,7 @@ without a server.
 
 Lists return `{ "items": [...], "next": "<cursor>" | null }`. Responses carry an `ETag` and
 honour `If-None-Match`. JSON and the admin are sent compressed (gzip) to clients that accept it.
+Every route that returns entries takes `related=author,topics` ([Related entries](#related-entries)).
 
 **Admin API** (`/admin/api`)
 
@@ -534,6 +535,32 @@ Writes take `If-Match: <rev>` (entry responses send `ETag: "<rev>"`); a stale re
 409 with the current entry. Invalid bodies return 422 with
 `errors: [{ "path": "/data/title", "message": "..." }]`, paths as JSON Pointers into the body.
 
+### Related entries
+
+A relation field holds the id of another entry, or a list of ids. With `related=` and the names of such fields, the entries they
+point to come along, so that a page and its author take one request:
+
+`GET /api/v1/posts/by-path?path=hello&related=author,topics`
+
+```json
+{ "id": "01J…", "data": { "title": "Hello", "author": "01H…", "topics": ["01K…", "01M…"] },
+  "related": { "author": { "id": "01H…", "collection": "people", "data": { "name": "Ada" } },
+               "topics": [{ "id": "01K…", "…": "…" }, { "id": "01M…", "…": "…" }] } }
+```
+
+- It works on lists, single entries, singletons, a page's children, and
+  [pages for signed-in people](#pages-for-signed-in-people). `data` keeps the ids.
+- For a blocks field, name the field: `related.steps` is a list beside its items, for each an object
+  with the entries of its relation fields, or null (`related.steps[2].page`).
+- A related entry is what reading it alone returns, `md=tree` and `links=raw` included, but without `breadcrumbs`. Its own
+  relations stay ids.
+- **Nobody gets more than they could read one by one.** Drafts, entries of collections that are not public, and pages of a
+  space that are not public are left out for visitors; for someone signed in, what they may not read. So a field can be
+  missing in `related`, and a list can be shorter than the ids in `data`.
+- It comes in the language of the entry, or else in the default one.
+- With `fields=`, name the relation field there, too.
+- The `ETag` changes when a related entry does. For [live updates](#live-updates), listen to its collection as well.
+
 ### Old addresses
 
 The CMS remembers where an entry was published before it was renamed, moved or taken offline, in each language. When nothing
@@ -562,7 +589,7 @@ to people with a role, for example viewers. The site reads the admin API with th
 so it must share the CMS's host:
 
 - `GET /admin/api/collections/{tree}/by-path?path=guides/setup` returns the published copy in the public
-  API's shape: `breadcrumbs`, `links`, `?md=tree` for parsed Markdown, and `entry:` links as site URLs
+  API's shape: `breadcrumbs`, `links`, `?md=tree` for parsed Markdown, `?related=`, and `entry:` links as site URLs
   (`x-cms-url`). Links lead to published pages of every collection the person may read; any other link
   counts as missing, and says nothing about its target. Pages that are not published are a 404. People who may
   edit the page also get `changed`: whether its draft has unpublished changes.
