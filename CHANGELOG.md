@@ -23,6 +23,7 @@ section here says what to do. Patch versions do not.
   It starts with this version. **What changes for you:** such an address was a 404. A site that does not look at `moved_from` shows the
   page there, too. See "Old addresses" in the README.
 - JSON and the admin are sent compressed (gzip) to clients that accept it. Files and event streams are not.
+- Admin: going from page to page keeps its fade, and logs no error, when the stylesheet arrives late.
 - For a `Store` of your own: `Lookup` has the new variant `OldAddress`. It may find nothing.
 - For a `Store` of your own: `delete_entry` takes an `EntryDelete`, and `list_trash`, `get_trashed`, `restore_entry`,
   `delete_trashed` and `prune_trash` are new, as is `StoreError::Exists`.

@@ -65,6 +65,20 @@ test('signed out, the admin sends you to the host app\'s sign-in and back', asyn
   await page.close();
 });
 
+test('pages fade into each other without an error when the stylesheet is slow', async () => {
+  const { page, done } = await signedIn('eli');
+  await page.route(/\.css$/, async (r) => {
+    await new Promise((go) => setTimeout(go, 200));
+    await r.continue();
+  });
+  for (const to of ['c/pages', 'media', 'search', 'c/pages/new', 'c/pages', 'media', 'login', 'c/pages']) {
+    await page.evaluate((url) => location.assign(url), `${ORIGIN}/cms/admin/${to}`);
+    await page.waitForURL(`${ORIGIN}/cms/admin/${to}`);
+  }
+  done();
+  await page.close();
+});
+
 test('an editor creates, edits and saves a page, with validation errors and a conflict', async () => {
   const { page, done } = await signedIn('eli', false);
   await page.getByRole('navigation').getByRole('link', { name: 'Pages' }).click();
