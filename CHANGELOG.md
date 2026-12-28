@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.5.0
 
 Deleted entries can be brought back, tables are edited as tables, renamed pages keep their old addresses, and AI agents can write
 drafts for people to review.
