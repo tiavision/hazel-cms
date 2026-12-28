@@ -28,6 +28,8 @@ export interface SharedPage {
 export interface MyPage {
   id: string;
   path: string;
+  /** The address asked for, when the page is at `path` now. */
+  moved_from?: string;
   /** Its draft has changes that are not published. */
   changed: boolean;
   /** Everyone can read it, at `/s/{id}`. */

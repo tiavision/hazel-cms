@@ -1219,18 +1219,23 @@ impl Store for SqliteStore {
 
     async fn get_entry(&self, collection: &str, locale: &str, lookup: Lookup<'_>) -> Result<Option<Entry>> {
         let (cond, arg) = match lookup {
-            Lookup::Id(id) => ("entry_id = ?", Some(id)),
-            Lookup::Slug(s) => ("slug = ? AND path IS NULL", Some(s)),
-            Lookup::Path(p) => ("path = ?", Some(p)),
+            Lookup::Id(id) => ("entry_id = ?3", Some(id)),
+            Lookup::Slug(s) => ("slug = ?3 AND path IS NULL", Some(s)),
+            Lookup::Path(p) => ("path = ?3", Some(p)),
             Lookup::PublishedSlug(s) => (
-                "published_slug = ? AND published_path IS NULL AND published IS NOT NULL",
+                "published_slug = ?3 AND published_path IS NULL AND published IS NOT NULL",
                 Some(s),
             ),
-            Lookup::PublishedPath(p) => ("published_path = ? AND published IS NOT NULL", Some(p)),
+            Lookup::PublishedPath(p) => ("published_path = ?3 AND published IS NOT NULL", Some(p)),
+            Lookup::OldAddress(a) => (
+                "entry_id = (SELECT o.entry_id FROM hazel_old_addresses o \
+                 WHERE o.collection = ?1 AND o.locale = ?2 AND o.address = ?3) AND published IS NOT NULL",
+                Some(a),
+            ),
             Lookup::Singleton => ("1 = 1", None),
         };
         let sql = format!(
-            "SELECT {COLUMNS} FROM hazel_entries WHERE collection = ? AND locale = ? AND {cond} \
+            "SELECT {COLUMNS} FROM hazel_entries WHERE collection = ?1 AND locale = ?2 AND {cond} \
              ORDER BY created_at, hazel_entries.id LIMIT 1"
         );
         let mut q = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql))
@@ -1743,6 +1748,8 @@ impl Store for SqliteStore {
             at,
         };
         crate::sqlite_trash::put(&mut tx, &current, deleted).await?;
+        // It may come back and be published under another address.
+        crate::sqlite_addresses::remember(&mut tx, &current).await?;
         crate::sqlite_search::remove(&mut tx, id, locale, None).await?;
         if versions > 1 && current.row_id == id {
             // Subpages point at the entry's first row (a foreign key): another version takes it over.
@@ -1857,12 +1864,16 @@ impl Store for SqliteStore {
         if !crate::sqlite_trash::delete(&mut tx, collection, id).await? {
             return Err(StoreError::NotFound);
         }
+        crate::sqlite_addresses::forget_deleted(&mut tx).await?;
         tx.commit().await
     }
 
     async fn prune_trash(&self, before: &str) -> Result<u64> {
         let mut tx = self.begin_write().await?;
         let n = crate::sqlite_trash::prune(&mut tx, before).await?;
+        if n > 0 {
+            crate::sqlite_addresses::forget_deleted(&mut tx).await?;
+        }
         tx.commit().await?;
         Ok(n)
     }
@@ -1918,6 +1929,14 @@ impl Store for SqliteStore {
             }
             _ => None,
         };
+        let moves = if tree {
+            current.published_path != published_path
+        } else {
+            current.published_slug != current.slug
+        };
+        if moves {
+            crate::sqlite_addresses::remember(&mut tx, &current).await?;
+        }
         sqlx::query(
             "UPDATE hazel_entries SET published = data, published_rev = rev, status = 'published', \
              published_at = ?, updated_by = ?, published_slug = slug, published_parent_id = parent_id, \
@@ -1935,6 +1954,7 @@ impl Store for SqliteStore {
         if let (Some(old), Some(new)) = (&current.published_path, &published_path)
             && old != new
         {
+            crate::sqlite_addresses::remember_below(&mut tx, collection, &current.locale, old).await?;
             sqlx::query(
                 "UPDATE hazel_entries SET published_path = ? || substr(published_path, ?) \
                  WHERE collection = ? AND locale = ? AND published_path LIKE ? || '/%'",
@@ -2221,6 +2241,12 @@ impl Store for SqliteStore {
                 .bind(from)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query("UPDATE OR REPLACE hazel_old_addresses SET locale = ? WHERE collection = ? AND locale = ?")
+                .bind(to)
+                .bind(collection)
+                .bind(from)
+                .execute(&mut *tx)
+                .await?;
         }
         // Paths follow the shared tree (and the default language's slugs where a version is
         // missing); this also brings older databases in line.
@@ -2406,6 +2432,7 @@ impl Store for SqliteStore {
             .await?
             .ok_or(StoreError::NotFound)?;
         let row = current.row_id.clone();
+        crate::sqlite_addresses::remember(&mut tx, &current).await?;
         sqlx::query(
             "UPDATE hazel_entries SET published = NULL, published_rev = NULL, status = 'draft', \
              published_at = NULL, published_slug = NULL, published_parent_id = NULL, published_path = NULL, \

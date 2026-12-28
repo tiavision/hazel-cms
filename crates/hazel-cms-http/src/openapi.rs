@@ -575,8 +575,19 @@ fn public_entry_schema_base(m: &Model, data: Value, single: bool) -> Value {
         }
     }
     p.insert("data".into(), data);
-    let required: Vec<&String> = p.keys().collect();
-    json!({ "type": "object", "required": required, "properties": p, "additionalProperties": false })
+    let mut s = json!({
+        "type": "object",
+        "required": p.keys().collect::<Vec<_>>(),
+        "properties": p,
+        "additionalProperties": false,
+    });
+    if single && !m.is_singleton() && (m.is_tree() || m.slug_field.is_some()) {
+        s["properties"]["moved_from"] = json!({
+            "type": "string",
+            "description": "Only when the entry was asked for by an address it was published at before: that address. A site redirects to the current one.",
+        });
+    }
+    s
 }
 
 /// An admin list item: the entry plus its own `cursor`.

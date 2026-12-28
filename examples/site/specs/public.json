@@ -1999,6 +1999,10 @@
               "data": {
                 "$ref": "#/components/schemas/PagesPageData"
               },
+              "moved_from": {
+                "type": "string",
+                "description": "Only when the entry was asked for by an address it was published at before: that address. A site redirects to the current one."
+              },
               "links": {
                 "type": "object",
                 "description": "Every entry its Markdown fields link to, by id.",
@@ -2095,6 +2099,10 @@
               },
               "data": {
                 "$ref": "#/components/schemas/PagesRunbookData"
+              },
+              "moved_from": {
+                "type": "string",
+                "description": "Only when the entry was asked for by an address it was published at before: that address. A site redirects to the current one."
               },
               "links": {
                 "type": "object",

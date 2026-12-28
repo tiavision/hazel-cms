@@ -252,6 +252,7 @@ pub(crate) async fn preview_draft(
         Lookup::Path(p) | Lookup::PublishedPath(p) => {
             Some(p) == e.path.as_deref() || Some(p) == e.published_path.as_deref()
         }
+        Lookup::OldAddress(_) => false,
         Lookup::Singleton => true,
     };
     Ok(matches.then(|| as_published(m, e)))

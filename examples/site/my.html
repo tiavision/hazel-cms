@@ -5,7 +5,8 @@
 <site-layout data-sn-path="/my /my/:a /my/:a/:b /my/:a/:b/:c /my/:a/:b/:c/:d" data-sn-with="{ title: mine?.data.title ?? 'My wiki' }">
   <sn-resource name="myTree" src="/admin/api/collections/notes/tree?published=true" select="items" key="id"></sn-resource>
   <sn-resource name="myDrafts" src="/admin/api/collections/notes/entries?status=draft&fields=title&limit=100" when="!$url.a"></sn-resource>
-  <sn-resource name="mine" src="/admin/api/collections/notes/by-path?path={wiki.pathOf($url.a, $url.b, $url.c, $url.d)}&md=tree" when="$url.a"></sn-resource>
+  <sn-resource name="mine" src="/admin/api/collections/notes/by-path?path={wiki.pathOf($url.a, $url.b, $url.c, $url.d)}&md=tree" when="$url.a"
+    then="$result.moved_from && navigate(wiki.myHref($result.path), { replace: true })"></sn-resource>
 
   <template data-sn-if="$meta.myTree.error">
     <h1>My wiki</h1>

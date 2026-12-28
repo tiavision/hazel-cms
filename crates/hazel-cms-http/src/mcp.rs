@@ -930,7 +930,7 @@ fn page_markdown(m: &Model, e: &Value) -> String {
         format!("id: {}", e["id"].as_str().unwrap_or("")),
         format!("collection: {}", m.name),
     ];
-    for k in ["path", "type", "status", "published_at", "updated_at"] {
+    for k in ["path", "moved_from", "type", "status", "published_at", "updated_at"] {
         if let Some(v) = e.get(k).and_then(Value::as_str) {
             facts.push(format!("{k}: {v}"));
         }

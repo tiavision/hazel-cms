@@ -42,6 +42,7 @@ jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net", "sync", "time"] }
 tokio-util = "0.7"
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

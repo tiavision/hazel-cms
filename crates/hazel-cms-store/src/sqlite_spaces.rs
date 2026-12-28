@@ -308,6 +308,7 @@ async fn delete_scopes(tx: &mut SqliteConnection, scopes: &[String]) -> Result<S
                 "DELETE FROM hazel_trash_revisions WHERE trash_id IN (SELECT id FROM hazel_trash WHERE {IN_SCOPE})"
             ),
             format!("DELETE FROM hazel_trash WHERE {IN_SCOPE}"),
+            format!("DELETE FROM hazel_old_addresses WHERE {IN_SCOPE}"),
             "DELETE FROM hazel_space_members WHERE space_id IN (SELECT id FROM hazel_spaces WHERE scope = ?1)".into(),
             "DELETE FROM hazel_spaces WHERE scope = ?1".into(),
         ] {

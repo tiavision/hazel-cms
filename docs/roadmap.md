@@ -307,6 +307,13 @@ entries are in tables of their own, so nothing that reads entries has to leave t
 Left for later: choosing another parent when restoring in the admin (the API takes `parent_id`), deleting a page together with its
 subpages, emptying the trash at once, a trash for files.
 
+## Old addresses
+
+**Built**, at Tia's request: `by-path` and `by-slug` find an entry at the addresses it was published at before (README, "Old
+addresses"). The CMS keeps the addresses, since only it knows them; the redirect is the site's, which knows its URLs. The API does
+not answer with a redirect of its own: hosts call the router in-process, where nothing follows one. Redirects from and to any
+URL are not a job for the CMS.
+
 ## Live collaboration
 
 Built: people who edit an entry at the same time share one text and see each other's cursors (Yjs in the browser, yrs in the

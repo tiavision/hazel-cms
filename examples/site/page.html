@@ -1,9 +1,10 @@
 <!-- A wiki page by its path, up to four levels deep (one pattern per depth: sinter has no catch-all
      segment yet). Runbooks (a page type) show their owner. Breadcrumbs above; the body comes as a tree parsed by the CMS (`md=tree`), so the
      browser parses no Markdown; links to missing pages are red; "Linked from" below. Reloads live when
-     something is republished. -->
+     something is republished. An address the page had before leads to its current one. -->
 <site-layout data-sn-path="/wiki/:a /wiki/:a/:b /wiki/:a/:b/:c /wiki/:a/:b/:c/:d" data-sn-with="{ title: doc?.data.title }">
-  <sn-resource name="doc" src="/api/v1/pages/by-path?path={wiki.pathOf($url.a, $url.b, $url.c, $url.d)}&md=tree"></sn-resource>
+  <sn-resource name="doc" src="/api/v1/pages/by-path?path={wiki.pathOf($url.a, $url.b, $url.c, $url.d)}&md=tree"
+    then="$result.moved_from && navigate(wiki.href($result.path), { replace: true })"></sn-resource>
   <sn-resource name="linkedFrom" src="/api/v1/pages/{doc?.id}/backlinks" when="doc" select="items" key="id"></sn-resource>
   <sn-sync src="/api/v1/events?collections=pages" heartbeat="30s">
     <sn-event name="content" resource="doc" op="refresh"></sn-event>

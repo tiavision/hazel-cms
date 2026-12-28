@@ -7,6 +7,7 @@
 
 mod blobs;
 mod sqlite;
+mod sqlite_addresses;
 mod sqlite_auth;
 mod sqlite_changes;
 mod sqlite_live;
