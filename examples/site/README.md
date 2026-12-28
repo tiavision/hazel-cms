@@ -11,6 +11,8 @@ model change that breaks a page fails `sinter check` instead of the live site.
   only renders the tree with sinter-markdown's `<md-doc>`. Links between pages arrive as site URLs
   (`x-cms-url: /wiki/{path}` in `models/pages.yaml`); links to pages that do not exist or are not
   published point at `#missing` (`x-cms-missing-url`) and show red.
+- An address a page had before it was renamed or moved leads to its current one: the CMS returns the page with
+  `moved_from`, and the site then goes to `/wiki/<current path>`. The same holds under `/my`.
 - `/search?q=` searches published pages (`/api/v1/search`) and marks the matching words.
 - `/my` and `/my/<path>` show the signed-in person their own private wiki, if the CMS has the
   personal collection in `models/notes.yaml` here (below).

@@ -12,7 +12,7 @@ use crate::auth::{Access, Action};
 use crate::entry_json::public_entry;
 use crate::error::ApiError;
 use crate::locales::{LocaleParams, add_locales};
-use crate::public::{path_param, with_published_relations};
+use crate::public::{find_published, path_param, with_published_relations};
 use crate::state::AppState;
 use crate::tree::breadcrumbs;
 use crate::wiki::{ViewOptions, decorate_for};
@@ -49,24 +49,17 @@ async fn published_page(
     opts: ViewOptions,
     lp: &LocaleParams,
 ) -> Result<Value, ApiError> {
-    let mut found = None;
-    for locale in lp.chain(state, m)? {
-        found = state
-            .store()
-            .get_entry(m.key(), &locale, Lookup::PublishedPath(path))
-            .await?
-            .filter(|e| e.published.is_some());
-        if found.is_some() {
-            break;
-        }
-    }
-    let e = found.ok_or_else(|| ApiError::not_found("no published page at this path"))?;
+    let found = find_published(state, m, Lookup::PublishedPath(path), lp).await?;
+    let (e, moved_from) = found.ok_or_else(|| ApiError::not_found("no published page at this path"))?;
     let v = public_entry(m, &e, None).expect("published");
     let mut v = with_published_relations(state, m, [v]).await?;
     decorate_for(state, Some(access), m, &[&e], &mut v, opts).await?;
     add_locales(state, m, &mut v, true).await?;
     let [mut v] = v;
     v["breadcrumbs"] = json!(breadcrumbs(state, m, &e.id, &e.locale).await?);
+    if let Some(a) = moved_from {
+        v["moved_from"] = json!(a);
+    }
     let edit = Action::Update {
         collection: &m.name,
         owner: &e.created_by,

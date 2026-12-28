@@ -9,6 +9,7 @@ pub mod admin_ui;
 pub mod auth;
 mod body;
 mod changes;
+mod compression;
 mod content_types;
 mod entry_json;
 mod error;
@@ -251,6 +252,7 @@ pub fn router(state: AppState) -> Router {
         ))
         .layer(axum::middleware::from_fn_with_state(state.clone(), content_writes))
         .layer(axum::middleware::from_fn(private_responses))
+        .layer(compression::layer())
         .with_state(state)
 }
 

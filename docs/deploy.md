@@ -115,6 +115,9 @@ location / {
 }
 ```
 
+hazel-cms compresses JSON and the admin itself (gzip), so the proxy need not. To leave it to the proxy, do not pass
+the browser's `Accept-Encoding` on (nginx: `proxy_set_header Accept-Encoding "";`), and keep `text/event-stream` out of it.
+
 With a mount point (`cms.base_path = "/cms"`), forward that prefix unchanged.
 
 hazel-cms has no rate limits of its own. On a public address, limit requests per client at the

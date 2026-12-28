@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
-use hazel_cms_core::Model;
+use hazel_cms_core::{Entry, Model};
 use hazel_cms_store::Lookup;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
@@ -108,6 +108,35 @@ pub async fn collection(
     Ok(json_with_etag(&headers, &json!({ "items": items, "next": next })))
 }
 
+/// A published entry in the first language of the request that has one. An address nothing is published at any more
+/// leads to the entry that was there last, wherever it is now; then the address is returned, too.
+pub(crate) async fn find_published<'a>(
+    state: &AppState,
+    m: &Model,
+    lookup: Lookup<'a>,
+    lp: &LocaleParams,
+) -> Result<Option<(Entry, Option<&'a str>)>, ApiError> {
+    let address = match lookup {
+        Lookup::PublishedPath(a) | Lookup::PublishedSlug(a) => Some(a),
+        _ => None,
+    };
+    let find = async |locale: &str, lookup: Lookup<'_>| {
+        let found = state.store().get_entry(m.key(), locale, lookup).await?;
+        Ok::<_, ApiError>(found.filter(|e| e.published.is_some()))
+    };
+    for locale in lp.chain(state, m)? {
+        if let Some(e) = find(&locale, lookup).await? {
+            return Ok(Some((e, None)));
+        }
+        if let Some(a) = address
+            && let Some(e) = find(&locale, Lookup::OldAddress(a)).await?
+        {
+            return Ok(Some((e, Some(a))));
+        }
+    }
+    Ok(None)
+}
+
 async fn one(
     state: &AppState,
     headers: &HeaderMap,
@@ -138,18 +167,8 @@ async fn one(
         return Ok(r);
     }
     // The requested language, then (with `fallback=true`) the default one.
-    let mut found = None;
-    for locale in lp.chain(state, m)? {
-        found = state
-            .store()
-            .get_entry(m.key(), &locale, lookup)
-            .await?
-            .filter(|e| e.published.is_some());
-        if found.is_some() {
-            break;
-        }
-    }
-    let e = found.ok_or_else(|| {
+    let found = find_published(state, m, lookup, lp).await?;
+    let (e, moved_from) = found.ok_or_else(|| {
         ApiError::not_found(if m.is_singleton() {
             "not published"
         } else {
@@ -165,6 +184,9 @@ async fn one(
             serde_json::to_value(crate::tree::breadcrumbs(state, m, &id, &e.locale).await?).expect("serializes");
     }
     add_locales(state, m, std::slice::from_mut(&mut v), true).await?;
+    if let Some(a) = moved_from {
+        v["moved_from"] = json!(a);
+    }
     Ok(json_with_etag(headers, &v))
 }
 

@@ -7,6 +7,9 @@
   <meta name="color-scheme" content="light dark">
   <meta name="robots" content="noindex">
   <title data-sn-text="title ? title + ' · hazel-cms' : 'hazel-cms'">hazel-cms</title>
+  <!-- Pages fade into each other (temper's stylesheet says so, too). Said here as well, since a page whose styles are worked
+       out before the stylesheet has arrived would call its fade off, with an error. -->
+  <style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="../style.css">
 </head>

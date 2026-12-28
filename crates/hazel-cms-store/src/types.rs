@@ -181,6 +181,9 @@ pub enum Lookup<'a> {
     PublishedSlug(&'a str),
     /// A published entry by the tree path it was published at.
     PublishedPath(&'a str),
+    /// A published entry by a path (trees) or slug (other collections) it was published at before. Where
+    /// several were, the last one.
+    OldAddress(&'a str),
     /// The only entry of a singleton.
     Singleton,
 }

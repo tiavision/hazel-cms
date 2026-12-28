@@ -488,8 +488,8 @@ without a server.
 |---|---|
 | `GET /api/v1/{collection}` | A page of published entries. `limit`, `cursor`, `sort=-published_at`, `fields=a,b`, `filter[field]=value` (array fields: contains), `filter[field][after]=…` / `[before]=…` on numbers, dates and times (`now`, `today` and dates in the configured `time_zone`), `upcoming=starts_at[,ends_at]` / `past=…` (an entry is upcoming until its end, or without one until the end of the day it starts; soonest / latest first). |
 | `GET /api/v1/{collection}/{id}` | One entry. |
-| `GET /api/v1/{collection}/by-slug/{slug}` | One entry of a flat collection. |
-| `GET /api/v1/{tree}/by-path?path=guides/setup` | One entry of a tree. |
+| `GET /api/v1/{collection}/by-slug/{slug}` | One entry of a flat collection, also by a slug it had before ([Old addresses](#old-addresses)). |
+| `GET /api/v1/{tree}/by-path?path=guides/setup` | One entry of a tree, also by a path it had before ([Old addresses](#old-addresses)). |
 | `GET /api/v1/{singleton}` | A singleton. |
 | `GET /api/v1/{tree}/tree?root=&depth=` | Ids, titles, paths and positions of published pages, for navigation. |
 | `GET /api/v1/{tree}/{id}/children` | A page's published children, in order. |
@@ -501,7 +501,7 @@ without a server.
 | `GET /api/v1/events?collections=a,b` | Server-sent events: publish, unpublish and delete of public content ([Live updates](#live-updates)). |
 
 Lists return `{ "items": [...], "next": "<cursor>" | null }`. Responses carry an `ETag` and
-honour `If-None-Match`.
+honour `If-None-Match`. JSON and the admin are sent compressed (gzip) to clients that accept it.
 
 **Admin API** (`/admin/api`)
 
@@ -533,6 +533,27 @@ that others link to answers 409 `entry_linked` with the list, unless `?force=tru
 Writes take `If-Match: <rev>` (entry responses send `ETag: "<rev>"`); a stale revision returns
 409 with the current entry. Invalid bodies return 422 with
 `errors: [{ "path": "/data/title", "message": "..." }]`, paths as JSON Pointers into the body.
+
+### Old addresses
+
+The CMS remembers where an entry was published before it was renamed, moved or taken offline, in each language. When nothing
+is published at an address any more, `by-path` and `by-slug` return the entry that was there last, with its current `path` or
+`slug` and the address you asked for as `moved_from`:
+
+```json
+{ "id": "01J…", "path": "docs/setup", "moved_from": "guides/setup", "data": { "…": "…" } }
+```
+
+The redirect itself is up to your site, which knows its URLs. Where a server renders the pages, answer with a 301 to the
+current address when `moved_from` is there; in the browser, replace the address, as the
+[example site](examples/site/page.html) does. A site that ignores the field shows the page at both addresses.
+
+- Pages below a renamed or moved page are found at their old addresses, too.
+- What is published at an address now always comes first. An entry that is not published is a 404 at each of its addresses.
+- An entry restored from the [trash](#trash) has its old addresses again once it is published. Deleted for good, it loses them.
+- The same goes for [pages for signed-in people](#pages-for-signed-in-people), with the rights they have there.
+- It starts with this version: earlier renames are not known. Exports do not contain old addresses. Redirects between any other
+  two URLs belong to your site or its proxy.
 
 ### Pages for signed-in people
 

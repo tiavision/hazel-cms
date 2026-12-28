@@ -18,6 +18,13 @@ section here says what to do. Patch versions do not.
   a draft with its old id. Entries deleted before this version are not in it.
 - **What changes for you:** a deleted entry stays in the database for 30 days, and keeps the files it uses from being deleted as
   unused. `trash_days` (in Rust: `CmsBuilder::trash_days`) sets another number, 0 for keeping it until someone deletes it for good.
+- Addresses that entries had before still work: `by-path` and `by-slug` return an entry that was renamed or moved, or whose parent
+  was, under the address it was published at before, with that address as `moved_from`, so that your site can redirect.
+  It starts with this version. **What changes for you:** such an address was a 404. A site that does not look at `moved_from` shows the
+  page there, too. See "Old addresses" in the README.
+- JSON and the admin are sent compressed (gzip) to clients that accept it. Files and event streams are not.
+- Admin: going from page to page keeps its fade, and logs no error, when the stylesheet arrives late.
+- For a `Store` of your own: `Lookup` has the new variant `OldAddress`. It may find nothing.
 - For a `Store` of your own: `delete_entry` takes an `EntryDelete`, and `list_trash`, `get_trashed`, `restore_entry`,
   `delete_trashed` and `prune_trash` are new, as is `StoreError::Exists`.
 
