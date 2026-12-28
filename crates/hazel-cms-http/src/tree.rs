@@ -15,10 +15,9 @@ use utoipa::ToSchema;
 use crate::admin::{collection_api, entry_response, load, store_error};
 use crate::auth::{Access, Action, PublicAccess};
 use crate::body::{if_match, json_body};
-use crate::entry_json::public_entry;
 use crate::error::ApiError;
 use crate::listing;
-use crate::locales::{LocaleParams, add_locales};
+use crate::locales::LocaleParams;
 use crate::public::{json_with_etag, public_model};
 use crate::state::AppState;
 
@@ -323,15 +322,11 @@ pub async fn public_children(
         .ok_or_else(|| ApiError::not_found("no such published entry"))?;
     parsed.query.parent = Some(parent.id);
     let opts = crate::wiki::ViewOptions::parse(Some(&raw))?;
+    let related = crate::related::parse(&state, &m, true, Some(&raw))?;
     let page = state.store().list_entries(&parsed.query).await?;
     let sources: Vec<&hazel_cms_core::Entry> = page.items.iter().filter(|e| e.published.is_some()).collect();
-    let items: Vec<Value> = sources
-        .iter()
-        .filter_map(|e| public_entry(&m, e, parsed.fields.as_deref()))
-        .collect();
-    let mut items = crate::public::with_published_relations(&state, &m, items).await?;
-    crate::wiki::decorate(&state, &m, &sources, &mut items, opts).await?;
-    add_locales(&state, &m, &mut items, true).await?;
+    let mut items = crate::public::show(&state, None, &m, &sources, parsed.fields.as_deref(), opts).await?;
+    crate::related::add_related(&state, None, &m, &sources, &mut items, &related, opts).await?;
     let next = page.next.map(|p| listing::encode_cursor(&parsed.sort, &p));
     Ok(json_with_etag(&headers, &json!({ "items": items, "next": next })))
 }

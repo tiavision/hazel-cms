@@ -1,10 +1,10 @@
-<!-- The start page: the home page chosen in the settings, or the list of top pages. -->
+<!-- The start page: the home page chosen in the settings (they come with it: `related`), or the list of top pages. -->
 <site-layout data-sn-path="/" data-sn-with="{ title: null }">
-  <sn-resource name="home" src="/api/v1/pages/{settings?.data.home_page}?md=tree" when="settings?.data.home_page"></sn-resource>
-  <template data-sn-if="home">
+  <sn-resource name="start" src="/api/v1/settings?related=home_page&md=tree"></sn-resource>
+  <template data-sn-if="start?.related?.home_page">
     <article data-tm-prose>
-      <h1 data-sn-text="home.data.title"></h1>
-      <md-doc data-sn-with="{ doc: home.md?.body ?? null }"></md-doc>
+      <h1 data-sn-text="start.related.home_page.data.title"></h1>
+      <md-doc data-sn-with="{ doc: start.related.home_page.md?.body ?? null }"></md-doc>
     </article>
   </template>
   <template data-sn-else>

@@ -23,6 +23,9 @@ section here says what to do. Patch versions do not.
   It starts with this version. **What changes for you:** such an address was a 404. A site that does not look at `moved_from` shows the
   page there, too. See "Old addresses" in the README.
 - JSON and the admin are sent compressed (gzip) to clients that accept it. Files and event streams are not.
+- An entry can come with the entries it points to, in one request: `?related=author,topics` names relation fields (or a blocks field, for
+  the relations in its items), and the answer has their entries in `related`. It works wherever published entries come back, in lists
+  too, and leaves out what the caller could not read on its own. See "Related entries" in the README.
 - Admin: going from page to page keeps its fade, and logs no error, when the stylesheet arrives late.
 - For a `Store` of your own: `Lookup` has the new variant `OldAddress`. It may find nothing.
 - For a `Store` of your own: `delete_entry` takes an `EntryDelete`, and `list_trash`, `get_trashed`, `restore_entry`,

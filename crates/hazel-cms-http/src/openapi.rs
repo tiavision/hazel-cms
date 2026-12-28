@@ -4,6 +4,8 @@
 //! with utoipa. The collection parts are generated from each model's JSON Schema, which
 //! OpenAPI 3.1 accepts as is; `x-cms-*` keywords pass through.
 
+use std::collections::BTreeMap;
+
 use hazel_cms_core::model::pascal_case;
 use hazel_cms_core::{Model, ModelKind, Models, PageType, blocks};
 use serde_json::{Map, Value, json};
@@ -19,6 +21,7 @@ use crate::error::{ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody,
 use crate::events::ContentEventBody;
 use crate::listing::MAX_LIMIT;
 use crate::media::{MediaBody, MediaInUseBody, MediaList, MediaUpdate, MediaUpload, MediaUsage, MediaUseBody};
+use crate::related;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -527,6 +530,137 @@ fn with_view_schema(m: &Model, mut s: Value) -> Value {
     s
 }
 
+/// The component name of an entry of `m` in the `related` of another. In the admin spec (not `public`) the plain names are
+/// the drafts', so there it is a kind of the view `Page`.
+fn related_name(m: &Model, public: bool) -> String {
+    format!("{}{}Related", m.type_name(), if public { "" } else { "Page" })
+}
+
+/// Adds `related` to the entry schema of a model with relations (through `oneOf`): per field the entries it points to.
+fn with_related(models: &Models, m: &Model, public: bool, mut s: Value) -> Value {
+    let relations = related::relations(models, m, public);
+    if relations.is_empty() {
+        return s;
+    }
+    if let Some(Value::Array(variants)) = s.get_mut("oneOf") {
+        for v in variants.iter_mut() {
+            *v = with_related(models, m, public, v.take());
+        }
+        return s;
+    }
+    let shape = |schema: &Value, target: &Model| {
+        let one = schema_ref(&related_name(target, public));
+        if schema.get("x-cms-relation").is_some() {
+            one
+        } else {
+            json!({ "type": "array", "items": one })
+        }
+    };
+    let mut fields = Map::new();
+    for f in &m.fields {
+        if let Some((_, _, t)) = relations.iter().find(|(name, sub, _)| *name == f.name && sub.is_none()) {
+            fields.insert(f.name.clone(), shape(&f.schema, t));
+        }
+    }
+    // A blocks field: per item, the entries of its relation fields, or null.
+    for f in m.blocks_fields() {
+        let mut subs: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
+        for k in blocks::kinds(&f.schema).unwrap_or_default() {
+            for (sub, schema) in k.fields() {
+                let target = [Some(schema), schema.get("items")]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|s| s.get("x-cms-relation")?.as_str());
+                let relation =
+                    |r: &&related::Relation| r.0 == f.name && r.1 == Some(sub) && Some(r.2.name.as_str()) == target;
+                if let Some((_, _, t)) = relations.iter().find(relation) {
+                    let shape = shape(schema, t);
+                    let shapes = subs.entry(sub).or_default();
+                    if !shapes.contains(&shape) {
+                        shapes.push(shape);
+                    }
+                }
+            }
+        }
+        if subs.is_empty() {
+            continue;
+        }
+        // Kinds of blocks may use one name for relations to different collections.
+        let properties: Map<String, Value> = subs
+            .into_iter()
+            .map(|(sub, mut shapes)| {
+                let shape = if shapes.len() == 1 {
+                    shapes.remove(0)
+                } else {
+                    json!({ "anyOf": shapes })
+                };
+                (sub.to_owned(), shape)
+            })
+            .collect();
+        fields.insert(
+            f.name.clone(),
+            json!({
+                "type": "array",
+                "description": "One entry per item: the entries its fields point to, or null when there are none.",
+                "items": { "type": ["object", "null"], "properties": properties, "additionalProperties": false },
+            }),
+        );
+    }
+    s["properties"]["related"] = json!({
+        "type": "object",
+        "description": "With `related=`: the entries the named fields point to, as reading them one by one returns them. An entry that is not published, or that the caller may not read, is left out.",
+        "properties": fields,
+        "additionalProperties": false,
+    });
+    s
+}
+
+/// Registers what [`with_related`] refers to: an entry schema for each collection that `sources` relate to.
+fn related_components<'a>(
+    schemas: &mut Value,
+    models: &Models,
+    sources: impl Iterator<Item = &'a Model>,
+    public: bool,
+) {
+    let (view, kind) = if public { ("", "Data") } else { ("Page", "PageData") };
+    for m in sources {
+        for (_, _, t) in related::relations(models, m, public) {
+            let name = related_name(t, public);
+            if schemas.get(&name).is_some() {
+                continue;
+            }
+            // Public collections and trees have these already.
+            let make = if public { public_data } else { page_data };
+            block_components(schemas, t, view, true);
+            schemas[data_name(t, None, kind)] = make(t, None);
+            type_data(schemas, t, kind, make);
+            schemas[&name] = by_type(t, |ty| {
+                let data = schema_ref(&data_name(t, ty, kind));
+                if public && t.is_scoped() {
+                    shared_entry_schema(t, data)
+                } else {
+                    public_entry_schema(t, data, false)
+                }
+            });
+        }
+    }
+}
+
+/// `related=` for a model with relations.
+fn related_param(models: &Models, m: &Model, public: bool) -> Option<Value> {
+    let fields = related::related_fields(models, m, public);
+    if fields.is_empty() {
+        return None;
+    }
+    let alt = fields.iter().map(|f| regex_escape(f)).collect::<Vec<_>>().join("|");
+    Some(json!({
+        "name": "related",
+        "in": "query",
+        "description": format!("Comma-separated fields whose related entries to return in full, in `related`: {}.", fields.join(", ")),
+        "schema": { "type": "string", "pattern": format!("^({alt})(,({alt}))*$") },
+    }))
+}
+
 /// A page as `by-path` returns it to a signed-in person: published, plus what matters only to them.
 fn page_schema(m: &Model, data: Value) -> Value {
     let mut s = public_entry_schema(m, data, true);
@@ -664,6 +798,8 @@ fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locale
             (t.clone(), admin),
             (format!("{t}ListItem"), admin),
             (format!("{t}Page"), false),
+            (related_name(m, true), false),
+            (related_name(m, false), false),
         ] {
             if let Some(s) = schemas.get_mut(&name) {
                 localize_entry(s, locales, admin);
@@ -725,15 +861,19 @@ fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locale
     }
 }
 
-/// `links=raw` and `md=tree` for a model with Markdown fields.
-fn view_params(m: &Model) -> Vec<Value> {
-    if !m.has_markdown() {
-        return vec![];
+/// `links=raw` and `md=tree` for a model with Markdown fields, or with relations to one, and `related=`.
+fn view_params(models: &Models, m: &Model, public: bool) -> Vec<Value> {
+    let related = related_param(models, m, public);
+    let mut relations = related::relations(models, m, public).into_iter();
+    if !m.has_markdown() && !relations.any(|(_, _, t)| t.has_markdown()) {
+        return related.into_iter().collect();
     }
-    vec![
+    let mut params = vec![
         json!({ "name": "links", "in": "query", "description": "`raw` keeps `entry:` links in Markdown as stored.", "schema": { "type": "string", "enum": ["raw"] } }),
         json!({ "name": "md", "in": "query", "description": "`tree` adds `md`: the Markdown fields as parsed trees.", "schema": { "type": "string", "enum": ["tree"] } }),
-    ]
+    ];
+    params.extend(related);
+    params
 }
 
 fn force_param() -> Value {
@@ -989,9 +1129,10 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
         block_components(schemas, m, "", true);
         schemas[format!("{t}Data")] = public_data(m, None);
         type_data(schemas, m, "Data", public_data);
-        schemas[&t] = by_type(m, |ty| {
+        let entry = by_type(m, |ty| {
             public_entry_schema(m, schema_ref(&data_name(m, ty, "Data")), true)
         });
+        schemas[&t] = with_related(models, m, true, entry);
         let base = format!("/api/v1/{}", m.name);
         let paths = &mut paths;
         if m.kind == ModelKind::Singleton {
@@ -1006,9 +1147,10 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
         }
         schemas[format!("{t}Fields")] = partial_data(m, None);
         type_data(schemas, m, "Fields", partial_data);
-        schemas[format!("{t}ListItem")] = by_type(m, |ty| {
+        let item = by_type(m, |ty| {
             public_entry_schema(m, schema_ref(&data_name(m, ty, "Fields")), false)
         });
+        schemas[format!("{t}ListItem")] = with_related(models, m, true, item);
         schemas[format!("{t}List")] = list_schema(schema_ref(&format!("{t}ListItem")));
         let mut params = list_params(m, false);
         params.push(param_ref("IfNoneMatch"));
@@ -1105,7 +1247,8 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
         block_components(&mut schemas, m, "", true);
         schemas[format!("{t}Data")] = public_data(m, None);
         type_data(&mut schemas, m, "Data", public_data);
-        schemas[&t] = by_type(m, |ty| shared_entry_schema(m, schema_ref(&data_name(m, ty, "Data"))));
+        let entry = by_type(m, |ty| shared_entry_schema(m, schema_ref(&data_name(m, ty, "Data"))));
+        schemas[&t] = with_related(models, m, true, entry);
         paths[format!("/api/v1/{}/{{id}}", m.name)]["get"] = json!({
             "operationId": format!("get{t}"),
             "summary": format!("Get one of {} that was made public, by id", m.label),
@@ -1115,8 +1258,15 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
             "responses": get_responses(ok_json("The entry", schema_ref(&t), true)),
         });
     }
-    // `links=raw` and `md=tree` wherever entries come back.
-    for m in models.iter().filter(|m| m.public || m.is_shareable()) {
+    let readable = || {
+        models
+            .iter()
+            .map(|m| m.as_ref())
+            .filter(|m| m.public || m.is_shareable())
+    };
+    related_components(&mut schemas, models, readable(), true);
+    // `links=raw`, `md=tree` and `related=` wherever entries come back.
+    for m in readable() {
         let base = format!("/api/v1/{}", m.name);
         for p in [
             base.clone(),
@@ -1125,7 +1275,7 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
             format!("{base}/by-path"),
             format!("{base}/by-slug/{{slug}}"),
         ] {
-            let view = view_params(m);
+            let view = view_params(models, m, true);
             if view.is_empty() {
                 continue;
             }
@@ -1478,7 +1628,8 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             block_components(schemas, m, "Page", true);
             schemas[format!("{t}PageData")] = page_data(m, None);
             type_data(schemas, m, "PageData", page_data);
-            schemas[format!("{t}Page")] = by_type(m, |ty| page_schema(m, schema_ref(&data_name(m, ty, "PageData"))));
+            let page = by_type(m, |ty| page_schema(m, schema_ref(&data_name(m, ty, "PageData"))));
+            schemas[format!("{t}Page")] = with_related(models, m, false, page);
             let description = if m.is_scoped() {
                 "For a site for signed-in people, with the person's session: the published copy, also for who may edit the page. Links lead to the published pages of the same space, and of every shared collection the person may read."
             } else {
@@ -1489,7 +1640,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 "description": "Slugs from the root joined by `/`, e.g. `guides/setup/linux`.",
                 "schema": { "type": "string" },
             })];
-            params.extend(view_params(m));
+            params.extend(view_params(models, m, false));
             paths[format!("/admin/api/collections/{}/by-path", m.name)]["get"] = json!({
                 "operationId": format!("get{t}ByPath"),
                 "summary": format!("Get one of the published {} by path, ready to show on a site", m.label),
@@ -1534,6 +1685,8 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             });
         }
     }
+    let trees = models.iter().map(|m| m.as_ref()).filter(|m| m.is_tree());
+    related_components(&mut schemas, models, trees, false);
     if models.iter().any(|m| m.is_tree()) {
         schemas["Breadcrumb"] = component::<crate::tree::Breadcrumb>();
         schemas["LinkInfo"] = component::<crate::wiki::LinkInfo>();
