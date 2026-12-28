@@ -4,7 +4,7 @@ import { API } from './base';
 import { insertMarkdown } from '@tiavision/sinter-richtext';
 import { discardLive as discard, LiveError, type LiveSession } from '../live/src/index';
 import { sessionOf } from './live';
-import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Comparison, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles } from './model';
+import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Comparison, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles, type TreeNode } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -50,6 +50,24 @@ const ifMatch = (rev: number | null) => (rev == null ? csrf : { ...csrf, 'If-Mat
 export async function createEntry(collection: string, data: object, parentId: string | null, message: string, type: string, locale: string, space: string, ctx: Ctx): Promise<Saved> {
   const body = { data, ...(parentId ? { parent_id: parentId } : {}), ...(type ? { type } : {}), ...withMessage(message) };
   return (await ctx.request(`${API}/collections/${enc(collection)}/entries${query({ locale, space })}`, { method: 'POST', body, headers: csrf })) as Saved;
+}
+
+/** The pages offered as templates: those directly below the page at `path`; none where there is no such page. */
+export async function templates(collection: string, path: string, locale: string, space: string, ctx: Ctx): Promise<TreeNode[]> {
+  try {
+    const url = `${API}/collections/${enc(collection)}/tree${query({ root: path, depth: '1', locale, space })}`;
+    return ((await ctx.request(url)) as { items: TreeNode[] }).items;
+  } catch (e) {
+    if ((e as Failure).status == 404) return [];
+    throw e;
+  }
+}
+
+/** The template `id` of `list`, in the language it is listed in; null for a blank page. */
+export async function template(collection: string, list: readonly TreeNode[], id: string, space: string, ctx: Ctx): Promise<Saved | null> {
+  if (!id) return null;
+  const locale = list.find((n) => n.id == id)?.locale ?? '';
+  return (await ctx.request(`${API}/collections/${enc(collection)}/entries/${enc(id)}${query({ locale, space })}`)) as Saved;
 }
 
 /** Saves the changed fields of a draft (`{ data, parent_id? }`); 409 when someone saved since `rev`. */

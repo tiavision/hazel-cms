@@ -545,6 +545,17 @@ impl Model {
                 return Err(err(format!("`{key}` must be a URL pattern such as `/wiki/{{path}}`")));
             }
         }
+        if let Some(v) = schema.get("x-cms-templates") {
+            if kind != ModelKind::Tree {
+                return Err(err("`x-cms-templates` is for models of `kind: tree`".into()));
+            }
+            if v.as_str().is_none_or(|p| p.trim_matches('/').is_empty()) {
+                return Err(err(
+                    "`x-cms-templates` must be the path of the page that holds the templates, such as `/templates`"
+                        .into(),
+                ));
+            }
+        }
         if let Some(url) = schema.get("x-cms-share-url").and_then(Value::as_str) {
             if !personal && !spaces {
                 return Err(err(
@@ -1657,6 +1668,26 @@ default_type: page
             "spaces: true\npublic: true",
             "spaces: 1",
             "spaces: true\nx-cms-url: '/w/{path}'",
+        ] {
+            assert!(m(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn templates_are_below_a_page_of_a_tree() {
+        let m = |extra: &str| {
+            Model::from_yaml(
+                "wiki",
+                &format!(
+                    "title_field: t\nslug_field: s\nfields: {{ t: {{ type: string }}, s: {{ type: string }} }}\n{extra}"
+                ),
+            )
+        };
+        assert!(m("kind: tree\nx-cms-templates: /team/templates").is_ok());
+        for bad in [
+            "x-cms-templates: /templates",
+            "kind: tree\nx-cms-templates: true",
+            "kind: tree\nx-cms-templates: /",
         ] {
             assert!(m(bad).is_err(), "{bad}");
         }

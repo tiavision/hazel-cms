@@ -423,6 +423,32 @@ describe('page types', () => {
     expect(cms.patchBody(changed.draft, changed.base, '', '', changed.type, changed.baseType)).toEqual({ data: {}, type: 'runbook' });
   });
 
+  test('a new page starts from a template, and keeps what was typed', () => {
+    const model = { ...typed, slug_field: 'slug' };
+    const template = (type: string, data: object) =>
+      ({ id: 't', rev: 1, status: 'draft', changed: false, type, parent_id: 'templates', data: { title: 'T', slug: 't', ...data } }) as cms.SavedLike;
+    const blank = { ...cms.newForm('p', 'page'), draft: { title: 'Mine' } };
+    const a = cms.startedForm(blank, template('runbook', { owner: 'ops', body: 'Steps' }), model);
+    expect(a).toMatchObject({ entry: null, parent: 'p', type: 'runbook', draft: { title: 'Mine', owner: 'ops', body: 'Steps' } });
+    expect(a.draft).not.toHaveProperty('slug');
+    // Another template replaces the first one's values, not the person's.
+    const edited = { ...a, draft: { ...a.draft, body: 'My steps' } };
+    const b = cms.startedForm(edited, template('page', { body: 'Notes' }), model);
+    expect(b.type).toBe('page');
+    expect(b.draft).toEqual({ title: 'Mine', body: 'My steps' });
+    // Back to a blank page.
+    expect(cms.startedForm(a, null, model, 'page')).toMatchObject({ type: 'page', draft: { title: 'Mine' }, base: {} });
+    // Nothing typed yet: nothing to lose by leaving.
+    expect(cms.formDirty(cms.startedForm(cms.newForm('p', 'page'), template('page', { body: 'Notes' }), model))).toBe(false);
+  });
+
+  test('templates are named by path, in trees only', () => {
+    const at = (kind: string, schema: object) => cms.templatesPath({ name: 'm', label: 'M', kind, schema: { ...schema } });
+    expect(at('tree', { 'x-cms-templates': '/team/templates/' })).toBe('team/templates');
+    expect(at('tree', {})).toBe('');
+    expect(at('collection', { 'x-cms-templates': '/templates' })).toBe('');
+  });
+
   test('type and parent errors land on their fields', () => {
     const e = cms.formErrors({ status: 422, body: { errors: [{ path: '/type', message: 'no' }, { path: '/parent_id', message: 'not here' }] }, message: '' });
     expect(e.fields).toEqual({ type: 'no', parent_id: 'not here' });

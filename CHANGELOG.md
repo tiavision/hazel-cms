@@ -22,6 +22,8 @@ section here says what to do. Patch versions do not.
   was, under the address it was published at before, with that address as `moved_from`, so that your site can redirect.
   It starts with this version. **What changes for you:** such an address was a 404. A site that does not look at `moved_from` shows the
   page there, too. See "Old addresses" in the README.
+- New pages can start from a template. Name a page in the model of a tree, `x-cms-templates: /templates`: the pages directly
+  below it are offered under "Start from" when someone creates a page in the admin. See "Wiki" in the README.
 - JSON and the admin are sent compressed (gzip) to clients that accept it. Files and event streams are not.
 - An entry can come with the entries it points to, in one request: `?related=author,topics` names relation fields (or a blocks field, for
   the relations in its items), and the answer has their entries in `related`. It works wherever published entries come back, in lists

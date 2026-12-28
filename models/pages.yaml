@@ -10,6 +10,8 @@ list:
 # Site URLs for links between pages, and for links to pages that are missing or unpublished.
 x-cms-url: /wiki/{path}
 x-cms-missing-url: "#missing"
+# The pages directly below this one are offered as templates for new pages.
+x-cms-templates: /templates
 # A wiki keeps its whole history.
 x-cms-revisions: all
 fields:

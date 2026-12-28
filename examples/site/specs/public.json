@@ -3,7 +3,7 @@
   "info": {
     "title": "hazel-cms public API",
     "description": "Published content. Lists use cursor pagination; responses carry an ETag.",
-    "version": "8514cd5bc6d85138",
+    "version": "d9db2e0188566174",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -1835,10 +1835,11 @@
         },
         "x-cms-missing-url": "#missing",
         "x-cms-url": "/wiki/{path}",
+        "x-cms-templates": "/templates",
         "x-cms-revisions": "all"
       },
       "PagesPageData": {
-        "x-cms-url": "/wiki/{path}",
+        "x-cms-templates": "/templates",
         "title": "Page",
         "description": "Wiki pages, arranged as a tree.",
         "type": "object",
@@ -1909,10 +1910,11 @@
           ],
           "sort": "path"
         },
-        "x-cms-missing-url": "#missing"
+        "x-cms-missing-url": "#missing",
+        "x-cms-url": "/wiki/{path}"
       },
       "PagesRunbookData": {
-        "x-cms-url": "/wiki/{path}",
+        "x-cms-templates": "/templates",
         "title": "Runbook",
         "description": "Wiki pages, arranged as a tree.",
         "type": "object",
@@ -2009,7 +2011,8 @@
           ],
           "sort": "path"
         },
-        "x-cms-missing-url": "#missing"
+        "x-cms-missing-url": "#missing",
+        "x-cms-url": "/wiki/{path}"
       },
       "Pages": {
         "oneOf": [
@@ -2378,10 +2381,11 @@
           "sort": "path"
         },
         "x-cms-missing-url": "#missing",
-        "x-cms-url": "/wiki/{path}"
+        "x-cms-url": "/wiki/{path}",
+        "x-cms-templates": "/templates"
       },
       "PagesPageFields": {
-        "x-cms-url": "/wiki/{path}",
+        "x-cms-templates": "/templates",
         "title": "Page",
         "description": "The entry data. With `fields`, only the named fields.",
         "type": "object",
@@ -2437,7 +2441,7 @@
             "x-cms-widget": "tags"
           }
         },
-        "x-cms-missing-url": "#missing",
+        "x-cms-url": "/wiki/{path}",
         "additionalProperties": false,
         "x-cms-kind": "tree",
         "x-cms-title-field": "title",
@@ -2449,10 +2453,11 @@
             "updated_at"
           ],
           "sort": "path"
-        }
+        },
+        "x-cms-missing-url": "#missing"
       },
       "PagesRunbookFields": {
-        "x-cms-url": "/wiki/{path}",
+        "x-cms-templates": "/templates",
         "title": "Runbook",
         "description": "The entry data. With `fields`, only the named fields.",
         "type": "object",
@@ -2533,7 +2538,7 @@
             "x-cms-help": "What to do, in order."
           }
         },
-        "x-cms-missing-url": "#missing",
+        "x-cms-url": "/wiki/{path}",
         "additionalProperties": false,
         "x-cms-kind": "tree",
         "x-cms-title-field": "title",
@@ -2545,7 +2550,8 @@
             "updated_at"
           ],
           "sort": "path"
-        }
+        },
+        "x-cms-missing-url": "#missing"
       },
       "PagesListItem": {
         "oneOf": [

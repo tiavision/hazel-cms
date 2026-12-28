@@ -4,7 +4,7 @@
      Shows the server's validation errors on their fields, takes in what someone else saves meanwhile
      (and lets the person choose where both changed the same), and asks before leaving with unsaved changes. A localized model edits the version in
      the URL's `locale` (the default language without one), switches between languages, and starts a
-     missing language as a copy of another. A page kept in a space is in the URL's `space`, or the personal one
+     missing language as a copy of another. A new page can start from a template (`x-cms-templates`). A page kept in a space is in the URL's `space`, or the personal one
      without it: people there read what is published, and everyone does once it is made public. A viewer (of the space, or of the CMS) gets the values to read, without the form. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
@@ -16,6 +16,8 @@
     <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}?locale={$url.locale || null}" when="singleton"
                  then="form = cms.loadedForm(form, $result, cmsModel)"></sn-resource>
     <sn-resource name="cmsRefs" type="CmsTitles" call="cmsApi.refTitles(cms.refTargets(cmsModel, cmsModels, form.base, form.baseParent), $url.space ?? '')" when="cmsModel"></sn-resource>
+    <sn-resource name="cmsTemplates" type="CmsTreeNode[]" call="cmsApi.templates(model, cms.templatesPath(cmsModel), $url.locale ?? '', $url.space ?? '')"
+                 when="id == 'new' && cms.templatesPath(cmsModel)"></sn-resource>
     <sn-resource name="cmsBacklinks" src="/admin/api/collections/{model}/entries/{id}/backlinks?locale={$url.locale || null}&space={$url.space || null}" select="items" key="id"
                  when="!singleton && id && id != 'new' && cms.hasMarkdown(cmsModel)"></sn-resource>
     <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft))" when="cmsModel"></sn-resource>
@@ -182,6 +184,19 @@
             data-sn-then="form = cms.sentForm(form, $result, cmsModel); errors = cms.NO_ERRORS; message = ''; id == 'new' ? navigate('/__hazel__/admin/c/' + model + '/' + $result.entry.id + cms.pageQuery(cmsModel, $url.locale, $url.space), { replace: true }) : refresh(cmsEntry, cmsSingle)"
             data-sn-catch="errors = cms.formErrors($error, cms.blockNames(cmsModel)); form = cms.refusedForm(form, $error, cmsModel)"
             data-sn-attr="{ hidden: !!cms.notTranslated($meta.cmsEntry.error) }">
+        <template data-sn-if="id == 'new' && !form.entry && cmsTemplates?.length">
+          <label>
+            <span>Start from</span>
+            <select data-sn-call="cmsApi.template(model, cmsTemplates ?? [], $el.value, $url.space ?? '')" data-sn-trigger="change"
+                    data-sn-then="form = cms.startedForm(form, $result, cmsModel, $url.type); errors = cms.NO_ERRORS"
+                    data-sn-catch="errors = cms.formErrors($error)">
+              <option value="">Blank page</option>
+              <template data-sn-for="t in cmsTemplates" data-sn-key="t.id">
+                <option data-sn-attr="{ value: t.id }" data-sn-text="cms.nodeLabel(t)"></option>
+              </template>
+            </select>
+          </label>
+        </template>
         <template data-sn-if="cmsModel?.kind == 'tree'">
           <div data-sn-on-edit="form.parent = String($event.detail ?? '')">
             <cms-field-relation data-sn-with="{ field: cms.parentField(cmsModel), value: form.parent, error: cms.errorFor(errors, 'parent_id'), titles: cmsRefs ?? {}, titleField: cmsModel.title_field ?? null, space: $url.space ?? '' }"></cms-field-relation>
