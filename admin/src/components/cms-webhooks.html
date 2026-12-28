@@ -8,29 +8,28 @@
                  paginate="{ append: { cursor: $item.id }, size: 20, more: 'next' }"></sn-resource>
 
     <div data-tm-layout="row" data-tm-gap="sm">
-      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>
       <h1 data-tm-grow>Webhooks</h1>
       <button type="button" data-tm-icon="plus"
-              data-sn-on-click="sel = null; form = cms.webhookForm(null); error = ''; openDialog('cms-webhook')"><span>New webhook</span></button>
+              data-sn-on-click="sel = null; form = cms.webhookForm(null); error = ''; openDialog('cms-webhook')"><span data-sn-text="m.newWebhook()"></span></button>
     </div>
-    <p data-tm-muted>A webhook POSTs content changes to a URL, for example to rebuild a static site. Each request is
-      signed: <code>X-CMS-Signature</code> holds <code>sha256=</code> and the HMAC-SHA256 of the body with the webhook's secret.</p>
+    <p data-tm-muted><template data-sn-text="m.aWebhookPostsContentChanges()"></template> <code>X-CMS-Signature</code> <template data-sn-text="m.signatureHolds()"></template> <code>sha256=</code> <template data-sn-text="m.andTheHmacSha256Of()"></template></p>
 
     <div role="status">
       <template data-sn-if="secret">
         <div data-tm-callout data-tm-tone="success" data-tm-layout="stack" data-tm-gap="xs">
-          <strong>Copy the signing secret now</strong>
-          <span>It is not shown again. Keep it where the receiving server can check signatures with it.</span>
-          <label><span data-tm-sr-only>Signing secret</span>
+          <strong data-sn-text="m.copyTheSigningSecretNow()"></strong>
+          <span data-sn-text="m.itIsNotShownAgain()"></span>
+          <label><span data-tm-sr-only data-sn-text="m.signingSecret()"></span>
             <input readonly id="cms-webhook-secret" data-sn-attr="{ value: secret }" data-sn-on-focus="$el.select()">
           </label>
-          <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="secret = ''">Done</button>
+          <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="secret = ''" data-sn-text="m.done()"></button>
         </div>
       </template>
     </div>
 
     <table>
-      <thead><tr><th scope="col">Name</th><th scope="col">Sends</th><th scope="col">Status</th><th scope="col"><span data-tm-sr-only>Actions</span></th></tr></thead>
+      <thead><tr><th scope="col" data-sn-text="m.name()"></th><th scope="col" data-sn-text="m.sends()"></th><th scope="col" data-sn-text="m.status()"></th><th scope="col"><span data-tm-sr-only data-sn-text="m.actions()"></span></th></tr></thead>
       <tbody>
         <template data-sn-for="w in cmsWebhooks">
           <tr>
@@ -41,11 +40,11 @@
               </div>
             </td>
             <td data-sn-text="cms.webhookSummary(w, cms.modelLabels(cmsModels))"></td>
-            <td><span data-tm-badge data-sn-attr="{ 'data-tm-tone': w.active ? 'success' : 'neutral' }" data-sn-text="w.active ? 'Active' : 'Paused'"></span></td>
+            <td><span data-tm-badge data-sn-attr="{ 'data-tm-tone': w.active ? 'success' : 'neutral' }" data-sn-text="w.active ? m.active() : m.paused()"></span></td>
             <td>
               <button type="button" data-tm-variant="secondary" data-tm-size="sm"
-                      data-sn-attr="{ 'aria-label': 'Details of ' + w.name }"
-                      data-sn-on-click="sel = w; form = cms.webhookForm(w); error = ''; openDialog('cms-webhook')">Details</button>
+                      data-sn-attr="{ 'aria-label': m.detailsOfWebhook({ name: w.name }) }"
+                      data-sn-on-click="sel = w; form = cms.webhookForm(w); error = ''; openDialog('cms-webhook')" data-sn-text="m.details()"></button>
             </td>
           </tr>
         </template>
@@ -53,14 +52,14 @@
     </table>
     <div role="status">
       <template data-sn-if="$meta.cmsWebhooks.loadedAt && !cmsWebhooks.length && !$meta.cmsWebhooks.loading">
-        <p data-tm-muted>No webhooks yet.</p>
+        <p data-tm-muted data-sn-text="m.noWebhooksYet()"></p>
       </template>
     </div>
 
     <dialog id="cms-webhook" aria-labelledby="cms-webhook-title" closedby="any" data-sn-on-close="sel = null">
       <header>
-        <h2 id="cms-webhook-title" data-sn-text="sel ? sel.name : 'New webhook'"></h2>
-        <button type="button" commandfor="cms-webhook" command="close" aria-label="Close"></button>
+        <h2 id="cms-webhook-title" data-sn-text="sel ? sel.name : m.newWebhook()"></h2>
+        <button type="button" commandfor="cms-webhook" command="close" data-sn-attr="{ 'aria-label': m.close() }"></button>
       </header>
       <div data-tm-layout="stack" data-tm-gap="md">
         <div role="alert">
@@ -70,11 +69,11 @@
           <form id="cms-webhook-save" data-tm-layout="stack" data-tm-gap="sm"
                 data-sn-patch="/admin/api/webhooks/{sel?.id}" data-sn-when="sel" data-sn-body="cms.webhookBody(form)"
                 data-sn-then="form.saved = true; sel = $result; refresh(cmsWebhooks)"
-                data-sn-catch="error = $error.detail ?? $error.message">
+                data-sn-catch="error = cms.saidError($error)">
             <cms-webhook-fields data-sn-with="{ form, models: cmsModels }" data-sn-on-edit="form = $event.detail"></cms-webhook-fields>
             <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
-              <button>Save</button>
-              <span role="status" data-tm-muted data-sn-text="form.saved ? 'Saved.' : ''"></span>
+              <button data-sn-text="m.save()"></button>
+              <span role="status" data-tm-muted data-sn-text="form.saved ? m.saved() : ''"></span>
             </div>
           </form>
         </template>
@@ -82,24 +81,24 @@
           <form id="cms-webhook-create" data-tm-layout="stack" data-tm-gap="sm"
                 data-sn-post="/admin/api/webhooks" data-sn-body="cms.webhookBody(form)"
                 data-sn-then="secret = $result.secret; closeDialog('cms-webhook'); refresh(cmsWebhooks)"
-                data-sn-catch="error = $error.detail ?? $error.message">
+                data-sn-catch="error = cms.saidError($error)">
             <cms-webhook-fields data-sn-with="{ form, models: cmsModels }" data-sn-on-edit="form = $event.detail"></cms-webhook-fields>
-            <button data-tm-self="start">Add webhook</button>
+            <button data-tm-self="start" data-sn-text="m.addWebhook()"></button>
           </form>
         </template>
 
         <template data-sn-if="sel">
           <section data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-deliveries-title">
             <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="wrap">
-              <h3 id="cms-deliveries-title" data-tm-grow>Deliveries</h3>
+              <h3 id="cms-deliveries-title" data-tm-grow data-sn-text="m.deliveries()"></h3>
               <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-tm-icon="send"
                       data-sn-post="/admin/api/webhooks/{sel?.id}/test" data-sn-when="sel"
-                      data-sn-then="refresh(cmsDeliveries)" data-sn-catch="error = $error.message"><span>Send test</span></button>
+                      data-sn-then="refresh(cmsDeliveries)" data-sn-catch="error = cms.saidError($error)"><span data-sn-text="m.sendTest()"></span></button>
               <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="refresh-cw"
-                      data-sn-on-click="refresh(cmsDeliveries)"><span>Refresh</span></button>
+                      data-sn-on-click="refresh(cmsDeliveries)"><span data-sn-text="m.refresh()"></span></button>
             </div>
-            <p data-sn-show="$meta.cmsDeliveries.loading" aria-busy="true">Loading…</p>
-            <ol data-tm-layout="stack" data-tm-gap="xs" role="list" aria-label="Deliveries">
+            <p data-sn-show="$meta.cmsDeliveries.loading" aria-busy="true" data-sn-text="m.loading()"></p>
+            <ol data-tm-layout="stack" data-tm-gap="xs" role="list" data-sn-attr="{ 'aria-label': m.deliveries() }">
               <template data-sn-for="d in cmsDeliveries ?? []">
                 <li data-tm-layout="stack" data-tm-gap="xs">
                   <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
@@ -109,24 +108,24 @@
                     <template data-sn-if="d.status != 'delivered'">
                       <button type="button" data-tm-variant="secondary" data-tm-size="sm"
                               data-sn-post="/admin/api/webhooks/{sel?.id}/deliveries/{d.id}/retry" data-sn-when="sel"
-                              data-sn-then="refresh(cmsDeliveries)" data-sn-catch="error = $error.message">Retry now</button>
+                              data-sn-then="refresh(cmsDeliveries)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.retryNow()"></button>
                     </template>
                   </div>
                   <template data-sn-if="d.error">
                     <small data-tm-tone="danger" data-sn-text="d.error"></small>
                   </template>
                   <details>
-                    <summary>Payload</summary>
+                    <summary data-sn-text="m.payload()"></summary>
                     <pre><code data-sn-text="cms.prettyJson(d.payload)"></code></pre>
                   </details>
                 </li>
               </template>
             </ol>
             <template data-sn-if="$meta.cmsDeliveries.loadedAt && !(cmsDeliveries ?? []).length && !$meta.cmsDeliveries.loading">
-              <p data-tm-muted>Nothing sent yet.</p>
+              <p data-tm-muted data-sn-text="m.nothingSentYet()"></p>
             </template>
             <template data-sn-if="$meta.cmsDeliveries.hasNext">
-              <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsDeliveries, 'next')">Show more</button>
+              <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsDeliveries, 'next')" data-sn-text="m.showMore()"></button>
             </template>
           </section>
         </template>
@@ -135,13 +134,13 @@
         <template data-sn-if="sel">
           <div data-tm-layout="row" data-tm-gap="sm">
             <button type="button" data-tm-variant="ghost" data-tm-icon="lock"
-                    data-sn-confirm="'Replace the signing secret? The receiver must use the new one from now on.'"
+                    data-sn-confirm="m.replaceTheSigningSecretThe()"
                     data-sn-post="/admin/api/webhooks/{sel?.id}/secret" data-sn-when="sel"
-                    data-sn-then="secret = $result.secret; closeDialog('cms-webhook')" data-sn-catch="error = $error.detail ?? $error.message">New secret</button>
+                    data-sn-then="secret = $result.secret; closeDialog('cms-webhook')" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.newSecret()"></button>
             <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
-                    data-sn-confirm="'Delete “' + (sel?.name ?? '') + '” and its delivery log?'"
+                    data-sn-confirm="m.deleteAndItsDeliveryLog({ name: sel?.name ?? '' })"
                     data-sn-delete="/admin/api/webhooks/{sel?.id}" data-sn-when="sel"
-                    data-sn-then="closeDialog('cms-webhook'); refresh(cmsWebhooks)" data-sn-catch="error = $error.message">Delete</button>
+                    data-sn-then="closeDialog('cms-webhook'); refresh(cmsWebhooks)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.deleteIt()"></button>
           </div>
         </template>
       </footer>

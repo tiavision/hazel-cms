@@ -1,20 +1,20 @@
 <!-- The entries whose drafts link to this one (`items`, from `GET …/backlinks`). -->
 <template data-sn-props="{ items: CmsBacklink[]; loaded: boolean }">
   <section data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-backlinks-title">
-    <h2 id="cms-backlinks-title" data-tm-caption>Linked from</h2>
+    <h2 id="cms-backlinks-title" data-tm-caption data-sn-text="m.linkedFrom()"></h2>
     <template data-sn-if="items.length">
       <ul data-tm-list>
         <template data-sn-for="b in items">
           <li data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
             <a data-tm-grow data-sn-href="/__hazel__/admin/c/{b.collection}/{b.id}?space={$url.space || null}" data-sn-text="b.title ?? b.path ?? b.id"></a>
             <template data-sn-if="b.path"><small data-tm-muted data-sn-text="'/' + b.path"></small></template>
-            <template data-sn-if="b.status != 'published'"><span data-tm-badge>Draft</span></template>
+            <template data-sn-if="b.status != 'published'"><span data-tm-badge data-sn-text="m.draft()"></span></template>
           </li>
         </template>
       </ul>
     </template>
     <template data-sn-if="loaded && !items.length">
-      <p data-tm-muted>No other page links here.</p>
+      <p data-tm-muted data-sn-text="m.noOtherPageLinksHere()"></p>
     </template>
   </section>
 </template>

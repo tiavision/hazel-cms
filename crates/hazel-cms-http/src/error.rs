@@ -20,6 +20,10 @@ pub struct FieldErrorBody {
     /// JSON Pointer into the request body, e.g. `/data/title`.
     pub path: String,
     pub message: String,
+    /// What is wrong, for a program that says it in its own words: the schema's keyword (`maxLength`), or a word
+    /// such as `taken`. Not every error has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// 422: the request body does not match the model. One error per failing location.
@@ -112,6 +116,10 @@ impl ApiError {
     pub fn field(path: impl Into<String>, message: impl Into<String>) -> Self {
         Self::validation(vec![FieldError::new(path, message)])
     }
+    /// One failing field, with a code for programs (see [`FieldError::code`]).
+    pub fn coded_field(path: impl Into<String>, code: &str, message: impl Into<String>) -> Self {
+        Self::validation(vec![FieldError::new(path, message).with_code(code)])
+    }
     pub fn conflict(current: Value) -> Self {
         Self {
             status: StatusCode::CONFLICT,
@@ -164,8 +172,12 @@ impl From<StoreError> for ApiError {
             StoreError::LastOwner => ApiError::plain(StatusCode::CONFLICT, "last_owner", e.to_string()),
             StoreError::LastAdmin => ApiError::last_admin(),
             StoreError::Exists => ApiError::plain(StatusCode::CONFLICT, "entry_exists", e.to_string()),
-            StoreError::ParentNotFound => ApiError::field("/parent_id", "no such parent entry in this collection"),
-            StoreError::Cycle => ApiError::field("/parent_id", "an entry cannot be moved below itself"),
+            StoreError::ParentNotFound => {
+                ApiError::coded_field("/parent_id", "not_found", "no such parent entry in this collection")
+            }
+            StoreError::Cycle => {
+                ApiError::coded_field("/parent_id", "below_itself", "an entry cannot be moved below itself")
+            }
             // Conflict and Duplicate need model context; handlers map them first.
             StoreError::Conflict(_) | StoreError::Duplicate(_) => ApiError::internal(e.to_string()),
             other => {

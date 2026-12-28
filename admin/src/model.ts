@@ -1,6 +1,9 @@
 // What the admin reads out of a model's compiled JSON Schema: the fields and how to edit them, the
 // list's columns, and the shapes the API's errors take. Pure functions, tested in test/model.test.ts.
 import { API } from './base';
+import { saidError, saidField } from './errors';
+export { saidError };
+import { getLocale, m } from '@tiaforge-ui/sinter/messages';
 import { mergeText, type RtPlace } from '@tiavision/sinter-richtext';
 import { applied, liveUrl as addressOf, same, type LiveChange, type LiveContent, type LiveCursors, type LivePerson, type LivePlace } from '../live/src/index';
 
@@ -84,6 +87,9 @@ export interface ModelLike {
   schema: { [k: string]: unknown };
 }
 
+/** How dates and numbers are written: as in the page's language. */
+const writing = (english = 'en'): string => (getLocale() == 'de' ? 'de-DE' : english);
+
 type Schema = { [k: string]: unknown };
 
 const str = (v: unknown): string | null => (typeof v == 'string' ? v : null);
@@ -124,7 +130,7 @@ export function fieldsOf(model: ModelLike | null | undefined): Field[] {
     const f = fieldOf(name, p, required.includes(name));
     // A field shared by every language of a localized model says so, as a save changes them all.
     if (!model?.localized || p['x-cms-localized'] !== false) return f;
-    return { ...f, help: [f.help, 'The same in every language: a change here changes all of them.'].filter(Boolean).join(' ') };
+    return { ...f, help: [f.help, m.say.sameInEveryLanguage()].filter(Boolean).join(' ') };
   });
 }
 
@@ -230,10 +236,10 @@ export function fieldsFor(model: ModelLike | null | undefined, type: string | nu
 /** The page type as a select field of the form. */
 export function typeField(model: ModelLike, saved: boolean): Field {
   return {
-    name: 'type', label: 'Page type',
+    name: 'type', label: m.say.pageType(),
     help: [
-      saved ? 'Changing it drops the fields the new type does not have (the history keeps them).' : null,
-      model.localized ? 'A page has the same type in every language.' : null,
+      saved ? m.say.changingDrops() : null,
+      model.localized ? m.say.sameType() : null,
     ].filter(Boolean).join(' ') || null,
     widget: 'select', required: true, type: 'string', multiple: false, minLength: null, maxLength: null, pattern: null,
     min: null, max: null, step: null, choices: typesOf(model).map((t) => ({ value: t.name, label: t.label })), relation: null, media: null, blocks: [],
@@ -269,13 +275,13 @@ export interface Column {
   date: 'datetime' | 'date' | null;
 }
 
-const SYSTEM: { [k: string]: string } = {
-  slug: 'Slug',
-  path: 'Path',
-  status: 'Status',
-  created_at: 'Created',
-  updated_at: 'Updated',
-  published_at: 'Published',
+const SYSTEM: { [k: string]: () => string } = {
+  slug: () => m.say.address(),
+  path: () => m.say.path(),
+  status: () => m.say.status(),
+  created_at: () => m.say.created(),
+  updated_at: () => m.say.updated(),
+  published_at: () => m.say.publishedAt(),
 };
 
 const dateOf = (f: Field): Column['date'] => (f.multiple || (f.widget != 'date' && f.widget != 'datetime') ? null : f.widget);
@@ -294,7 +300,7 @@ export function columnsOf(model: ModelLike | null | undefined): Column[] {
     if (f) return { key, label: f.label, system: false, sortable: !f.multiple && sortableTypes.includes(f.type), date: dateOf(f) };
     const tree = model.kind == 'tree';
     const sortable = key != 'status' && (key != 'path' || tree) && (key != 'slug' || !tree);
-    return { key, label: SYSTEM[key] ?? humanize(key), system: true, sortable, date: key.endsWith('_at') ? 'datetime' : null };
+    return { key, label: SYSTEM[key]?.() ?? humanize(key), system: true, sortable, date: key.endsWith('_at') ? 'datetime' : null };
   });
 }
 
@@ -321,17 +327,17 @@ export interface EntryLike {
 }
 
 /** The text of one cell. Dates are written like `31 Dec 2026, 20:00`. */
-export function cellText(entry: EntryLike, column: Column, locale = 'en-GB'): string {
+export function cellText(entry: EntryLike, column: Column, locale = writing('en-GB')): string {
   const v = column.system ? (entry as unknown as { [k: string]: unknown })[column.key] : entry.data[column.key];
   if (v == null || v === '') return '—';
   if (column.date && typeof v == 'string') return column.date == 'date' ? shortDay(v, locale) : shortDate(v, locale);
   if (Array.isArray(v)) return v.join(', ');
-  if (typeof v == 'boolean') return v ? 'Yes' : 'No';
+  if (typeof v == 'boolean') return v ? m.say.yes() : m.say.no();
   if (typeof v == 'object') return JSON.stringify(v);
   return String(v);
 }
 
-export function shortDate(iso: string, locale = 'en'): string {
+export function shortDate(iso: string, locale = writing()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
@@ -358,8 +364,8 @@ export interface Status {
 
 /** The badge of an entry: draft, published, or published with unpublished changes. */
 export function statusOf(entry: { status: string; changed: boolean }): Status {
-  if (entry.status != 'published') return { label: 'Draft', tone: 'neutral' };
-  return entry.changed ? { label: 'Changed', tone: 'warning' } : { label: 'Published', tone: 'success' };
+  if (entry.status != 'published') return { label: m.say.draft(), tone: 'neutral' };
+  return entry.changed ? { label: m.say.changed(), tone: 'warning' } : { label: m.say.published(), tone: 'success' };
 }
 
 /** The sort to send for a click on a column: ascending first, then descending. */
@@ -493,6 +499,8 @@ export function parseJson(text: string): unknown {
 interface FieldErrorBody {
   path?: string;
   message?: string;
+  /** What is wrong: the schema's keyword, or a word such as `taken`. */
+  code?: string;
 }
 
 export interface FormErrors {
@@ -521,21 +529,21 @@ export function formErrors(
   const add = (name: string, msg: string) => (out.fields[name] = out.fields[name] ? `${out.fields[name]}; ${msg}` : msg);
   if (error.status == 422 && Array.isArray(body.errors)) {
     for (const e of body.errors) {
-      const m = /^\/data\/([^/]+)/.exec(e.path ?? '');
-      const msg = e.message ?? 'Not valid';
+      const found = /^\/data\/([^/]+)/.exec(e.path ?? '');
+      const msg = saidField(e);
       // An item of a blocks field: `steps.2.title`, or `steps.2` for the item itself.
       const b = /^\/data\/([^/]+)\/(\d+)(?:\/([^/]+))?/.exec(e.path ?? '');
       if (b && blockFields.includes(b[1]!)) {
-        const req = /"([^"]+)" is a required property/.exec(msg);
+        const req = /"([^"]+)" is a required property/.exec(e.message ?? '');
         if (b[3]) add(`${b[1]}.${b[2]}.${b[3]}`, msg);
-        else if (req) add(`${b[1]}.${b[2]}.${req[1]}`, 'Required');
+        else if (req) add(`${b[1]}.${b[2]}.${req[1]}`, m.say.required());
         else add(`${b[1]}.${b[2]}`, msg);
-      } else if (m) {
-        const name = m[1]!.replace(/~1/g, '/').replace(/~0/g, '~');
+      } else if (found) {
+        const name = found[1]!.replace(/~1/g, '/').replace(/~0/g, '~');
         out.fields[name] = out.fields[name] ? `${out.fields[name]}; ${msg}` : msg;
       } else if (e.path == '/data' || e.path == '' || !e.path) {
-        const req = /"([^"]+)" is a required property/.exec(msg);
-        if (req) out.fields[req[1]!] = 'Required';
+        const req = /"([^"]+)" is a required property/.exec(e.message ?? '');
+        if (req) out.fields[req[1]!] = m.say.required();
         else out.general.push(msg);
       } else if (e.path == '/type' || e.path == '/parent_id') {
         out.fields[e.path.slice(1)] = msg;
@@ -543,7 +551,7 @@ export function formErrors(
     }
     return out;
   }
-  if (error.status != 409) out.general.push(error.detail || error.message);
+  if (error.status != 409) out.general.push(saidError(error));
   return out;
 }
 
@@ -551,8 +559,8 @@ export function formErrors(
 export function errorText(error: { body: unknown; detail?: string | null; message: string } | null): string {
   if (!error) return '';
   const errs = (error.body as { errors?: FieldErrorBody[] } | null)?.errors;
-  const msgs = Array.isArray(errs) ? errs.map((e) => e.message).filter((m): m is string => !!m) : [];
-  return msgs.length ? msgs.join('; ') : error.detail || error.message;
+  const msgs = Array.isArray(errs) ? errs.filter((e) => e.message).map(saidField) : [];
+  return msgs.length ? msgs.join('; ') : saidError(error);
 }
 
 /** What a failed request says. */
@@ -615,7 +623,7 @@ export function describedBy(field: Field, error: string | null): string | null {
 /** A tree's parent picker: a relation to the same collection. */
 export function parentField(model: ModelLike): Field {
   return {
-    name: 'parent_id', label: 'Parent', help: 'The page this one sits under. Empty for the top level.', widget: 'relation',
+    name: 'parent_id', label: m.say.parent(), help: m.say.parentHelp(), widget: 'relation',
     required: false, type: 'string', multiple: false, minLength: null, maxLength: null, pattern: null, min: null, max: null,
     step: null, choices: [], relation: model.name, media: null, blocks: [],
   };
@@ -654,7 +662,7 @@ export function refTargets(model: ModelLike | null | undefined, models: readonly
   }
   if (parentId) add(model.name, parentId);
   return [...byTarget].map(([collection, ids]) => {
-    const target = models.find((m) => m.name == collection);
+    const target = models.find((model) => model.name == collection);
     return { collection, titleField: target?.title_field ?? null, ids: [...ids], inSpace: target?.spaces };
   });
 }
@@ -682,7 +690,7 @@ export function shareLink(entry: EntryLike | null | undefined, model: ModelLike 
 
 /** The shared collections, as the search's `collections`; null when there is none. */
 export function openCollections(models: readonly ModelLike[]): string | null {
-  return models.filter((m) => m.kind != 'singleton' && !isKept(m)).map((m) => m.name).join(',') || null;
+  return models.filter((model) => model.kind != 'singleton' && !isKept(model)).map((model) => model.name).join(',') || null;
 }
 
 /** The collections a page of `model` may link to, as the search's `collections`: null (any) for a page kept
@@ -693,7 +701,7 @@ export function linkCollections(model: ModelLike | null | undefined, models: rea
 
 /** The title field of a model by name. */
 export function titleFieldOf(models: readonly ModelLike[], name: string | null): string | null {
-  return models.find((m) => m.name == name)?.title_field ?? null;
+  return models.find((model) => model.name == name)?.title_field ?? null;
 }
 
 // ---- The form's state ----
@@ -808,17 +816,17 @@ export function mergeForm(form: Form, current: SavedLike, model: ModelLike | nul
   const conflicts: Clash[] = [];
   let added = false;
   const merge = (name: string, base: unknown, mine: unknown, other: unknown): unknown => {
-    const [b, m, t] = [clean(base), clean(mine), clean(other)];
+    const [b, own, t] = [clean(base), clean(mine), clean(other)];
     const before = form.conflicts.find((c) => c.name == name);
-    if (same(m, t)) return mine;
+    if (same(own, t)) return mine;
     if (same(b, t)) {
       if (before) conflicts.push(before);
       return mine;
     }
     added = true;
-    if (same(b, m)) return other;
-    if (long(name) && [b, m, t].every((v) => v === null || typeof v == 'string')) {
-      const { text, conflict } = mergeText(String(b ?? ''), String(m ?? ''), String(t ?? ''));
+    if (same(b, own)) return other;
+    if (long(name) && [b, own, t].every((v) => v === null || typeof v == 'string')) {
+      const { text, conflict } = mergeText(String(b ?? ''), String(own ?? ''), String(t ?? ''));
       if (conflict || before) conflicts.push({ name, both: true });
       return text;
     }
@@ -889,14 +897,14 @@ export const losesEdits = (form: Form): boolean => formDirty(form) && form.live 
 export function hereText(here: Here): string {
   const names = here.people.map((p) => p.name || p.id);
   if (!names.length) return '';
-  return names.length == 1 ? `${names[0]} is editing too` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)} are editing too`;
+  return names.length == 1 ? m.say.oneEditing({ name: names[0]! }) : m.say.severalEditing({ names: names.slice(0, -1).join(', '), name: names.at(-1)! });
 }
 
 /** What becomes of what is typed, in a form that is shared. */
 export function liveText(form: Form): string {
-  if (form.live == 'away') return 'The connection is lost. What you type goes to the others once it is back.';
+  if (form.live == 'away') return m.say.liveAway();
   if (form.live != 'here') return '';
-  return formDirty(form) ? 'What you type is kept, but not saved as a version yet.' : 'What you type is kept, and shown to others who edit this.';
+  return formDirty(form) ? m.say.liveDirty() : m.say.liveClean();
 }
 
 /** The form after a publish, unpublish, share or schedule, which change the entry's state and not its draft. */
@@ -946,8 +954,8 @@ export function clashLines(form: Form, model: ModelLike | null | undefined, titl
       name,
       label: field?.label ?? name,
       text: both
-        ? 'you both changed the same words. The text has both versions now, one after the other.'
-        : `yours is in the form. Theirs: ${field && field.widget != 'blocks' && field.widget != 'json' ? valueText(field, theirs, titles, 120) : 'another value'}`,
+        ? m.say.sameWords()
+        : m.say.theirs({ value: field && field.widget != 'blocks' && field.widget != 'json' ? valueText(field, theirs, titles, 120) : m.say.anotherValue() }),
     };
   });
 }
@@ -1054,16 +1062,16 @@ export const noRevision = (): RevisionFull | null => null;
 
 /** Who saved a revision, for the history list. */
 export function authorOf(r: RevisionInfo): string {
-  const by = r.by_name || (r.created_by.startsWith('key:') ? 'API key' : r.created_by);
-  return r.also_by?.length ? `${by} with ${r.also_by.join(', ')}` : by;
+  const by = r.by_name || (r.created_by.startsWith('key:') ? m.say.apiKey() : r.created_by);
+  return r.also_by?.length ? m.say.byWith({ name: by, others: r.also_by.join(', ') }) : by;
 }
 
 /** The tags after a revision's number: current, live, once published. */
 export function revisionTags(r: RevisionInfo): string[] {
   const tags: string[] = [];
-  if (r.current) tags.push('Current draft');
-  if (r.live) tags.push('Live');
-  else if (r.published) tags.push('Was published');
+  if (r.current) tags.push(m.say.currentDraft());
+  if (r.live) tags.push(m.say.live());
+  else if (r.published) tags.push(m.say.wasPublished());
   return tags;
 }
 
@@ -1075,7 +1083,7 @@ export function valueText(field: Field, value: unknown, titles: Titles = {}, max
   if (field.widget == 'select') return listOf(value).map((v) => field.choices.find((c) => c.value == v)?.label ?? v).join(', ');
   if (field.widget == 'datetime' && typeof value == 'string') return shortDate(value);
   if (Array.isArray(value)) return cut(value.map(String).join(', '));
-  if (typeof value == 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value == 'boolean') return value ? m.say.yes() : m.say.no();
   if (typeof value == 'object') return cut(JSON.stringify(value));
   return cut(String(value));
 }
@@ -1135,22 +1143,22 @@ export function accepts(accept: string | null | undefined, mime: string): boolea
   });
 }
 
-export function isImage(m: { mime_type: string } | null | undefined): boolean {
-  return !!m && /^image\/(png|jpeg|gif|webp|avif)$/.test(m.mime_type);
+export function isImage(file: { mime_type: string } | null | undefined): boolean {
+  return !!file && /^image\/(png|jpeg|gif|webp|avif)$/.test(file.mime_type);
 }
 
 /** `12 KB`, `3.4 MB`. */
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024).toLocaleString(writing(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;
 }
 
 /** The Markdown of an image (or, for other files, a link) to a media item. */
-export function mediaMarkdown(m: MediaItem): string {
-  const text = (isImage(m) ? m.alt : m.alt || m.filename).replace(/[[\]\\]/g, '\\$&');
-  const url = m.url.includes(' ') || m.url.includes(')') ? `<${m.url}>` : m.url;
-  return isImage(m) ? `![${text}](${url})` : `[${text}](${url})`;
+export function mediaMarkdown(file: MediaItem): string {
+  const text = (isImage(file) ? file.alt : file.alt || file.filename).replace(/[[\]\\]/g, '\\$&');
+  const url = file.url.includes(' ') || file.url.includes(')') ? `<${file.url}>` : file.url;
+  return isImage(file) ? `![${text}](${url})` : `[${text}](${url})`;
 }
 
 /** A media field's value after choosing `id`: the id, or the list with it added. */
@@ -1171,15 +1179,15 @@ export function filesOf(list: FileList | null | undefined): File[] {
 }
 
 /** The URL a preview loads: the file itself (the admin may see files no published entry uses yet). */
-export function mediaSrc(m: MediaItem): string {
-  return m.url;
+export function mediaSrc(file: MediaItem): string {
+  return file.url;
 }
 
 /** A short name for a file's type: `PDF`, `SVG`, `MP4`. */
-export function fileKind(m: { mime_type: string; filename: string }): string {
-  const sub = m.mime_type.split('/')[1] ?? '';
+export function fileKind(file: { mime_type: string; filename: string }): string {
+  const sub = file.mime_type.split('/')[1] ?? '';
   const name = sub.replace(/\+.*$/, '').replace(/^x-/, '');
-  return (name || m.filename.split('.').pop() || 'file').toUpperCase();
+  return (name || file.filename.split('.').pop() || 'file').toUpperCase();
 }
 
 /** The media ids a form's media fields hold, for loading their previews. */
@@ -1228,20 +1236,20 @@ export interface MediaEdit {
   saved: boolean;
 }
 
-export function mediaEdit(m: MediaItem | null): MediaEdit {
-  return { alt: m?.alt ?? '', filename: m?.filename ?? '', saved: false };
+export function mediaEdit(file: MediaItem | null): MediaEdit {
+  return { alt: file?.alt ?? '', filename: file?.filename ?? '', saved: false };
 }
 
 // --- Webhooks ---
 
 /** The ops a webhook can hear, with how the admin names them. */
 export const WEBHOOK_OPS: { op: string; label: string }[] = [
-  { op: 'publish', label: 'Publish' },
-  { op: 'unpublish', label: 'Unpublish' },
-  { op: 'delete', label: 'Delete' },
-  { op: 'create', label: 'Create' },
-  { op: 'update', label: 'Save draft' },
-  { op: 'move', label: 'Move' },
+  { op: 'publish', get label() { return m.say.opPublish(); } },
+  { op: 'unpublish', get label() { return m.say.opUnpublish(); } },
+  { op: 'delete', get label() { return m.say.opDelete(); } },
+  { op: 'create', get label() { return m.say.opCreate(); } },
+  { op: 'update', get label() { return m.say.opUpdate(); } },
+  { op: 'move', get label() { return m.say.opMove(); } },
 ];
 
 export const WEBHOOK_OP_NAMES: string[] = WEBHOOK_OPS.map((o) => o.op);
@@ -1282,25 +1290,25 @@ export function toggledIn(list: string[], item: string, on: boolean, order: stri
 export function webhookSummary(w: WebhookLike, labels: Titles = {}): string {
   const ops = w.ops.length
     ? WEBHOOK_OPS.filter((o) => w.ops.includes(o.op))
-        .map((o, i) => (i == 0 ? o.label : o.label.toLowerCase()))
+        .map((o, i) => (i == 0 ? o.label : o.label.charAt(0).toLowerCase() + o.label.slice(1)))
         .join(', ')
-    : 'Every change';
-  const where = w.collections.length ? w.collections.map((c) => labels[c] ?? c).join(', ') : 'all collections';
-  return `${ops} · ${where}${w.drafts ? ' · drafts too' : ''}`;
+    : m.say.everyChange();
+  const where = w.collections.length ? w.collections.map((c) => labels[c] ?? c).join(', ') : m.say.allCollections();
+  return `${ops} · ${where}${w.drafts ? m.say.draftsToo() : ''}`;
 }
 
 /** A delivery's status as a badge. */
 export function deliveryStatus(d: { status: string; attempts: number }): { label: string; tone: string } {
-  if (d.status == 'delivered') return { label: 'Delivered', tone: 'success' };
-  if (d.status == 'failed') return { label: 'Failed', tone: 'danger' };
-  return d.attempts ? { label: `Retrying (${d.attempts} of 5 failed)`, tone: 'warning' } : { label: 'Waiting', tone: 'neutral' };
+  if (d.status == 'delivered') return { label: m.say.delivered(), tone: 'success' };
+  if (d.status == 'failed') return { label: m.say.failed(), tone: 'danger' };
+  return d.attempts ? { label: m.say.retrying({ n: d.attempts }), tone: 'warning' } : { label: m.say.waiting(), tone: 'neutral' };
 }
 
 /** "12 events", "1 event", or "Test". */
 export function deliveryWhat(d: { event_count: number; payload: unknown }): string {
   const test = d.payload && typeof d.payload == 'object' && (d.payload as { test?: unknown }).test === true;
-  if (test) return 'Test';
-  return d.event_count == 1 ? '1 event' : `${d.event_count} events`;
+  if (test) return m.say.test();
+  return d.event_count == 1 ? m.say.oneEvent() : m.say.events({ n: d.event_count });
 }
 
 export function prettyJson(v: unknown): string {
@@ -1327,12 +1335,12 @@ export function webhookWith(f: WebhookForm, change: Partial<WebhookLike>): Webho
 
 /** Models by name, for showing a collection's label. */
 export function modelLabels(models: { name: string; label: string }[] | null): Titles {
-  return Object.fromEntries((models ?? []).map((m) => [m.name, m.label]));
+  return Object.fromEntries((models ?? []).map((model) => [model.name, model.label]));
 }
 
 /** The names of all models, in the order the rail shows them. */
 export function modelNames(models: { name: string }[] | null): string[] {
-  return (models ?? []).map((m) => m.name);
+  return (models ?? []).map((model) => model.name);
 }
 
 /** A model as a choice in a list of checkboxes. */
@@ -1409,7 +1417,7 @@ export function moveParents(items: readonly TreeNode[] | null | undefined, id: s
   const all = items ?? [];
   const below = subtree(all, id);
   return [
-    { value: '', label: 'Top level' },
+    { value: '', label: m.say.topLevel() },
     ...all.filter((n) => !below.has(n.id)).map((n) => ({ value: n.id, label: `${'\u2003'.repeat(n.depth - 1)}${n.title || n.slug}` })),
   ];
 }
@@ -1417,7 +1425,7 @@ export function moveParents(items: readonly TreeNode[] | null | undefined, id: s
 /** The places among the new parent's children: first, or after one of them (not the page itself). */
 export function movePlaces(items: readonly TreeNode[] | null | undefined, id: string, parent: string): Choice[] {
   const siblings = (items ?? []).filter((n) => (n.parent_id ?? '') == parent && n.id != id);
-  return [{ value: '', label: 'First' }, ...siblings.map((n) => ({ value: n.id, label: `After “${n.title || n.slug}”` }))];
+  return [{ value: '', label: m.say.first() }, ...siblings.map((n) => ({ value: n.id, label: m.say.after({ title: n.title || n.slug }) }))];
 }
 
 /** Where a page is now: its parent and the sibling before it, as the move dialog starts. */
@@ -1513,10 +1521,10 @@ export function localeOf(model: ModelLike | null | undefined, wanted: string | n
   return wanted && all.includes(wanted) ? wanted : (all[0] ?? '');
 }
 
-/** The name of a language in English, e.g. `German (de)`; the code alone when the browser does not know it. */
+/** The name of a language in the page's, e.g. `German (de)`; the code alone when the browser does not know it. */
 export function localeName(code: string): string {
   try {
-    const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(code);
+    const name = new Intl.DisplayNames([writing()], { type: 'language' }).of(code);
     return name && name != code ? `${name} (${code})` : code;
   } catch {
     return code;
@@ -1540,7 +1548,7 @@ export function localeChips(model: ModelLike | null | undefined, variants: reado
     const s = v ? statusOf(v) : null;
     return {
       locale,
-      label: s ? `${locale.toUpperCase()} · ${s.label}` : `${locale.toUpperCase()} · Missing`,
+      label: s ? `${locale.toUpperCase()} · ${s.label}` : `${locale.toUpperCase()} · ${m.say.missing()}`,
       tone: s?.tone ?? 'danger',
       missing: !v,
       current: locale == current,
@@ -1634,7 +1642,7 @@ export function blockRows(field: Field, value: unknown, keys: readonly string[])
       index,
       item,
       kind,
-      name: `${kind?.label ?? String(item['type'] ?? 'Item')} ${index + 1}`,
+      name: `${kind?.label ?? String(item['type'] ?? m.say.item())} ${index + 1}`,
       summary: text.length > 80 ? `${text.slice(0, 79)}…` : text,
     };
   });
@@ -1736,11 +1744,11 @@ export const noPlan = (): MovePlan | null => null;
 // ---- Scheduling ----
 
 /** What a version has scheduled, as short lines (`Publishes 24 Jan 2026, 09:00`). */
-export function scheduleLines(entry: EntryLike | null | undefined, locale = 'en'): string[] {
+export function scheduleLines(entry: EntryLike | null | undefined, locale = writing()): string[] {
   if (!entry) return [];
   const out: string[] = [];
-  if (entry.publish_at) out.push(`Publishes ${shortDate(entry.publish_at, locale)}`);
-  if (entry.unpublish_at) out.push(`Unpublishes ${shortDate(entry.unpublish_at, locale)}`);
+  if (entry.publish_at) out.push(m.say.publishes({ date: shortDate(entry.publish_at, locale) }));
+  if (entry.unpublish_at) out.push(m.say.unpublishes({ date: shortDate(entry.unpublish_at, locale) }));
   return out;
 }
 
@@ -1786,11 +1794,11 @@ export interface ChangeDay {
 }
 
 /** Changes (newest first) by day, in the reader's time zone. */
-export function changeDays(changes: readonly Change[] | null | undefined, now = new Date(), locale = 'en'): ChangeDay[] {
+export function changeDays(changes: readonly Change[] | null | undefined, now = new Date(), locale = writing()): ChangeDay[] {
   const nameOf = (d: Date) => d.toLocaleDateString(locale, { dateStyle: 'full' });
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  const names: { [day: string]: string } = { [nameOf(now)]: 'Today', [nameOf(yesterday)]: 'Yesterday' };
+  const names: { [day: string]: string } = { [nameOf(now)]: m.say.today(), [nameOf(yesterday)]: m.say.yesterday() };
   const out: ChangeDay[] = [];
   for (const c of changes ?? []) {
     const name = nameOf(new Date(c.at));
@@ -1801,14 +1809,14 @@ export function changeDays(changes: readonly Change[] | null | undefined, now = 
   return out;
 }
 
-export function changeTime(at: string, locale = 'en'): string {
+export function changeTime(at: string, locale = writing()): string {
   return new Date(at).toLocaleTimeString(locale, { timeStyle: 'short' });
 }
 
 /** What the change was about: the title, else the path, else the model (a singleton) or the id. */
 export function changeTitle(c: Change, models: readonly ModelLike[]): string {
-  const m = models.find((x) => x.name == c.collection);
-  return c.title || (c.path ? `/${c.path}` : m?.kind == 'singleton' ? m.label : c.id);
+  const model = models.find((x) => x.name == c.collection);
+  return c.title || (c.path ? `/${c.path}` : model?.kind == 'singleton' ? model.label : c.id);
 }
 
 /** Whether a change saved something to compare with the revision before it. */
@@ -1818,17 +1826,21 @@ export function hasDiff(c: Change): boolean {
 
 /** Who did what: `Ana edited this`, `Ana moved this from /a to /b`. */
 export function changeText(c: Change): string {
-  const who = c.by_name || (c.by.startsWith('key:') ? 'An API key' : c.by);
-  const did: { [op: string]: string } = {
-    create: 'created this', update: 'edited this', publish: 'published this', unpublish: 'unpublished this', delete: 'deleted this',
-    move: c.path == c.old_path ? 'changed its place among its siblings' : `moved this from /${c.old_path ?? ''} to /${c.path ?? ''}`,
-  };
-  return `${who} ${did[c.op] ?? c.op}`;
+  const who = c.by_name || (c.by.startsWith('key:') ? m.say.anApiKey() : c.by);
+  switch (c.op) {
+    case 'create': return m.say.didCreate({ who });
+    case 'update': return m.say.didUpdate({ who });
+    case 'publish': return m.say.didPublish({ who });
+    case 'unpublish': return m.say.didUnpublish({ who });
+    case 'delete': return m.say.didDelete({ who });
+    case 'move': return c.path == c.old_path ? m.say.didReorder({ who }) : m.say.didMove({ who, from: c.old_path ?? '', to: c.path ?? '' });
+    default: return `${who} ${c.op}`;
+  }
 }
 
 /** Whether a change was to a singleton, whose page is `/admin/s/<name>`. */
 export function isSingleton(c: Change, models: readonly ModelLike[]): boolean {
-  return models.some((m) => m.name == c.collection && m.kind == 'singleton');
+  return models.some((model) => model.name == c.collection && model.kind == 'singleton');
 }
 
 // --- The trash -------------------------------------------------------------------------------------
@@ -1852,13 +1864,13 @@ export function trashTitle(t: Trashed): string {
 }
 
 /** Who deleted it and when, and how long it is kept: `Deleted by Ana, Mar 1, 2030, 9:00 AM · kept for 29 more days`. */
-export function trashText(t: Trashed, now = new Date(), locale = 'en'): string {
-  const who = t.deleted_by_name || (t.deleted_by.startsWith('key:') ? 'an API key' : t.deleted_by);
-  const deleted = `Deleted by ${who}, ${shortDate(t.deleted_at, locale)}`;
+export function trashText(t: Trashed, now = new Date(), locale = writing()): string {
+  const who = t.deleted_by_name || (t.deleted_by.startsWith('key:') ? m.say.byApiKey() : t.deleted_by);
+  const deleted = m.say.deletedBy({ who, date: shortDate(t.deleted_at, locale) });
   if (!t.purge_at) return deleted;
   const left = (new Date(t.purge_at).getTime() - now.getTime()) / 86_400_000;
   const days = Math.round(left);
-  return `${deleted} · ${left < 1 ? 'kept for less than a day' : days == 1 ? 'kept for 1 more day' : `kept for ${days} more days`}`;
+  return left < 1 ? m.say.keptHours({ deleted }) : days == 1 ? m.say.keptDay({ deleted }) : m.say.keptDays({ deleted, n: days });
 }
 
 /** What the trash page links to once something is back. */
@@ -1880,7 +1892,7 @@ export function restoredFrom(t: Trashed): Restored {
 export function restoreError(t: Trashed, error: Failure & { detail?: string | null; message: string }): string {
   const errors = formErrors(error);
   const fields = Object.entries(errors.fields).map(([name, message]) => `${name}: ${message}`);
-  return `“${trashTitle(t)}” was not restored. ${[...errors.general, ...fields].join('; ') || error.detail || error.message}`;
+  return m.say.notRestored({ title: trashTitle(t), why: [...errors.general, ...fields].join('; ') || saidError(error) });
 }
 
 // --- Users ---------------------------------------------------------------------------------------
@@ -1897,11 +1909,11 @@ export interface UserLike {
 
 /** The roles an admin can give, and "no role", in the order the Users page offers them. */
 export const ROLES: readonly { value: '' | 'admin' | 'editor' | 'author' | 'viewer'; label: string }[] = [
-  { value: '', label: 'No role yet' },
-  { value: 'admin', label: 'Admin' },
-  { value: 'editor', label: 'Editor' },
-  { value: 'author', label: 'Author' },
-  { value: 'viewer', label: 'Viewer' },
+  { value: '', get label() { return m.say.noRole(); } },
+  { value: 'admin', get label() { return m.say.admin(); } },
+  { value: 'editor', get label() { return m.say.editor(); } },
+  { value: 'author', get label() { return m.say.author(); } },
+  { value: 'viewer', get label() { return m.say.viewer(); } },
 ];
 
 export function noUser(): UserLike | null {
@@ -1913,9 +1925,22 @@ export function roleOrNull(value: string): 'admin' | 'editor' | 'author' | 'view
   return value == 'admin' || value == 'editor' || value == 'author' || value == 'viewer' ? value : null;
 }
 
+/** A role by itself, beside a name: "editor". */
+export function roleName(role: string | null | undefined): string {
+  if (getLocale() == 'en') return role ?? '';
+  return [...ROLES, ...SPACE_ROLES].find((r) => r.value == role)?.label ?? role ?? '';
+}
+
 /** A role in words, for a sentence: "an editor", or "without a role". */
 export function roleLabel(role: string | null | undefined): string {
-  return role ? (/^[aeiou]/.test(role) ? 'an ' : 'a ') + role : 'without a role';
+  if (!role) return m.say.withoutRole();
+  return m.say.withRole({ role: getLocale() == 'en' ? (/^[aeiou]/.test(role) ? 'an ' : 'a ') + role : roleName(role) });
+}
+
+/** What a model is: a collection, a tree or a single entry. */
+export function kindName(kind: string): string {
+  const names: { [kind: string]: string } = { collection: m.say.collection(), tree: m.say.tree(), singleton: m.say.singleton() };
+  return names[kind] ?? kind;
 }
 
 /** Whether someone may change anything: a viewer only reads. The server decides; this hides what it would refuse. */
@@ -1947,12 +1972,12 @@ export function spaceOf(spaces: readonly Space[] | null | undefined, id: string 
 
 /** The space to look in for the entries of the collection `name`: `space`, when it is kept in spaces. */
 export function spaceFor(models: readonly ModelLike[], name: string | null, space: string | null | undefined): string {
-  return space && models.find((m) => m.name == name)?.spaces ? space : '';
+  return space && models.find((model) => model.name == name)?.spaces ? space : '';
 }
 
 /** The collections every space has, for the rail. */
 export function spaceModels<T extends ModelLike>(models: readonly T[]): T[] {
-  return models.filter((m) => m.spaces);
+  return models.filter((model) => model.spaces);
 }
 
 /** Whether someone may change the entries of `model`: in a shared space its role decides, in their own space
@@ -1994,9 +2019,9 @@ export function canEditMedia(
 }
 
 export const SPACE_ROLES = [
-  { value: 'viewer', label: 'Viewer' },
-  { value: 'editor', label: 'Editor' },
-  { value: 'owner', label: 'Owner' },
+  { value: 'viewer', get label() { return m.say.viewer(); } },
+  { value: 'editor', get label() { return m.say.editor(); } },
+  { value: 'owner', get label() { return m.say.owner(); } },
 ];
 
 /** The role in a space a select's value stands for. */
@@ -2004,12 +2029,14 @@ export function spaceRole(value: string): 'viewer' | 'editor' | 'owner' {
   return value == 'owner' || value == 'editor' ? value : 'viewer';
 }
 
-const count = (n: number, one: string, many: string) => `${n} ${n == 1 ? one : many}`;
+const people = (n: number): string => (n == 1 ? m.say.person() : m.say.people({ n }));
+const pages = (n: number): string => (n == 1 ? m.say.page() : m.say.pages({ n }));
+const files = (n: number): string => (n == 1 ? m.say.file() : m.say.files({ n }));
 
 /** How much a space holds, for admins: "3 people · 12 pages · 1 file". */
 export function spaceSize(space: Space | null | undefined): string {
   const s = space?.size;
-  return s ? [count(s.members, 'person', 'people'), count(s.entries, 'page', 'pages'), count(s.media, 'file', 'files')].join(' · ') : '';
+  return s ? [people(s.members), pages(s.entries), files(s.media)].join(' · ') : '';
 }
 
 /** What a refused delete of a space says it would take along, from a 409 `space_not_empty`; else null. */
@@ -2017,9 +2044,9 @@ export function spaceContents(body: unknown): string | null {
   const b = (body ?? {}) as { code?: unknown; entries?: unknown; media?: unknown };
   if (b.code != 'space_not_empty') return null;
   const parts: string[] = [];
-  if (Number(b.entries)) parts.push(count(Number(b.entries), 'page', 'pages'));
-  if (Number(b.media)) parts.push(count(Number(b.media), 'file', 'files'));
-  return parts.join(' and ');
+  if (Number(b.entries)) parts.push(pages(Number(b.entries)));
+  if (Number(b.media)) parts.push(files(Number(b.media)));
+  return parts.length == 2 ? m.say.and({ a: parts[0]!, b: parts[1]! }) : (parts[0] ?? '');
 }
 
 export const noContents = (): string | null => null;
@@ -2030,8 +2057,8 @@ export function memberForm(saved = ''): { email: string; error: string; saved: s
 }
 
 /** What to call a member. */
-export function memberName(m: { id: string; name?: string | null }): string {
-  return m.name || m.id;
+export function memberName(member: { id: string; name?: string | null }): string {
+  return member.name || member.id;
 }
 
 /** Whether someone may publish. */

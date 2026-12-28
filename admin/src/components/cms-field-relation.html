@@ -10,17 +10,17 @@
           <li data-tm-badge>
             <template data-sn-text="picked[id] ?? titles?.[id] ?? id"></template>
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x"
-                    data-sn-attr="{ 'aria-label': 'Remove ' + (picked[id] ?? titles?.[id] ?? id) }"
+                    data-sn-attr="{ 'aria-label': m.removeOne({ name: picked[id] ?? titles?.[id] ?? id }) }"
                     data-sn-on-click="emit('edit', field.multiple ? cms.withoutTag(value, id) : '')"></button>
           </li>
         </template>
       </ul>
-      <alloy-combobox data-sn-with="{ items: results, keyOf: (r) => r.id, nameOf: (r) => r.title, text: { list: field.label } }"
+      <alloy-combobox data-sn-with="{ items: results, keyOf: (r) => r.id, nameOf: (r) => r.title, text: words.comboboxText(field.label) }"
                       data-sn-call="cmsApi.searchEntries(field.relation ?? '', titleField ?? null, $event.detail, space ?? '')" data-sn-trigger="query" data-sn-debounce="200"
                       data-sn-concurrency="latest" data-sn-then="results = $result"
                       data-sn-on-pick="$event.preventDefault(); picked[$event.detail.id] = $event.detail.title; emit('edit', field.multiple ? cms.toggled(value, $event.detail.id, true) : $event.detail.id); q = ''">
-        <input slot="field" type="search" autocomplete="off" placeholder="Search…" data-sn-model="q" data-sn-options
-               data-sn-attr="{ id: 'cms-' + field.name, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }">
+        <input slot="field" type="search" autocomplete="off" data-sn-model="q" data-sn-options
+               data-sn-attr="{ placeholder: m.searchHere(), id: 'cms-' + field.name, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }">
       </alloy-combobox>
     </div>
   </cms-label>

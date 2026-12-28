@@ -17,26 +17,26 @@
       <small data-tm-tone="danger" data-sn-attr="{ id: 'cms-' + field.name + '-error' }" data-sn-text="error"></small>
     </template>
 
-    <alloy-sortable data-sn-with="{ items: cms.blockRows(field, value, keys), keyOf: (r) => r.key, nameOf: (r) => r.name, label: field.label }"
+    <alloy-sortable data-sn-with="{ items: cms.blockRows(field, value, keys), keyOf: (r) => r.key, nameOf: (r) => r.name, label: field.label, text: words.sortableText() }"
                     data-sn-on-move="keys = cms.keysMoved(keys, cms.blockCount(value), $event.detail); emit('edit', cms.blockMoved(value, $event.detail))">
       <div slot="item" class="cms-block" data-tm-grow data-tm-layout="stack" data-tm-gap="sm"
            data-sn-let="{ r: $slot.item, open: !shut.includes($slot.item.key), itemError: cms.errorFor(errors, field.name + '.' + $slot.item.index) ?? cms.errorFor(errors, field.name + '.' + $slot.item.index + '.type') }"
            data-sn-attr="{ id: 'cms-' + field.name + '.' + r.index, 'aria-label': r.name }">
         <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-align="center">
           <button type="button" data-tm-variant="ghost" data-tm-size="sm"
-                  data-sn-attr="{ 'data-tm-icon': open ? 'chevron-down' : 'chevron-right', 'aria-expanded': String(open), 'aria-label': (open ? 'Close ' : 'Open ') + r.name }"
+                  data-sn-attr="{ 'data-tm-icon': open ? 'chevron-down' : 'chevron-right', 'aria-expanded': String(open), 'aria-label': (open ? m.closeIt() : m.openIt()) + r.name }"
                   data-sn-on-click="shut = cms.flipped(shut, r.key)"></button>
-          <strong data-sn-text="r.kind?.label ?? String(r.item.type ?? 'Item')"></strong>
+          <strong data-sn-text="r.kind?.label ?? String(r.item.type ?? m.item())"></strong>
           <small data-tm-muted data-tm-truncate data-tm-grow data-sn-text="open ? '' : r.summary"></small>
           <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2"
-                  data-sn-attr="{ 'aria-label': 'Remove ' + r.name, title: 'Remove ' + r.name }"
+                  data-sn-attr="{ 'aria-label': m.removeBlock({ name: r.name }), title: m.removeBlock({ name: r.name }) }"
                   data-sn-on-click="keys = cms.keysRemoved(keys, cms.blockCount(value), r.index); emit('edit', cms.blockRemoved(value, r.index))"></button>
         </div>
         <template data-sn-if="itemError">
           <small data-tm-tone="danger" data-sn-text="itemError"></small>
         </template>
         <template data-sn-if="open && !r.kind">
-          <small data-tm-muted data-sn-text="'This model has no kind of item named “' + String(r.item.type ?? '') + '”. Remove it, or keep it as it is.'"></small>
+          <small data-tm-muted data-sn-text="m.thisModelHasNoKind({ kind: String(r.item.type ?? '') })"></small>
         </template>
         <template data-sn-if="open && r.kind">
           <div class="cms-block-fields" data-tm-layout="stack" data-tm-gap="md">
@@ -64,7 +64,7 @@
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
       <template data-sn-for="k in field.blocks" data-sn-key="k.name">
         <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-tm-icon="plus"
-                data-sn-attr="{ 'aria-label': 'Add ' + k.label + ' to ' + field.label }"
+                data-sn-attr="{ 'aria-label': m.addTo({ label: k.label, field: field.label }) }"
                 data-sn-on-click="keys = cms.keysAdded(keys, cms.blockCount(value)); emit('edit', cms.blockAdded(value, k.name))" data-sn-text="k.label"></button>
       </template>
     </div>

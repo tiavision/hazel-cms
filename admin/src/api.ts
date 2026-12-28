@@ -1,5 +1,6 @@
 // Requests that need more than an action attribute gives: an `If-Match` header with the revision the
 // editor started from, and searches whose results go into a component's own state.
+import { m } from '@tiaforge-ui/sinter/messages';
 import { API } from './base';
 import { insertMarkdown } from '@tiavision/sinter-richtext';
 import { discardLive as discard, LiveError, type LiveSession } from '../live/src/index';
@@ -176,7 +177,7 @@ export async function compare(
     refTitles(refTargets(model, models, b.data, b.parent_id), space, ctx),
     mediaByIds(files, ctx),
   ]);
-  return { from: a, to: b, titles: { ...ta, ...tb, ...Object.fromEntries(media.map((m) => [m.id, m.filename])) } };
+  return { from: a, to: b, titles: { ...ta, ...tb, ...Object.fromEntries(media.map((file) => [file.id, file.filename])) } };
 }
 
 /** Scrolls to the element `#id` and focuses its heading, unless the focus is already in there. */
@@ -254,7 +255,7 @@ async function send(model: string, id: string | null, singleton: boolean, form: 
  */
 export async function save(model: ModelLike | null | undefined, id: string | null, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<SaveResult> {
   // a copy: the form goes on changing while the request is out
-  if (!model) throw new Error('The model is not loaded yet.');
+  if (!model) throw new Error(m.say.modelNotLoaded());
   const sent = typedForm(copyOf(form), model);
   let now = sent;
   const live = sessionOf(liveUrl(model, sent, space));
@@ -279,7 +280,7 @@ async function saveLive(live: LiveSession, sent: Form, message: string, ctx: Ctx
   try {
     return await live.save<Saved>(contentOf(sent), { message, request: (url, init) => ctx.request(url, init) });
   } catch (e) {
-    if (e instanceof LiveError && e.code == 'not_connected') throw new Error('The connection for live editing is lost. Try again in a moment.');
+    if (e instanceof LiveError && e.code == 'not_connected') throw new Error(m.say.liveLost());
     throw e;
   }
 }
@@ -295,7 +296,7 @@ export async function discardLive(url: string, ctx: Ctx): Promise<null> {
  * there: the editor goes on with it instead of creating another.
  */
 export async function createAndPublish(model: ModelLike | null | undefined, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<PublishResult> {
-  if (!model) throw new Error('The model is not loaded yet.');
+  if (!model) throw new Error(m.say.modelNotLoaded());
   const sent = typedForm(copyOf(form), model);
   const entry = await send(model.name, null, singleton, sent, message, locale, space, ctx);
   return publishSaved(model.name, singleton, entry, sent, space, ctx);
@@ -318,7 +319,7 @@ const publishRev = (model: string, singleton: boolean, e: SavedLike, space: stri
  * else saved first, as nobody publishes what they have not seen.
  */
 export async function saveAndPublish(model: ModelLike | null | undefined, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<PublishResult> {
-  if (!model) throw new Error('The model is not loaded yet.');
+  if (!model) throw new Error(m.say.modelNotLoaded());
   const sent = typedForm(copyOf(form), model);
   const loaded = sent.entry;
   if (!loaded) throw new Error('nothing to publish yet');
@@ -364,7 +365,7 @@ export async function mediaByIds(ids: string[], ctx: Ctx): Promise<MediaItem[]> 
       }
     }),
   );
-  return found.filter((m): m is MediaItem => m != null);
+  return found.filter((file): file is MediaItem => file != null);
 }
 
 /** Puts `text` in at the cursor of the Markdown field `#targetId`, in a paragraph of its own (a file). */
@@ -435,6 +436,6 @@ export async function preview(collection: string | null, id: string, locale: str
 
 /** Puts `text` on the clipboard. Browsers refuse that without HTTPS (other than on this computer). */
 export async function copy(text: string): Promise<void> {
-  if (!navigator.clipboard) throw new Error('This browser does not let the page copy. Select the address and copy it.');
+  if (!navigator.clipboard) throw new Error(m.say.noCopy());
   await navigator.clipboard.writeText(text);
 }

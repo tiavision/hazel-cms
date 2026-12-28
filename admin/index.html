@@ -1,16 +1,16 @@
 <!-- The start page: every model, with a link to its list or form. -->
-<admin-layout data-sn-path="/__hazel__/admin/" data-sn-with="{ title: 'Content', current: null }">
+<admin-layout data-sn-path="/__hazel__/admin/" data-sn-with="{ title: m.content(), current: null }">
   <div data-tm-layout="row" data-tm-gap="sm">
-    <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
-    <h1>Content</h1>
+    <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>
+    <h1 data-sn-text="m.content()"></h1>
   </div>
-  <p data-sn-show="$meta.cmsModels.loading && !cmsModels.length" aria-busy="true">Loading…</p>
+  <p data-sn-show="$meta.cmsModels.loading && !cmsModels.length" aria-busy="true" data-sn-text="m.loading()"></p>
   <ul data-tm-list>
-    <template data-sn-for="m in cmsModels">
+    <template data-sn-for="model in cmsModels">
       <li data-tm-layout="row" data-tm-justify="between">
-        <template data-sn-if="m.kind == 'singleton'"><a data-sn-href="/__hazel__/admin/s/{m.name}" data-sn-text="m.label"></a></template>
-        <template data-sn-else><a data-sn-href="/__hazel__/admin/c/{m.name}" data-sn-text="m.label"></a></template>
-        <span data-tm-badge data-sn-text="m.kind"></span>
+        <template data-sn-if="model.kind == 'singleton'"><a data-sn-href="/__hazel__/admin/s/{model.name}" data-sn-text="model.label"></a></template>
+        <template data-sn-else><a data-sn-href="/__hazel__/admin/c/{model.name}" data-sn-text="model.label"></a></template>
+        <span data-tm-badge data-sn-text="cms.kindName(model.kind)"></span>
       </li>
     </template>
   </ul>

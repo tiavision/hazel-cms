@@ -3,9 +3,9 @@
 <template>
   <template data-sn-if="cms.sharedSpaces(cmsSpaces).length">
     <label>
-      <span data-tm-sr-only>Space</span>
+      <span data-tm-sr-only data-sn-text="m.space()"></span>
       <select data-sn-model="$url.space">
-        <option value="">Shared and personal</option>
+        <option value="" data-sn-text="m.sharedAndPersonal()"></option>
         <template data-sn-for="s in cms.sharedSpaces(cmsSpaces)" data-sn-key="s.id">
           <option data-sn-attr="{ value: s.id }" data-sn-text="s.name"></option>
         </template>

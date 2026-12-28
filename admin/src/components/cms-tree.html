@@ -18,12 +18,12 @@
                 data-sn-on-cancel="dragged = ''">
       <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
         <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="minus"
-                data-sn-on-click="closed = cms.allClosed(items)">Collapse all</button>
+                data-sn-on-click="closed = cms.allClosed(items)" data-sn-text="m.collapseAll()"></button>
         <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
-                data-sn-on-click="closed = []">Expand all</button>
+                data-sn-on-click="closed = []" data-sn-text="m.expandAll()"></button>
         <template data-sn-if="dragged">
           <div class="cms-tree-top" data-al-drop=""
-               data-sn-attr="{ 'aria-disabled': cms.dropRefused(items, dragged, '', types ?? [], roots ?? null) ? 'true' : null }">Top level</div>
+               data-sn-attr="{ 'aria-disabled': cms.dropRefused(items, dragged, '', types ?? [], roots ?? null) ? 'true' : null }" data-sn-text="m.topLevel()"></div>
         </template>
       </div>
 
@@ -41,12 +41,12 @@
     <span hidden id="cms-tree-move" data-sn-when="op"
           data-sn-call="cmsApi.move(collection, op?.id ?? '', op?.parent ?? '', op?.after ?? '', locale ?? '', space ?? '')"
           data-sn-then="op = null; emit('moved', $result)"
-          data-sn-catch="error = 'Could not move “' + (op?.title ?? '') + '”: ' + cms.errorText($error); op = null"></span>
+          data-sn-catch="error = m.couldNotMove({ title: op?.title ?? '', errorText: cms.errorText($error) }); op = null"></span>
 
     <dialog id="cms-move" aria-labelledby="cms-move-title" closedby="any" data-tm-layout="stack">
       <header>
-        <h2 id="cms-move-title" data-sn-text="plan ? 'Move “' + plan.title + '”' : 'Move'"></h2>
-        <button type="button" commandfor="cms-move" command="close" aria-label="Close"></button>
+        <h2 id="cms-move-title" data-sn-text="plan ? m.moveOne({ title: plan.title }) : m.move()"></h2>
+        <button type="button" commandfor="cms-move" command="close" data-sn-attr="{ 'aria-label': m.close() }"></button>
       </header>
       <template data-sn-if="plan">
         <form data-tm-layout="stack" data-tm-gap="md"
@@ -54,7 +54,7 @@
               data-sn-then="closeDialog('cms-move'); plan = null; emit('moved', $result)"
               data-sn-catch="error = cms.errorText($error); closeDialog('cms-move')">
           <label>
-            <span>Parent page</span>
+            <span data-sn-text="m.parentPage()"></span>
             <select data-sn-on-change="plan = plan ? cms.moveTo(plan, $el.value) : null">
               <template data-sn-for="c in cms.moveParents(items, plan?.id ?? '')">
                 <option data-sn-attr="{ value: c.value, selected: c.value == (plan?.parent ?? '') }" data-sn-text="c.label"></option>
@@ -62,17 +62,17 @@
             </select>
           </label>
           <label>
-            <span>Place</span>
+            <span data-sn-text="m.place()"></span>
             <select data-sn-on-change="plan = plan ? { ...plan, after: $el.value } : null">
               <template data-sn-for="c in cms.movePlaces(items, plan?.id ?? '', plan?.parent ?? '')">
                 <option data-sn-attr="{ value: c.value, selected: c.value == (plan?.after ?? '') }" data-sn-text="c.label"></option>
               </template>
             </select>
           </label>
-          <small data-tm-muted>A new parent changes the page's address. Links to it keep working; publish it to move the live page.</small>
+          <small data-tm-muted data-sn-text="m.aNewParentChangesThe()"></small>
           <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end">
-            <button type="button" data-tm-variant="ghost" commandfor="cms-move" command="close">Cancel</button>
-            <button>Move</button>
+            <button type="button" data-tm-variant="ghost" commandfor="cms-move" command="close" data-sn-text="m.cancel()"></button>
+            <button data-sn-text="m.move()"></button>
           </div>
         </form>
       </template>

@@ -79,7 +79,11 @@ async fn set_schedule(
     if let (Some(p), Some(u)) = (&publish_at, &unpublish_at)
         && u <= p
     {
-        return Err(ApiError::field("/unpublish_at", "must be after `publish_at`"));
+        return Err(ApiError::coded_field(
+            "/unpublish_at",
+            "too_early",
+            "must be after `publish_at`",
+        ));
     }
     let e = state
         .store()

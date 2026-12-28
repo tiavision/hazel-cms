@@ -576,10 +576,9 @@ pub(crate) async fn store_media(
 ) -> Result<Media, ApiError> {
     let alt = alt.trim().to_owned();
     if alt.chars().count() > 1000 {
-        return Err(ApiError::validation(vec![FieldError::new(
-            "/alt",
-            "keep alt text under 1000 characters",
-        )]));
+        return Err(ApiError::validation(vec![
+            FieldError::new("/alt", "keep alt text under 1000 characters").with_code("maxLength"),
+        ]));
     }
     let max = state.media_settings().max_bytes;
     if bytes.len() as u64 > max {
@@ -904,7 +903,9 @@ pub async fn update_media(
             ("filename", Value::String(s)) if !s.trim().is_empty() && s.chars().count() <= 200 => {
                 filename = clean_filename(s)
             }
-            ("filename", _) => errors.push(FieldError::new("/filename", "a name of 1 to 200 characters")),
+            ("filename", _) => {
+                errors.push(FieldError::new("/filename", "a name of 1 to 200 characters").with_code("name"))
+            }
             (other, _) => errors.push(FieldError::new(format!("/{other}"), "unknown property")),
         }
     }
@@ -1220,15 +1221,14 @@ pub(crate) async fn check_media_fields(state: &AppState, m: &Model, data: &Map<S
     let mut errors = vec![];
     for (path, id, accept) in wanted {
         match found.iter().find(|x| x.id == id) {
-            None => errors.push(FieldError::new(path, "no such media")),
+            None => errors.push(FieldError::new(path, "no such media").with_code("not_found")),
             Some(x) if x.space.is_some() && x.space.as_deref() != m.scope() => errors.push(FieldError::new(
                 path,
                 "no such file here; a file of a space can only be used in that space",
             )),
-            Some(x) if !accepts(accept, &x.mime_type) => errors.push(FieldError::new(
-                path,
-                format!("this field takes {accept}, not {}", x.mime_type),
-            )),
+            Some(x) if !accepts(accept, &x.mime_type) => errors.push(
+                FieldError::new(path, format!("this field takes {accept}, not {}", x.mime_type)).with_code("file_type"),
+            ),
             Some(_) => {}
         }
     }

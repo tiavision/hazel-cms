@@ -13,14 +13,14 @@
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-align="center">
       <label data-tm-grow data-sn-text="field.label"></label>
       <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="link"
-              data-sn-attr="{ 'aria-label': 'Link to a page from ' + field.label }"
-              data-sn-on-click="emit('linkto', field.name)">Link page</button>
+              data-sn-attr="{ 'aria-label': m.linkToAPageFrom({ label: field.label }) }"
+              data-sn-on-click="emit('linkto', field.name)" data-sn-text="m.linkPage()"></button>
       <!-- The picker inserts the chosen file at the cursor: an image, or a link to any other file. -->
       <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="image"
-              data-sn-attr="{ 'aria-label': 'Insert an image or file into ' + field.label }"
-              data-sn-on-click="emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })">Insert file</button>
+              data-sn-attr="{ 'aria-label': m.insertAnImageOrFile({ label: field.label }) }"
+              data-sn-on-click="emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })" data-sn-text="m.insertFile()"></button>
     </div>
-    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error, cursors: cursors ?? [] }"
+    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error, cursors: cursors ?? [], text: words.editorText() }"
                data-sn-on-mode="mode = $event.detail"
                data-sn-on-change="typeof $event.detail === 'string' && emit('edit', $event.detail)">
       <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: md.parse(String(value ?? '')) }"></md-doc>

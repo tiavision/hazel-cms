@@ -7,23 +7,23 @@
     <div data-tm-layout="stack" data-tm-gap="xs">
       <ul class="cms-media-list" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-sn-attr="{ 'aria-label': field.label }">
         <template data-sn-for="id in cms.listOf(value)">
-          <li data-tm-layout="stack" data-tm-gap="xs" data-sn-let="{ m: (media ?? []).find((x) => x.id == id) ?? null }">
-            <template data-sn-if="m">
-              <cms-media-thumb data-sn-with="{ media: m }"></cms-media-thumb>
+          <li data-tm-layout="stack" data-tm-gap="xs" data-sn-let="{ file: (media ?? []).find((x) => x.id == id) ?? null }">
+            <template data-sn-if="file">
+              <cms-media-thumb data-sn-with="{ media: file }"></cms-media-thumb>
             </template>
             <div data-tm-layout="row" data-tm-gap="xs">
-              <small data-tm-truncate data-sn-text="m?.filename ?? id"></small>
+              <small data-tm-truncate data-sn-text="file?.filename ?? id"></small>
               <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x"
-                      data-sn-attr="{ 'aria-label': 'Remove ' + (m?.filename ?? id) }"
+                      data-sn-attr="{ 'aria-label': m.removeOne({ name: file?.filename ?? id }) }"
                       data-sn-on-click="emit('edit', cms.withoutMedia(value, id, field.multiple))"></button>
             </div>
           </li>
         </template>
       </ul>
       <button type="button" data-tm-variant="secondary" data-tm-self="start" data-tm-icon="image"
-              data-sn-attr="{ id: 'cms-' + field.name, 'aria-label': (cms.listOf(value).length && !field.multiple ? 'Replace ' : 'Choose ') + field.label, 'aria-describedby': cms.describedBy(field, error) }"
+              data-sn-attr="{ id: 'cms-' + field.name, 'aria-label': (cms.listOf(value).length && !field.multiple ? m.replaceIt() : m.chooseIt()) + field.label, 'aria-describedby': cms.describedBy(field, error) }"
               data-sn-on-click="emit('pick', { field: field.name, into: 'field', accept: field.media ?? '', multiple: field.multiple })"
-              data-sn-text="cms.listOf(value).length && !field.multiple ? 'Replace…' : 'Choose…'"></button>
+              data-sn-text="cms.listOf(value).length && !field.multiple ? m.replace() : m.choose()"></button>
     </div>
   </cms-label>
   </div>

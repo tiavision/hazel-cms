@@ -7,7 +7,7 @@
     <sn-resource name="cmsSpaces" src="/admin/api/spaces" select="items" key="id"
                  when="cmsMe?.role && cmsMe.via != 'api_key' && cms.spaceModels(cmsModels).length"></sn-resource>
   
-    <nav data-tm-rail popover id="rail" aria-label="Content">
+    <nav data-tm-rail popover id="rail" data-sn-attr="{ 'aria-label': m.content() }">
       <header>
         <a href="/__hazel__/admin/" data-tm-rail-label><strong>hazel-cms</strong></a>
       </header>
@@ -16,71 +16,71 @@
         <a data-tm-icon="arrow-left" data-sn-attr="{ href: cmsMe?.back_link?.url }"><span data-sn-text="cmsMe?.back_link?.label"></span></a>
       </template>
       <a data-sn-href="/__hazel__/admin/search?space={$url.space || null}" data-tm-icon="search"
-         data-sn-attr="{ 'aria-current': current == '$search' ? 'page' : null }"><span>Search</span></a>
+         data-sn-attr="{ 'aria-current': current == '$search' ? 'page' : null }"><span data-sn-text="m.search()"></span></a>
       <a data-sn-href="/__hazel__/admin/changes?space={$url.space || null}" data-tm-icon="clock"
-         data-sn-attr="{ 'aria-current': current == '$changes' ? 'page' : null }"><span>Recent changes</span></a>
-      <span data-tm-caption data-tm-rail-label>Collections</span>
-      <template data-sn-for="m in cmsModels.filter((x) => x.kind != 'singleton' && !cms.isKept(x))">
-        <a data-sn-href="/__hazel__/admin/c/{m.name}" data-tm-icon="folder"
-           data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
+         data-sn-attr="{ 'aria-current': current == '$changes' ? 'page' : null }"><span data-sn-text="m.recentChanges()"></span></a>
+      <span data-tm-caption data-tm-rail-label data-sn-text="m.collections()"></span>
+      <template data-sn-for="model in cmsModels.filter((x) => x.kind != 'singleton' && !cms.isKept(x))">
+        <a data-sn-href="/__hazel__/admin/c/{model.name}" data-tm-icon="folder"
+           data-sn-attr="{ 'aria-current': model.name == current ? 'page' : null }"><span data-sn-text="model.label"></span></a>
       </template>
       <template data-sn-if="cmsModels.some((x) => cms.isKept(x))">
-        <span data-tm-caption data-tm-rail-label>Personal</span>
+        <span data-tm-caption data-tm-rail-label data-sn-text="m.personal()"></span>
       </template>
-      <template data-sn-for="m in cmsModels.filter((x) => cms.isKept(x))">
-        <a data-sn-href="/__hazel__/admin/c/{m.name}" data-tm-icon="lock"
-           data-sn-attr="{ 'aria-current': m.name == current && !$url.space ? 'page' : null }"><span data-sn-text="m.label"></span></a>
+      <template data-sn-for="model in cmsModels.filter((x) => cms.isKept(x))">
+        <a data-sn-href="/__hazel__/admin/c/{model.name}" data-tm-icon="lock"
+           data-sn-attr="{ 'aria-current': model.name == current && !$url.space ? 'page' : null }"><span data-sn-text="model.label"></span></a>
       </template>
       <!-- The shared spaces someone is in. The one the page is about (the URL's `space`) is open: its collections,
            files and members. -->
       <template data-sn-if="cms.spaceModels(cmsModels).length">
-        <span data-tm-caption data-tm-rail-label>Spaces</span>
+        <span data-tm-caption data-tm-rail-label data-sn-text="m.spaces()"></span>
         <template data-sn-for="s in cms.sharedSpaces(cmsSpaces)" data-sn-key="s.id">
           <a data-sn-href="/__hazel__/admin/c/{cms.spaceModels(cmsModels)[0]?.name}?space={s.id}"
              data-sn-attr="{ 'data-tm-icon': s.id == $url.space ? 'chevron-down' : 'chevron-right' }"><span data-sn-text="s.name"></span></a>
           <template data-sn-if="s.id == $url.space">
             <div class="cms-rail-space" role="group" data-sn-attr="{ 'aria-label': s.name }">
-              <template data-sn-for="m in cms.spaceModels(cmsModels)" data-sn-key="m.name">
-                <a data-sn-href="/__hazel__/admin/c/{m.name}?space={s.id}" data-tm-icon="folder"
-                   data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
+              <template data-sn-for="model in cms.spaceModels(cmsModels)" data-sn-key="model.name">
+                <a data-sn-href="/__hazel__/admin/c/{model.name}?space={s.id}" data-tm-icon="folder"
+                   data-sn-attr="{ 'aria-current': model.name == current ? 'page' : null }"><span data-sn-text="model.label"></span></a>
               </template>
               <a data-sn-href="/__hazel__/admin/media?space={s.id}" data-tm-icon="image"
-                 data-sn-attr="{ 'aria-current': current == '$media' ? 'page' : null }"><span>Files</span></a>
+                 data-sn-attr="{ 'aria-current': current == '$media' ? 'page' : null }"><span data-sn-text="m.files()"></span></a>
               <a data-sn-href="/__hazel__/admin/spaces/{s.id}" data-tm-icon="users"
-                 data-sn-attr="{ 'aria-current': current == '$spaces' ? 'page' : null }"><span>Members</span></a>
+                 data-sn-attr="{ 'aria-current': current == '$spaces' ? 'page' : null }"><span data-sn-text="m.members()"></span></a>
             </div>
           </template>
         </template>
         <a href="/__hazel__/admin/spaces" data-tm-icon="ellipsis"
-           data-sn-attr="{ 'aria-current': current == '$spaces' && !$url.space ? 'page' : null }"><span>All spaces</span></a>
+           data-sn-attr="{ 'aria-current': current == '$spaces' && !$url.space ? 'page' : null }"><span data-sn-text="m.allSpaces()"></span></a>
       </template>
-      <span data-tm-caption data-tm-rail-label>Library</span>
+      <span data-tm-caption data-tm-rail-label data-sn-text="m.library()"></span>
       <a href="/__hazel__/admin/media" data-tm-icon="image"
-         data-sn-attr="{ 'aria-current': current == '$media' && !$url.space ? 'page' : null }"><span>Media</span></a>
+         data-sn-attr="{ 'aria-current': current == '$media' && !$url.space ? 'page' : null }"><span data-sn-text="m.media()"></span></a>
       <template data-sn-if="cmsModels.some((x) => x.kind == 'singleton')">
-        <span data-tm-caption data-tm-rail-label>Settings</span>
+        <span data-tm-caption data-tm-rail-label data-sn-text="m.settings()"></span>
       </template>
-      <template data-sn-for="m in cmsModels.filter((x) => x.kind == 'singleton')">
-        <a data-sn-href="/__hazel__/admin/s/{m.name}" data-tm-icon="file"
-           data-sn-attr="{ 'aria-current': m.name == current ? 'page' : null }"><span data-sn-text="m.label"></span></a>
+      <template data-sn-for="model in cmsModels.filter((x) => x.kind == 'singleton')">
+        <a data-sn-href="/__hazel__/admin/s/{model.name}" data-tm-icon="file"
+           data-sn-attr="{ 'aria-current': model.name == current ? 'page' : null }"><span data-sn-text="model.label"></span></a>
       </template>
       <template data-sn-if="cmsMe?.role == 'admin'">
-        <span data-tm-caption data-tm-rail-label>Admin</span>
+        <span data-tm-caption data-tm-rail-label data-sn-text="m.admin()"></span>
         <a href="/__hazel__/admin/users" data-tm-icon="users"
-           data-sn-attr="{ 'aria-current': current == '$users' ? 'page' : null }"><span>Users</span></a>
+           data-sn-attr="{ 'aria-current': current == '$users' ? 'page' : null }"><span data-sn-text="m.users()"></span></a>
         <a href="/__hazel__/admin/webhooks" data-tm-icon="send"
            data-sn-attr="{ 'aria-current': current == '$webhooks' ? 'page' : null }"><span>Webhooks</span></a>
       </template>
       <footer>
-        <span data-tm-caption data-tm-rail-label data-sn-text="cmsMe ? (cmsMe.name ?? cmsMe.email ?? cmsMe.id) + (cmsMe.role ? ' · ' + cmsMe.role : '') : ''"></span>
+        <span data-tm-caption data-tm-rail-label data-sn-text="cmsMe ? (cmsMe.name ?? cmsMe.email ?? cmsMe.id) + (cmsMe.role ? ' · ' + cms.roleName(cmsMe.role) : '') : ''"></span>
         <template data-sn-if="cmsMe?.via == 'session'">
           <button type="button" data-tm-variant="ghost" data-tm-icon="log-out"
-                  data-sn-post="/auth/logout" data-sn-then="navigate($result.redirect ?? '/__hazel__/admin/login')"><span>Sign out</span></button>
+                  data-sn-post="/auth/logout" data-sn-then="navigate($result.redirect ?? '/__hazel__/admin/login')"><span data-sn-text="m.signOut()"></span></button>
         </template>
         <!-- A host's own sign-in (Identity::logout_url): a plain form, so the host ends its session and redirects. -->
         <template data-sn-if="cmsMe?.via == 'host' && cmsMe?.sign_out_url">
           <form id="cms-sign-out" method="post" hidden data-sn-attr="{ action: cmsMe?.sign_out_url }"></form>
-          <button form="cms-sign-out" data-tm-variant="ghost" data-tm-icon="log-out"><span>Sign out</span></button>
+          <button form="cms-sign-out" data-tm-variant="ghost" data-tm-icon="log-out"><span data-sn-text="m.signOut()"></span></button>
         </template>
       </footer>
     </nav>
@@ -88,8 +88,8 @@
       <div role="status">
         <template data-sn-if="cmsMe && !cmsMe.role && cmsMe.via != 'api_key'">
           <div data-tm-callout data-tm-tone="warning">
-            <strong>No access yet</strong>
-            You are signed in, but an admin has not given you a role. Ask one to add you.
+            <strong data-sn-text="m.noAccessYet()"></strong>
+            <template data-sn-text="m.youAreSignedInBut()"></template>
           </div>
         </template>
       </div>

@@ -376,7 +376,7 @@ pub(crate) fn store_error(m: &Model, e: StoreError) -> ApiError {
             } else {
                 "another entry already uses this slug"
             };
-            ApiError::field(format!("/data/{field}"), msg)
+            ApiError::coded_field(format!("/data/{field}"), "taken", msg)
         }
         other => other.into(),
     }

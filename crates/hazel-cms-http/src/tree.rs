@@ -433,16 +433,16 @@ pub async fn move_entry(
     let expected = if_match(&headers)?;
     let body = json_body(&headers, &bytes)?;
     if body.get("parent_id").is_none() {
-        return Err(ApiError::validation(vec![hazel_cms_core::FieldError {
-            path: "/parent_id".into(),
-            message: "give the new parent's id, or null for the top level".into(),
-        }]));
+        return Err(ApiError::validation(vec![hazel_cms_core::FieldError::new(
+            "/parent_id",
+            "give the new parent's id, or null for the top level",
+        )]));
     }
     let mv: MoveBody = serde_json::from_value(body).map_err(|e| {
-        ApiError::validation(vec![hazel_cms_core::FieldError {
-            path: String::new(),
-            message: format!("the body must be {{\"parent_id\": …, \"after\": …}}: {e}"),
-        }])
+        ApiError::validation(vec![hazel_cms_core::FieldError::new(
+            String::new(),
+            format!("the body must be {{\"parent_id\": …, \"after\": …}}: {e}"),
+        )])
     })?;
     let locale = lp.resolve(&state, m)?;
     let current = load(&state, m, &id, &locale).await?;
@@ -472,7 +472,7 @@ pub async fn move_entry(
         })
         .await
         .map_err(|err| match err {
-            StoreError::NotASibling => ApiError::field("/after", "not a page under the new parent"),
+            StoreError::NotASibling => ApiError::coded_field("/after", "not_found", "not a page under the new parent"),
             other => store_error(m, other),
         })?;
     state

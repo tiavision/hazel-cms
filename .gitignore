@@ -9,4 +9,5 @@ __pycache__/
 node_modules/
 .sinter/
 admin/src/sinter.components.d.ts
+admin/src/sinter.namespaces.d.ts
 /dist

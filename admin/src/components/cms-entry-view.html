@@ -10,7 +10,7 @@
             <ol data-tm-layout="stack" data-tm-gap="md" role="list">
               <template data-sn-for="r in cms.blockRows(f, data[f.name], cms.noKeys())" data-sn-key="r.key">
                 <li class="cms-block" data-tm-layout="stack" data-tm-gap="sm">
-                  <strong data-sn-text="r.kind?.label ?? String(r.item.type ?? 'Item')"></strong>
+                  <strong data-sn-text="r.kind?.label ?? String(r.item.type ?? m.item())"></strong>
                   <dl data-tm-layout="stack" data-tm-gap="sm">
                     <template data-sn-for="sf in r.kind?.fields ?? []" data-sn-key="sf.name">
                       <div data-tm-layout="stack" data-tm-gap="xs">

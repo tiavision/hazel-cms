@@ -6422,6 +6422,13 @@
           },
           "message": {
             "type": "string"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is wrong, for a program that says it in its own words: the schema's keyword (`maxLength`), or a word\nsuch as `taken`. Not every error has one."
           }
         }
       },

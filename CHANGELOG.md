@@ -3,6 +3,14 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- The admin speaks German, too. **What changes for you:** a browser set to German shows it in German, any other in English. There is
+  no setting for it.
+- In a 422, each of the `errors` has a `code` next to its English `message`, such as `required`, `maxLength` or `taken`, so that a
+  client can say it in its own language.
+- For Rust hosts that make a `FieldError` themselves: it has a new field, `code`. `FieldError::new` and `with_code` make one.
+
 ## 0.5.0
 
 Deleted entries can be brought back, tables are edited as tables, renamed pages keep their old addresses, and AI agents can write

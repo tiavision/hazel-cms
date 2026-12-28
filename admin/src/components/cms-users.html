@@ -5,12 +5,10 @@
     <sn-resource name="cmsUsers" src="/admin/api/users" select="items" key="id"></sn-resource>
 
     <div data-tm-layout="row" data-tm-gap="sm">
-      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
-      <h1 data-tm-grow>Users</h1>
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>
+      <h1 data-tm-grow data-sn-text="m.users()"></h1>
     </div>
-    <p data-tm-muted>Everyone who has signed in to the admin. Someone new can't do anything until you give them a
-      role: an admin can change everything, an editor any entry, an author only their own, and a viewer reads without changing anything. What they may do in a shared space is
-      decided there.</p>
+    <p data-tm-muted data-sn-text="m.everyoneWhoHasSignedIn()"></p>
 
     <div role="alert">
       <template data-sn-if="error">
@@ -18,14 +16,14 @@
       </template>
       <template data-sn-if="personal">
         <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="xs">
-          <strong data-sn-text="cms.userName(personal) + ' has pages or files of their own'"></strong>
-          <span>Those in their personal space, and in spaces nobody else is in, are deleted with them. This can't be undone.</span>
+          <strong data-sn-text="m.hasPagesOrFilesOf({ userName: cms.userName(personal) })"></strong>
+          <span data-sn-text="m.thoseInTheirPersonalSpace()"></span>
           <div data-tm-layout="row" data-tm-gap="sm">
             <button type="button" data-tm-tone="danger"
                     data-sn-delete="/admin/api/users/{personal?.id}?force=true" data-sn-when="personal"
                     data-sn-then="personal = null; refresh(cmsUsers)"
-                    data-sn-catch="personal = null; error = $error.detail ?? $error.message">Remove with their content</button>
-            <button type="button" data-tm-variant="secondary" data-sn-on-click="personal = null">Keep them</button>
+                    data-sn-catch="personal = null; error = cms.saidError($error)" data-sn-text="m.removeWithTheirContent()"></button>
+            <button type="button" data-tm-variant="secondary" data-sn-on-click="personal = null" data-sn-text="m.keepThem()"></button>
           </div>
         </div>
       </template>
@@ -33,7 +31,7 @@
     <div role="status" data-tm-muted data-sn-text="saved"></div>
 
     <table>
-      <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Last seen</th><th scope="col"><span data-tm-sr-only>Actions</span></th></tr></thead>
+      <thead><tr><th scope="col" data-sn-text="m.name()"></th><th scope="col" data-sn-text="m.role()"></th><th scope="col" data-sn-text="m.lastSeen()"></th><th scope="col"><span data-tm-sr-only data-sn-text="m.actions()"></span></th></tr></thead>
       <tbody>
         <template data-sn-for="u in cms.usersInOrder(cmsUsers)">
           <tr>
@@ -48,29 +46,29 @@
             <td>
               <div data-tm-layout="stack" data-tm-gap="xs">
                 <label>
-                  <span data-tm-sr-only data-sn-text="'Role of ' + cms.userName(u)"></span>
+                  <span data-tm-sr-only data-sn-text="m.roleOfUser({ userName: cms.userName(u) })"></span>
                   <select data-sn-patch="/admin/api/users/{u.id}" data-sn-trigger="change"
                           data-sn-body="{ role: cms.roleOrNull($el.value) }"
-                          data-sn-then="error = ''; saved = cms.userName($result) + ' is now ' + cms.roleLabel($result.role) + '.'"
-                          data-sn-catch="error = $error.detail ?? $error.message; saved = ''; refresh(cmsUsers)">
+                          data-sn-then="error = ''; saved = m.userIsNow({ userName: cms.userName($result), roleLabel: cms.roleLabel($result.role) })"
+                          data-sn-catch="error = cms.saidError($error); saved = ''; refresh(cmsUsers)">
                     <template data-sn-for="r in cms.ROLES">
                       <option data-sn-attr="{ value: r.value, selected: (u.role ?? '') == r.value }" data-sn-text="r.label"></option>
                     </template>
                   </select>
                 </label>
                 <template data-sn-if="u.collections">
-                  <small data-tm-muted data-sn-text="'Only in ' + (u.collections ?? []).join(', ')"></small>
+                  <small data-tm-muted data-sn-text="m.onlyIn({ collections: (u.collections ?? []).join(', ') })"></small>
                 </template>
               </div>
             </td>
             <td data-sn-text="u.last_seen_at ? cms.shortDate(u.last_seen_at) : '—'"></td>
             <td>
               <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2"
-                      data-sn-attr="{ 'aria-label': 'Remove ' + cms.userName(u) }"
-                      data-sn-confirm="'Remove ' + cms.userName(u) + '? They are signed out and lose their role. If they sign in again, they start without one.'"
+                      data-sn-attr="{ 'aria-label': m.removeUser({ userName: cms.userName(u) }) }"
+                      data-sn-confirm="m.removeTheyAreSignedOut({ userName: cms.userName(u) })"
                       data-sn-delete="/admin/api/users/{u.id}"
-                      data-sn-then="error = ''; saved = cms.userName(u) + ' was removed.'; refresh(cmsUsers)"
-                      data-sn-catch="$error.body?.code == 'personal_entries' ? (personal = u) : (error = $error.detail ?? $error.message)"><span>Remove</span></button>
+                      data-sn-then="error = ''; saved = m.userWasRemoved({ userName: cms.userName(u) }); refresh(cmsUsers)"
+                      data-sn-catch="$error.body?.code == 'personal_entries' ? (personal = u) : (error = cms.saidError($error))"><span data-sn-text="m.remove()"></span></button>
             </td>
           </tr>
         </template>
@@ -78,7 +76,7 @@
     </table>
     <div role="status">
       <template data-sn-if="$meta.cmsUsers.loadedAt && !cmsUsers.length && !$meta.cmsUsers.loading">
-        <p data-tm-muted>Nobody has signed in yet.</p>
+        <p data-tm-muted data-sn-text="m.nobodyHasSignedInYet()"></p>
       </template>
     </div>
   </div>

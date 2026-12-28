@@ -13,7 +13,7 @@
                  call="cmsApi.compare(schema, models, id, cms.comparePair($url.compare, cmsRevisions)?.from ?? 0, cms.comparePair($url.compare, cmsRevisions)?.to ?? 0, locale, space)"
                  when="id && schema && cms.comparePair($url.compare, cmsRevisions)" then="run('cms-reveal-compare')"></sn-resource>
     <span hidden id="cms-reveal-compare" data-sn-call="cmsApi.reveal('cms-compare')"></span>
-    <h2 id="cms-history-title">History</h2>
+    <h2 id="cms-history-title" data-sn-text="m.history()"></h2>
 
     <div role="status">
       <template data-sn-if="error">
@@ -21,20 +21,20 @@
       </template>
     </div>
     <template data-sn-if="$meta.cmsRevisions.error">
-      <p data-tm-muted data-sn-text="'Could not load the history: ' + $meta.cmsRevisions.error.message"></p>
+      <p data-tm-muted data-sn-text="m.couldNotLoadTheHistory({ message: cms.saidError($meta.cmsRevisions.error) })"></p>
     </template>
 
     <template data-sn-if="$url.compare && cmsRevisions">
       <article id="cms-compare" aria-labelledby="cms-compare-title" data-tm-layout="stack" data-tm-gap="sm"
                data-sn-let="{ pair: cms.comparePair($url.compare, cmsRevisions) }">
         <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="wrap">
-          <h3 id="cms-compare-title" tabindex="-1" data-tm-grow>What changed</h3>
-          <button type="button" data-tm-variant="ghost" data-sn-on-click="$url.compare = null">Close</button>
+          <h3 id="cms-compare-title" tabindex="-1" data-tm-grow data-sn-text="m.whatChanged()"></h3>
+          <button type="button" data-tm-variant="ghost" data-sn-on-click="$url.compare = null" data-sn-text="m.close()"></button>
         </div>
         <template data-sn-if="pair">
           <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
             <label>
-              <span>From</span>
+              <span data-sn-text="m.compareFrom()"></span>
               <select data-sn-on-change="$url.compare = $el.value + '..' + pair?.to">
                 <template data-sn-for="r in cmsRevisions ?? []" data-sn-key="r.rev">
                   <option data-sn-attr="{ value: r.rev, selected: r.rev == pair?.from }" data-sn-text="cms.revisionName(r)"></option>
@@ -42,7 +42,7 @@
               </select>
             </label>
             <label>
-              <span>To</span>
+              <span data-sn-text="m.compareTo()"></span>
               <select data-sn-on-change="$url.compare = pair?.from + '..' + $el.value">
                 <template data-sn-for="r in cmsRevisions ?? []" data-sn-key="r.rev">
                   <option data-sn-attr="{ value: r.rev, selected: r.rev == pair?.to }" data-sn-text="cms.revisionName(r)"></option>
@@ -50,29 +50,29 @@
               </select>
             </label>
           </div>
-          <p data-sn-show="$meta.cmsCompared.loading" aria-busy="true">Comparing…</p>
+          <p data-sn-show="$meta.cmsCompared.loading" aria-busy="true" data-sn-text="m.comparing()"></p>
           <template data-sn-if="$meta.cmsCompared.error">
-            <p data-tm-muted data-sn-text="$meta.cmsCompared.error.status == 404 ? 'One of these revisions is no longer kept.' : 'Could not compare: ' + $meta.cmsCompared.error.message"></p>
+            <p data-tm-muted data-sn-text="$meta.cmsCompared.error.status == 404 ? m.oneOfTheseRevisionsIs() : m.couldNotCompare({ message: cms.saidError($meta.cmsCompared.error) })"></p>
           </template>
           <template data-sn-else data-sn-if="cmsCompared">
             <template data-sn-for="f in cms.compareFields(schema, cmsCompared)" data-sn-key="f.name">
               <div data-tm-layout="stack" data-tm-gap="xs">
                 <h4 data-sn-text="f.label"></h4>
-                <div class="cms-diff" role="group" data-sn-attr="{ 'aria-label': 'Changes to ' + f.label }">
+                <div class="cms-diff" role="group" data-sn-attr="{ 'aria-label': m.changesTo({ label: f.label }) }">
                   <template data-sn-for="l in f.lines" data-sn-key="l.key">
                     <!-- On one line: the text keeps its own spaces (pre-wrap), so the markup must add none. -->
-                    <div data-sn-attr="{ class: 'cms-diff-' + l.kind, 'data-tm-tone': l.kind == 'del' ? 'danger' : l.kind == 'add' ? 'success' : null }"><template data-sn-if="l.kind == 'del' || l.kind == 'add'"><span data-tm-sr-only data-sn-text="l.kind == 'del' ? 'Removed: ' : 'Added: '"></span></template><template data-sn-for="p in l.parts"><template data-sn-if="p.hit"><mark data-sn-text="p.text"></mark></template><template data-sn-else><template data-sn-text="p.text"></template></template></template></div>
+                    <div data-sn-attr="{ class: 'cms-diff-' + l.kind, 'data-tm-tone': l.kind == 'del' ? 'danger' : l.kind == 'add' ? 'success' : null }"><template data-sn-if="l.kind == 'del' || l.kind == 'add'"><span data-tm-sr-only data-sn-text="l.kind == 'del' ? m.removed() : m.added()"></span></template><template data-sn-for="p in l.parts"><template data-sn-if="p.hit"><mark data-sn-text="p.text"></mark></template><template data-sn-else><template data-sn-text="p.text"></template></template></template></div>
                   </template>
                 </div>
               </div>
             </template>
             <template data-sn-if="!cms.compareFields(schema, cmsCompared).length">
-              <p data-tm-muted>These two revisions are the same.</p>
+              <p data-tm-muted data-sn-text="m.theseTwoRevisionsAreThe()"></p>
             </template>
           </template>
         </template>
         <template data-sn-else>
-          <p data-tm-muted>There is no older revision to compare with.</p>
+          <p data-tm-muted data-sn-text="m.thereIsNoOlderRevision()"></p>
         </template>
       </article>
     </template>
@@ -81,41 +81,41 @@
       <template data-sn-for="r in cmsRevisions ?? []" data-sn-key="r.rev">
         <li data-tm-layout="stack" data-tm-gap="xs">
           <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
-            <strong data-sn-text="'Revision ' + r.rev"></strong>
+            <strong data-sn-text="m.revision({ rev: r.rev })"></strong>
             <span data-tm-muted data-sn-text="cms.authorOf(r) + ' · ' + cms.shortDate(r.created_at)"></span>
             <template data-sn-for="t in cms.revisionTags(r)">
-              <span data-tm-badge data-sn-attr="{ 'data-tm-tone': t == 'Live' ? 'success' : 'neutral' }" data-sn-text="t"></span>
+              <span data-tm-badge data-sn-attr="{ 'data-tm-tone': t == m.live() ? 'success' : 'neutral' }" data-sn-text="t"></span>
             </template>
             <span data-tm-grow></span>
             <template data-sn-if="cms.hasOlder(cmsRevisions, r.rev)">
               <button type="button" data-tm-variant="ghost"
-                      data-sn-attr="{ 'aria-label': 'Changes in revision ' + r.rev }"
-                      data-sn-on-click="$url.compare = String(r.rev)">Changes</button>
+                      data-sn-attr="{ 'aria-label': m.changesInRevision({ rev: r.rev }) }"
+                      data-sn-on-click="$url.compare = String(r.rev)" data-sn-text="m.changes()"></button>
             </template>
             <template data-sn-if="shown?.rev == r.rev">
               <button type="button" data-tm-variant="ghost" aria-expanded="true"
-                      data-sn-attr="{ 'aria-label': 'Hide revision ' + r.rev }"
-                      data-sn-on-click="shown = null">Hide</button>
+                      data-sn-attr="{ 'aria-label': m.hideRevision({ rev: r.rev }) }"
+                      data-sn-on-click="shown = null" data-sn-text="m.hide()"></button>
             </template>
             <template data-sn-else>
               <button type="button" data-tm-variant="ghost" aria-expanded="false"
-                      data-sn-attr="{ 'aria-label': 'Show revision ' + r.rev }"
+                      data-sn-attr="{ 'aria-label': m.showRevision({ rev: r.rev }) }"
                       data-sn-call="cmsApi.revision(model, id, singleton, r.rev, locale, space)"
                       data-sn-then="shown = $result; error = ''"
-                      data-sn-catch="error = $error.detail ?? $error.message">Show</button>
+                      data-sn-catch="error = cms.saidError($error)" data-sn-text="m.show()"></button>
             </template>
             <template data-sn-if="!r.current && !locked">
               <button type="button" data-tm-variant="secondary"
-                      data-sn-attr="{ disabled: dirty && !live, title: dirty && !live ? 'Save or undo your changes first' : null, 'aria-label': 'Restore revision ' + r.rev }"
-                      data-sn-confirm="'Make revision ' + r.rev + ' the draft? ' + (dirty ? 'What was typed since the last save is lost, also what others typed.' : 'The current draft stays in the history.')"
+                      data-sn-attr="{ disabled: dirty && !live, title: dirty && !live ? m.saveOrUndoYourChanges() : null, 'aria-label': m.restoreRevision({ rev: r.rev }) }"
+                      data-sn-confirm="m.makeRevisionTheDraft({ rev: r.rev, then: dirty ? m.whatWasTypedSinceThe() : m.theCurrentDraftStaysIn() })"
                       data-sn-call="cmsApi.restore(model, id, singleton, r.rev, rev, locale, space, dirty ? live : '')"
                       data-sn-then="shown = null; error = ''; emit('restored', $result)"
-                      data-sn-catch="error = $error.status == 409 ? 'Someone else saved meanwhile. Reload the page to see their version.' : ($error.detail ?? $error.message)">Restore</button>
+                      data-sn-catch="error = $error.status == 409 ? m.someoneElseSavedMeanwhileReload() : cms.saidError($error)" data-sn-text="m.restore()"></button>
             </template>
           </div>
           <template data-sn-if="r.message"><q data-sn-text="r.message"></q></template>
           <template data-sn-if="shown?.rev == r.rev">
-            <article data-sn-attr="{ 'aria-label': 'Revision ' + r.rev }"><dl data-tm-pairs>
+            <article data-sn-attr="{ 'aria-label': m.revision({ rev: r.rev }) }"><dl data-tm-pairs>
               <template data-sn-for="f in fields">
                 <dt data-sn-text="f.label"></dt>
                 <dd data-sn-text="cms.valueText(f, shown?.data[f.name], titles)"></dd>

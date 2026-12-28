@@ -344,13 +344,13 @@ fn check_fields(
     if let Some(name) = name
         && (name.trim().is_empty() || name.chars().count() > 100)
     {
-        errors.push(FieldError::new("/name", "give a name of 1 to 100 characters"));
+        errors.push(FieldError::new("/name", "give a name of 1 to 100 characters").with_code("name"));
     }
     if let Some(url) = url {
         let ok = url.len() <= 2000
             && reqwest::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some());
         if !ok {
-            errors.push(FieldError::new("/url", "give an http or https URL"));
+            errors.push(FieldError::new("/url", "give an http or https URL").with_code("url"));
         } else if refused_host(url) {
             errors.push(FieldError::new("/url", REFUSED));
         }

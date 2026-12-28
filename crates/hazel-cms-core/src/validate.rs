@@ -6,6 +6,10 @@ use serde_json::Value;
 pub struct FieldError {
     pub path: String,
     pub message: String,
+    /// What is wrong, for a program that says it in its own words: the schema's keyword (`maxLength`), or a
+    /// word such as `taken`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 impl FieldError {
@@ -13,7 +17,13 @@ impl FieldError {
         Self {
             path: path.into(),
             message: message.into(),
+            code: None,
         }
+    }
+
+    pub fn with_code(mut self, code: impl Into<String>) -> Self {
+        self.code = Some(code.into());
+        self
     }
 }
 
@@ -43,7 +53,11 @@ impl SchemaValidator {
         let mut out: Vec<FieldError> = self
             .inner
             .iter_errors(instance)
-            .map(|e| FieldError::new(format!("{prefix}{}", e.instance_path()), e.to_string()))
+            .map(|e| {
+                let keyword = e.schema_path().to_string();
+                let keyword = keyword.rsplit('/').next().unwrap_or_default().to_owned();
+                FieldError::new(format!("{prefix}{}", e.instance_path()), e.to_string()).with_code(keyword)
+            })
             .collect();
         out.sort_by(|a, b| a.path.cmp(&b.path));
         out.dedup();

@@ -173,6 +173,10 @@ all content.
 - It is built once and embedded in the binary (`crates/hazel-cms-http/admin-dist`, feature
   `admin-ui`). The build writes every URL under the placeholder `/__hazel__`, which the server
   replaces with its base path at startup, so one build serves any mount point.
+- It speaks English and German: whoever opens it gets the language their browser is set to, at the same addresses, and
+  English when that is neither of the two. There is nothing to configure, and it has nothing to do with the languages of
+  the content ([Languages](#languages)). The texts are in `admin/messages/`. The build makes the pages once per language
+  (`admin/build.mjs`), and the server picks by `Accept-Language`.
 - Signed out, it sends you to its own sign-in page (the OIDC providers), or, when embedded, to
   the `login_url` of the host's `Identity` with `?next=<path>` to come back to.
 - Admins see everyone who has signed in under Admin, Users: they give each person a role or
@@ -539,7 +543,9 @@ that others link to answers 409 `entry_linked` with the list, unless `?force=tru
 
 Writes take `If-Match: <rev>` (entry responses send `ETag: "<rev>"`); a stale revision returns
 409 with the current entry. Invalid bodies return 422 with
-`errors: [{ "path": "/data/title", "message": "..." }]`, paths as JSON Pointers into the body.
+`errors: [{ "path": "/data/title", "message": "...", "code": "maxLength" }]`, paths as JSON Pointers into the body.
+`code` says what is wrong in one word, for a client that says it in its own language: the keyword of the schema, or a word
+of the CMS's own (`taken`, `not_found`). Not every error has one.
 
 ### Related entries
 

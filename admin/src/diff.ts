@@ -1,4 +1,5 @@
 // Comparing two revisions: every field as text, then a line diff with the changed words marked.
+import { m } from '@tiaforge-ui/sinter/messages';
 import { diffLines, diffWordsWithSpace } from 'diff';
 import { authorOf, fieldsOf, listOf, parentField, shortDate, typeField, hasTypes, type Draft, type Field, type ModelLike, type RevisionFull, type RevisionInfo, type Titles } from './model';
 
@@ -59,7 +60,7 @@ export function compareText(field: Field, value: unknown, titles: Titles = {}): 
   if (field.widget == 'relation' || field.widget == 'media') return listOf(value).map((id) => titles[id] ?? id).join('\n');
   if (field.widget == 'select') return listOf(value).map((v) => field.choices.find((c) => c.value == v)?.label ?? v).join('\n');
   if (field.widget == 'datetime' && typeof value == 'string') return shortDate(value);
-  if (typeof value == 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value == 'boolean') return value ? m.say.yes() : m.say.no();
   if (Array.isArray(value) && value.every((v) => typeof v != 'object')) return value.map(String).join('\n');
   if (typeof value == 'object') return JSON.stringify(value, null, 2);
   return String(value).replace(/\r\n?/g, '\n');
@@ -135,10 +136,10 @@ export function compareFields(model: ModelLike | null | undefined, c: Comparison
 
 /** What to compare, from the URL's `compare`: `3..5`, or `5` for revision 5 and the one before it. */
 export function comparePair(compare: string | null | undefined, revisions: readonly RevisionInfo[] | null | undefined): { from: number; to: number } | null {
-  const m = /^(?:(\d{1,15})\.\.)?(\d{1,15})$/.exec(compare ?? '');
-  if (!m || !revisions?.length) return null;
-  const to = Number(m[2]);
-  if (m[1]) return { from: Number(m[1]), to };
+  const range = /^(?:(\d{1,15})\.\.)?(\d{1,15})$/.exec(compare ?? '');
+  if (!range || !revisions?.length) return null;
+  const to = Number(range[2]);
+  if (range[1]) return { from: Number(range[1]), to };
   const older = revisions.find((r) => r.rev < to);
   if (older) return { from: older.rev, to };
   // Older than the list goes back to: revisions count up by one, unless some were pruned.

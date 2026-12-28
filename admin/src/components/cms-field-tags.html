@@ -8,7 +8,7 @@
           <li data-tm-badge>
             <template data-sn-text="t"></template>
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x"
-                    data-sn-attr="{ 'aria-label': 'Remove ' + t }" data-sn-on-click="emit('edit', cms.withoutTag(value, t))"></button>
+                    data-sn-attr="{ 'aria-label': m.removeTag({ t }) }" data-sn-on-click="emit('edit', cms.withoutTag(value, t))"></button>
           </li>
         </template>
       </ul>
@@ -16,7 +16,7 @@
         <input data-tm-grow data-sn-model="text"
                data-sn-attr="{ id: 'cms-' + field.name, maxlength: field.maxLength, 'aria-invalid': error ? 'true' : null, 'aria-describedby': cms.describedBy(field, error) }"
                data-sn-on-keydown-enter="emit('edit', cms.withTag(value, text)); text = ''">
-        <button type="button" data-tm-variant="secondary" data-sn-on-click="emit('edit', cms.withTag(value, text)); text = ''">Add</button>
+        <button type="button" data-tm-variant="secondary" data-sn-on-click="emit('edit', cms.withTag(value, text)); text = ''" data-sn-text="m.add()"></button>
       </div>
     </div>
   </cms-label>

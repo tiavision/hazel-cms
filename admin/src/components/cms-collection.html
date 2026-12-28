@@ -23,26 +23,26 @@
     </sn-sync>
 
     <div data-tm-layout="row" data-tm-gap="sm">
-      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
-      <h1 data-tm-grow data-sn-text="cmsModel?.label ?? 'Loading…'"></h1>
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>
+      <h1 data-tm-grow data-sn-text="cmsModel?.label ?? m.loading()"></h1>
       <template data-sn-if="cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
-        <a data-sn-href="/__hazel__/admin/trash/{collection}?space={$url.space || null}" data-tm-icon="trash-2" role="button" data-tm-variant="ghost">Trash</a>
-        <a data-sn-href="/__hazel__/admin/c/{collection}/new?locale={$url.locale || null}&space={$url.space || null}" data-tm-icon="plus" role="button">New</a>
+        <a data-sn-href="/__hazel__/admin/trash/{collection}?space={$url.space || null}" data-tm-icon="trash-2" role="button" data-tm-variant="ghost" data-sn-text="m.trash()"></a>
+        <a data-sn-href="/__hazel__/admin/c/{collection}/new?locale={$url.locale || null}&space={$url.space || null}" data-tm-icon="plus" role="button" data-sn-text="m.newOne()"></a>
       </template>
     </div>
 
     <template data-sn-if="cms.isKept(cmsModel) && !$url.space">
-      <p data-tm-muted data-sn-text="cms.isShareable(cmsModel) ? 'Only you see what is here, except for pages that you make public.' : 'Only you see what is here.'"></p>
+      <p data-tm-muted data-sn-text="cms.isShareable(cmsModel) ? m.onlyYouSeeButPublic() : m.onlyYouSee()"></p>
     </template>
     <template data-sn-if="cms.isKept(cmsModel) && $url.space"><cms-space-note></cms-space-note></template>
     <template data-sn-if="$meta.cmsModel.error">
-      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="$meta.cmsModel.error.status == 404 ? 'There is no collection with this name.' : $meta.cmsModel.error.message"></div>
+      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="$meta.cmsModel.error.status == 404 ? m.thereIsNoCollectionWith() : cms.saidError($meta.cmsModel.error)"></div>
     </template>
 
     <search data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
       <template data-sn-if="cms.localesOf(cmsModel).length">
         <label>
-          <span data-tm-sr-only>Language</span>
+          <span data-tm-sr-only data-sn-text="m.language()"></span>
           <select data-sn-model="$url.locale">
             <template data-sn-for="(l, i) in cms.localesOf(cmsModel)">
               <option data-sn-attr="{ value: i == 0 ? '' : l }" data-sn-text="cms.localeName(l)"></option>
@@ -51,27 +51,27 @@
         </label>
       </template>
       <label data-tm-grow>
-        <span data-tm-sr-only>Search titles</span>
-        <input type="search" placeholder="Search titles" data-sn-model="$url.q" data-sn-model-debounce="250">
+        <span data-tm-sr-only data-sn-text="m.searchTitles()"></span>
+        <input type="search" data-sn-attr="{ placeholder: m.searchTitles() }" data-sn-model="$url.q" data-sn-model-debounce="250">
       </label>
       <template data-sn-if="!cms.isKept(cmsModel) || cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
         <label>
-          <span data-tm-sr-only>Status</span>
+          <span data-tm-sr-only data-sn-text="m.status()"></span>
           <select data-sn-model="$url.status">
-            <option value="">All</option>
-            <option value="draft">Drafts</option>
-            <option value="published">Published</option>
-            <template data-sn-if="!cms.isKept(cmsModel)"><option value="scheduled">Scheduled</option></template>
+            <option value="" data-sn-text="m.all()"></option>
+            <option value="draft" data-sn-text="m.drafts()"></option>
+            <option value="published" data-sn-text="m.published()"></option>
+            <template data-sn-if="!cms.isKept(cmsModel)"><option value="scheduled" data-sn-text="m.scheduled()"></option></template>
           </select>
         </label>
       </template>
       <template data-sn-if="cms.hasMarkdown(cmsModel)">
         <label>
-          <span data-tm-sr-only>Links</span>
+          <span data-tm-sr-only data-sn-text="m.links()"></span>
           <select data-sn-model="$url.links">
-            <option value="">Any links</option>
-            <option value="broken">Broken links</option>
-            <option value="orphans">Not linked from anywhere</option>
+            <option value="" data-sn-text="m.anyLinks()"></option>
+            <option value="broken" data-sn-text="m.brokenLinks()"></option>
+            <option value="orphans" data-sn-text="m.notLinkedFromAnywhere()"></option>
           </select>
         </label>
       </template>
@@ -94,8 +94,8 @@
               <template data-sn-else><template data-sn-text="c.label"></template></template>
             </th>
           </template>
-          <template data-sn-if="cms.localesOf(cmsModel).length"><th scope="col">Languages</th></template>
-          <th scope="col">Status</th>
+          <template data-sn-if="cms.localesOf(cmsModel).length"><th scope="col" data-sn-text="m.languages()"></th></template>
+          <th scope="col" data-sn-text="m.status()"></th>
         </tr>
       </thead>
       <tbody>
@@ -122,7 +122,7 @@
             <td>
               <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
                 <span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
-                <template data-sn-if="e.public"><span data-tm-badge data-tm-tone="success">Public</span></template>
+                <template data-sn-if="e.public"><span data-tm-badge data-tm-tone="success" data-sn-text="m.public()"></span></template>
                 <template data-sn-for="l in cms.scheduleLines(e)"><span data-tm-badge data-sn-text="l"></span></template>
               </span>
             </td>
@@ -131,14 +131,14 @@
       </tbody>
     </table>
     </div>
-    <p data-sn-show="$meta.cmsEntries.loading" aria-busy="true">Loading…</p>
+    <p data-sn-show="$meta.cmsEntries.loading" aria-busy="true" data-sn-text="m.loading()"></p>
     <template data-sn-if="$meta.cmsEntries.hasNext">
-      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsEntries, 'next')">Show more</button>
+      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsEntries, 'next')" data-sn-text="m.showMore()"></button>
     </template>
     </template>
     <div role="status">
       <template data-sn-if="cms.showTree(cmsModel, $url) ? $meta.cmsTree.loadedAt && !cmsTree.length : $meta.cmsEntries.loadedAt && !cmsEntries.length && !$meta.cmsEntries.loading">
-        <p data-tm-muted data-sn-text="$url.q || $url.status || $url.links ? 'Nothing matches.' : 'Nothing here yet.'"></p>
+        <p data-tm-muted data-sn-text="$url.q || $url.status || $url.links ? m.nothingMatches() : m.nothingHereYet()"></p>
       </template>
     </div>
   </div>

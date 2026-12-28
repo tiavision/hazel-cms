@@ -286,7 +286,7 @@ impl From<SpaceError> for ApiError {
             SpaceError::AlreadyMember => ApiError::plain(StatusCode::CONFLICT, "already_member", message),
             SpaceError::LastOwner => ApiError::plain(StatusCode::CONFLICT, "last_owner", message),
             SpaceError::NoModels => ApiError::plain(StatusCode::CONFLICT, "no_space_models", message),
-            SpaceError::BadName => ApiError::field("/name", message),
+            SpaceError::BadName => ApiError::coded_field("/name", "name", message),
             SpaceError::Store(e) => e.into(),
         }
     }

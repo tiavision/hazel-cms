@@ -113,6 +113,46 @@ async fn served_under_the_base_path() {
 }
 
 #[tokio::test]
+async fn in_the_language_of_the_browser() {
+    let (_cms, app, _dir) = host(true).await;
+    for path in ["/cms/admin/", "/cms/admin/login", "/cms/admin/c/pages/01ABC"] {
+        let mut tags = Vec::new();
+        for (asked, lang) in [
+            ("de-DE,de;q=0.9,en;q=0.8", "de"),
+            ("en-US,en;q=0.9", "en"),
+            ("fr", "en"),
+        ] {
+            let ask = [(header::ACCEPT_LANGUAGE, asked)];
+            let (status, headers, html) = fetch(&app, Method::GET, path, &ask).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(
+                html.contains(&format!("<html lang=\"{lang}\"")),
+                "{path} for {asked}: {}",
+                &html[..200]
+            );
+            let vary: Vec<_> = headers
+                .get_all(header::VARY)
+                .iter()
+                .map(|v| v.to_str().unwrap())
+                .collect();
+            assert!(vary.iter().any(|v| v.contains("accept-language")), "{vary:?}");
+            let etag = headers[header::ETAG].to_str().unwrap().to_owned();
+            // Whoever switches their browser's language doesn't keep the page they have.
+            let again = [(header::ACCEPT_LANGUAGE, asked), (header::IF_NONE_MATCH, etag.as_str())];
+            let (status, headers, _) = fetch(&app, Method::GET, path, &again).await;
+            assert_eq!(status, StatusCode::NOT_MODIFIED);
+            assert!(headers.contains_key(header::VARY));
+            tags.push(etag);
+        }
+        assert_ne!(tags[0], tags[1], "{path}");
+        assert_eq!(tags[1], tags[2], "{path}");
+    }
+    // The folders of the build have no addresses of their own.
+    let (status, ..) = fetch(&app, Method::GET, "/cms/admin/de/login", &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn turned_off() {
     let (_cms, app, _dir) = host(false).await;
     let (status, ..) = fetch(&app, Method::GET, "/cms/admin/", &[]).await;

@@ -1,12 +1,15 @@
 <!-- The document of every signed-in page: the head, and the cms-shell around the page's content. -->
 <!doctype html>
-<html lang="en" data-sn-props="{ title: string; current?: string | null }">
+<html data-sn-attr="{ lang: $locale }" data-sn-props="{ title: string; current?: string | null }">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="robots" content="noindex">
   <title data-sn-text="title ? title + ' · hazel-cms' : 'hazel-cms'">hazel-cms</title>
+  <!-- The libraries' components (sinter-richtext, sinter-alloy) go over temper's look of bare elements, in whatever order the
+       build puts the two together. -->
+  <style>@layer tm, sinter-lib;</style>
   <!-- Pages fade into each other (temper's stylesheet says so, too). Said here as well, since a page whose styles are worked
        out before the stylesheet has arrived would call its fade off, with an error. -->
   <style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>

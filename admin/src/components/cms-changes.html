@@ -10,23 +10,23 @@
       <sn-event name="reset" resource="cmsChanges" op="refresh"></sn-event>
     </sn-sync>
     <div data-tm-layout="row" data-tm-gap="sm">
-      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
-      <h1 data-tm-grow>Recent changes</h1>
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>
+      <h1 data-tm-grow data-sn-text="m.recentChanges()"></h1>
     </div>
     <search data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
       <cms-space-select></cms-space-select>
       <label>
-        <span data-tm-sr-only>Collection</span>
+        <span data-tm-sr-only data-sn-text="m.collection()"></span>
         <select data-sn-model="$url.collection">
-          <option value="">Everything</option>
-          <template data-sn-for="m in $url.space ? cms.spaceModels(cmsModels) : cmsModels">
-            <option data-sn-attr="{ value: m.name }" data-sn-text="m.label"></option>
+          <option value="" data-sn-text="m.everything()"></option>
+          <template data-sn-for="model in $url.space ? cms.spaceModels(cmsModels) : cmsModels">
+            <option data-sn-attr="{ value: model.name }" data-sn-text="model.label"></option>
           </template>
         </select>
       </label>
     </search>
     <template data-sn-if="$meta.cmsChanges.error">
-      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="$meta.cmsChanges.error.status == 404 ? $url.space ? 'There is no such space, or you are not in it.' : 'There is no collection with this name.' : $meta.cmsChanges.error.message"></div>
+      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="$meta.cmsChanges.error.status == 404 ? $url.space ? m.thereIsNoSuchSpace() : m.thereIsNoCollectionWith() : cms.saidError($meta.cmsChanges.error)"></div>
     </template>
     <template data-sn-for="d in cms.changeDays(cmsChanges)" data-sn-key="d.day">
       <section data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ 'aria-label': d.day }">
@@ -49,10 +49,10 @@
                 <span data-tm-grow></span>
                 <template data-sn-if="cms.hasDiff(c)">
                   <template data-sn-if="cms.isSingleton(c, cmsModels)">
-                    <a data-sn-href="/__hazel__/admin/s/{c.collection}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
+                    <a data-sn-href="/__hazel__/admin/s/{c.collection}?locale={c.locale || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': m.whatChangedInRevision({ changeTitle: cms.changeTitle(c, cmsModels), rev: c.rev ?? '' }) }" data-sn-text="m.whatChanged()"></a>
                   </template>
                   <template data-sn-else>
-                    <a data-sn-href="/__hazel__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}&space={$url.space || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': 'What changed in ' + cms.changeTitle(c, cmsModels) + ', revision ' + c.rev }">What changed</a>
+                    <a data-sn-href="/__hazel__/admin/c/{c.collection}/{c.id}?locale={c.locale || null}&space={$url.space || null}&compare={c.rev}" data-sn-attr="{ 'aria-label': m.whatChangedInRevision({ changeTitle: cms.changeTitle(c, cmsModels), rev: c.rev ?? '' }) }" data-sn-text="m.whatChanged()"></a>
                   </template>
                 </template>
               </div>
@@ -63,13 +63,13 @@
         </ol>
       </section>
     </template>
-    <p data-sn-show="$meta.cmsChanges.loading && !cmsChanges.length" aria-busy="true">Loading…</p>
+    <p data-sn-show="$meta.cmsChanges.loading && !cmsChanges.length" aria-busy="true" data-sn-text="m.loading()"></p>
     <template data-sn-if="$meta.cmsChanges.hasNext">
-      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsChanges, 'next')">Show more</button>
+      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsChanges, 'next')" data-sn-text="m.showMore()"></button>
     </template>
     <div role="status">
       <template data-sn-if="$meta.cmsChanges.loadedAt && !cmsChanges.length && !$meta.cmsChanges.loading">
-        <p data-tm-muted>No changes lately.</p>
+        <p data-tm-muted data-sn-text="m.noChangesLately()"></p>
       </template>
     </div>
   </div>

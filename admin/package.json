@@ -5,7 +5,7 @@
   "description": "The hazel-cms admin: one generic sinter app styled with temper, built into crates/hazel-cms-http/admin-dist",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node build.mjs",
     "check": "sinter check --strict && temper check .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "test": "vitest run",

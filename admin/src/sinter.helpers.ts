@@ -2,4 +2,5 @@
 // components ship as a sinter library, whose helpers an app re-exports under a namespace.
 export * as md from '@tiaforge-ui/sinter-markdown';
 export * as cms from './model';
+export * as words from './words';
 export * as alloy from '@tiavision/sinter-alloy';

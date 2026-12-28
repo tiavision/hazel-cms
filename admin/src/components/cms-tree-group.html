@@ -9,7 +9,7 @@
           data-sn-emits="{ flip: string; plan: CmsTreeNode; reorder: CmsMovePlan }">
   <div class="cms-tree-group">
   <alloy-sortable
-                  data-sn-with="{ items: cms.treeChildren(items, parent), keyOf: (n) => n.id, nameOf: (n) => cms.nodeLabel(n), label: parent ? 'Pages under ' + cms.dragLabel(items, parent) : 'Pages', quiet: true, disabled: locked ?? false, text: { handle: (name) => 'Reorder ' + name } }"
+                  data-sn-with="{ items: cms.treeChildren(items, parent), keyOf: (n) => n.id, nameOf: (n) => cms.nodeLabel(n), label: parent ? m.pagesUnder({ dragLabel: cms.dragLabel(items, parent) }) : m.pages(), quiet: true, disabled: locked ?? false, text: words.sortableText((name) => m.reorder({ name })) }"
                   data-sn-on-move="$event.preventDefault(); emit('reorder', cms.reorderPlan(items, parent, $event.detail))">
     <div slot="item" data-tm-grow data-tm-layout="stack" data-tm-gap="none"
          data-sn-let="{ n: $slot.item, label: cms.nodeLabel($slot.item), open: !closed.includes($slot.item.id) }">
@@ -17,7 +17,7 @@
            data-sn-attr="{ 'data-al-drop': n.id, 'aria-disabled': dragged && cms.dropRefused(items, dragged, n.id, types ?? [], roots ?? null) ? 'true' : null }">
         <template data-sn-if="n.children > 0">
           <button type="button" data-tm-variant="ghost" data-tm-size="sm"
-                  data-sn-attr="{ 'data-tm-icon': open ? 'chevron-down' : 'chevron-right', 'aria-expanded': String(open), 'aria-label': (open ? 'Close ' : 'Open ') + label }"
+                  data-sn-attr="{ 'data-tm-icon': open ? 'chevron-down' : 'chevron-right', 'aria-expanded': String(open), 'aria-label': (open ? m.closeIt() : m.openIt()) + label }"
                   data-sn-on-click="emit('flip', n.id)"></button>
         </template>
         <template data-sn-else><span class="cms-tree-leaf" aria-hidden="true"></span></template>
@@ -26,20 +26,20 @@
           <small data-tm-muted data-tm-truncate data-sn-text="(n.type && types?.length ? cms.typeLabel(types, n.type) + ' · ' : '') + '/' + n.path"></small>
         </span>
         <template data-sn-if="locale && n.locale && n.locale != locale">
-          <span data-tm-badge data-tm-tone="danger" data-sn-attr="{ title: 'Shown in ' + cms.localeName(n.locale ?? '') }"
-                data-sn-text="'Not translated · ' + (n.locale ?? '').toUpperCase()"></span>
+          <span data-tm-badge data-tm-tone="danger" data-sn-attr="{ title: m.shownIn({ language: cms.localeName(n.locale ?? '') }) }"
+                data-sn-text="m.notTranslated({ language: (n.locale ?? '').toUpperCase() })"></span>
         </template>
         <template data-sn-else>
           <span data-tm-badge data-sn-let="{ s: cms.statusOf({ status: n.status, changed: n.changed }) }"
                 data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
         </template>
-        <template data-sn-if="n.public"><span data-tm-badge data-tm-tone="success">Public</span></template>
+        <template data-sn-if="n.public"><span data-tm-badge data-tm-tone="success" data-sn-text="m.public()"></span></template>
         <template data-sn-if="!locked">
           <a role="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
              data-sn-href="/__hazel__/admin/c/{collection}/new?parent={n.id}&type={cms.childType(types ?? [], n.type) || null}&locale={locale || null}&space={space || null}"
-             data-sn-attr="{ 'aria-label': 'Add a page under ' + label, title: 'Add a page under ' + label }"></a>
+             data-sn-attr="{ 'aria-label': m.addAPageUnder({ label }), title: m.addAPageUnder({ label }) }"></a>
           <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="arrow-right"
-                  data-sn-attr="{ 'aria-label': 'Move ' + label, title: 'Move ' + label + ' (another parent or place)' }"
+                  data-sn-attr="{ 'aria-label': m.movePage({ label }), title: m.moveAnotherParentOrPlace({ label }) }"
                   data-sn-on-click="emit('plan', n)"></button>
         </template>
       </div>

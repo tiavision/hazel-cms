@@ -824,17 +824,20 @@ impl Model {
         }
         match ty.and_then(|t| self.page_type(t)) {
             Some(t) => t.validator.errors(data, prefix),
-            None => vec![FieldError {
-                path: "/type".into(),
-                message: format!(
-                    "choose a type: {}",
-                    self.types
-                        .iter()
-                        .map(|t| t.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            }],
+            None => vec![
+                FieldError::new(
+                    "/type",
+                    format!(
+                        "choose a type: {}",
+                        self.types
+                            .iter()
+                            .map(|t| t.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                )
+                .with_code("enum"),
+            ],
         }
     }
 
