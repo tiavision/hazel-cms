@@ -665,3 +665,34 @@ test('pages of a space that everyone can read', () => {
   expect(cms.canPublishIn(author, { ...open, spaces: false }, spaces, '')).toBe(false);
   expect(cms.canPublishIn({ role: 'admin' }, open, spaces, 's')).toBe(false);
 });
+
+describe('the trash', () => {
+  const item: cms.Trashed = {
+    id: 't1', entry_id: 'e1', title: 'Release', slug: 'release', deleted_by: 'u1', deleted_by_name: 'Ana',
+    deleted_at: '2030-03-01T09:00:00Z', purge_at: '2030-03-31T09:00:00Z',
+  };
+
+  test('names what was deleted by its title, else its slug, else its id', () => {
+    expect(cms.trashTitle(item)).toBe('Release');
+    expect(cms.trashTitle({ ...item, title: null })).toBe('release');
+    expect(cms.trashTitle({ ...item, title: null, slug: null })).toBe('e1');
+  });
+
+  test('says who deleted it and how long it is kept', () => {
+    const at = (now: string, t = item) => cms.trashText(t, new Date(now));
+    expect(at('2030-03-02T08:00:00Z')).toBe(`Deleted by Ana, ${cms.shortDate(item.deleted_at)} · kept for 29 more days`);
+    expect(at('2030-03-30T08:00:00Z')).toMatch(/kept for 1 more day$/);
+    expect(at('2030-03-31T08:00:00Z')).toMatch(/kept for less than a day$/);
+    expect(at('2030-03-31T09:10:00Z')).toMatch(/kept for less than a day$/);
+    expect(at('2030-03-02T08:00:00Z', { ...item, purge_at: null })).not.toContain('kept');
+    expect(at('2030-03-02T08:00:00Z', { ...item, deleted_by: 'key:k1', deleted_by_name: null })).toMatch(/^Deleted by an API key,/);
+  });
+
+  test('says why something could not be restored', () => {
+    const errors = [{ path: '/data/title', message: 'too long' }, { path: '/locale', message: '`fr` is not one of the languages any more' }];
+    expect(cms.restoreError(item, { status: 422, body: { errors }, message: 'x' })).toBe(
+      '“Release” was not restored. /locale: `fr` is not one of the languages any more; title: too long',
+    );
+    expect(cms.restoreError(item, { status: 409, body: {}, detail: 'it exists again', message: 'x' })).toBe('“Release” was not restored. it exists again');
+  });
+});

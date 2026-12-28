@@ -28,6 +28,11 @@ pub fn ago(d: std::time::Duration) -> Option<String> {
     OffsetDateTime::now_utc().checked_sub(d).map(format)
 }
 
+/// The time `seconds` after `s`; `None` when that is no date, or `s` does not parse.
+pub fn after(s: &str, seconds: i64) -> Option<String> {
+    parse(s)?.checked_add(time::Duration::seconds(seconds)).map(format)
+}
+
 /// Whole seconds from now until `s` (negative when it has passed; 0 when it does not parse).
 pub fn seconds_until(s: &str) -> i64 {
     parse(s).map_or(0, |t| (t - OffsetDateTime::now_utc()).whole_seconds())
@@ -54,5 +59,10 @@ mod tests {
         assert!(super::parse(&s).is_some());
         assert!(super::ago(std::time::Duration::from_secs(60)).unwrap() < s);
         assert_eq!(super::ago(std::time::Duration::MAX), None);
+        assert_eq!(
+            super::after("2026-01-31T09:00:00.000Z", 86_400).as_deref(),
+            Some("2026-02-01T09:00:00.000Z")
+        );
+        assert_eq!(super::after(&s, i64::from(u32::MAX) * 86_400), None);
     }
 }

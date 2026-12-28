@@ -21,6 +21,18 @@ fn doc(data: &Map<String, Value>, title_field: &str) -> Derived {
     }
 }
 
+fn deletion(collection: &str, id: &str, expected_rev: Option<i64>, by: &str, at: &str) -> EntryDelete {
+    EntryDelete {
+        collection: collection.into(),
+        id: id.into(),
+        locale: String::new(),
+        expected_rev,
+        by: by.into(),
+        by_name: None,
+        at: at.into(),
+    }
+}
+
 async fn page(store: &SqliteStore, collection: &str, slug: &str, body: &str, parent: Option<&str>) -> String {
     let data = json!({ "title": format!("Title of {slug}"), "label": format!("Label of {slug}"), "body": body });
     let data = data.as_object().unwrap().clone();
@@ -157,7 +169,10 @@ async fn the_index_follows_saves_and_deletes() {
     let at = hazel_cms_core::time::now();
     store.unpublish_entry("pages", &id, "", "ann", &at).await.unwrap();
     assert_eq!(rows(&store).await, (1, 1));
-    store.delete_entry("pages", &id, "", None, "ann", &at).await.unwrap();
+    store
+        .delete_entry(deletion("pages", &id, None, "ann", &at))
+        .await
+        .unwrap();
     assert_eq!(rows(&store).await, (0, 0));
 
     let space = Space {

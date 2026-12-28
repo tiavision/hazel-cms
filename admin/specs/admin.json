@@ -3699,7 +3699,7 @@
       },
       "delete": {
         "operationId": "deleteEntry",
-        "summary": "Delete an entry",
+        "summary": "Move an entry to the trash",
         "tags": [
           "Entries"
         ],
@@ -5345,6 +5345,233 @@
         }
       }
     },
+    "/admin/api/collections/{collection}/trash": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listEntryTrash",
+        "summary": "What was deleted of a collection, the latest first",
+        "description": "What the caller may delete, they also find here, restore and delete for good.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only what was deleted before this item (the `next` of the previous page).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sent by the admin UI's pager; the list only goes back, by `before`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "first",
+                "next"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/{collection}/trash/{id}": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteEntryForGood",
+        "summary": "Delete something in the trash of a collection for good",
+        "description": "With its history. This cannot be undone.",
+        "tags": [
+          "Entries"
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted for good"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/{collection}/trash/{id}/restore": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restoreEntryFromTrash",
+        "summary": "Bring back something that was deleted of a collection",
+        "description": "It comes back as a draft, under its own id and with its history, so links to it work again. When another entry has its slug by now, it gets one with a number.",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`entry_exists`: the entry is there again, in this language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/admin/api/collections/{collection}/entries/{id}/translations": {
       "parameters": [
         {
@@ -6908,6 +7135,20 @@
           }
         }
       },
+      "RestoreBody": {
+        "type": "object",
+        "description": "Body of `POST …/trash/{id}/restore`, which may be left out.",
+        "properties": {
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page to put it under, or null for the top level. Default: where it was, or the top level when that\npage is gone."
+          }
+        },
+        "additionalProperties": false
+      },
       "RoleName": {
         "type": "string",
         "enum": [
@@ -7121,6 +7362,106 @@
           }
         },
         "additionalProperties": false
+      },
+      "TrashItem": {
+        "type": "object",
+        "description": "A deleted entry, or a deleted language version of one.",
+        "required": [
+          "id",
+          "entry_id",
+          "parent_missing",
+          "was_published",
+          "created_by",
+          "deleted_by",
+          "deleted_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Names it in the trash; not the entry's id."
+          },
+          "entry_id": {
+            "type": "string"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language of the deleted version. Left out when the entry was not localized."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: its path when it was deleted."
+          },
+          "parent_missing": {
+            "type": "boolean",
+            "description": "Trees: whether the page it was under is gone. Restored, it goes to the top level then."
+          },
+          "was_published": {
+            "type": "boolean",
+            "description": "Whether it was published. It comes back as a draft all the same."
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "deleted_by": {
+            "type": "string"
+          },
+          "deleted_by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their display name, when it is known."
+          },
+          "deleted_at": {
+            "type": "string"
+          },
+          "purge_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it is deleted for good (`trash_days`); null when that never happens by itself."
+          }
+        }
+      },
+      "TrashList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrashItem"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `before` for what was deleted earlier; null when there is nothing."
+          }
+        }
       },
       "UnauthenticatedBody": {
         "type": "object",

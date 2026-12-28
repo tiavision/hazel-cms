@@ -1,0 +1,68 @@
+<!-- A collection's trash (of the URL's `space`), last deleted first: who deleted what and when, until when it is kept,
+     Restore, and Delete for good. Shows what the user may delete themselves; follows along live. -->
+<template data-sn-props="{ collection: string }">
+  <div data-tm-layout="stack" data-tm-gap="lg" data-sn-state="{ error: '', gone: '', back: cms.notRestored() }">
+    <sn-resource name="cmsModel" src="/admin/api/models/{collection}"></sn-resource>
+    <sn-resource name="cmsTrash" src="/admin/api/collections/{collection}/trash?space={$url.space || null}" select="items" key="id"
+                 paginate="{ append: { before: $item.id }, size: 50, more: 'next' }"></sn-resource>
+    <sn-sync src="/admin/api/events?collections={collection}&space={$url.space || null}" heartbeat="30s">
+      <sn-event name="content" resource="cmsTrash" op="refresh"></sn-event>
+      <sn-event name="reset" resource="cmsTrash" op="refresh"></sn-event>
+    </sn-sync>
+
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" aria-label="Open menu"></button>
+      <h1 data-tm-grow>Trash</h1>
+    </div>
+    <p data-tm-muted>Deleted from <a data-sn-href="/__hazel__/admin/c/{collection}?space={$url.space || null}" data-sn-text="cmsModel?.label ?? collection"></a>. What you restore comes back as a draft, with its history.</p>
+    <template data-sn-if="cms.isKept(cmsModel) && $url.space"><cms-space-note></cms-space-note></template>
+
+    <div role="alert">
+      <template data-sn-if="error || $meta.cmsTrash.error">
+        <div data-tm-callout data-tm-tone="danger" data-sn-text="error || ($meta.cmsTrash.error?.status == 404 ? 'There is no such trash, or you may not see it.' : $meta.cmsTrash.error?.message)"></div>
+      </template>
+    </div>
+    <div role="status">
+      <template data-sn-if="back">
+        <div data-tm-callout data-tm-tone="success"><span>Restored <a data-sn-href="/__hazel__/admin/c/{collection}/{back?.id}?locale={back?.locale || null}&space={$url.space || null}" data-sn-text="back?.title"></a> as a draft.</span></div>
+      </template>
+      <template data-sn-if="gone"><p data-tm-muted data-sn-text="'“' + gone + '” was deleted for good.'"></p></template>
+    </div>
+
+    <ul data-tm-list aria-label="Deleted entries" data-sn-attr="{ hidden: !cmsTrash.length }">
+      <template data-sn-for="t in cmsTrash" data-sn-key="t.id">
+        <li data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+          <div data-tm-layout="stack" data-tm-gap="xs" data-tm-grow>
+            <span data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+              <strong data-sn-text="cms.trashTitle(t)"></strong>
+              <template data-sn-if="t.locale"><span data-tm-badge data-sn-attr="{ title: cms.localeName(t.locale ?? '') }" data-sn-text="(t.locale ?? '').toUpperCase()"></span></template>
+              <template data-sn-if="t.path"><small data-tm-muted data-sn-text="'/' + t.path"></small></template>
+            </span>
+            <small data-tm-muted data-sn-text="cms.trashText(t)"></small>
+            <template data-sn-if="t.parent_missing"><small data-tm-muted>The page it was under is gone, so it comes back at the top level.</small></template>
+          </div>
+          <button type="button" data-tm-variant="secondary" data-tm-size="sm"
+                  data-sn-attr="{ 'aria-label': 'Restore ' + cms.trashTitle(t) }"
+                  data-sn-post="/admin/api/collections/{collection}/trash/{t.id}/restore?space={$url.space || null}"
+                  data-sn-then="error = ''; gone = ''; back = cms.restoredFrom(t); refresh(cmsTrash)"
+                  data-sn-catch="back = null; gone = ''; error = cms.restoreError(t, $error); refresh(cmsTrash)">Restore</button>
+          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2"
+                  data-sn-attr="{ 'aria-label': 'Delete ' + cms.trashTitle(t) + ' for good' }"
+                  data-sn-confirm="'Delete “' + cms.trashTitle(t) + '” and its history for good? This cannot be undone.'"
+                  data-sn-delete="/admin/api/collections/{collection}/trash/{t.id}?space={$url.space || null}"
+                  data-sn-then="error = ''; back = null; gone = cms.trashTitle(t); refresh(cmsTrash)"
+                  data-sn-catch="back = null; gone = ''; error = $error.detail ?? $error.message; refresh(cmsTrash)">Delete for good</button>
+        </li>
+      </template>
+    </ul>
+    <p data-sn-show="$meta.cmsTrash.loading && !cmsTrash.length" aria-busy="true">Loading…</p>
+    <template data-sn-if="$meta.cmsTrash.hasNext">
+      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsTrash, 'next')">Show more</button>
+    </template>
+    <div role="status">
+      <template data-sn-if="$meta.cmsTrash.loadedAt && !cmsTrash.length && !$meta.cmsTrash.loading && !$meta.cmsTrash.error">
+        <p data-tm-muted>The trash is empty.</p>
+      </template>
+    </div>
+  </div>
+</template>

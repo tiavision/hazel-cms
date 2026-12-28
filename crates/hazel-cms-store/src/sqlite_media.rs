@@ -301,7 +301,7 @@ pub(crate) async fn take_variants(pool: &SqlitePool, hash: &str) -> Result<Vec<S
 }
 
 /// Those of the files `among` that an entry mentions: in its draft, its published copy, a revision, or in what people are
-/// typing into it.
+/// typing into it. An entry in the trash counts as well.
 async fn mentioned(conn: &mut SqliteConnection, among: &HashSet<String>) -> Result<HashSet<String>> {
     let mut out = HashSet::new();
     let mut ids = HashSet::new();
@@ -310,6 +310,8 @@ async fn mentioned(conn: &mut SqliteConnection, among: &HashSet<String>) -> Resu
         "SELECT published FROM hazel_entries WHERE published IS NOT NULL",
         "SELECT data FROM hazel_revisions",
         "SELECT content FROM hazel_live_drafts",
+        "SELECT data FROM hazel_trash_revisions",
+        "SELECT live_content FROM hazel_trash WHERE live_content IS NOT NULL",
     ] {
         let mut rows = sqlx::query_scalar::<_, String>(sql).fetch(&mut *conn);
         while let Some(text) = rows.try_next().await? {

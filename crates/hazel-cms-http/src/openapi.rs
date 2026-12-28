@@ -142,6 +142,9 @@ struct PublicFixed;
         crate::wiki::SnippetBody,
         crate::wiki::SnippetPartBody,
         crate::admin::EntryLinkedBody,
+        crate::trash::TrashItem,
+        crate::trash::TrashList,
+        crate::trash::RestoreBody,
         crate::spaces::SpaceBody,
         crate::spaces::SpaceSize,
         crate::spaces::SpaceList,
@@ -671,7 +674,10 @@ fn localize(spec_paths: &mut Value, schemas: &mut Value, models: &Models, locale
                 path.starts_with(b.as_str())
                     && (b.ends_with('/') || path.len() == b.len() || path[b.len()..].starts_with('/'))
             });
-            if !own || path.ends_with("/translations") {
+            if !own
+                || path.ends_with("/translations")
+                || path.starts_with(&format!("/admin/api/collections/{}/trash", m.name))
+            {
                 continue;
             }
             let Some(ops) = item.as_object_mut() else { continue };
@@ -1411,17 +1417,26 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
         paths[&item]["delete"] = json!({
             "operationId": format!("delete{t}"),
             "summary": format!("Delete one of {}", m.label),
-            "description": "Refused with 409 `entry_linked` while other entries link here, unless `force=true`.",
+            "description": "Moves it to the trash, with its history: `trash` lists what is there, and `restore` brings it back. Refused with 409 `entry_linked` while other entries link here, unless `force=true`.",
             "tags": tags,
             "parameters": [param_ref("IfMatch"), force_param()],
             "responses": {
-                "204": { "description": "Deleted" },
+                "204": { "description": "Moved to the trash" },
                 "400": resp_ref("BadRequest"),
                 "401": resp_ref("Unauthenticated"),
                 "404": resp_ref("NotFound"),
                 "409": linked_conflict(),
             },
         });
+        trash_ops(
+            paths,
+            &format!("/admin/api/collections/{}", m.name),
+            &t,
+            &m.label,
+            vec![],
+            &entry,
+            &tags,
+        );
         transfer_ops(paths, m, &t, &tags);
         publish_ops(paths, &item, &t, &m.label, &entry, &tags, true, m.public);
         if m.is_scoped() {
@@ -1582,7 +1597,10 @@ fn add_space_paths(paths: &mut Value, bases: &[String]) {
                         link["parameters"]["space"] = json!("$request.path.space");
                     }
                 }
-                if method == "patch" || path.ends_with("/restore") || path.ends_with("/publish") {
+                if method == "patch"
+                    || path.contains("/revisions/") && path.ends_with("/restore")
+                    || path.ends_with("/publish")
+                {
                     op["responses"]["428"] = json!({
                         "description": "In a shared space, `If-Match` is required.",
                         "content": json_content(schema_ref("ErrorBody")),
@@ -1597,6 +1615,71 @@ fn add_space_paths(paths: &mut Value, bases: &[String]) {
         })
         .collect();
     all.extend(copies);
+}
+
+/// The trash of a collection under `base` (`/admin/api/collections/{name}`).
+fn trash_ops(paths: &mut Value, base: &str, t: &str, label: &str, params: Vec<Value>, entry: &Value, tags: &Value) {
+    let list = format!("{base}/trash");
+    if !params.is_empty() {
+        paths[&list]["parameters"] = json!(params);
+    }
+    paths[&list]["get"] = json!({
+        "operationId": format!("list{t}Trash"),
+        "summary": format!("What was deleted of {label}, the latest first"),
+        "description": "What the caller may delete, they also find here, restore and delete for good.",
+        "tags": tags,
+        "parameters": [
+            { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+            { "name": "before", "in": "query", "description": "Only what was deleted before this item (the `next` of the previous page).", "schema": { "type": "string" } },
+            { "name": "direction", "in": "query", "description": "Sent by the admin UI's pager; the list only goes back, by `before`.", "schema": { "type": "string", "enum": ["first", "next"] } },
+        ],
+        "responses": {
+            "200": ok_json("Deleted entries", schema_ref("TrashList"), false),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+        },
+    });
+    let mut params = params;
+    params.push(json!({
+        "name": "id", "in": "path", "required": true,
+        "description": "The `id` of the item in the trash, not the entry's.",
+        "schema": { "type": "string" },
+    }));
+    let item = format!("{list}/{{id}}");
+    paths[&item]["parameters"] = json!(params);
+    paths[&item]["delete"] = json!({
+        "operationId": format!("delete{t}ForGood"),
+        "summary": format!("Delete something in the trash of {label} for good"),
+        "description": "With its history. This cannot be undone.",
+        "tags": tags,
+        "responses": {
+            "204": { "description": "Deleted for good" },
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+        },
+    });
+    let restore = format!("{item}/restore");
+    paths[&restore]["parameters"] = json!(params);
+    paths[&restore]["post"] = json!({
+        "operationId": format!("restore{t}FromTrash"),
+        "summary": format!("Bring back something that was deleted of {label}"),
+        "description": "It comes back as a draft, under its own id and with its history, so links to it work again. When another entry has its slug by now, it gets one with a number.",
+        "tags": tags,
+        "requestBody": { "required": false, "content": json_content(schema_ref("RestoreBody")) },
+        "responses": {
+            "200": ok_json("The entry", entry.clone(), true),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+            "409": {
+                "description": "`entry_exists`: the entry is there again, in this language",
+                "content": json_content(schema_ref("ErrorBody")),
+            },
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
 }
 
 /// `…/export` and `…/import` of a collection.
@@ -2151,7 +2234,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         "responses": write(ok_json("Saved", entry_ref.clone(), true)),
     });
     paths[item]["delete"] = json!({
-        "operationId": "deleteEntry", "summary": "Delete an entry", "tags": tags,
+        "operationId": "deleteEntry", "summary": "Move an entry to the trash", "tags": tags,
         "parameters": [param_ref("IfMatch"), force_param()],
         "responses": { "204": { "description": "Deleted" }, "400": resp_ref("BadRequest"), "404": resp_ref("NotFound"), "409": linked_conflict() },
     });
@@ -2253,6 +2336,15 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         &entry_ref,
         &tags,
     );
+    trash_ops(
+        paths,
+        "/admin/api/collections/{collection}",
+        "Entry",
+        "a collection",
+        vec![coll.clone()],
+        &entry_ref,
+        &tags,
+    );
     let translations = format!("{item}/translations");
     paths[&translations]["parameters"] = json!([coll, id_param()]);
     paths[&translations]["post"] = json!({
@@ -2273,7 +2365,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
     if let Some(all) = paths.as_object_mut() {
         for (path, item) in all.iter_mut() {
             let entries = path.starts_with("/admin/api/collections/{collection}/") || path.starts_with(single);
-            if !entries || path.ends_with("/translations") {
+            if !entries || path.ends_with("/translations") || path.contains("/{collection}/trash") {
                 continue;
             }
             let Some(ops) = item.as_object_mut() else { continue };

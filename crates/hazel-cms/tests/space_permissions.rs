@@ -48,6 +48,7 @@ struct Fixture {
     space: String,
     page: String,
     media: String,
+    trashed: String,
     key: String,
     _dir: tempfile::TempDir,
 }
@@ -125,9 +126,22 @@ async fn fixture() -> Fixture {
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let id = |r: &Res| r.body["id"].as_str().unwrap().to_owned();
+    let old = send(
+        &app,
+        Method::POST,
+        &entries,
+        Some(json!({ "data": { "title": "Old" } })),
+        &owner,
+    )
+    .await;
+    let r = send(&app, Method::DELETE, &format!("{entries}/{}", id(&old)), None, &owner).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let trash = format!("/admin/api/spaces/{space}/collections/wiki/trash");
+    let trash = send(&app, Method::GET, &trash, None, &owner).await.body;
     Fixture {
         page: id(&page),
         media: id(&media),
+        trashed: trash["items"][0]["id"].as_str().unwrap().to_owned(),
         app,
         space,
         key,
@@ -243,6 +257,25 @@ fn cases() -> Vec<Case> {
         c(
             Method::DELETE,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}",
+            None,
+            WRITE,
+        ),
+        // What was deleted is for those who may delete.
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/trash",
+            None,
+            WRITE,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/trash/{trashed}/restore",
+            None,
+            WRITE,
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/spaces/{space}/collections/wiki/trash/{trashed}",
             None,
             WRITE,
         ),
@@ -394,7 +427,8 @@ async fn check(case: Case) -> Vec<String> {
             .path
             .replace("{space}", &f.space)
             .replace("{page}", &f.page)
-            .replace("{media}", &f.media);
+            .replace("{media}", &f.media)
+            .replace("{trashed}", &f.trashed);
         let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
         let by_id = case.path.contains("/media/");
         let member = matches!(who, Owner | Editor | Viewer);
@@ -469,6 +503,7 @@ async fn space_matrix_covers_every_operation() {
             let p = p
                 .replace("{page}", "{id}")
                 .replace("{media}", "{id}")
+                .replace("{trashed}", "{id}")
                 .replace("/members/viewer", "/members/{user}")
                 .replace("/revisions/1", "/revisions/{rev}");
             // Backlinks are one generic operation, not one per model.

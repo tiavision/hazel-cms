@@ -33,6 +33,7 @@ mod shared_update;
 pub mod spaces;
 mod state;
 mod transfer;
+mod trash;
 mod tree;
 mod webhooks;
 mod wiki;
@@ -52,6 +53,7 @@ pub use media::{
 };
 pub use schedule::{CHECK_EVERY, PREVIEW_SECONDS, publish_due, run as run_schedules};
 pub use state::{AppState, CurrentModels, StateConfig, server_url as state_server_url};
+pub use trash::prune_trash;
 pub use webhooks::{
     DeliveryBody, MAX_ATTEMPTS, SecretKey, WebhookBody, WebhookEvent, WebhookPayload, backoff, deliver_due,
     http_client, queue_webhook_events, run_webhooks, signature,
@@ -279,6 +281,15 @@ fn collection_routes() -> Router<AppState> {
             )),
         )
         .route("/admin/api/collections/{collection}/by-path", get(reading::by_path))
+        .route("/admin/api/collections/{collection}/trash", get(trash::list_trash))
+        .route(
+            "/admin/api/collections/{collection}/trash/{id}",
+            axum::routing::delete(trash::delete_trashed),
+        )
+        .route(
+            "/admin/api/collections/{collection}/trash/{id}/restore",
+            post(trash::restore),
+        )
         .route(
             "/admin/api/collections/{collection}/entries/{id}/backlinks",
             get(wiki::admin_backlinks),

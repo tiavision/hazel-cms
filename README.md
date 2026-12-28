@@ -136,7 +136,7 @@ them. Several people can edit an entry at the same time and see each other type;
 [Editing together](#editing-together). Authors are not offered Publish. Under the form, the history lists each revision with its
 author, time and edit summary, shows an old one's fields, and restores it as the draft. "Changes"
 shows what a save changed, line by line with the changed words marked, and compares any two
-revisions (`?compare=3..5` in the address).
+revisions (`?compare=3..5` in the address). What was deleted is under "Trash" in its collection; see [Trash](#trash).
 
 "Recent changes" lists who did what lately in every collection you may read, newest first, with
 edit summaries and a link to what each save changed. It reads the event log, so it goes back
@@ -524,10 +524,11 @@ honour `If-None-Match`.
 | `GET, POST /admin/api/webhooks`, `GET, PATCH, DELETE …/webhooks/{id}` | Webhooks (admins only). Create returns the signing secret once. |
 | `POST …/webhooks/{id}/test`, `…/secret`, `GET …/deliveries`, `POST …/deliveries/{d}/retry` | Send a test, replace the secret, the delivery log, send a delivery again. |
 | `GET …/entries/{id}/revisions` (`limit`, `before`) | The entry's history, newest first: who saved each revision and when, which one is the draft and which one is live. |
+| `GET /admin/api/collections/{c}/trash` (`limit`, `before`), `POST …/trash/{id}/restore`, `DELETE …/trash/{id}` | [Deleted entries](#trash), last deleted first; bring one back, delete one for good. |
 | `GET …/revisions/{rev}`, `POST …/revisions/{rev}/restore` | One revision with its data; restore it as a new draft revision. Singletons have the same under `/admin/api/singletons/{name}/revisions`. |
 
 Writes may carry an edit summary, `"message"`, stored with the revision. Deleting an entry
-that others link to answers 409 `entry_linked` with the list, unless `?force=true`.
+that others link to answers 409 `entry_linked` with the list, unless `?force=true`. It goes to the [trash](#trash).
 
 Writes take `If-Match: <rev>` (entry responses send `ETag: "<rev>"`); a stale revision returns
 409 with the current entry. Invalid bodies return 422 with
@@ -563,6 +564,26 @@ entry (default 50; 0 keeps all) plus every revision that was ever published. A m
 own: `x-cms-revisions: all` (a wiki keeps its whole history) or a number. Restoring a
 revision saves its data as a new draft; the published copy waits for the next publish. The
 public API leaves out relations to entries that are not published.
+
+## Trash
+
+A deleted entry goes to the trash of its collection, with its whole history and what people had typed into it but not saved.
+There it is out of every list, tree, search and API, and its address is free for another. It is deleted for good after
+`trash_days` (default 30; 0 keeps it until someone deletes it), or with "Delete for good" in the admin.
+
+- Whoever may delete an entry finds it in the trash, may restore it and may delete it for good: editors and admins
+  everything, authors what they created and was not published, in a shared space its editors and owners. Viewers have no trash.
+- What is restored has its old id, so links to it work again, and is a draft: it is public again only when someone
+  publishes it. The history goes on with a revision "Restored from the trash".
+- In a tree it goes back to its place. If the page it was under is gone, it goes to the top level, or below the `parent_id` in the
+  request. If another entry has taken its slug, it gets a number (`hello-2`).
+- With several languages, each version is in the trash on its own and joins the others again when it is restored. Restoring one that
+  has been written anew meanwhile is refused (409 `entry_exists`).
+- It has to fit its content type as it is now, or restoring answers 422 with what does not fit. Fields renamed or removed
+  since are taken care of.
+- Files that it uses count as used until it is deleted for good, so `delete_unused_after_days` leaves them alone.
+- A trashed entry is still in the database. Delete it for good if its content has to be gone. Deleting a space or a person
+  deletes what they have in the trash, too.
 
 ## Editing together
 
@@ -780,8 +801,8 @@ region = "eu-central-1"
   "Insert file" puts `![alt](/media/<id>/<name>)` at the cursor. Deleting a file that an entry
   still uses, in its draft or its published copy, is refused with the list of those entries.
 - **Unused files** stay in the library, unless `delete_unused_after_days` in `[cms.media]` is set (`0`, the default, is off):
-  then a file is deleted once no entry has used it for that many days, whether its entry was deleted or it was uploaded and
-  never used. An entry uses the files in its draft, its published copy, every version in its history, and what people are
+  then a file is deleted once no entry has used it for that many days, whether its entry was deleted for good or it was uploaded and
+  never used. An entry, also one in the [trash](#trash), uses the files in its draft, its published copy, every version in its history, and what people are
   typing into it. The days are for texts that are open somewhere and not saved yet. Leave it off if anything outside
   the CMS links to its files. In Rust: `CmsBuilder::delete_unused_media_after`.
 - **Roles.** Admins and editors manage every file. Authors upload, and edit or delete only

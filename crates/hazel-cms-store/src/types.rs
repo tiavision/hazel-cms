@@ -784,6 +784,77 @@ pub struct TreeNode {
     pub page_type: Option<String>,
 }
 
+/// Moves an entry's variant to the trash.
+#[derive(Debug, Clone)]
+pub struct EntryDelete {
+    pub collection: String,
+    pub id: String,
+    /// The variant's language; empty for models that are not localized.
+    pub locale: String,
+    pub expected_rev: Option<i64>,
+    pub by: String,
+    /// The display name of who deletes it.
+    pub by_name: Option<String>,
+    pub at: String,
+}
+
+/// A deleted variant of an entry.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Trashed {
+    /// Names it in the trash. A later one was deleted later.
+    pub id: String,
+    pub entry_id: String,
+    /// Empty when it was not localized.
+    pub locale: String,
+    pub collection: String,
+    pub title: Option<String>,
+    pub slug: Option<String>,
+    /// The revision its draft was at.
+    pub rev: i64,
+    pub was_published: bool,
+    /// Trees: the page it was under. That may be gone by now.
+    pub parent_id: Option<String>,
+    pub position: Option<String>,
+    pub path: Option<String>,
+    pub page_type: Option<String>,
+    pub created_by: String,
+    pub created_at: String,
+    pub deleted_by: String,
+    pub deleted_by_name: Option<String>,
+    pub deleted_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct TrashQuery {
+    pub collection: String,
+    /// Only what this person created and was not published.
+    pub unpublished_of: Option<String>,
+    /// Only what was deleted before this one.
+    pub before: Option<String>,
+    pub limit: u32,
+}
+
+/// Brings a variant back from the trash.
+#[derive(Debug, Clone)]
+pub struct TrashRestore {
+    pub collection: String,
+    /// The [`Trashed::id`].
+    pub id: String,
+    /// The language it comes back in; empty for models that are not localized.
+    pub locale: String,
+    pub slug: Option<String>,
+    pub data: Map<String, Value>,
+    pub tree: bool,
+    /// Trees: the page it goes under. Where it was before, it gets its old place among the others if that is free,
+    /// else the last one.
+    pub parent_id: Option<String>,
+    pub page_type: Option<String>,
+    pub by: String,
+    pub at: String,
+    pub revision: RevisionMeta,
+    pub derived: Derived,
+}
+
 /// A move of a tree page: to another parent, to another place among its siblings, or both.
 #[derive(Debug, Clone)]
 pub struct EntryMove {

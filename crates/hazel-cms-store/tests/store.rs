@@ -26,6 +26,18 @@ fn new_entry(collection: &str, slug: &str, data: Value, tree: bool, parent: Opti
     }
 }
 
+fn deletion(collection: &str, id: &str, expected_rev: Option<i64>, by: &str, at: &str) -> EntryDelete {
+    EntryDelete {
+        collection: collection.into(),
+        id: id.into(),
+        locale: String::new(),
+        expected_rev,
+        by: by.into(),
+        by_name: None,
+        at: at.into(),
+    }
+}
+
 fn update(e: &hazel_cms_core::Entry, data: Value, slug: &str, parent: Option<Option<&str>>) -> EntryUpdate {
     EntryUpdate {
         shared: Default::default(),
@@ -120,18 +132,30 @@ async fn crud(store: &dyn Store) {
 
     assert!(matches!(
         store
-            .delete_entry("posts", &e.id, "", Some(1), "tester", &hazel_cms_core::time::now())
+            .delete_entry(deletion(
+                "posts",
+                &e.id,
+                Some(1),
+                "tester",
+                &hazel_cms_core::time::now()
+            ))
             .await,
         Err(StoreError::Conflict(_))
     ));
     store
-        .delete_entry("posts", &e.id, "", Some(3), "tester", &hazel_cms_core::time::now())
+        .delete_entry(deletion(
+            "posts",
+            &e.id,
+            Some(3),
+            "tester",
+            &hazel_cms_core::time::now(),
+        ))
         .await
         .unwrap();
     assert!(store.get_entry("posts", "", Lookup::Id(&e.id)).await.unwrap().is_none());
     assert!(matches!(
         store
-            .delete_entry("posts", &e.id, "", None, "tester", &hazel_cms_core::time::now())
+            .delete_entry(deletion("posts", &e.id, None, "tester", &hazel_cms_core::time::now()))
             .await,
         Err(StoreError::NotFound)
     ));
@@ -257,7 +281,13 @@ async fn tree(store: &dyn Store) {
     // A page with children cannot be deleted.
     assert!(matches!(
         store
-            .delete_entry("pages", &moved.id, "", None, "tester", &hazel_cms_core::time::now())
+            .delete_entry(deletion(
+                "pages",
+                &moved.id,
+                None,
+                "tester",
+                &hazel_cms_core::time::now()
+            ))
             .await,
         Err(StoreError::HasChildren)
     ));
@@ -555,7 +585,13 @@ async fn revisions(store: &dyn Store) {
 
     // Deleting the entry deletes its history.
     store
-        .delete_entry("posts", &other.id, "", None, "tester", &hazel_cms_core::time::now())
+        .delete_entry(deletion(
+            "posts",
+            &other.id,
+            None,
+            "tester",
+            &hazel_cms_core::time::now(),
+        ))
         .await
         .unwrap();
     assert!(
@@ -726,7 +762,7 @@ async fn events(store: &dyn Store) {
     store.unpublish_entry("pages", &b.id, "", "ed", &now()).await.unwrap();
     store.unpublish_entry("pages", &b.id, "", "ed", &now()).await.unwrap(); // not published: no event
     store
-        .delete_entry("pages", &b.id, "", None, "ed", &now())
+        .delete_entry(deletion("pages", &b.id, None, "ed", &now()))
         .await
         .unwrap();
 

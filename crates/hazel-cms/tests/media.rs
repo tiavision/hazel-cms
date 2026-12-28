@@ -617,8 +617,14 @@ async fn page_with(app: &Router, text: &str) -> String {
     format!("{POSTS}/{}", r.body["id"].as_str().unwrap())
 }
 
+/// Deletes it for good: in the trash it still uses its files.
 async fn delete_page(app: &Router, page: &str) {
     let r = send(app, Method::DELETE, page, None, &[]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let trash = POSTS.replace("/entries", "/trash");
+    let items = send(app, Method::GET, &trash, None, &[]).await.body;
+    let trashed = format!("{trash}/{}", items["items"][0]["id"].as_str().unwrap());
+    let r = send(app, Method::DELETE, &trashed, None, &[]).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
 }
 

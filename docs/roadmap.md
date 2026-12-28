@@ -299,6 +299,14 @@ pages"). An app that does not want to bother people with publishing does it for 
 Left for later: public spaces, public links that expire or can be replaced, publishing a page with those below it, links between spaces, moving pages to another space (exporting and
 importing copies them), API keys and webhooks for spaces, invitation links.
 
+## Trash
+
+**Built**: a deleted entry goes to the trash with its history and can be restored as a draft (README, "Trash"). Trashed
+entries are in tables of their own, so nothing that reads entries has to leave them out.
+
+Left for later: choosing another parent when restoring in the admin (the API takes `parent_id`), deleting a page together with its
+subpages, emptying the trash at once, a trash for files.
+
 ## Live collaboration
 
 Built: people who edit an entry at the same time share one text and see each other's cursors (Yjs in the browser, yrs in the

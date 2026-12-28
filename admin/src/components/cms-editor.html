@@ -277,7 +277,7 @@
           <span data-tm-grow></span>
           <template data-sn-if="form.entry && !singleton">
             <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
-                    data-sn-confirm="'Delete ' + (form.entry?.locale ? 'the ' + cms.localeName(form.entry.locale) + ' version of ' : '') + '“' + cms.titleOf(form.entry, cmsModel) + '”? This cannot be undone.'"
+                    data-sn-confirm="'Delete ' + (form.entry?.locale ? 'the ' + cms.localeName(form.entry.locale) + ' version of ' : '') + '“' + cms.titleOf(form.entry, cmsModel) + '”? You can restore it from the trash.'"
                     data-sn-call="cmsApi.deleteEntry(model, form.entry?.id ?? '', form.entry?.rev ?? 0, false, form.entry?.locale ?? '', $url.space ?? '')"
                     data-sn-then="form = cms.newForm(); navigate('/__hazel__/admin/c/' + model + cms.pageQuery(cmsModel, $url.locale, $url.space))"
                     data-sn-catch="linked = cms.linkedOf($error); errors = cms.formErrors($error, cms.blockNames(cmsModel)); form = cms.refusedForm(form, $error, cmsModel)">Delete</button>

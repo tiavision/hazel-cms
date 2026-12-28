@@ -651,6 +651,16 @@ async fn nothing_is_left_of_a_deleted_space() {
     )
     .await;
     let keep = page(&f, &wiki(&club), json!({ "title": "A" }), &ANN).await;
+    let old = page(&f, &wiki(&team), json!({ "title": "Old" }), &ANN).await;
+    let r = status(
+        &f,
+        Method::DELETE,
+        &format!("{}/entries/{old}", wiki(&team)),
+        None,
+        &ANN,
+    )
+    .await;
+    assert_eq!(r.0, 204, "{}", r.1);
     let scope = f.cms.store().get_space(&team).await.unwrap().unwrap().scope;
     let gone = f.cms.delete_space(&team, "ann").await.unwrap();
     assert_eq!((gone.entries, gone.media, gone.unused_hashes.len()), (1, 1, 1));
@@ -663,6 +673,8 @@ async fn nothing_is_left_of_a_deleted_space() {
     for sql in [
         "SELECT COUNT(*) FROM hazel_entries WHERE collection LIKE '%' || ?1",
         "SELECT COUNT(*) FROM hazel_revisions WHERE collection LIKE '%' || ?1",
+        "SELECT COUNT(*) FROM hazel_trash WHERE collection LIKE '%' || ?1",
+        "SELECT COUNT(*) FROM hazel_trash_revisions WHERE collection LIKE '%' || ?1",
         "SELECT COUNT(*) FROM hazel_search_docs WHERE collection LIKE '%' || ?1",
         "SELECT COUNT(*) FROM hazel_media WHERE space = ?1",
         "SELECT COUNT(*) FROM hazel_spaces WHERE scope = ?1",

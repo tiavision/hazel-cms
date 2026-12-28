@@ -163,6 +163,7 @@ impl From<StoreError> for ApiError {
             StoreError::HasChildren => ApiError::has_children(),
             StoreError::LastOwner => ApiError::plain(StatusCode::CONFLICT, "last_owner", e.to_string()),
             StoreError::LastAdmin => ApiError::last_admin(),
+            StoreError::Exists => ApiError::plain(StatusCode::CONFLICT, "entry_exists", e.to_string()),
             StoreError::ParentNotFound => ApiError::field("/parent_id", "no such parent entry in this collection"),
             StoreError::Cycle => ApiError::field("/parent_id", "an entry cannot be moved below itself"),
             // Conflict and Duplicate need model context; handlers map them first.

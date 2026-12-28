@@ -10,7 +10,9 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
 use hazel_cms_core::{Entry, FieldError, Model, merge_data, slug_is_spelled_out, slugify};
-use hazel_cms_store::{DeriveFn, EntryUpdate, Lookup, MdFn, NewEntry, SharedFields, SingletonPut, StoreError};
+use hazel_cms_store::{
+    DeriveFn, EntryDelete, EntryUpdate, Lookup, MdFn, NewEntry, SharedFields, SingletonPut, StoreError,
+};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -908,6 +910,7 @@ pub struct EntryLinkedBody {
     pub backlinks: Vec<crate::wiki::AdminBacklinkBody>,
 }
 
+/// Moves an entry (or its version in one language) to the trash, see [`crate::trash`].
 pub async fn delete_entry(
     State(state): State<AppState>,
     access: Access,
@@ -960,16 +963,19 @@ pub async fn delete_entry(
             });
         }
     }
+    // What people typed and nobody saved goes to the trash with it.
+    crate::live::keep_one(&state, &current.row_id).await?;
     state
         .store()
-        .delete_entry(
-            m.key(),
-            &id,
-            &locale,
-            expected,
-            &access.id,
-            &hazel_cms_core::time::now(),
-        )
+        .delete_entry(EntryDelete {
+            collection: m.key().to_owned(),
+            id: id.clone(),
+            locale: locale.clone(),
+            expected_rev: expected,
+            by: access.id.clone(),
+            by_name: access.name.clone(),
+            at: hazel_cms_core::time::now(),
+        })
         .await
         .map_err(|e| store_error(m, e))?;
     state

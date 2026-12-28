@@ -90,6 +90,7 @@ async fn served_under_the_base_path() {
     // Pages with parameters, from the build's rewrites.
     for (path, title) in [
         ("/cms/admin/c/pages", "collection"),
+        ("/cms/admin/trash/pages", "trash"),
         ("/cms/admin/c/pages/01ABC", "entry"),
         ("/cms/admin/s/settings", "singleton"),
         ("/cms/admin/login", "login"),

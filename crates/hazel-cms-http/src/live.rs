@@ -537,6 +537,14 @@ async fn saved_since(state: &AppState, room: &Room, seen: &mut i64, committed: i
     Ok(found)
 }
 
+/// Keeps what is typed into the row `row_id` now, before the entry goes to the trash.
+pub(crate) async fn keep_one(state: &AppState, row_id: &str) -> Result<(), StoreError> {
+    let room = state.live().rooms.lock().await.get(row_id).map(|h| h.room.clone());
+    let Some(room) = room else { return Ok(()) };
+    let mut now = room.now.lock().await;
+    room.keep(state, &mut now).await
+}
+
 /// Keeps every open text now, before the server stops.
 pub async fn keep_live_drafts(state: &AppState) {
     let rooms: Vec<Arc<Room>> = state
