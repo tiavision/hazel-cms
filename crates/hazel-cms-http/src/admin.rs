@@ -272,7 +272,60 @@ pub(crate) fn shared_fields(state: &AppState, m: &Model, data: &Map<String, Valu
     SharedFields { values, derive, md }
 }
 
-/// Keeps a caller who may not publish (an author) within their own work. Refuses a change to
+/// The publish that is due would put a change to this draft online unreviewed.
+fn not_scheduled(e: &Entry) -> Result<(), ApiError> {
+    match &e.publish_at {
+        Some(at) => Err(ApiError::forbidden(
+            "scheduled",
+            format!("this entry is scheduled to be published at {at}; ask an editor to change it or to cancel that"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Refuses a move of a page that is published, in any language, to a key for drafts only: the order among its
+/// siblings is not kept with the published copy, so readers would see it at once.
+pub(crate) async fn check_move(state: &AppState, access: &Access, m: &Model, id: &str) -> Result<(), ApiError> {
+    if !access.drafts_only(&m.name) {
+        return Ok(());
+    }
+    let variants = state.store().entry_variants(m.key(), id).await?;
+    if variants.iter().any(|v| v.published.is_some()) {
+        return Err(ApiError::forbidden(
+            "published",
+            "this page is published, and moving it would show at once; an API key for drafts only cannot do that",
+        ));
+    }
+    Ok(())
+}
+
+/// [`check_reach`] for a singleton, whose version in `locale` may not exist yet.
+pub(crate) async fn check_singleton_reach(
+    state: &AppState,
+    access: &Access,
+    m: &Model,
+    locale: &str,
+    shared: &SharedFields,
+) -> Result<(), ApiError> {
+    if access.check(Action::Publish { collection: &m.name }).is_ok() {
+        return Ok(());
+    }
+    let locales = if m.localized {
+        state.locales().to_vec()
+    } else {
+        vec![locale.to_owned()]
+    };
+    for l in locales {
+        if let Some(e) = state.store().get_entry(m.key(), &l, Lookup::Singleton).await?
+            && (l == locale || shared.apply(&e.data) != e.data)
+        {
+            not_scheduled(&e)?;
+        }
+    }
+    Ok(())
+}
+
+/// Keeps a caller who may not publish (an author, an API key for drafts only) within their own work. Refuses a change to
 /// - a version that is scheduled: the publish that is due would put it online unreviewed;
 /// - versions in other languages that belong to someone else, which shared fields, the type
 ///   and the place in the tree (`whole`: one of the latter two changes) also write to.
@@ -287,13 +340,6 @@ pub(crate) async fn check_reach(
     if access.check(Action::Publish { collection: &m.name }).is_ok() {
         return Ok(());
     }
-    let not_scheduled = |e: &Entry| match &e.publish_at {
-        Some(at) => Err(ApiError::forbidden(
-            "scheduled",
-            format!("this entry is scheduled to be published at {at}; ask an editor to change it or to cancel that"),
-        )),
-        None => Ok(()),
-    };
     not_scheduled(current)?;
     if !m.localized || (!whole && shared.values.is_empty()) {
         return Ok(());
@@ -863,6 +909,9 @@ pub(crate) async fn save_draft(
     let shared = shared_fields(state, m, &data);
     let moved = parent_id.as_ref().is_some_and(|p| *p != current.parent_id);
     check_reach(state, access, m, current, &shared, moved || page_type != old_type).await?;
+    if moved {
+        check_move(state, access, m, &current.id).await?;
+    }
     let retyped = crate::page_types::retype_others(state, m, current, page_type.as_deref(), &data).await?;
     let e = state
         .store()
@@ -1254,6 +1303,7 @@ pub async fn put_singleton(
     crate::media::check_media_reach(&state, &access, &data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &data);
     let shared = shared_fields(&state, m, &data);
+    check_singleton_reach(&state, &access, m, &locale, &shared).await?;
     let (e, created) = state
         .store()
         .put_singleton(SingletonPut {

@@ -306,6 +306,7 @@ pub async fn restore_singleton_revision(
     crate::media::check_media_fields(&state, m, &r.data).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &r.data);
     let shared = crate::admin::shared_fields(&state, m, &r.data);
+    crate::admin::check_singleton_reach(&state, &access, m, &current.locale, &shared).await?;
     let (e, _) = state
         .store()
         .put_singleton(SingletonPut {

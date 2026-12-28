@@ -434,6 +434,7 @@ async fn who_may_write() {
         vec!["write:media"],
         vec!["write:docs"],
         vec!["write:pages"],
+        vec!["draft:pages"],
     ] {
         let scopes: Vec<String> = scopes.into_iter().map(str::to_owned).collect();
         let (_, key) = s.cms.create_api_key("k", scopes).await.unwrap();
@@ -474,6 +475,29 @@ async fn who_may_write() {
     )
     .await;
     assert!(text.starts_with("not allowed"), "{text}");
+
+    // A key for drafts only does the same, and cannot publish or delete outside of MCP either.
+    let who = [("authorization", keys[5].as_str())];
+    let args = json!({ "data": { "title": "By draft key" } });
+    let out = done(&s.app, "create_page", args, &who).await;
+    let page = format!("{PAGES}/{}", out["id"].as_str().unwrap());
+    let args = json!({ "id": out["id"], "rev": out["rev"], "data": { "body": "x" } });
+    done(&s.app, "update_page", args, &who).await;
+    let text = refused(
+        &s.app,
+        "create_page",
+        json!({ "collection": "docs", "data": { "title": "x" } }),
+        &who,
+    )
+    .await;
+    assert!(text.starts_with("not allowed"), "{text}");
+    for (method, uri) in [
+        (Method::POST, format!("{page}/publish")),
+        (Method::DELETE, page.clone()),
+    ] {
+        let r = send(&s.app, method, &uri, None, &who).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}: {}", r.body);
+    }
 
     // Nobody signed in.
     assert!(has_none(&tool_names(&s.app, ANON).await));

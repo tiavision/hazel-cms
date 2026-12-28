@@ -198,6 +198,24 @@ impl Access {
         self.has_scope("write:*") || self.has_scope(&format!("write:{collection}"))
     }
 
+    /// Whether a key may save drafts of a collection: it may write it, or only its drafts (`draft:`).
+    fn can_draft_with_key(&self, collection: &str) -> bool {
+        self.can_write_with_key(collection)
+            || self.has_scope("draft:*")
+            || self.has_scope(&format!("draft:{collection}"))
+    }
+
+    fn writes_something_with_key(&self) -> bool {
+        self.scopes
+            .iter()
+            .any(|s| s.starts_with("write:") || s.starts_with("draft:"))
+    }
+
+    /// Whether this is a key that saves drafts of a collection and must not change what readers see.
+    pub(crate) fn drafts_only(&self, collection: &str) -> bool {
+        self.via == Via::ApiKey && !self.can_write_with_key(collection)
+    }
+
     /// Whether the caller's role is `least` or above. `None`: any role does.
     pub(crate) fn has_role(&self, least: Option<Role>) -> bool {
         self.role.is_some_and(|r| rank(r) >= least.map_or(0, rank))
@@ -244,18 +262,16 @@ impl Access {
         if self.via == Via::ApiKey {
             let ok = match action {
                 // A key that may write a collection may also read it.
-                ReadModels => self.has_scope("read:drafts") || self.scopes.iter().any(|s| s.starts_with("write:")),
+                ReadModels | ReadMedia => self.has_scope("read:drafts") || self.writes_something_with_key(),
                 Read { collection } | Preview { collection } => {
-                    self.has_scope("read:drafts") || self.can_write_with_key(collection)
+                    self.has_scope("read:drafts") || self.can_draft_with_key(collection)
                 }
-                Create { collection }
-                | Update { collection, .. }
-                | Delete { collection, .. }
-                | Publish { collection }
-                | EditSingleton { collection } => self.can_write_with_key(collection),
+                Create { collection } | Update { collection, .. } | EditSingleton { collection } => {
+                    self.can_draft_with_key(collection)
+                }
+                Delete { collection, .. } | Publish { collection } => self.can_write_with_key(collection),
                 ManageUsers | ManageKeys | ReadAudit | ManageWebhooks => false,
                 ManageModels => self.has_scope("manage:models"),
-                ReadMedia => self.has_scope("read:drafts") || self.scopes.iter().any(|s| s.starts_with("write:")),
                 UploadMedia | EditMedia { .. } | DeleteMedia { .. } => {
                     self.has_scope("write:*") || self.has_scope("write:media")
                 }
@@ -320,7 +336,7 @@ impl Access {
     /// some.
     pub fn sees_all_media(&self) -> bool {
         match self.via {
-            Via::ApiKey => ["read:drafts", "write:*", "write:media"]
+            Via::ApiKey => ["read:drafts", "write:*", "write:media", "draft:*"]
                 .iter()
                 .any(|s| self.has_scope(s)),
             _ => self.role == Some(Role::Admin) || self.collections.is_none(),
@@ -649,6 +665,24 @@ mod tests {
             (key(&["write:pages"]), Publish { collection: "posts" }, false),
             (key(&["write:*"]), EditSingleton { collection: "settings" }, true),
             (key(&["write:*", "read:drafts"]), ManageKeys, false),
+            (key(&["draft:pages"]), ReadModels, true),
+            (key(&["draft:pages"]), Read { collection: pages }, true),
+            (key(&["draft:pages"]), Read { collection: "posts" }, false),
+            (key(&["draft:pages"]), Create { collection: pages }, true),
+            (key(&["draft:pages"]), Create { collection: "posts" }, false),
+            (key(&["draft:pages"]), other, true),
+            (key(&["draft:pages"]), del_own, false),
+            (key(&["draft:pages"]), Publish { collection: pages }, false),
+            (key(&["draft:*"]), Create { collection: "posts" }, true),
+            (key(&["draft:*"]), EditSingleton { collection: "settings" }, true),
+            (key(&["draft:*"]), Publish { collection: "settings" }, false),
+            (key(&["draft:*"]), del_own, false),
+            (key(&["draft:*"]), UploadMedia, false),
+            (key(&["draft:*"]), DeleteMedia { owner: "me" }, false),
+            (key(&["draft:*"]), ManageModels, false),
+            // The wider of two scopes counts.
+            (key(&["draft:*", "write:pages"]), Publish { collection: pages }, true),
+            (key(&["draft:*", "write:pages"]), Publish { collection: "posts" }, false),
         ];
         for (who, action, allowed) in cases {
             assert_eq!(

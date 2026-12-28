@@ -48,15 +48,15 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Checks a scope list: `read:public`, `read:drafts`, `write:*` and `write:<collection>`.
+/// Checks a scope list: `read:public`, `read:drafts`, `write:…` and `draft:…`.
 pub fn check_scopes(scopes: &[String], models: &Models) -> Result<(), String> {
     if scopes.is_empty() {
         return Err("give at least one scope".into());
     }
     for s in scopes {
         match s.as_str() {
-            "read:public" | "read:drafts" | "write:*" | "write:media" | "manage:models" => {}
-            other => match other.strip_prefix("write:") {
+            "read:public" | "read:drafts" | "write:*" | "write:media" | "draft:*" | "manage:models" => {}
+            other => match other.strip_prefix("write:").or_else(|| other.strip_prefix("draft:")) {
                 Some(c) if models.get(c).is_some_and(|m| m.is_scoped()) => {
                     return Err(format!(
                         "`{s}`: `{c}` is kept in people's spaces; API keys cannot reach it"
@@ -66,7 +66,7 @@ pub fn check_scopes(scopes: &[String], models: &Models) -> Result<(), String> {
                 Some(c) => return Err(format!("`{s}`: there is no model `{c}`")),
                 None => {
                     return Err(format!(
-                        "unknown scope `{s}`; use read:public, read:drafts, write:*, write:media, write:<collection> or manage:models"
+                        "unknown scope `{s}`; use read:public, read:drafts, write:*, write:media, write:<collection>, draft:*, draft:<collection> or manage:models"
                     ));
                 }
             },

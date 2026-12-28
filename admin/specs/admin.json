@@ -5933,7 +5933,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media) or\n`write:<collection>`.",
+            "description": "`read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media),\n`write:<collection>`, `draft:*` or `draft:<collection>` (save drafts, but neither publish nor delete), or\n`manage:models`.",
             "minItems": 1
           }
         },
