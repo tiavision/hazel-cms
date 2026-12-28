@@ -22,6 +22,8 @@ section here says what to do. Patch versions do not.
   was, under the address it was published at before, with that address as `moved_from`, so that your site can redirect.
   It starts with this version. **What changes for you:** such an address was a 404. A site that does not look at `moved_from` shows the
   page there, too. See "Old addresses" in the README.
+- New pages can start from a template. Name a page in the model of a tree, `x-cms-templates: /templates`: the pages directly
+  below it are offered under "Start from" when someone creates a page in the admin. See "Wiki" in the README.
 - JSON and the admin are sent compressed (gzip) to clients that accept it. Files and event streams are not.
 - Admin: going from page to page keeps its fade, and logs no error, when the stylesheet arrives late.
 - For a `Store` of your own: `Lookup` has the new variant `OldAddress`. It may find nothing.

@@ -314,6 +314,12 @@ addresses"). The CMS keeps the addresses, since only it knows them; the redirect
 not answer with a redirect of its own: hosts call the router in-process, where nothing follows one. Redirects from and to any
 URL are not a job for the CMS.
 
+## Page templates
+
+**Built**: the pages below the one a model names (`x-cms-templates`) are offered as templates for a new page (README,
+"Wiki"). They are ordinary pages, so history, files, links and changes of the model reach them like any other, and the server
+needs nothing new. Left for later: a template with the pages below it, templates for collections that are not trees.
+
 ## Live collaboration
 
 Built: people who edit an entry at the same time share one text and see each other's cursors (Yjs in the browser, yrs in the

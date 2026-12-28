@@ -768,6 +768,22 @@ export function newForm(parent?: string | null, type?: string | null): Form {
   return { entry: null, draft: {}, base: {}, parent: p, baseParent: p, type: t, baseType: t, conflicts: [], arrived: '' };
 }
 
+/** Where the templates for new pages are: the path of the page they are below (`x-cms-templates`); '' without any. */
+export function templatesPath(model: ModelLike | null | undefined): string {
+  return model?.kind == 'tree' ? (str(model.schema['x-cms-templates']) ?? '').replace(/^\/+|\/+$/g, '') : '';
+}
+
+/** The form of a new page, started from `template`, or from nothing (null: a page of type `type`). What the person has
+ *  filled in stays. The title, slug and parent are the new page's own. */
+export function startedForm(form: Form, template: SavedLike | null, model: ModelLike | null | undefined, type?: string | null): Form {
+  const base = draftOf(template);
+  for (const own of [model?.title_field, model?.slug_field]) if (own) delete base[own];
+  const draft = structuredClone(base);
+  for (const [k, v] of Object.entries(form.draft)) if (!same(clean(v), clean(form.base[k]))) draft[k] = v;
+  const baseType = newType(model, template ? template.type : type);
+  return { ...form, base, draft, baseType, type: form.type == form.baseType ? baseType : form.type };
+}
+
 /** The form for an entry as saved. */
 export function savedForm(entry: SavedLike): Form {
   const parent = entry.parent_id ?? '';

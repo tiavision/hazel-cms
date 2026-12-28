@@ -731,6 +731,11 @@ The `pages` model is a wiki: a tree with Markdown bodies that link to each other
   type `[[Page title]]`, `[[guides/setup]]` or `[[Page|label]]`: on save it becomes an id link
   (a title that matches two pages is a 422; one that matches none stays as typed). So renaming
   or moving a page never breaks a link to it.
+- **Templates.** With `x-cms-templates: /templates` in the model, the pages directly below the page at that path are
+  templates: a new page in the admin offers them under "Start from" and begins with a copy of the chosen one's
+  fields and page type, but not its title and slug. Later changes to the template do not reach the copies. Templates are ordinary
+  pages, so you write them in the same editor, and each space and each language has its own. Leave them unpublished, or
+  sites show them like any other page.
 - **Public URLs.** The public API rewrites `entry:` links to site URLs with the model's
   `x-cms-url` (`/wiki/{path}`; also `{id}` and `{slug}`), and links to missing or unpublished
   entries to `x-cms-missing-url` (e.g. `#missing`, for red links). Each entry also carries
