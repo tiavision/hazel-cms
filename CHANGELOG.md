@@ -5,35 +5,62 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
-- AI agents can write drafts over MCP, once `write_drafts = true` is set in `[cms.mcp]` (or `CmsBuilder::mcp_write_drafts`): the tools
-  `create_page`, `update_page` and `start_translation`, for API keys with a `draft:` or `write:` scope and signed-in roles that may write.
-  Agents cannot publish or delete with them, and a page that was changed since the agent read it is not overwritten.
-- API keys for drafts only: the scopes `draft:<collection>` and `draft:*` read, create entries and save drafts, but cannot publish,
-  schedule or delete, in the admin API as over MCP. See "Sign-in, roles and API keys" in the README.
+Deleted entries can be brought back, tables are edited as tables, renamed pages keep their old addresses, and AI agents can write
+drafts for people to review.
+
+### Upgrading from 0.4.0
+
+1. Take a backup of the data directory ([how](https://github.com/tiavision/hazel-cms/blob/main/docs/deploy.md#back-up)). 0.4.0 does
+   not start on a database that this version has opened, so the backup is the way back.
+2. Replace the binary, the image or the crate, and restart. The database is migrated on start. The config and the model files
+   need no change.
+3. Look at what works differently now:
+   - **Deleting is no longer final.** A deleted entry stays in the database for 30 days, and the files it uses are kept as well.
+     `trash_days` in `[cms]` sets another number, 0 for keeping it until someone deletes it for good. Where content has to be gone at
+     once, delete it in the trash, too. Entries deleted before the upgrade cannot be restored.
+   - **Old addresses answer.** `by-path` and `by-slug` return a renamed or moved entry at the address it had before, with that
+     address as `moved_from`, where they returned a 404. Your site works without a change, but shows the page at both addresses.
+     To redirect instead, send a 301 to the current `path` or `slug` when `moved_from` is there
+     ([Old addresses](https://github.com/tiavision/hazel-cms/blob/main/README.md#old-addresses)). Only what is renamed or moved after the
+     upgrade is known.
+   - **Answers are compressed.** A proxy that compresses them itself can leave that to hazel-cms, or keep doing it
+     ([docs/deploy.md](https://github.com/tiavision/hazel-cms/blob/main/docs/deploy.md#behind-a-reverse-proxy)).
+4. If an AI agent or a script should only write drafts, make it a new key with a `draft:` scope and delete its `write:` key, which can
+   still publish and delete. Keys that exist keep their rights.
+
+For Rust hosts that use `Cms::builder()`, nothing has to change. Those that go deeper:
+
+- `StateConfig` has two new fields, `mcp_write_drafts` and `trash_days`.
+- For a `Store` of your own: `delete_entry` takes an `EntryDelete`, and `list_trash`, `get_trashed`, `restore_entry`, `delete_trashed`
+  and `prune_trash` are new, as is `StoreError::Exists`. `Lookup` has the new variant `OldAddress`, which may find nothing.
+
+### New
+
+- **Trash.** Deleted entries go to a trash, and come back from it with their history. Each collection has its trash in the admin,
+  and `GET /admin/api/collections/{collection}/trash`, `POST …/trash/{id}/restore` and `DELETE …/trash/{id}` in the API. What is
+  restored is a draft with its old id. In Rust: `CmsBuilder::trash_days`.
+- **Tables** in Markdown fields are edited as tables, no longer as Markdown: type into the cells, add, move, align and delete
+  columns and rows from the menus at their edges, and paste cells from a spreadsheet. A table nobody edits stays as it was written.
+  When several people edit a page, a column or row someone else is writing in cannot be moved or deleted.
+- **Page templates.** New pages can start from a template. Name a page in the model of a tree, `x-cms-templates: /templates`: the
+  pages directly below it are offered under "Start from" when someone creates a page in the admin. See "Wiki" in the README.
+- **Old addresses.** Entries are found at the addresses they were published at before they, or a page above them, were renamed or
+  moved, so that your site can redirect. See "Old addresses" in the README.
+- **Related entries.** An entry can come with the entries it points to, in one request: `?related=author,topics` names relation
+  fields (or a blocks field, for the relations in its items), and the answer has their entries in `related`. It works wherever
+  published entries come back, in lists too, and leaves out what the caller could not read on its own. See "Related entries" in the
+  README.
+- **AI agents can write drafts** over MCP, once `write_drafts = true` is set in `[cms.mcp]` (or `CmsBuilder::mcp_write_drafts`): the
+  tools `create_page`, `update_page` and `start_translation`, for API keys with a `draft:` or `write:` scope and signed-in roles
+  that may write. Agents cannot publish or delete with them, and a page that was changed since the agent read it is not overwritten.
+- **API keys for drafts only.** The scopes `draft:<collection>` and `draft:*` read, create entries and save drafts, but cannot
+  publish, schedule or delete, in the admin API as over MCP. See "Sign-in, roles and API keys" in the README.
+- **Compression.** JSON and the admin are sent compressed (gzip) to clients that accept it. Files and event streams are not.
 - `get_page` over MCP says which revision (`rev`) it returns, and errors name the field they are about.
-- For Rust hosts that fill in `StateConfig` themselves: it has a new field, `mcp_write_drafts`.
-- Tables in Markdown fields are edited as tables, no longer as Markdown: type into the cells, add, move, align and delete columns
-  and rows from the menus at their edges, and paste cells from a spreadsheet. A table nobody edits stays as it was written. When
-  several people edit a page, a column or row someone else is writing in cannot be moved or deleted.
-- Deleted entries go to a trash, and come back from it with their history. Each collection has its trash in the admin, and
-  `GET /admin/api/collections/{collection}/trash`, `POST …/trash/{id}/restore` and `DELETE …/trash/{id}` in the API. What is restored is
-  a draft with its old id. Entries deleted before this version are not in it.
-- **What changes for you:** a deleted entry stays in the database for 30 days, and keeps the files it uses from being deleted as
-  unused. `trash_days` (in Rust: `CmsBuilder::trash_days`) sets another number, 0 for keeping it until someone deletes it for good.
-- Addresses that entries had before still work: `by-path` and `by-slug` return an entry that was renamed or moved, or whose parent
-  was, under the address it was published at before, with that address as `moved_from`, so that your site can redirect.
-  It starts with this version. **What changes for you:** such an address was a 404. A site that does not look at `moved_from` shows the
-  page there, too. See "Old addresses" in the README.
-- New pages can start from a template. Name a page in the model of a tree, `x-cms-templates: /templates`: the pages directly
-  below it are offered under "Start from" when someone creates a page in the admin. See "Wiki" in the README.
-- JSON and the admin are sent compressed (gzip) to clients that accept it. Files and event streams are not.
-- An entry can come with the entries it points to, in one request: `?related=author,topics` names relation fields (or a blocks field, for
-  the relations in its items), and the answer has their entries in `related`. It works wherever published entries come back, in lists
-  too, and leaves out what the caller could not read on its own. See "Related entries" in the README.
+
+### Fixed
+
 - Admin: going from page to page keeps its fade, and logs no error, when the stylesheet arrives late.
-- For a `Store` of your own: `Lookup` has the new variant `OldAddress`. It may find nothing.
-- For a `Store` of your own: `delete_entry` takes an `EntryDelete`, and `list_trash`, `get_trashed`, `restore_entry`,
-  `delete_trashed` and `prune_trash` are new, as is `StoreError::Exists`.
 
 ## 0.4.0
 

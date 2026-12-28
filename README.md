@@ -585,7 +585,7 @@ current address when `moved_from` is there; in the browser, replace the address,
 - What is published at an address now always comes first. An entry that is not published is a 404 at each of its addresses.
 - An entry restored from the [trash](#trash) has its old addresses again once it is published. Deleted for good, it loses them.
 - The same goes for [pages for signed-in people](#pages-for-signed-in-people), with the rights they have there.
-- It starts with this version: earlier renames are not known. Exports do not contain old addresses. Redirects between any other
+- It starts with version 0.5.0: renames made before the upgrade are not known. Exports do not contain old addresses. Redirects between any other
   two URLs belong to your site or its proxy.
 
 ### Pages for signed-in people
