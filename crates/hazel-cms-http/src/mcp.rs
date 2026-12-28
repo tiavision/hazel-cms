@@ -1,15 +1,19 @@
-//! A read-only MCP server at `/mcp` (M10), so AI agents can read the content.
+//! An MCP server at `/mcp`, so AI agents can read the content and, where that is turned on, write drafts.
 //!
 //! Streamable HTTP, stateless: every request is one POST answered with one JSON object. Both
 //! protocol eras are served on the same endpoint: the per-request `_meta` revision (2026-07-28)
 //! and the `initialize`-based revisions before it (2025-03-26 to 2025-11-25). Nothing is kept
 //! between requests, so there are no session ids and no GET stream.
 //!
-//! Who may read what is the APIs' business: each tool is answered by GET requests to the public
+//! Who may do what is the APIs' business: each tool is answered by requests to the public
 //! or admin API, made inside the process with the caller's own headers. A caller that may read
 //! drafts through the admin API (a session, the host's identity, a `read:drafts` key) may ask
 //! for drafts; everyone else reads published content through the public API. So nothing is
-//! visible here that the caller could not read there. No tool writes.
+//! visible here that the caller could not read there.
+//!
+//! The tools that write ([`write`]) exist with [`AppState::mcp_write_drafts`] only.
+
+mod write;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -33,12 +37,21 @@ const RESOURCES_PAGE: usize = 100;
 const HEADER_MISMATCH: i64 = -32020;
 const UNSUPPORTED_VERSION: i64 = -32022;
 
-const INSTRUCTIONS: &str = "Read-only access to the content of a hazel-cms server, such as a wiki. \
+const INSTRUCTIONS: &str = "Access to the content of a hazel-cms server, such as a wiki. \
 Start with `search` (full text, any language the site is set up for) or `tree` (the page \
 hierarchy), then read pages with `get_page`. Markdown links of the form `entry:<id>~slug` point \
 at other entries: pass the id to `get_page`. `list_models` and `describe_model` tell what \
 collections exist and what their fields mean. Published content is the default; callers allowed \
 to see drafts can pass `drafts: true`.";
+
+/// The instructions of this server. They are the same for every caller, as they may be cached for all.
+fn instructions(state: &AppState) -> String {
+    if state.mcp_write_drafts() {
+        format!("{INSTRUCTIONS} {}", write::INSTRUCTIONS)
+    } else {
+        INSTRUCTIONS.to_owned()
+    }
+}
 
 fn all_versions() -> Vec<&'static str> {
     std::iter::once(MODERN).chain(LEGACY).collect()
@@ -115,6 +128,8 @@ struct Ctx {
     headers: HeaderMap,
     extensions: http::Extensions,
     reader: Reader,
+    /// Whether the tools that write are offered: they are turned on, and there is something the caller may write.
+    writes: bool,
     /// The language a tool call asked for: sent as `locale` (with `fallback=true`) on every
     /// API call it makes.
     locale: Option<String>,
@@ -124,6 +139,8 @@ struct Ctx {
 struct ApiFail {
     status: StatusCode,
     message: String,
+    /// The error's body, as the API sent it.
+    body: Value,
 }
 
 impl Ctx {
@@ -137,14 +154,37 @@ impl Ctx {
             ),
             None => path.to_owned(),
         };
+        self.request(Method::GET, &path, None, None).await
+    }
+
+    /// A request to the CMS router, as the caller: with their own headers, so what the admin API asks of a
+    /// request that writes (`X-CMS-Request` with a session) is asked here, too. `rev` is sent as `If-Match`.
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        rev: Option<i64>,
+    ) -> Result<Value, ApiFail> {
         let mut req = http::Request::builder()
-            .method(Method::GET)
+            .method(method)
             .uri(path)
-            .body(Body::empty())
+            .body(body.as_ref().map_or_else(Body::empty, |b| Body::from(b.to_string())))
             .expect("a valid request");
         let mut headers = self.headers.clone();
-        for h in [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::ACCEPT_ENCODING] {
+        for h in [
+            header::CONTENT_TYPE,
+            header::CONTENT_LENGTH,
+            header::ACCEPT_ENCODING,
+            header::IF_MATCH,
+        ] {
             headers.remove(h);
+        }
+        if body.is_some() {
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        }
+        if let Some(rev) = rev {
+            headers.insert(header::IF_MATCH, HeaderValue::from(rev));
         }
         headers.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
         *req.headers_mut() = headers;
@@ -165,24 +205,36 @@ impl Ctx {
             if let Some(errs) = body["errors"].as_array() {
                 let parts: Vec<String> = errs
                     .iter()
-                    .filter_map(|e| e["message"].as_str().map(str::to_owned))
+                    .filter_map(|e| {
+                        let message = e["message"].as_str()?;
+                        Some(match e["path"].as_str().filter(|p| !p.is_empty()) {
+                            Some(path) => format!("{path}: {message}"),
+                            None => message.to_owned(),
+                        })
+                    })
                     .collect();
                 if !parts.is_empty() {
                     message = parts.join("; ");
                 }
             }
-            Err(ApiFail { status, message })
+            Err(ApiFail { status, message, body })
         }
     }
 }
 
-/// Who is calling: asks `/admin/api/me` with the caller's headers.
-async fn reader(state: &AppState, headers: &HeaderMap, extensions: &http::Extensions) -> Result<Reader, RpcError> {
+/// Who is calling: asks `/admin/api/me` with the caller's headers. Also returns whether there is
+/// something they may write.
+async fn reader(
+    state: &AppState,
+    headers: &HeaderMap,
+    extensions: &http::Extensions,
+) -> Result<(Reader, bool), RpcError> {
     let probe = Ctx {
         state: state.clone(),
         headers: headers.clone(),
         extensions: extensions.clone(),
         reader: Reader::Public,
+        writes: false,
         locale: None,
     };
     let has_bearer = headers.contains_key(header::AUTHORIZATION);
@@ -197,8 +249,18 @@ async fn reader(state: &AppState, headers: &HeaderMap, extensions: &http::Extens
             } else {
                 !me["role"].is_null()
             };
+            let writes = if me["via"] == "api_key" {
+                scopes.iter().any(|s| s.starts_with("write:") && *s != "write:media")
+            } else {
+                match me["role"].as_str() {
+                    None => false,
+                    // A viewer writes in their personal space only.
+                    Some("viewer") => state.models().iter().any(|m| m.is_scoped()),
+                    Some(_) => true,
+                }
+            };
             if drafts {
-                return Ok(Reader::Drafts);
+                return Ok((Reader::Drafts, writes));
             }
             if me["via"] == "api_key" && !scopes.contains(&"read:public") {
                 return Err(RpcError::new(
@@ -207,7 +269,7 @@ async fn reader(state: &AppState, headers: &HeaderMap, extensions: &http::Extens
                     "the API key needs the scope read:public or read:drafts",
                 ));
             }
-            Ok(Reader::Public)
+            Ok((Reader::Public, false))
         }
         Err(e) if has_bearer && e.status == StatusCode::UNAUTHORIZED => {
             Err(RpcError::new(StatusCode::UNAUTHORIZED, -32600, e.message))
@@ -217,7 +279,7 @@ async fn reader(state: &AppState, headers: &HeaderMap, extensions: &http::Extens
             -32600,
             "this MCP server needs an API key (Authorization: Bearer)",
         )),
-        Err(_) => Ok(Reader::Public),
+        Err(_) => Ok((Reader::Public, false)),
     }
 }
 
@@ -340,11 +402,12 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
         return error_response(&id, unsupported(v));
     }
 
-    let reader = match reader(&state, &parts.headers, &parts.extensions).await {
+    let (reader, writes) = match reader(&state, &parts.headers, &parts.extensions).await {
         Ok(r) => r,
         Err(e) => return error_response(&id, e),
     };
     let ctx = Ctx {
+        writes: writes && state.mcp_write_drafts(),
         state,
         headers: parts.headers,
         extensions: parts.extensions,
@@ -355,7 +418,7 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
         "server/discover" => Ok(json!({
             "supportedVersions": [MODERN],
             "capabilities": capabilities(),
-            "instructions": INSTRUCTIONS,
+            "instructions": instructions(&ctx.state),
         })),
         "initialize" if !modern => {
             let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
@@ -364,11 +427,11 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
                 "protocolVersion": version,
                 "capabilities": capabilities(),
                 "serverInfo": server_info(),
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(&ctx.state),
             }))
         }
         "ping" if !modern => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools(&ctx.state.locales()) })),
+        "tools/list" => Ok(json!({ "tools": tools(&ctx.state.locales(), ctx.writes) })),
         "tools/call" => call_tool(&ctx, &params).await,
         "resources/list" => list_resources(&ctx, &params).await,
         "resources/templates/list" => Ok(json!({ "resourceTemplates": [{
@@ -502,7 +565,8 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
 }
 
 /// The tools, with a `locale` argument on those that read content when languages are configured.
-fn tools(locales: &[String]) -> Vec<Value> {
+/// The tools that write are left out unless `writes`.
+fn tools(locales: &[String], writes: bool) -> Vec<Value> {
     let mut list = base_tools();
     if !locales.is_empty() {
         for t in list
@@ -518,6 +582,9 @@ fn tools(locales: &[String]) -> Vec<Value> {
                 ),
             });
         }
+    }
+    if writes {
+        list.extend(write::tools(locales));
     }
     list
 }
@@ -617,10 +684,15 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
         Some(Value::Object(a)) => a.clone(),
         Some(_) => return Err(RpcError::invalid_params("`arguments` must be an object")),
     };
-    let known = tools(&ctx.state.locales());
+    let known = tools(&ctx.state.locales(), ctx.state.mcp_write_drafts());
     let Some(def) = known.iter().find(|t| t["name"] == name) else {
         return Err(RpcError::invalid_params(format!("no tool `{name}`")));
     };
+    if !ctx.writes && write::is_write(name) {
+        return Ok(tool_error(
+            "not allowed: writing needs a signed-in role that may write, or an API key with a `write:` scope".into(),
+        ));
+    }
     let validator = hazel_cms_core::SchemaValidator::new(&def["inputSchema"]).expect("tool schemas compile");
     let errors = validator.errors(&Value::Object(args.clone()), "");
     if !errors.is_empty() {
@@ -638,6 +710,9 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
         "backlinks" => backlinks(ctx, &args).await,
         "list_models" => Ok(list_models(ctx).await),
         "describe_model" => describe_model(ctx, &args).await,
+        "create_page" => write::create_page(ctx, &args).await,
+        "update_page" => write::update_page(ctx, &args).await,
+        "start_translation" => write::start_translation(ctx, &args).await,
         _ => unreachable!("every listed tool is handled"),
     };
     Ok(match out {
@@ -862,6 +937,12 @@ fn page_markdown(m: &Model, e: &Value) -> String {
     }
     for f in facts {
         out.push_str(&format!("- {f}\n"));
+    }
+    if let Some(rev) = e["rev"].as_i64() {
+        out.push_str(&format!("- rev: {rev}\n"));
+    }
+    if e["changed"] == true {
+        out.push_str("- this draft has changes that are not published\n");
     }
     let md = m.markdown_fields();
     let shown_title = m.title_field.as_deref();

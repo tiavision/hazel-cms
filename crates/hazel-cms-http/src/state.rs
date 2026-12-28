@@ -31,8 +31,10 @@ pub struct StateConfig {
     pub search_mode: hazel_cms_core::search::SearchMode,
     /// Webhook events closer together than this go out as one delivery.
     pub webhook_debounce: std::time::Duration,
-    /// Serve the read-only MCP endpoint at `/mcp`.
+    /// Serve the MCP endpoint at `/mcp`.
     pub mcp: bool,
+    /// The MCP endpoint also has tools that write drafts.
+    pub mcp_write_drafts: bool,
     /// People who edit an entry at the same time see each other type (over a WebSocket).
     pub live_editing: bool,
     /// The content languages that are always there, the default first (e.g. `["en", "de"]`).
@@ -450,6 +452,11 @@ impl AppState {
 
     pub fn mcp_enabled(&self) -> bool {
         self.0.config.mcp
+    }
+
+    /// Whether AI agents may write drafts over MCP (as far as their role or key allows).
+    pub fn mcp_write_drafts(&self) -> bool {
+        self.0.config.mcp_write_drafts
     }
 
     pub fn webhook_debounce(&self) -> std::time::Duration {

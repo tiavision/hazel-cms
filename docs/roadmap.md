@@ -147,7 +147,8 @@ before it, without sessions. Tools answer through in-process GET requests to the
 API with the caller's headers, which is what keeps permissions identical. `get_page` keeps links
 as `entry:<id>~slug` (an id an agent can pass back to `get_page`) and lists what each points to,
 instead of rewriting them to site paths; drafts are read only when a tool is called with
-`drafts: true`. Resources cover published tree pages only.
+`drafts: true`. Resources cover published tree pages only. Later, tools that write drafts were added, off by
+default (`[cms.mcp] write_drafts`, see the README).
 
 ## M11: Localization
 

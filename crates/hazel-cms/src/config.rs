@@ -51,7 +51,7 @@ pub struct Config {
     /// People who edit one entry at the same time see each other type, over a WebSocket. Off, their
     /// changes are merged when they save.
     pub live_editing: bool,
-    /// The read-only MCP endpoint for AI agents (`[cms.mcp]`).
+    /// The MCP endpoint for AI agents (`[cms.mcp]`).
     pub mcp: McpConfig,
     /// The content languages, the default first, e.g. `["en", "de"]`. Models with
     /// `localized: true` keep a version per language.
@@ -84,6 +84,9 @@ impl Default for SpacesConfig {
 pub struct McpConfig {
     /// Serve `{base_path}/mcp`. Callers read what they could read through the APIs.
     pub enabled: bool,
+    /// Callers may also create pages and change drafts, as far as their role or API key allows.
+    /// Nothing is published or deleted this way.
+    pub write_drafts: bool,
 }
 
 /// `[cms.search]`.
