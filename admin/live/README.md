@@ -35,6 +35,7 @@ live.edit(says);                                       // after every edit
 live.point({ field: 'body', from: 12, to: 12 });       // where this person writes; null when they leave the text
 
 const version = await live.save(says, { message: 'Typos' });   // a version, with what everyone typed
+live.withdraw();                                       // takes back what was typed here, and nothing of the others'
 await live.discard();                                  // back to the last version, for everyone
 live.close();                                          // when the editor closes
 ```
@@ -46,6 +47,11 @@ live.close();                                          // when the editor closes
 - **`save`** gives back the entry as saved. It fails with a `LiveError` whose `code` is the server's (`validation_failed`, with the
   errors in `body`), or `not_connected` before the first text has arrived and after the end. It works while the connection is
   `away`, too.
+- **`withdraw`** is what a Cancel button wants: it takes back what was typed in this session since the last version, and leaves what
+  the others typed, in the text and unsaved. Text from an earlier session counts as the others', unless the
+  option `resume` hands that session over (closed, and the entry not saved since). `wrote` says whether there is anything
+  to take back. It fails with `not_connected` while there is no connection. `discard` throws away everybody's changes.
+- **`saved(content)`** tells the session that someone else saved the text as a version, so that `withdraw` leaves what is in it.
 - **Publishing** is a request of its own: `POST …/entries/{id}/publish` with `If-Match: <version.rev>` and `X-CMS-Request: 1`. For one button
   that does both, send it after `save`.
 - **`request`**, an option of the session and of `save`, sends the requests instead of `fetch`, for an app that has its own way.

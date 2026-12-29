@@ -173,6 +173,81 @@ test('saves a version and discards through the page’s cookies', async () => {
   live.close();
 });
 
+test('takes back what was typed here and leaves what others typed', async () => {
+  const s = server();
+  const { e, live, last, socket } = editor();
+  expect(() => live.withdraw()).toThrow(LiveError);
+  const type = (body: string, title = 'T') => live.edit((e.says = content({ title, body })));
+  const heard = () => { for (const u of socket.sent.splice(0)) if (typeof u != 'string') Y.applyUpdate(s.doc, u); };
+  const other = (at: number, text: string, length = 0) => {
+    heard();
+    const before = Y.encodeStateVector(s.doc);
+    s.doc.transact(() => { s.body().delete(at, length); s.body().insert(at, text); });
+    socket.push(Y.encodeStateAsUpdate(s.doc, before));
+  };
+  // typed before the text arrived: that, too, is this editor's
+  type('One two. Mine.');
+  socket.greet(s.doc);
+  await vi.waitFor(() => expect(last()?.status).toBe('live'));
+  expect(live.wrote).toBe(true);
+  other(0, 'Zero ');
+  await vi.waitFor(() => expect(e.says.data.body).toBe('Zero One two. Mine.'));
+  type('Zero One. Mine.', 'My title');   // (deletes a word of the version)
+  other(s.body().length, ' Theirs.');
+  await vi.waitFor(() => expect(e.says.data.body).toBe('Zero One. Mine. Theirs.'));
+
+  live.withdraw();
+  expect(e.says.data).toEqual({ title: 'T', body: 'Zero One two. Theirs.' });
+  expect(live.wrote).toBe(false);
+  heard();
+  expect(s.body().toString()).toBe('Zero One two. Theirs.');
+  expect(s.doc.getMap('data').get('title')).toBe('T');
+
+  // what became a version is not taken back
+  type('Zero One two. Theirs. Saved.');
+  live.saved(e.says);
+  type('Zero One two. Theirs. Saved. Not.');
+  live.withdraw();
+  expect(e.says.data.body).toBe('Zero One two. Theirs. Saved.');
+});
+
+test('goes on from a closed session, and takes back what was typed there', async () => {
+  const s = server();
+  const { e, live, last, socket } = editor();
+  socket.greet(s.doc);
+  await vi.waitFor(() => expect(last()?.status).toBe('live'));
+  live.edit((e.says = content({ title: 'T', body: 'One two. Mine.' })));
+  for (const u of socket.sent.splice(0)) if (typeof u != 'string') Y.applyUpdate(s.doc, u);
+  live.close();
+  s.body().insert(0, 'Zero ');
+  // typed before the new connection
+  const next = editor({ resume: live, content: content({ title: 'T', body: 'One two. Mine. More.' }) });
+  next.e.says = content({ title: 'T', body: 'One two. Mine. More.' });
+  next.socket.greet(s.doc);
+  await vi.waitFor(() => expect(next.e.says.data.body).toBe('Zero One two. Mine. More.'));
+  for (const u of next.socket.sent.splice(0)) if (typeof u != 'string') Y.applyUpdate(s.doc, u);
+  expect(s.body().toString()).toBe('Zero One two. Mine. More.');
+  next.live.withdraw();
+  for (const u of next.socket.sent.splice(0)) if (typeof u != 'string') Y.applyUpdate(s.doc, u);
+  expect([next.e.says.data.body, s.body().toString()]).toEqual(['Zero One two.', 'Zero One two.']);
+});
+
+test('has nothing to take back once someone threw everything away', async () => {
+  const s = server();
+  const { e, live, last, socket } = editor();
+  socket.greet(s.doc);
+  await vi.waitFor(() => expect(last()?.status).toBe('live'));
+  live.edit((e.says = content({ title: 'T', body: 'One.' })));
+  for (const u of socket.sent.splice(0)) if (typeof u != 'string') Y.applyUpdate(s.doc, u);
+  const before = Y.encodeStateVector(s.doc);
+  s.body().insert(3, ' two');
+  socket.push(Y.encodeStateAsUpdate(s.doc, before));
+  await vi.waitFor(() => expect(e.says.data.body).toBe('One two.'));
+  expect(live.wrote).toBe(false);
+  live.withdraw();
+  expect(e.says.data.body).toBe('One two.');
+});
+
 test('an app may open the connection itself', async () => {
   vi.stubGlobal('WebSocket', undefined);
   const { live, last, e } = editor({ socket: (url) => new Socket(url) as unknown as LiveSocket });

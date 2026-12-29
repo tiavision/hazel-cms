@@ -5,21 +5,42 @@ import { textChanges } from '@tiavision/sinter-richtext';
 import * as Y from 'yjs';
 import { filled, same, type LiveContent } from './content.js';
 
-const SERVER = 'server';
+const SERVER = 'server', HERE = 'here';
 
 export class SharedText {
   #doc = new Y.Doc();
   #data = this.#doc.getMap<unknown>('data');
   #place = this.#doc.getMap<unknown>('place');
+  /** What was written here, as one step. */
+  #mine = new Y.UndoManager([this.#data, this.#place], { trackedOrigins: new Set([HERE]), captureTimeout: Infinity });
 
-  /** `onEdit` gets every change made here, to send it. */
+  /** Gets every change made here, to send it. */
+  onEdit: (update: Uint8Array) => void;
+
   constructor(onEdit: (update: Uint8Array) => void) {
-    this.#doc.on('update', (update: Uint8Array, origin: unknown) => origin !== SERVER && onEdit(update));
+    this.onEdit = onEdit;
+    this.#doc.on('update', (update: Uint8Array, origin: unknown) => origin !== SERVER && this.onEdit(update));
   }
 
   /** Takes in a change from the server. */
   apply(update: Uint8Array): void {
     Y.applyUpdate(this.#doc, update, SERVER);
+  }
+
+  /** Whether anything was written here since the last `forget`. */
+  get wrote(): boolean {
+    return this.#mine.canUndo();
+  }
+
+  /** Takes out what was written here, and puts back what was deleted here. What others wrote stays. */
+  withdraw(): void {
+    this.#mine.undo();
+    this.#mine.clear();
+  }
+
+  /** What was written here so far is not to be withdrawn any more. */
+  forget(): void {
+    this.#mine.clear();
   }
 
   /** What this copy knows, for `since`. */
@@ -83,7 +104,7 @@ export class SharedText {
       }
       if (from.parent != to.parent) this.#place.set('parent_id', to.parent);
       if (from.type != to.type) this.#place.set('type', to.type);
-    });
+    }, HERE);
   }
 }
 
