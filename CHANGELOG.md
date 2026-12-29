@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.7.1
 
 - `@tiavision/hazel-cms-live`: `withdraw()` takes back what was typed in this session and leaves what others typed, for a Cancel
   button; `wrote` says whether there is anything, and `saved()` that someone else made the text a version.
