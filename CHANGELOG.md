@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.7.0
 
 - `@tiavision/hazel-cms-live`: the option `socket` opens the connection in an app's own way, as `request` sends the requests.
 
