@@ -5,6 +5,9 @@
 //! `Content-Disposition`; only raster images, PDF, audio and video are ever inline, so an
 //! uploaded SVG or HTML file is always a download.
 //!
+//! An upload with `?opaque=true` is not looked into at all, if the allow-list names
+//! `application/octet-stream`: any bytes, stored as they came, and always a download.
+//!
 //! A media file is public once a published entry of a public model refers to it (a media field,
 //! or its URL in Markdown). Until then only callers who may read the media library can fetch it.
 //! Someone limited to some collections has only a part of the library: what they uploaded, and
@@ -43,6 +46,10 @@ pub const DEFAULT_ALLOWED_TYPES: &[&str] = &[
     "application/pdf",
 ];
 
+/// The type of a file that was stored without being looked into (`?opaque=true`). Uploads can ask for that only where
+/// the allow-list names this very type: `*/*` does not cover it.
+pub const OPAQUE_TYPE: &str = "application/octet-stream";
+
 /// How often unused files are looked for. It reads every entry with its history.
 const CLEAN_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
@@ -52,6 +59,7 @@ pub struct MediaSettings {
     /// The largest upload, in bytes (default 20 MB).
     pub max_bytes: u64,
     /// Accepted media types, as sniffed from the bytes: `image/png`, or `image/*` for a family.
+    /// [`OPAQUE_TYPE`], named as such, lets uploads ask to be stored without being looked into.
     pub allowed_types: Vec<String>,
     /// Files that nothing has used for this long are deleted. `None`: they stay.
     pub delete_unused_after: Option<std::time::Duration>,
@@ -165,7 +173,7 @@ pub(crate) fn percent_encode(s: &str) -> String {
 pub struct MediaBody {
     pub id: String,
     pub filename: String,
-    /// Read from the bytes when uploaded.
+    /// Read from the bytes when uploaded; `application/octet-stream` for a file stored without being looked into.
     pub mime_type: String,
     /// In bytes.
     pub size: i64,
@@ -415,12 +423,13 @@ async fn load(state: &AppState, access: &Access, id: &str) -> Result<(Media, Acc
     path = "/admin/api/media",
     operation_id = "uploadMedia",
     tags = ["Media"],
-    params(("space" = Option<String>, Query, description = "The space the file is for: only those in it see it, and only its entries can use it.")),
+    params(("space" = Option<String>, Query, description = "The space the file is for: only those in it see it, and only its entries can use it."),
+        ("opaque" = Option<bool>, Query, description = "`true` stores the file as it is, without looking into it: its type is `application/octet-stream`, it has no size in pixels, a photo keeps its location, and it is always served as a download. Only where the CMS's `allowed_types` name `application/octet-stream`.")),
     request_body(content = MediaUpload, content_type = "multipart/form-data"),
     responses(
         (status = 201, description = "Uploaded", body = MediaBody,
          headers(("Location" = String, description = "The new item"))),
-        (status = 400, description = "Not a multipart form with a `file`", body = crate::error::ErrorBody),
+        (status = 400, description = "Not a multipart form with a `file`, or a bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
         (status = 404, description = "No such space", body = crate::error::ErrorBody),
@@ -432,11 +441,18 @@ async fn load(state: &AppState, access: &Access, id: &str) -> Result<(Media, Acc
 pub async fn upload_media(
     State(state): State<AppState>,
     access: Access,
+    RawQuery(query): RawQuery,
     form: Result<Multipart, axum::extract::multipart::MultipartRejection>,
 ) -> Result<Response, ApiError> {
     // Permission first: a caller who may not upload hears so whatever the body.
     access.require(Action::UploadMedia)?;
     let blobs = blobs(&state)?.clone();
+    let opaque = asks_for_opaque(query.as_deref().unwrap_or(""))?;
+    if opaque && !takes_opaque(state.media_settings()) {
+        return Err(ApiError::unsupported_type(format!(
+            "this CMS looks into every file; `opaque` needs {OPAQUE_TYPE} among the allowed types"
+        )));
+    }
     let mut form = form.map_err(|e| ApiError::bad_request(format!("send a multipart form with a `file`: {e}")))?;
     let max = state.media_settings().max_bytes;
     let too_large = || {
@@ -506,7 +522,7 @@ pub async fn upload_media(
     if bytes.is_empty() {
         return Err(ApiError::bad_request("the file is empty"));
     }
-    let bytes = without_location(bytes).await?;
+    let bytes = if opaque { bytes } else { without_location(bytes).await? };
     let space = match &access.space {
         Some(s) if personal && !s.is_home() => {
             return Err(ApiError::bad_request(
@@ -528,7 +544,7 @@ pub async fn upload_media(
             .await?
             .require(Action::UploadMedia)?;
     }
-    let media = store_media(&state, &blobs, None, filename, bytes, &alt, &access.id, space).await?;
+    let media = store_media(&state, &blobs, None, filename, bytes, opaque, &alt, &access.id, space).await?;
     if media.space.is_none() {
         state
             .audit(&access.id, "media.upload", None, Some(&media.id), None)
@@ -540,6 +556,26 @@ pub async fn upload_media(
         res.headers_mut().insert(header::LOCATION, v);
     }
     Ok(res)
+}
+
+/// Whether an upload's query says `opaque=true`.
+fn asks_for_opaque(query: &str) -> Result<bool, ApiError> {
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query).map_err(|_| ApiError::bad_request("malformed query string"))?;
+    let mut values = pairs.iter().filter(|(k, _)| k == "opaque").map(|(_, v)| v.as_str());
+    match (values.next(), values.next()) {
+        (None | Some("false"), None) => Ok(false),
+        (Some("true"), None) => Ok(true),
+        _ => Err(ApiError::bad_request("`opaque` is true or false")),
+    }
+}
+
+/// Whether the allow-list names [`OPAQUE_TYPE`] itself; a pattern such as `*/*` is for files whose type is known.
+fn takes_opaque(settings: &MediaSettings) -> bool {
+    settings
+        .allowed_types
+        .iter()
+        .any(|p| p.trim().eq_ignore_ascii_case(OPAQUE_TYPE))
 }
 
 /// An uploaded photo without the position it was taken at: once an entry uses it, anyone can fetch the file.
@@ -562,7 +598,8 @@ fn is_camera_format(bytes: &[u8]) -> bool {
             .any(|b| brand.starts_with(*b))
 }
 
-/// Checks and stores an uploaded file as a new media item (with `id`, or a new one).
+/// Checks and stores an uploaded file as a new media item (with `id`, or a new one). An `opaque` one is stored whatever
+/// it is; the caller has checked that the settings allow that.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn store_media(
     state: &AppState,
@@ -570,6 +607,7 @@ pub(crate) async fn store_media(
     id: Option<String>,
     filename: String,
     bytes: Bytes,
+    opaque: bool,
     alt: &str,
     by: &str,
     space: Option<String>,
@@ -588,16 +626,20 @@ pub(crate) async fn store_media(
         )));
     }
     let allowed = &state.media_settings().allowed_types;
-    let mime = sniff(&bytes)
-        .filter(|m| allowed.iter().any(|p| type_matches(p, m)))
-        .ok_or_else(|| {
-            ApiError::unsupported_type(if is_camera_format(&bytes) {
-                "browsers cannot show this kind of photo (HEIC, TIFF, RAW); export it as JPEG and upload that"
-                    .to_owned()
-            } else {
-                format!("this file type is not accepted; allowed: {}", allowed.join(", "))
-            })
-        })?;
+    let mime = if opaque {
+        OPAQUE_TYPE
+    } else {
+        sniff(&bytes)
+            .filter(|m| allowed.iter().any(|p| type_matches(p, m)))
+            .ok_or_else(|| {
+                ApiError::unsupported_type(if is_camera_format(&bytes) {
+                    "browsers cannot show this kind of photo (HEIC, TIFF, RAW); export it as JPEG and upload that"
+                        .to_owned()
+                } else {
+                    format!("this file type is not accepted; allowed: {}", allowed.join(", "))
+                })
+            })?
+    };
     let (mut width, mut height) = if mime.starts_with("image/") {
         imagesize::blob_size(&bytes)
             .map(|s| (Some(s.width as i64), Some(s.height as i64)))
@@ -1272,6 +1314,17 @@ mod tests {
         assert!(type_matches("application/pdf", "application/pdf"));
         assert!(accepts("image/*, application/pdf", "application/pdf"));
         assert!(!inline("image/svg+xml") && !inline("text/html") && inline("image/png"));
+    }
+
+    #[test]
+    fn only_the_type_itself_allows_opaque_files() {
+        let with = |types: &[&str]| MediaSettings {
+            allowed_types: types.iter().map(|t| t.to_string()).collect(),
+            ..Default::default()
+        };
+        assert!(!takes_opaque(&MediaSettings::default()));
+        assert!(!takes_opaque(&with(&["*/*", "*", "application/*"])));
+        assert!(takes_opaque(&with(&["image/*", "application/octet-stream"])));
     }
 
     #[test]

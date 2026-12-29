@@ -866,6 +866,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "opaque",
+            "in": "query",
+            "description": "`true` stores the file as it is, without looking into it: its type is `application/octet-stream`, it has no size in pixels, a photo keeps its location, and it is always served as a download. Only where the CMS's `allowed_types` name `application/octet-stream`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "requestBody": {
@@ -898,7 +907,7 @@
             }
           },
           "400": {
-            "description": "Not a multipart form with a `file`",
+            "description": "Not a multipart form with a `file`, or a bad query",
             "content": {
               "application/json": {
                 "schema": {
@@ -6664,7 +6673,7 @@
           },
           "mime_type": {
             "type": "string",
-            "description": "Read from the bytes when uploaded."
+            "description": "Read from the bytes when uploaded; `application/octet-stream` for a file stored without being looked into."
           },
           "size": {
             "type": "integer",

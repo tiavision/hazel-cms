@@ -42,7 +42,8 @@ models_dir = "models"
 [cms.media]
 # The largest upload, in MB.
 # max_size_mb = 20
-# Accepted types, read from the file's bytes ("image/*" allows a family).
+# Accepted types, read from the file's bytes ("image/*" allows a family). Adding
+# "application/octet-stream" lets uploads with ?opaque=true store files of any kind without looking into them.
 # allowed_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf"]
 # Delete a file once no entry has used it for this many days, in its draft, its published copy, its history or a text being
 # typed. An entry in the trash uses its files, too. 0 keeps unused files in the library.

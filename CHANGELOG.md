@@ -5,6 +5,8 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
+- Files of any kind can be stored without hazel-cms looking into them: name `application/octet-stream` in `allowed_types` and upload
+  with `?opaque=true`. It is off unless you do so, and `*/*` does not turn it on.
 - The admin speaks German, too. **What changes for you:** a browser set to German shows it in German, any other in English. There is
   no setting for it.
 - In a 422, each of the `errors` has a `code` next to its English `message`, such as `required`, `maxLength` or `taken`, so that a

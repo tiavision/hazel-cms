@@ -1320,7 +1320,7 @@
           },
           "mime_type": {
             "type": "string",
-            "description": "Read from the bytes when uploaded."
+            "description": "Read from the bytes when uploaded; `application/octet-stream` for a file stored without being looked into."
           },
           "size": {
             "type": "integer",
