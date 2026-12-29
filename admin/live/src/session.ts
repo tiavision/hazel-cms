@@ -1,7 +1,7 @@
 // The connection between an editor and an entry's shared text on the server (crates/hazel-cms-http/src/live.rs). The
 // editor hands over every edit, and gets every change of the others back as "from this content to that one", which it
 // puts beside what was typed meanwhile (`applied`).
-import { mergeContent, same, type LiveChange, type LiveContent } from './content.js';
+import { filled, mergeContent, same, type LiveChange, type LiveContent } from './content.js';
 import { colorsOf, type LiveCursors, type LivePerson, type LivePlace } from './people.js';
 import type { SharedText } from './text.js';
 
@@ -39,6 +39,9 @@ export interface LiveOptions {
   base: LiveContent;
   /** What the editor says. Without it, what was saved. */
   content?: LiveContent;
+  /** A closed session of the same entry that this one goes on from, as when an app was away for a while: `withdraw` then
+   *  takes back what was typed there, too. Not when the entry was saved in between. */
+  resume?: LiveSession;
   /** The shared text changed by someone else: put it into the editor with `applied`. */
   onChange(change: LiveChange): void;
   onState?(state: LiveState): void;
@@ -108,6 +111,8 @@ const QUIET = 2000;
 /** How often the others hear where this person writes, at most. */
 const CURSOR = 60;
 
+const sameEntry = (a: LiveContent, b: LiveContent) => same({ ...a, data: filled(a.data) }, { ...b, data: filled(b.data) });
+
 type Timer = ReturnType<typeof setTimeout> | undefined;
 
 /** One editor's part in an entry's shared text. It connects at once, and lasts until `close`. */
@@ -117,6 +122,8 @@ export class LiveSession {
   #doc = '';
   /** What the editor says, as far as it was handed over or given to it. */
   #form: LiveContent;
+  /** The entry as last saved, as far as is known here. */
+  #saved: LiveContent;
   /** What the text said when the server last had everything, and what this copy knew then. What the editor says
    *  beyond it is edits that may not have arrived. */
   #settled: LiveContent;
@@ -140,8 +147,15 @@ export class LiveSession {
 
   constructor(options: LiveOptions) {
     this.#on = options;
-    this.#settled = options.base;
+    this.#settled = this.#saved = options.base;
     this.#form = options.content ?? options.base;
+    const before = options.resume, text = before ? before.#text : null;
+    if (before && text) {
+      [this.#text, this.#doc, this.#form, this.#settled, this.#known] = [text, before.#doc, before.#form, before.#settled, before.#known];
+      before.#text = null;
+      text.onEdit = (u) => this.#ready && this.#send(u);
+      this.edit(options.content ?? options.base);
+    }
     this.#connect();
   }
 
@@ -161,7 +175,7 @@ export class LiveSession {
   /** What the editor says now. `base` is the entry as last saved, if that changed before the text was shared. */
   edit(form: LiveContent, base?: LiveContent): void {
     if (!this.#text) {
-      if (base) this.#settled = base;
+      if (base) this.#settled = this.#saved = base;
       this.#form = form;
       return;
     }
@@ -228,6 +242,28 @@ export class LiveSession {
     if (!same(this.#cursors, {})) this.#on.onCursors?.((this.#cursors = {}));
   }
 
+  /** Whether anything was typed here that `withdraw` would take back. */
+  get wrote(): boolean {
+    return !!this.#text?.wrote;
+  }
+
+  /**
+   * Takes back what was typed here since the session began, or since the last version: what the others typed stays, for
+   * them and in the shared text. The change comes back through `onChange` before this returns.
+   */
+  withdraw(): void {
+    if (!this.#text || !this.#ready) throw new LiveError('not_connected');
+    this.#text.withdraw();
+    this.#show(this.#text.content());
+    this.#mark();
+  }
+
+  /** The shared text became a version, `base`: what was typed here is part of it, and no longer to be withdrawn. */
+  saved(base: LiveContent): void {
+    this.#saved = base;
+    this.#text?.forget();
+  }
+
   /** Throws away what everyone typed since the last version. The change comes back through `onChange`. */
   discard(request = this.#on.request): Promise<void> {
     return discardLive(this.url, request);
@@ -242,13 +278,16 @@ export class LiveSession {
     for (let i = 1; ; i++) {
       const text = this.#text;
       if (!text || this.#ended) throw new LiveError('not_connected');
+      const says = text.content();
       const update = b64(text.since(this.#known ?? new Uint8Array([0])));
       try {
-        return (await request(this.url, {
+        const saved = (await request(this.url, {
           method: 'POST',
           body: { doc: this.#doc, update, ...(message.trim() ? { message: message.trim() } : {}) },
           headers: HEADERS,
         })) as Entry;
+        this.saved(says);
+        return saved;
       } catch (e) {
         // The text was started anew: join that one first, with what was typed here.
         const { status, body } = e as { status?: number; body?: { code?: string } };
@@ -345,7 +384,10 @@ export class LiveSession {
   }
 
   #take(update: Uint8Array): void {
-    this.#text!.apply(update);
+    const text = this.#text!;
+    text.apply(update);
+    // Someone threw everything away: what was deleted here is back already.
+    if (text.wrote && sameEntry(text.content(), this.#saved)) text.forget();
     this.#settle();
     this.#show(this.#text!.content());
     this.#mark();
