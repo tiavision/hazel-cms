@@ -49,6 +49,8 @@ live.close();                                          // when the editor closes
 - **Publishing** is a request of its own: `POST …/entries/{id}/publish` with `If-Match: <version.rev>` and `X-CMS-Request: 1`. For one button
   that does both, send it after `save`.
 - **`request`**, an option of the session and of `save`, sends the requests instead of `fetch`, for an app that has its own way.
+- **`socket`**, an option of the session, opens the connection instead of `new WebSocket(url)`, for the same reason. What it gives back
+  is used as a `WebSocket` is (`LiveSocket`), and it is asked again after each loss.
 
 ### States
 

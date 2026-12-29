@@ -3,6 +3,10 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- `@tiavision/hazel-cms-live`: the option `socket` opens the connection in an app's own way, as `request` sends the requests.
+
 ## 0.6.0
 
 - Files of any kind can be stored without hazel-cms looking into them: name `application/octet-stream` in `allowed_types` and upload

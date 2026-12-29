@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
-import { applied, LiveError, LiveSession, liveUrl, type LiveChange, type LiveContent, type LiveCursors, type LiveState } from '../live/src/index';
+import { applied, LiveError, LiveSession, liveUrl, type LiveChange, type LiveContent, type LiveCursors, type LiveSocket, type LiveState } from '../live/src/index';
 
 const LIVE = join(import.meta.dirname, '../live');
 const content = (data: LiveContent['data']): LiveContent => ({ data, parent: '', type: '' });
@@ -170,6 +170,23 @@ test('saves a version and discards through the page’s cookies', async () => {
   answer = () => new Response(null, { status: 204 });
   await live.discard();
   expect(calls.at(-1)![1].method).toBe('DELETE');
+  live.close();
+});
+
+test('an app may open the connection itself', async () => {
+  vi.stubGlobal('WebSocket', undefined);
+  const { live, last, e } = editor({ socket: (url) => new Socket(url) as unknown as LiveSocket });
+  const socket = Socket.all.at(-1)!;
+  expect(socket.url.href).toBe('wss://app.example/wiki-api/admin/api/collections/wiki/entries/A/live');
+  const { doc, body } = server();
+  socket.greet(doc);
+  await vi.waitFor(() => expect(last()?.status).toBe('live'));
+  body().insert(0, 'Zero. ');
+  socket.push(Y.encodeStateAsUpdate(doc));
+  await vi.waitFor(() => expect(e.says.data.body).toBe('Zero. One two.'));
+
+  socket.onclose!({ code: 4000 });
+  await vi.waitFor(() => expect(Socket.all).toHaveLength(2));
   live.close();
 });
 

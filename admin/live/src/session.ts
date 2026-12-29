@@ -22,6 +22,16 @@ export interface LiveState {
 /** Sends a request and gives back the answer's JSON (`null` without one). It throws an error with `status` and `body` for a refusal. */
 export type LiveRequest = (url: string, init: { method: string; body?: unknown; headers: Record<string, string> }) => Promise<unknown>;
 
+/** The connection to the server, as far as a session uses it: what a `WebSocket` is. */
+export interface LiveSocket {
+  binaryType: BinaryType;
+  onmessage: ((message: { data: string | ArrayBuffer }) => void) | null;
+  /** `code` as the server gives it; after 4403, 4404, 4406 and 4413 the session does not come back. */
+  onclose: ((why: { code: number }) => void) | null;
+  send(data: string | Uint8Array<ArrayBuffer>): void;
+  close(): void;
+}
+
 export interface LiveOptions {
   /** The entry's address for live editing (`liveUrl`). */
   url: string;
@@ -36,6 +46,8 @@ export interface LiveOptions {
   onCursors?(cursors: LiveCursors): void;
   /** Sends the requests of `save` and `discard`; `fetch` with this page's cookies otherwise. */
   request?: LiveRequest;
+  /** Opens the connection, each time anew; a `WebSocket` to `url` otherwise. */
+  socket?: (url: URL) => LiveSocket;
 }
 
 /** A refused request, or `not_connected`: there is no shared text to save now. `code` is the server's (`{ code, message }`). */
@@ -110,7 +122,7 @@ export class LiveSession {
   #settled: LiveContent;
   #known: Uint8Array | null = null;
   #unheard = 0;
-  #socket: WebSocket | null = null;
+  #socket: LiveSocket | null = null;
   #ready = false;
   #ended = false;
   #tries = 0;
@@ -257,13 +269,14 @@ export class LiveSession {
   }
 
   #connect(): void {
-    const socket = new WebSocket(new URL(this.url, location.href.replace(/^http/, 'ws')));
+    const url = new URL(this.url, location.href.replace(/^http/, 'ws'));
+    const socket = this.#on.socket?.(url) ?? (new WebSocket(url) as LiveSocket);
     socket.binaryType = 'arraybuffer';
     this.#socket = socket;
     let doc = '';
     // One message after the other, as the first ones wait for Yjs to load.
     let queue = Promise.resolve();
-    socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+    socket.onmessage = ({ data }) => {
       queue = queue.then(async () => {
         if (this.#socket != socket || this.#ended) return;
         if (typeof data == 'string') {
@@ -286,7 +299,7 @@ export class LiveSession {
   }
 
   /** The whole text, after connecting. */
-  async #join(socket: WebSocket, doc: string, state: Uint8Array): Promise<void> {
+  async #join(socket: LiveSocket, doc: string, state: Uint8Array): Promise<void> {
     const { SharedText } = await import('./text.js');
     if (this.#socket != socket || this.#ended) return;
     const known = SharedText.knownIn(state);
