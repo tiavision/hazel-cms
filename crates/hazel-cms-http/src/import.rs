@@ -1325,7 +1325,7 @@ async fn add_media(
         return Err("media storage is not configured".into());
     };
     let name = crate::media::clean_filename(name);
-    crate::media::store_media(state, blobs, id, name, bytes, "", who.by, who.scope.clone())
+    crate::media::store_media(state, blobs, id, name, bytes, false, "", who.by, who.scope.clone())
         .await
         .map_err(|e| describe(&e))
 }

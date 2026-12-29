@@ -258,7 +258,8 @@ impl CmsBuilder {
 
     /// The accepted upload types, sniffed from the bytes: `image/png`, or `image/*` for a family
     /// (default: PNG, JPEG, GIF, WebP, AVIF and PDF). SVG and HTML can be allowed, but are only
-    /// ever served as downloads.
+    /// ever served as downloads. `application/octet-stream`, named as such, lets an upload ask with `?opaque=true` to be
+    /// stored without being looked into.
     pub fn media_types<S: Into<String>>(mut self, types: impl IntoIterator<Item = S>) -> Self {
         self.media_settings.allowed_types = types.into_iter().map(Into::into).collect();
         self

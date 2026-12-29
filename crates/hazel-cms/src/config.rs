@@ -156,7 +156,8 @@ impl Default for Config {
 pub struct MediaConfig {
     /// The largest upload, in MB.
     pub max_size_mb: u64,
-    /// Accepted types, sniffed from the bytes: `image/png`, or `image/*` for a family.
+    /// Accepted types, sniffed from the bytes: `image/png`, or `image/*` for a family. `application/octet-stream`, named
+    /// as such, lets an upload ask with `?opaque=true` to be stored without being looked into.
     pub allowed_types: Vec<String>,
     /// Deletes a file once no entry has used it for this many days: not in its draft, its published copy, a version in its
     /// history or a text people are typing. One in the trash uses its files, too. 0 (the default) keeps unused files in the library.

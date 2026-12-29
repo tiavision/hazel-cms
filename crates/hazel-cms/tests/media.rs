@@ -28,7 +28,7 @@ async fn setup(tune: impl FnOnce(hazel_cms::CmsBuilder) -> hazel_cms::CmsBuilder
         models.join("posts.yaml"),
         "label: Posts\nkind: collection\ntitle_field: title\nfields:\n  title:\n    type: string\n    required: true\n  \
          cover:\n    type: string\n    x-cms-media: image/*\n  files:\n    type: array\n    items:\n      type: string\n      \
-         x-cms-media: application/pdf\n",
+         x-cms-media: application/pdf\n  raw:\n    type: string\n    x-cms-media: application/octet-stream\n",
     )
     .unwrap();
     let b = hazel_cms::Cms::builder()
@@ -362,6 +362,67 @@ async fn only_allowed_types_within_the_size_limit_are_accepted() {
     assert!(h["content-security-policy"].to_str().unwrap().contains("sandbox"));
     let r = upload(&s.app, "doc.pdf", "application/pdf", b"%PDF-1.7\n%%EOF", None, &[]).await;
     assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "PDF is not image/*");
+}
+
+const OPAQUE: &str = "/admin/api/media?opaque=true";
+
+/// Files that are stored without being looked into: only where the settings name the type, and only on request.
+#[tokio::test]
+async fn opaque_files_are_stored_as_they_are_where_that_is_allowed() {
+    let unknown = b"\x00\x01 no format hazel-cms knows";
+    for s in [setup(|b| b).await, setup(|b| b.media_types(["*/*"])).await] {
+        let r = upload_to(&s.app, OPAQUE, "a.bin", unknown, &[]).await;
+        assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{}", r.body);
+        assert_eq!(library(&s.app, &[]).await, Vec::<String>::new());
+    }
+
+    let s = setup(|b| {
+        b.media_types(["image/*", "application/octet-stream"])
+            .media_max_bytes(1000)
+    })
+    .await;
+    let r = upload_to(&s.app, "/admin/api/media", "a.bin", unknown, &[]).await;
+    assert_eq!(
+        r.status,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "not asked for: {}",
+        r.body
+    );
+    let r = upload_to(&s.app, "/admin/api/media?opaque=yes", "a.bin", unknown, &[]).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    let r = upload_to(&s.app, OPAQUE, "a.bin", &[7; 1001], &[]).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", r.body);
+    let viewer = limited(&s.app, "vic", "viewer", &[]).await;
+    let r = upload_to(&s.app, OPAQUE, "a.bin", unknown, &viewer).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+
+    // Bytes that look like something else are not taken for it.
+    let html = b"<!doctype html><script>alert(1)</script>";
+    for (name, bytes) in [("a.bin", &unknown[..]), ("b.png", &png(3, 2, 10)), ("c.html", html)] {
+        let r = upload_to(&s.app, OPAQUE, name, bytes, &[]).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+        assert_eq!(r.body["mime_type"], "application/octet-stream");
+        assert_eq!(r.body["size"], bytes.len());
+        for none in ["width", "height", "kind", "color"] {
+            assert!(r.body[none].is_null(), "{none} of {name}");
+        }
+        let url = r.body["url"].as_str().unwrap();
+        let (status, h, body) = get_raw(&s.app, url, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, bytes);
+        assert_eq!(h["content-type"], "application/octet-stream");
+        assert!(h["content-disposition"].to_str().unwrap().starts_with("attachment;"));
+        assert!(h["content-security-policy"].to_str().unwrap().contains("sandbox"));
+        assert_eq!(get_raw(&s.app, url, ANON).await.0, StatusCode::NOT_FOUND);
+        let (status, ..) = get_raw(&s.app, &format!("/img?url={url}&w=64"), &[]).await;
+        assert_ne!(status, StatusCode::OK, "no resized copies");
+        // A field for such files takes it; one for images does not, even if it is one.
+        let id = r.body["id"].as_str().unwrap().to_owned();
+        let r = post(&s.app, POSTS, json!({ "data": { "title": "Hi", "raw": id } })).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+        let r = post(&s.app, POSTS, json!({ "data": { "title": "Hi", "cover": id } })).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+    }
 }
 
 #[tokio::test]

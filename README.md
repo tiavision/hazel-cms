@@ -851,6 +851,12 @@ region = "eu-central-1"
 - **Types.** An upload's type is read from its bytes, never from the client's header or
   filename, and must be on `allowed_types` (`image/*` allows a family). SVG and HTML can be
   allowed, but are always served as downloads.
+- **Files of any kind.** With `application/octet-stream` on `allowed_types` (it has to be named; `*/*` does not include it),
+  an upload to `/admin/api/media?opaque=true` is stored as it is: hazel-cms does not look into it, so a format it does not know
+  is accepted. Such a file has the type `application/octet-stream`, is always a download, has no resized copies, and
+  **a photo stored this way keeps its location**. Everyone who may upload may ask for it. A media field takes these files with
+  `x-cms-media: application/octet-stream`. Without `?opaque=true` an upload is checked as ever, and so are the files of an import,
+  which leaves out those it does not recognise.
 - **Location.** An uploaded picture loses the position it was taken at (GPS, in its EXIF and XMP data), since the file
   becomes public with the entry that uses it. Every other byte stays: the picture, its colour profile, copyright and camera
   data. Files uploaded by an earlier version, and those an import brings along, stay as they are.
