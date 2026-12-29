@@ -1547,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "deunicode",
  "emojis",
@@ -1602,7 +1602,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-http"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1645,7 +1645,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-images"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "avif-serialize",
  "fast_image_resize",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-server"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1676,7 +1676,7 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-store"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
