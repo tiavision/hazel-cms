@@ -1,6 +1,7 @@
 //! The built-in OIDC login (Authorization Code flow with PKCE, done server-side), sessions in
 //! the CMS's tables, and logout with RP-initiated logout where the provider supports it.
 
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,8 +14,9 @@ use hazel_cms_store::{LoginState, NewSession};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use openidconnect::core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata};
 use openidconnect::{
-    AccessTokenHash, AuthorizationCode, ClientId, ClientSecret, CsrfToken, IssuerUrl, Nonce, OAuth2TokenResponse,
-    PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenResponse, reqwest,
+    AccessTokenHash, AsyncHttpClient, AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpClientError,
+    HttpRequest, HttpResponse, IssuerUrl, Nonce, OAuth2TokenResponse, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl,
+    Scope, TokenResponse,
 };
 use serde_json::{Value, json};
 
@@ -39,8 +41,29 @@ pub struct Provider {
     secret: Option<String>,
     redirect: RedirectUrl,
     issuer: IssuerUrl,
-    http: reqwest::Client,
+    http: Http,
     discovered: Mutex<Option<Arc<Discovered>>>,
+}
+
+/// reqwest for openidconnect, whose own support for it is for an older version.
+struct Http(reqwest::Client);
+
+impl<'c> AsyncHttpClient<'c> for Http {
+    type Error = HttpClientError<reqwest::Error>;
+    type Future = Pin<Box<dyn Future<Output = Result<HttpResponse, Self::Error>> + Send + 'c>>;
+
+    fn call(&'c self, request: HttpRequest) -> Self::Future {
+        Box::pin(async move {
+            let request = request.try_into().map_err(Box::new)?;
+            let mut res = self.0.execute(request).await.map_err(Box::new)?;
+            let mut answer = http::Response::builder().status(res.status()).version(res.version());
+            if let Some(headers) = answer.headers_mut() {
+                *headers = std::mem::take(res.headers_mut());
+            }
+            let body = res.bytes().await.map_err(Box::new)?;
+            answer.body(body.to_vec()).map_err(HttpClientError::Http)
+        })
+    }
 }
 
 impl Provider {
@@ -54,13 +77,13 @@ impl Provider {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
             .build()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("provider `{}`: {}", config.id, crate::webhooks::no_client(&e)))?;
         Ok(Self {
             config,
             secret,
             redirect,
             issuer,
-            http,
+            http: Http(http),
             discovered: Mutex::new(None),
         })
     }
@@ -84,7 +107,7 @@ impl Provider {
             "{}/.well-known/openid-configuration",
             self.config.issuer.trim_end_matches('/')
         );
-        let raw: Value = match self.http.get(&url).send().await {
+        let raw: Value = match self.http.0.get(&url).send().await {
             Ok(r) => r.json().await.unwrap_or(Value::Null),
             Err(_) => Value::Null,
         };

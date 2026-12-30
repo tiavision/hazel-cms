@@ -940,7 +940,21 @@ impl reqwest::dns::Resolve for Resolver {
 
 /// The HTTP client webhooks are sent with: no redirects, a 10 second timeout, and no link-local
 /// addresses.
+///
+/// # Panics
+///
+/// Without any certificates on the system to check secure connections with.
 pub fn http_client() -> reqwest::Client {
+    build_client().expect("the HTTP client builds")
+}
+
+/// Why there is no HTTP client: nearly always, the system has no certificates.
+pub(crate) fn no_client(e: &reqwest::Error) -> String {
+    let why = std::error::Error::source(e).map_or_else(|| e.to_string(), ToString::to_string);
+    format!("no secure connections can be made ({why}); is the package ca-certificates installed?")
+}
+
+fn build_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(TIMEOUT)
         .connect_timeout(TIMEOUT)
@@ -948,7 +962,6 @@ pub fn http_client() -> reqwest::Client {
         .dns_resolver(Arc::new(Resolver))
         .user_agent(concat!("hazel-cms/", env!("CARGO_PKG_VERSION")))
         .build()
-        .expect("the HTTP client builds")
 }
 
 async fn attempt(state: &AppState, client: &reqwest::Client, d: WebhookDelivery) {
@@ -1068,7 +1081,13 @@ pub async fn deliver_due(state: &AppState, client: &reqwest::Client) -> Result<u
 /// when an admin tests or retries a delivery, and when a retry is due. `hazel_cms::Cms::run`
 /// runs it. An attempt cut short by shutdown is made again on the next start.
 pub async fn run_webhooks(state: AppState, shutdown: CancellationToken) {
-    let client = http_client();
+    let client = match build_client() {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!("webhooks are not sent: {}", no_client(&e));
+            return shutdown.cancelled().await;
+        }
+    };
     let mut changes = state.store().changes();
     let wake = state.webhook_wake();
     loop {
