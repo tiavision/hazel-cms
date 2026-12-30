@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.7.2
 
 - Webhooks and the OIDC login use reqwest 0.13. **What changes for you:** secure connections are checked with the certificates of
   the system, no longer with a list inside the program. Nearly every system has them, and so does the container image. Where they
