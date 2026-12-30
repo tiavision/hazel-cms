@@ -3,6 +3,14 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- Webhooks and the OIDC login use reqwest 0.13. **What changes for you:** secure connections are checked with the certificates of
+  the system, no longer with a list inside the program. Nearly every system has them, and so does the container image. Where they
+  are missing, install the package `ca-certificates`; `SSL_CERT_FILE` names a file of your own, such as one with your company's
+  certificate.
+- For Rust hosts: `http_client` and `deliver_due` in `hazel-cms-http` have the `Client` of reqwest 0.13.
+
 ## 0.7.1
 
 - `@tiavision/hazel-cms-live`: `withdraw()` takes back what was typed in this session and leaves what others typed, for a Cancel
