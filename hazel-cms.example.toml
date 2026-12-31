@@ -42,6 +42,8 @@ models_dir = "models"
 [cms.media]
 # The largest upload, in MB.
 # max_size_mb = 20
+# The largest one with ?opaque=true, which is never held in memory; 0 is the same as max_size_mb.
+# opaque_max_size_mb = 0
 # Accepted types, read from the file's bytes ("image/*" allows a family). Adding
 # "application/octet-stream" lets uploads with ?opaque=true store files of any kind without looking into them.
 # allowed_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf"]

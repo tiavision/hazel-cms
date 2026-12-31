@@ -820,7 +820,7 @@ with `?space=`, for one space: a zip archive of the same files.
 
 - Whoever reads a collection or a space can export what is published there. Importing takes who may create, change and
   publish its entries: an editor, or in a space its editors and owners.
-- `import` takes a form with a `file` (up to 500 MB, 10,000 files, 2 MB per Markdown file): an archive that `export` made, or
+- `import` takes a form with a `file` (up to 2 GB, 10,000 files, 2 MB per Markdown file): an archive that `export` made, or
   any folder of notes, zipped. With `?dry_run=true` it says what it would do and writes nothing; `?publish=true` publishes
   every entry it imports.
 - The answer lists each entry with what became of it (`created`, `updated`, `unchanged`), the files that were `skipped`, and why.
@@ -838,6 +838,7 @@ data directory's `media/` folder, or into S3 (or an S3-compatible store):
 ```toml
 [cms.media]
 max_size_mb = 20
+opaque_max_size_mb = 0      # for `?opaque=true` uploads, see below; 0 is the same as max_size_mb
 allowed_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf"]
 
 [cms.media.s3]          # leave out to use media_dir
@@ -855,14 +856,17 @@ region = "eu-central-1"
   an upload to `/admin/api/media?opaque=true` is stored as it is: hazel-cms does not look into it, so a format it does not know
   is accepted. Such a file has the type `application/octet-stream`, is always a download, has no resized copies, and
   **a photo stored this way keeps its location**. Everyone who may upload may ask for it. A media field takes these files with
-  `x-cms-media: application/octet-stream`. Without `?opaque=true` an upload is checked as ever, and so are the files of an import,
-  which leaves out those it does not recognise.
+  `x-cms-media: application/octet-stream`. Without `?opaque=true` an upload is checked as ever. An import stores the files its texts
+  use this way when they are of another type or larger than `max_size_mb`; pictures of such a type or size are left out.
+- **Large files.** A file that is looked into is held in memory while that lasts, so `max_size_mb` should stay small. One uploaded with
+  `?opaque=true` goes to disk as it comes, so `opaque_max_size_mb` can be much larger. Every file is sent in pieces as it is read.
 - **Location.** An uploaded picture loses the position it was taken at (GPS, in its EXIF and XMP data), since the file
   becomes public with the entry that uses it. Every other byte stays: the picture, its colour profile, copyright and camera
   data. Files uploaded by an earlier version, and those an import brings along, stay as they are.
 - **Serving.** Files are served with `X-Content-Type-Options: nosniff`, a
   `Content-Disposition` (inline only for raster images, PDF, audio and video), a sandboxing
-  `Content-Security-Policy` and the hash as `ETag`.
+  `Content-Security-Policy` and the hash as `ETag`. A `Range` request gets that part of the file, so a download that
+  broke off can go on.
 - **Who can fetch a file.** A file is public once a published entry of a public model refers to it, or a
   [public page](#public-pages) of the space it belongs to. Until then
   only people who can see it in the media library can fetch it. `public_api_key_required` does not

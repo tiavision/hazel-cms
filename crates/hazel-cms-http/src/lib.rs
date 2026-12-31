@@ -153,7 +153,7 @@ pub fn router(state: AppState) -> Router {
                 .post(media::upload_media)
                 .layer(axum::extract::DefaultBodyLimit::max(
                     // The form around the file, too.
-                    usize::try_from(state.media_settings().max_bytes)
+                    usize::try_from(state.media_settings().largest_of_all())
                         .unwrap_or(usize::MAX)
                         .saturating_add(64 * 1024),
                 ))

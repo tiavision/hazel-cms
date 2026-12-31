@@ -256,6 +256,13 @@ impl CmsBuilder {
         self
     }
 
+    /// The largest upload that is stored without being looked into (`?opaque=true`), in bytes. Such a file is never held in
+    /// memory, so this can be much more than [`media_max_bytes`](Self::media_max_bytes), which is the limit without it.
+    pub fn media_opaque_max_bytes(mut self, bytes: Option<u64>) -> Self {
+        self.media_settings.opaque_max_bytes = bytes;
+        self
+    }
+
     /// The accepted upload types, sniffed from the bytes: `image/png`, or `image/*` for a family
     /// (default: PNG, JPEG, GIF, WebP, AVIF and PDF). SVG and HTML can be allowed, but are only
     /// ever served as downloads. `application/octet-stream`, named as such, lets an upload ask with `?opaque=true` to be
@@ -402,6 +409,10 @@ impl CmsBuilder {
                 None => Media::fs(config.media_path()),
             })
             .media_max_bytes(config.media.max_size_mb.saturating_mul(1024 * 1024))
+            .media_opaque_max_bytes(match config.media.opaque_max_size_mb {
+                0 => None,
+                mb => Some(mb.saturating_mul(1024 * 1024)),
+            })
             .media_types(config.media.allowed_types.clone())
             .delete_unused_media_after(match config.media.delete_unused_after_days {
                 0 => None,

@@ -16,6 +16,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use futures_util::StreamExt;
 use hazel_cms_core::{Entry, Model, markdown};
 use hazel_cms_store::{ListQuery, Media, Sort, SortKey, Source, StoreError};
 use serde_json::{Map, Value};
@@ -46,20 +47,33 @@ pub enum ExportError {
 
 /// Where the files are written.
 pub(crate) trait Output: Send {
-    /// `at` is when the content was last published or, for media, uploaded (RFC 3339).
-    fn write(&mut self, path: &Path, bytes: &[u8], at: Option<&str>) -> Result<(), ExportError>;
+    /// Begins a file. `at` is when the content was last published or, for media, uploaded (RFC 3339).
+    fn start(&mut self, path: &Path, size: u64, at: Option<&str>) -> Result<(), ExportError>;
+    /// Adds to the file begun last, which is `path`.
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> Result<(), ExportError>;
+
+    fn write(&mut self, path: &Path, bytes: &[u8], at: Option<&str>) -> Result<(), ExportError> {
+        self.start(path, bytes.len() as u64, at)?;
+        self.append(path, bytes)
+    }
 }
 
 /// A folder of the server.
-struct Folder<'a>(&'a Path);
+struct Folder<'a>(&'a Path, Option<std::fs::File>);
 
 impl Output for Folder<'_> {
-    fn write(&mut self, path: &Path, bytes: &[u8], _at: Option<&str>) -> Result<(), ExportError> {
+    fn start(&mut self, path: &Path, _size: u64, _at: Option<&str>) -> Result<(), ExportError> {
         let path = self.0.join(path);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(io(dir))?;
         }
-        std::fs::write(&path, bytes).map_err(io(&path))
+        self.1 = Some(std::fs::File::create(&path).map_err(io(&path))?);
+        Ok(())
+    }
+
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
+        use std::io::Write;
+        self.1.as_mut().map_or(Ok(()), |f| f.write_all(bytes)).map_err(io(path))
     }
 }
 
@@ -225,7 +239,7 @@ pub async fn export(state: &AppState, out: &Path) -> Result<ExportReport, Export
     std::fs::create_dir_all(out).map_err(io(out))?;
     let models = state.models();
     let models: Vec<&Model> = models.iter().map(|m| m.as_ref()).filter(|m| !m.is_scoped()).collect();
-    export_to(state, &models, &mut Folder(out)).await
+    export_to(state, &models, &mut Folder(out, None)).await
 }
 
 /// [`export`] of some models. One that is kept in spaces is bound to the space whose entries to write.
@@ -288,12 +302,16 @@ pub(crate) async fn export_to(
                 if media.space.is_some() && !models.iter().any(|m| m.scope() == media.space.as_deref()) {
                     continue;
                 }
-                let Some(bytes) = blobs.get(&media.hash).await? else {
+                let size = u64::try_from(media.size).unwrap_or(0);
+                let Some(mut bytes) = blobs.read(&media.hash, 0..size).await? else {
                     tracing::warn!(media = %media.id, "media file missing from storage; not exported");
                     continue;
                 };
                 let path = Path::new("media").join(&media.id).join(media_name(&media));
-                out.write(&path, &bytes, Some(&media.created_at))?;
+                out.start(&path, size, Some(&media.created_at))?;
+                while let Some(piece) = bytes.next().await {
+                    out.append(&path, &piece?)?;
+                }
                 media_files.insert(media.id, path);
                 report.media += 1;
             }

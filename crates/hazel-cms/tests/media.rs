@@ -426,6 +426,67 @@ async fn opaque_files_are_stored_as_they_are_where_that_is_allowed() {
 }
 
 #[tokio::test]
+async fn large_files_go_through_the_disk_and_out_in_parts() {
+    let s = setup(|b| {
+        b.media_types(["image/*", "application/octet-stream"])
+            .media_max_bytes(1000)
+            .media_opaque_max_bytes(Some(4 << 20))
+    })
+    .await;
+    // (more than is written, and sent, at once)
+    let bytes: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    let r = upload_to(&s.app, "/admin/api/media", "a.png", &png(1, 1, 2000), &[]).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "the other limit: {}", r.body);
+    let r = upload_to(&s.app, OPAQUE, "a.bin", &vec![0; (4 << 20) + 1], &[]).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", r.body);
+    let r = upload_to(&s.app, OPAQUE, "a.bin", b"", &[]).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    let r = upload_to(&s.app, OPAQUE, "a.bin", &bytes, &[]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["size"], bytes.len());
+    let again = upload_to(&s.app, OPAQUE, "b.bin", &bytes, &[]).await;
+    assert_eq!(r.body["sha256"], again.body["sha256"]);
+
+    let url = r.body["url"].as_str().unwrap();
+    let (status, h, body) = get_raw(&s.app, url, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body == bytes);
+    assert_eq!(h["content-length"], "3000000");
+    assert_eq!(h["accept-ranges"], "bytes");
+    let etag = h["etag"].to_str().unwrap().to_owned();
+    for (range, from, to) in [
+        ("bytes=0-0", 0, 1),
+        ("bytes=70000-200000", 70_000, 200_001),
+        ("bytes=2999990-", 2_999_990, 3_000_000),
+        ("bytes=-5", 2_999_995, 3_000_000),
+        ("bytes=2999999-99999999999999999999", 2_999_999, 3_000_000),
+    ] {
+        for headers in [&[("range", range)][..], &[("range", range), ("if-range", &etag)]] {
+            let (status, h, body) = get_raw(&s.app, url, headers).await;
+            assert_eq!(status, StatusCode::PARTIAL_CONTENT, "{range}");
+            assert_eq!(h["content-range"], format!("bytes {from}-{}/3000000", to - 1).as_str());
+            assert_eq!(h["content-length"], (to - from).to_string().as_str());
+            assert!(body == bytes[from..to], "{range}");
+        }
+    }
+    let (status, h, _) = get_raw(&s.app, url, &[("range", "bytes=3000000-")]).await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(h["content-range"], "bytes */3000000");
+    for whole in [
+        &[("range", "bytes=0-1,5-6")][..],
+        &[("range", "lines=1-2")],
+        &[("range", "bytes=5-2")],
+        &[("range", "bytes=0-1"), ("if-range", "\"another\"")],
+    ] {
+        let (status, _, body) = get_raw(&s.app, url, whole).await;
+        assert_eq!((status, body.len()), (StatusCode::OK, bytes.len()), "{whole:?}");
+    }
+    // Nothing half-written stays.
+    let left = std::fs::read_dir(s.dir.path()).unwrap().count();
+    assert!(left <= 6, "{left} entries beside the database");
+}
+
+#[tokio::test]
 async fn the_same_bytes_are_stored_once_and_removed_with_the_last_record() {
     let s = setup(|b| b).await;
     let a = upload(&s.app, "a.png", "image/png", &png(1, 1, 0), None, &[])

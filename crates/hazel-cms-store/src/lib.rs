@@ -20,7 +20,7 @@ mod sqlite_tree;
 mod sqlite_webhooks;
 mod types;
 
-pub use blobs::{BlobStore, FsBlobStore, blob_key};
+pub use blobs::{BlobStore, BlobStream, FsBlobStore, blob_key};
 #[cfg(feature = "s3")]
 pub use blobs::{S3BlobStore, S3Config};
 pub use sqlite::{MIGRATIONS_TABLE, SqliteStore};

@@ -27,13 +27,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use bytes::Bytes;
 use hazel_cms_core::{Entry, Model, markdown, slugify};
 use hazel_cms_store::{EntryUpdate, Lookup, NewEntry, RevisionMeta, SingletonPut, StoreError};
 use serde_json::{Map, Value};
 
 use crate::auth::Access;
 use crate::error::ApiError;
+use crate::media::{Incoming, Spool};
 use crate::state::AppState;
 
 /// How to import.
@@ -128,6 +128,10 @@ pub(crate) trait Files: Send + Sync {
     /// Their names, relative and `/`-separated, without hidden ones.
     fn names(&self) -> Result<Vec<String>, ImportError>;
     fn read(&self, name: &str) -> std::io::Result<Vec<u8>>;
+    /// About how large a file is.
+    fn size(&self, name: &str) -> std::io::Result<u64>;
+    /// Writes a file that is too large to be read whole; one over `max` bytes is an error.
+    fn copy(&self, name: &str, max: u64, to: &mut dyn std::io::Write) -> std::io::Result<()>;
 }
 
 /// A folder of the server.
@@ -142,6 +146,20 @@ impl Files for Folder<'_> {
 
     fn read(&self, name: &str) -> std::io::Result<Vec<u8>> {
         std::fs::read(self.0.join(name))
+    }
+
+    fn size(&self, name: &str) -> std::io::Result<u64> {
+        Ok(std::fs::metadata(self.0.join(name))?.len())
+    }
+
+    fn copy(&self, name: &str, max: u64, to: &mut dyn std::io::Write) -> std::io::Result<()> {
+        use std::io::Read;
+        let size = std::io::copy(&mut std::fs::File::open(self.0.join(name))?.take(max + 1), to)?;
+        if size > max {
+            let mb = max.div_ceil(1 << 20);
+            return Err(std::io::Error::other(format!("the file is larger than {mb} MB")));
+        }
+        Ok(())
     }
 }
 
@@ -738,8 +756,8 @@ pub(crate) async fn import_files(
             uploaded.insert(f.clone(), None);
             continue;
         }
-        let bytes = from.read(f).map_err(io(Path::new(f)))?;
-        match add_media(state, who, Some(id.to_owned()), name, bytes.into()).await {
+        let content = content(state, from, f, false).map_err(io(Path::new(f)))?;
+        match add_media(state, who, Some(id.to_owned()), name, content).await {
             Ok(m) => {
                 report.media += 1;
                 uploaded.insert(f.clone(), Some(m));
@@ -1201,8 +1219,13 @@ async fn rewrite_links(
             } else {
                 &m.filename
             });
+            // `![[boat.png|300]]`: how wide it is shown
+            let size = match m.mime_type.starts_with("image/") && is_size(&e.label) {
+                true => format!("|{}", e.label),
+                false => String::new(),
+            };
             let bang = if m.mime_type.starts_with("image/") { "!" } else { "" };
-            edits.push((e.range.clone(), format!("{bang}[{text}]({url})")));
+            edits.push((e.range.clone(), format!("{bang}[{text}{size}]({url})")));
         }
     }
     for w in markdown::wiki_links(src) {
@@ -1245,6 +1268,34 @@ async fn rewrite_links(
     Ok(out)
 }
 
+/// A file of the import folder: in memory, or on disk when it is larger than what is looked into and such files are
+/// taken. In a dry run it is only read.
+fn content(state: &AppState, from: &dyn Files, file: &str, dry_run: bool) -> std::io::Result<Incoming> {
+    let settings = state.media_settings();
+    if from.size(file)? <= settings.max_bytes || !crate::media::takes_opaque(settings) {
+        return Ok(Incoming::Looked(from.read(file)?.into()));
+    }
+    let mut spool = Spool::new(match dry_run {
+        true => None,
+        false => Some(crate::transfer::scratch_file(state)?),
+    });
+    let mut copy = || from.copy(file, settings.largest(true), &mut spool);
+    // It may take seconds: other requests go on meanwhile.
+    match tokio::runtime::Handle::current().runtime_flavor() {
+        tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(copy)?,
+        _ => copy()?,
+    }
+    Ok(Incoming::Spooled(spool))
+}
+
+/// A picture's size as Obsidian writes it: `300`, or `300x200`.
+fn is_size(label: &str) -> bool {
+    let (width, height) = label.split_once('x').unwrap_or((label, "1"));
+    [width, height]
+        .iter()
+        .all(|n| (1..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The media item for a file of the import folder: uploaded once per run.
 async fn media_for(
     state: &AppState,
@@ -1258,18 +1309,16 @@ async fn media_for(
     if let Some(m) = uploaded.get(file) {
         return Ok(m.clone());
     }
-    let bytes: Bytes = from.read(file).map_err(io(Path::new(file)))?.into();
-    // As an upload: a page can be made public, and the photo with it.
-    let bytes = match who.access {
-        Some(_) => crate::media::without_location(bytes.clone()).await.unwrap_or(bytes),
-        None => bytes,
+    let content = match content(state, from, file, dry_run).map_err(io(Path::new(file)))? {
+        // As an upload: a page can be made public, and the photo with it.
+        Incoming::Looked(bytes) if who.access.is_some() => {
+            Incoming::Looked(crate::media::without_location(bytes.clone()).await.unwrap_or(bytes))
+        }
+        content => content,
     };
     let name = file.rsplit('/').next().unwrap_or(file);
     // The same file imported before: use that item.
-    let hash = {
-        use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(&bytes))
-    };
+    let hash = content.hash();
     let known = state
         .store()
         .find_media(&hash, &crate::media::clean_filename(name), who.scope.as_deref())
@@ -1283,7 +1332,7 @@ async fn media_for(
         report.media += 1;
         None
     } else {
-        match add_media(state, who, None, name, bytes).await {
+        match add_media(state, who, None, name, content).await {
             Ok(m) => {
                 report.media += 1;
                 Some(m)
@@ -1319,13 +1368,14 @@ async fn add_media(
     who: &Importer<'_>,
     id: Option<String>,
     name: &str,
-    bytes: Bytes,
+    content: Incoming,
 ) -> Result<hazel_cms_store::Media, String> {
     let Some(blobs) = state.blobs() else {
         return Err("media storage is not configured".into());
     };
     let name = crate::media::clean_filename(name);
-    crate::media::store_media(state, blobs, id, name, bytes, false, "", who.by, who.scope.clone())
+    let content = crate::media::of_any_kind(state.media_settings(), content).map_err(|e| describe(&e))?;
+    crate::media::store_media(state, blobs, id, name, content, "", who.by, who.scope.clone())
         .await
         .map_err(|e| describe(&e))
 }

@@ -56,8 +56,11 @@ const CLEAN_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60)
 /// Upload limits, and what happens to files that nothing uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaSettings {
-    /// The largest upload, in bytes (default 20 MB).
+    /// The largest upload, in bytes (default 20 MB). It is held in memory while it is looked into.
     pub max_bytes: u64,
+    /// The largest upload that is stored without being looked into (`?opaque=true`): it goes to disk as it comes, so
+    /// this can be much more. `None`: as `max_bytes`.
+    pub opaque_max_bytes: Option<u64>,
     /// Accepted media types, as sniffed from the bytes: `image/png`, or `image/*` for a family.
     /// [`OPAQUE_TYPE`], named as such, lets uploads ask to be stored without being looked into.
     pub allowed_types: Vec<String>,
@@ -69,6 +72,7 @@ impl Default for MediaSettings {
     fn default() -> Self {
         Self {
             max_bytes: 20 * 1024 * 1024,
+            opaque_max_bytes: None,
             allowed_types: DEFAULT_ALLOWED_TYPES.iter().map(|s| s.to_string()).collect(),
             delete_unused_after: None,
         }
@@ -139,6 +143,102 @@ pub fn clean_filename(name: &str) -> String {
         "file".into()
     } else {
         cleaned.to_owned()
+    }
+}
+
+impl MediaSettings {
+    /// The largest upload of its kind.
+    pub(crate) fn largest(&self, opaque: bool) -> u64 {
+        match self.opaque_max_bytes {
+            Some(max) if opaque => max,
+            _ => self.max_bytes,
+        }
+    }
+
+    /// The largest upload of any kind.
+    pub(crate) fn largest_of_all(&self) -> u64 {
+        match takes_opaque(self) {
+            true => self.max_bytes.max(self.largest(true)),
+            false => self.max_bytes,
+        }
+    }
+}
+
+fn too_large(max: u64) -> ApiError {
+    ApiError::payload_too_large(format!(
+        "the file is larger than the upload limit of {} MB",
+        max.div_ceil(1024 * 1024)
+    ))
+}
+
+/// A file that is written to disk as it comes, and hashed on the way.
+pub(crate) struct Spool {
+    /// `None` only counts and hashes.
+    file: Option<std::fs::File>,
+    /// Its beginning, which tells what it is.
+    head: Vec<u8>,
+    size: u64,
+    hasher: Sha256,
+}
+
+impl Spool {
+    pub(crate) fn new(file: Option<std::fs::File>) -> Self {
+        Self {
+            file,
+            head: Vec::new(),
+            size: 0,
+            hasher: Sha256::new(),
+        }
+    }
+
+    /// Writes `pieces` where that may take its time.
+    async fn take(mut self, pieces: Vec<Bytes>) -> Result<Self, ApiError> {
+        use std::io::Write;
+        tokio::task::spawn_blocking(move || pieces.iter().try_for_each(|p| self.write_all(p)).map(|()| self))
+            .await
+            .map_err(|e| ApiError::internal(format!("storing a file stopped: {e}")))?
+            .map_err(|e| ApiError::internal(format!("a file could not be written: {e}")))
+    }
+}
+
+impl std::io::Write for Spool {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let n = match &mut self.file {
+            Some(f) => f.write(bytes)?,
+            None => bytes.len(),
+        };
+        let head = n.min(HEAD.saturating_sub(self.head.len()));
+        self.head.extend_from_slice(&bytes[..head]);
+        self.hasher.update(&bytes[..n]);
+        self.size += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// How much of a spooled file is kept to tell its type.
+const HEAD: usize = 8 << 10;
+/// An upload is written to disk in pieces of about this size.
+const SPOOL_AT_ONCE: usize = 1 << 20;
+
+/// A file before it is stored.
+pub(crate) enum Incoming {
+    /// One that is looked into.
+    Looked(Bytes),
+    /// One that is not: a small one, and one on disk.
+    Small(Bytes),
+    Spooled(Spool),
+}
+
+impl Incoming {
+    pub(crate) fn hash(&self) -> String {
+        match self {
+            Self::Looked(bytes) | Self::Small(bytes) => format!("{:x}", Sha256::digest(bytes)),
+            Self::Spooled(s) => format!("{:x}", s.hasher.clone().finalize()),
+        }
     }
 }
 
@@ -454,42 +554,56 @@ pub async fn upload_media(
         )));
     }
     let mut form = form.map_err(|e| ApiError::bad_request(format!("send a multipart form with a `file`: {e}")))?;
-    let max = state.media_settings().max_bytes;
-    let too_large = || {
-        ApiError::payload_too_large(format!(
-            "the file is larger than the upload limit of {} MB",
-            max.div_ceil(1024 * 1024)
-        ))
-    };
-    let mut file: Option<(String, Bytes)> = None;
+    let max = state.media_settings().largest(opaque);
+    let mut file: Option<(String, Incoming)> = None;
     let mut alt = String::new();
     let mut personal = false;
     loop {
         let field = match form.next_field().await {
             Ok(Some(f)) => f,
             Ok(None) => break,
-            Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => return Err(too_large()),
+            Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => return Err(too_large(max)),
             Err(e) => return Err(ApiError::bad_request(format!("not a valid multipart form: {e}"))),
         };
         match field.name() {
             Some("file") => {
                 let name = clean_filename(field.file_name().unwrap_or(""));
-                let mut bytes = Vec::new();
+                let mut spool = match opaque {
+                    true => Some(Spool::new(Some(crate::transfer::scratch(&state)?))),
+                    false => None,
+                };
+                // What came and is not on disk yet; all of it for a file that is looked into.
+                let (mut pieces, mut waiting, mut size) = (Vec::new(), 0, 0);
                 let mut field = field;
                 loop {
                     match field.chunk().await {
                         Ok(Some(c)) => {
-                            if (bytes.len() + c.len()) as u64 > max {
-                                return Err(too_large());
+                            size += c.len() as u64;
+                            if size > max {
+                                return Err(too_large(max));
                             }
-                            bytes.extend_from_slice(&c);
+                            waiting += c.len();
+                            pieces.push(c);
+                            if waiting >= SPOOL_AT_ONCE
+                                && let Some(s) = spool
+                            {
+                                spool = Some(s.take(std::mem::take(&mut pieces)).await?);
+                                waiting = 0;
+                            }
                         }
                         Ok(None) => break,
-                        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => return Err(too_large()),
+                        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => return Err(too_large(max)),
                         Err(e) => return Err(ApiError::bad_request(format!("could not read the file: {e}"))),
                     }
                 }
-                file = Some((name, bytes.into()));
+                if size == 0 {
+                    return Err(ApiError::bad_request("the file is empty"));
+                }
+                let content = match spool {
+                    Some(s) => Incoming::Spooled(s.take(pieces).await?),
+                    None => Incoming::Looked(pieces.concat().into()),
+                };
+                file = Some((name, content));
             }
             Some("alt") => {
                 alt = field
@@ -516,13 +630,13 @@ pub async fn upload_media(
             }
         }
     }
-    let Some((filename, bytes)) = file else {
+    let Some((filename, content)) = file else {
         return Err(ApiError::bad_request("the form has no `file`"));
     };
-    if bytes.is_empty() {
-        return Err(ApiError::bad_request("the file is empty"));
-    }
-    let bytes = if opaque { bytes } else { without_location(bytes).await? };
+    let content = match content {
+        Incoming::Looked(bytes) => Incoming::Looked(without_location(bytes).await?),
+        opaque => opaque,
+    };
     let space = match &access.space {
         Some(s) if personal && !s.is_home() => {
             return Err(ApiError::bad_request(
@@ -544,7 +658,7 @@ pub async fn upload_media(
             .await?
             .require(Action::UploadMedia)?;
     }
-    let media = store_media(&state, &blobs, None, filename, bytes, opaque, &alt, &access.id, space).await?;
+    let media = store_media(&state, &blobs, None, filename, content, &alt, &access.id, space).await?;
     if media.space.is_none() {
         state
             .audit(&access.id, "media.upload", None, Some(&media.id), None)
@@ -571,7 +685,7 @@ fn asks_for_opaque(query: &str) -> Result<bool, ApiError> {
 }
 
 /// Whether the allow-list names [`OPAQUE_TYPE`] itself; a pattern such as `*/*` is for files whose type is known.
-fn takes_opaque(settings: &MediaSettings) -> bool {
+pub(crate) fn takes_opaque(settings: &MediaSettings) -> bool {
     settings
         .allowed_types
         .iter()
@@ -598,6 +712,27 @@ fn is_camera_format(bytes: &[u8]) -> bool {
             .any(|b| brand.starts_with(*b))
 }
 
+/// What [`Incoming`] is stored as when nobody asked for `opaque`: a file of an import. One that is not accepted by its type, or
+/// is larger than what is looked into, is stored all the same where the settings allow that. Pictures are not: a
+/// page would show them, and cannot.
+pub(crate) fn of_any_kind(settings: &MediaSettings, content: Incoming) -> Result<Incoming, ApiError> {
+    if !takes_opaque(settings) {
+        return Ok(content);
+    }
+    let picture = |head: &[u8]| is_camera_format(head) || sniff(head).is_some_and(|m| m.starts_with("image/"));
+    match content {
+        Incoming::Looked(bytes) => {
+            let known = sniff(&bytes).is_some_and(|m| settings.allowed_types.iter().any(|p| type_matches(p, m)));
+            if known || bytes.is_empty() || picture(&bytes) {
+                return Ok(Incoming::Looked(bytes));
+            }
+            Ok(Incoming::Small(bytes))
+        }
+        Incoming::Spooled(s) if picture(&s.head) => Err(too_large(settings.max_bytes)),
+        opaque => Ok(opaque),
+    }
+}
+
 /// Checks and stores an uploaded file as a new media item (with `id`, or a new one). An `opaque` one is stored whatever
 /// it is; the caller has checked that the settings allow that.
 #[allow(clippy::too_many_arguments)]
@@ -606,8 +741,7 @@ pub(crate) async fn store_media(
     blobs: &std::sync::Arc<dyn hazel_cms_store::BlobStore>,
     id: Option<String>,
     filename: String,
-    bytes: Bytes,
-    opaque: bool,
+    content: Incoming,
     alt: &str,
     by: &str,
     space: Option<String>,
@@ -618,57 +752,61 @@ pub(crate) async fn store_media(
             FieldError::new("/alt", "keep alt text under 1000 characters").with_code("maxLength"),
         ]));
     }
-    let max = state.media_settings().max_bytes;
-    if bytes.len() as u64 > max {
-        return Err(ApiError::payload_too_large(format!(
-            "the file is larger than the upload limit of {} MB",
-            max.div_ceil(1024 * 1024)
-        )));
+    let (size, looked) = match &content {
+        Incoming::Looked(bytes) => (bytes.len() as u64, Some(bytes.clone())),
+        Incoming::Small(bytes) => (bytes.len() as u64, None),
+        Incoming::Spooled(s) => (s.size, None),
+    };
+    let max = state.media_settings().largest(looked.is_none());
+    if size > max {
+        return Err(too_large(max));
     }
     let allowed = &state.media_settings().allowed_types;
-    let mime = if opaque {
-        OPAQUE_TYPE
-    } else {
-        sniff(&bytes)
+    let mime = match &looked {
+        None => OPAQUE_TYPE,
+        Some(bytes) => sniff(bytes)
             .filter(|m| allowed.iter().any(|p| type_matches(p, m)))
             .ok_or_else(|| {
-                ApiError::unsupported_type(if is_camera_format(&bytes) {
+                ApiError::unsupported_type(if is_camera_format(bytes) {
                     "browsers cannot show this kind of photo (HEIC, TIFF, RAW); export it as JPEG and upload that"
                         .to_owned()
                 } else {
                     format!("this file type is not accepted; allowed: {}", allowed.join(", "))
                 })
-            })?
+            })?,
     };
-    let (mut width, mut height) = if mime.starts_with("image/") {
-        imagesize::blob_size(&bytes)
-            .map(|s| (Some(s.width as i64), Some(s.height as i64)))
-            .unwrap_or((None, None))
-    } else {
-        (None, None)
-    };
+    let picture = looked.filter(|_| mime.starts_with("image/"));
+    let (mut width, mut height) = picture
+        .as_ref()
+        .and_then(|bytes| imagesize::blob_size(bytes).ok())
+        .map(|s| (Some(s.width as i64), Some(s.height as i64)))
+        .unwrap_or((None, None));
     // Kind, dominant colour and alpha for resized variants (`/img`), and the size after EXIF
     // orientation, which is how the image is shown.
-    let image = if hazel_cms_images::resizable(mime) {
-        crate::images::analyze(bytes.clone()).await
-    } else {
-        None
+    let image = match picture.filter(|_| hazel_cms_images::resizable(mime)) {
+        Some(bytes) => crate::images::analyze(bytes).await,
+        None => None,
     };
     if let Some(i) = &image {
         (width, height) = (Some(i.width), Some(i.height));
     }
-    let hash = format!("{:x}", Sha256::digest(&bytes));
-    let size = bytes.len() as i64;
+    let hash = content.hash();
     // Until the record is there, nobody may delete the same bytes as unused.
     let storing = state.storing_files().await;
-    blobs.put(&hash, bytes).await?;
+    match content {
+        Incoming::Looked(bytes) | Incoming::Small(bytes) => blobs.put(&hash, bytes).await?,
+        Incoming::Spooled(s) => match s.file {
+            Some(file) => blobs.put_file(&hash, file).await?,
+            None => return Err(ApiError::internal("a file was read and not kept")),
+        },
+    }
     let now = hazel_cms_core::time::now();
     let media = Media {
         id: id.unwrap_or_else(hazel_cms_core::entry::new_id),
         hash,
         filename,
         mime_type: mime.to_owned(),
-        size,
+        size: size as i64,
         width,
         height,
         alt,
@@ -1207,7 +1345,35 @@ pub async fn serve_file(
     if matches {
         return Ok((StatusCode::NOT_MODIFIED, h).into_response());
     }
-    let bytes = blobs(&state)?.get(&m.hash).await?.ok_or_else(|| {
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    let size = u64::try_from(m.size).unwrap_or(0);
+    // (a part of what the caller has the beginning of, unless that was another file)
+    let same = headers
+        .get(header::IF_RANGE)
+        .is_none_or(|v| v.as_bytes() == etag.as_bytes());
+    let asked = headers
+        .get(header::RANGE)
+        .filter(|_| same)
+        .and_then(|v| v.to_str().ok());
+    let part = asked.and_then(|v| asked_range(v, size));
+    if part.as_ref().is_some_and(std::ops::Range::is_empty) {
+        if let Ok(v) = HeaderValue::from_str(&format!("bytes */{size}")) {
+            h.insert(header::CONTENT_RANGE, v);
+        }
+        return Ok((StatusCode::RANGE_NOT_SATISFIABLE, h).into_response());
+    }
+    let status = match &part {
+        Some(r) => {
+            if let Ok(v) = HeaderValue::from_str(&format!("bytes {}-{}/{size}", r.start, r.end - 1)) {
+                h.insert(header::CONTENT_RANGE, v);
+            }
+            StatusCode::PARTIAL_CONTENT
+        }
+        None => StatusCode::OK,
+    };
+    let part = part.unwrap_or(0..size);
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(part.end - part.start));
+    let file = blobs(&state)?.read(&m.hash, part).await?.ok_or_else(|| {
         tracing::error!(id = %m.id, hash = %m.hash, "a media file is missing from storage");
         not_found()
     })?;
@@ -1227,7 +1393,30 @@ pub async fn serve_file(
             HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
         );
     }
-    Ok((h, bytes).into_response())
+    Ok((status, h, axum::body::Body::from_stream(file)).into_response())
+}
+
+/// The one range a `Range` header asks for: an empty one when the file has no such part, `None` for a header that is left
+/// aside (several ranges, another unit).
+fn asked_range(header: &str, size: u64) -> Option<std::ops::Range<u64>> {
+    let (from, to) = header.strip_prefix("bytes=")?.trim().split_once('-')?;
+    let number = |s: &str| match s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        true => None,
+        false => Some(s.parse::<u64>().unwrap_or(u64::MAX)),
+    };
+    let range = match (from, to) {
+        // the last bytes
+        ("", last) => size.saturating_sub(number(last)?)..size,
+        (from, "") => number(from)?..size,
+        (from, to) => {
+            let (from, to) = (number(from)?, number(to)?);
+            if to < from {
+                return None;
+            }
+            from..to.saturating_add(1).min(size)
+        }
+    };
+    Some(if range.start >= range.end { 0..0 } else { range })
 }
 
 /// Checks the media fields of an entry's data: each id names a media item of an accepted type.
