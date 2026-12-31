@@ -100,6 +100,7 @@ struct Inner {
     closing: tokio_util::sync::CancellationToken,
     webhook_wake: crate::webhooks::Wake,
     live: crate::live::Live,
+    uploads: crate::uploads::Uploads,
     recent_events: Arc<crate::events::Recent>,
 }
 
@@ -246,6 +247,7 @@ impl AppState {
             closing: tokio_util::sync::CancellationToken::new(),
             webhook_wake: Default::default(),
             live: Default::default(),
+            uploads: Default::default(),
             recent_events: Default::default(),
         })))
     }
@@ -297,6 +299,10 @@ impl AppState {
     /// Where media bytes are stored; `None` when the CMS has no media storage.
     pub fn blobs(&self) -> Option<&Arc<dyn hazel_cms_store::BlobStore>> {
         self.0.blobs.as_ref()
+    }
+
+    pub(crate) fn uploads(&self) -> &crate::uploads::Uploads {
+        &self.0.uploads
     }
 
     pub(crate) async fn storing_files(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {

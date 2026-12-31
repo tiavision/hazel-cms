@@ -45,9 +45,13 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    fixture_of(|b| b).await
+}
+
+async fn fixture_of(more: impl FnOnce(hazel_cms::CmsBuilder) -> hazel_cms::CmsBuilder) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let model = |name: &str, extra: &str| hazel_cms::Model::from_yaml(name, &format!("{FIELDS}\n{extra}\n")).unwrap();
-    let cms = hazel_cms::Cms::builder()
+    let builder = hazel_cms::Cms::builder()
         .models(vec![
             model("pages", "x-cms-url: '/p/{path}'"),
             model("notes", "personal: true"),
@@ -56,10 +60,8 @@ async fn fixture() -> Fixture {
         .database(hazel_cms::Database::path(dir.path().join("cms.db")))
         .media(hazel_cms::Media::fs(dir.path().join("media")))
         .identity(TestIdentity)
-        .space_creators(Role::Viewer)
-        .build()
-        .await
-        .unwrap();
+        .space_creators(Role::Viewer);
+    let cms = more(builder).build().await.unwrap();
     let app = cms.router();
     let space = cms.create_space("Team", "ann", None).await.unwrap().id;
     Fixture { cms, app, space, dir }
@@ -345,6 +347,51 @@ async fn a_collection_limit_covers_the_files_of_a_space() {
         assert_eq!(f.status(Method::GET, uri, &wil).await, 200, "{uri}");
     }
     assert_eq!(f.status(Method::DELETE, &one, &wil).await, 204);
+}
+
+/// Whoever has left a space cannot go on with a file they were sending into it.
+#[tokio::test]
+async fn an_upload_in_parts_ends_with_the_membership() {
+    let f = fixture_of(|b| b.media_types(["application/octet-stream"])).await;
+    let uploads = "/admin/api/media/uploads";
+    let start = json!({ "filename": "a.bin", "size": 1 });
+    let at = format!("{uploads}?space={}", f.space);
+    let begin = |who: &'static Who<'static>| send(&f.app, Method::POST, &at, Some(start.clone()), who);
+    assert_eq!(begin(&BEN).await.status, StatusCode::NOT_FOUND);
+    f.join("ben", SpaceRole::Viewer).await;
+    assert_eq!(begin(&BEN).await.status, StatusCode::FORBIDDEN);
+    f.leave("ben").await;
+    f.join("ben", SpaceRole::Editor).await;
+    let r = begin(&BEN).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let id = id(&r.body);
+    let (one, finish) = (
+        format!("{uploads}/{id}?space={}", f.space),
+        format!("{uploads}/{id}/finish?space={}", f.space),
+    );
+    let part = || async {
+        let req = http::Request::patch(&one)
+            .header("x-cms-request", "1")
+            .header("upload-offset", 0)
+            .header(BEN[0].0, BEN[0].1)
+            .header(BEN[1].0, BEN[1].1);
+        let req = req.body(Body::from("x")).unwrap();
+        f.app.clone().oneshot(req).await.unwrap().status()
+    };
+    assert_eq!(
+        f.status(Method::GET, &one, &ANN).await,
+        404,
+        "the owner did not begin it"
+    );
+    assert_eq!(part().await, StatusCode::OK);
+    f.leave("ben").await;
+    assert_eq!(part().await, StatusCode::NOT_FOUND);
+    assert_eq!(f.status(Method::GET, &one, &BEN).await, 404);
+    assert_eq!(f.status(Method::POST, &finish, &BEN).await, 404);
+    // Without the space it is nobody's, either.
+    let bare = format!("{uploads}/{id}/finish");
+    assert_eq!(f.status(Method::POST, &bare, &BEN).await, 404);
+    assert_eq!(f.blobs(), 0);
 }
 
 /// Admins see the owners of a space and nobody else of it, so the audit log names only them.

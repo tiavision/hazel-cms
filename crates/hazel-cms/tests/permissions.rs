@@ -345,6 +345,37 @@ fn cases() -> Vec<Case> {
             Some(json!({})),
             &[Admin, Editor, EditorSettingsOnly, Author],
         ),
+        // (one nobody began is a 404, but only after the permission check)
+        c(
+            Method::POST,
+            "/admin/api/media/uploads",
+            Some(json!({})),
+            &[Admin, Editor, EditorSettingsOnly, Author],
+        ),
+        c(
+            Method::GET,
+            "/admin/api/media/uploads/{upload}",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author],
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/media/uploads/{upload}",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/media/uploads/{upload}",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/media/uploads/{upload}/finish",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author],
+        ),
         c(Method::GET, "/admin/api/media/{media}", None, media_readers),
         c(Method::GET, "/admin/api/media/{media}/usage", None, media_readers),
         // The admin's upload: editors manage every file, authors only their own.
@@ -754,6 +785,7 @@ async fn matrix_covers_every_admin_operation() {
                 .replace("{key}", "{id}")
                 .replace("{media}", "{id}")
                 .replace("{hook}", "{id}")
+                .replace("{upload}", "{id}")
                 .replace("/revisions/1", "/revisions/{rev}");
             let p = p.split('?').next().unwrap();
             // Backlinks are one generic operation, not one per model.

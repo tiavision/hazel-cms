@@ -37,6 +37,7 @@ mod state;
 mod transfer;
 mod trash;
 mod tree;
+mod uploads;
 mod webhooks;
 mod wiki;
 
@@ -56,6 +57,7 @@ pub use media::{
 pub use schedule::{CHECK_EVERY, PREVIEW_SECONDS, publish_due, run as run_schedules};
 pub use state::{AppState, CurrentModels, StateConfig, server_url as state_server_url};
 pub use trash::prune_trash;
+pub use uploads::{MAX_PART as MAX_UPLOAD_PART, forget_idle_uploads};
 pub use webhooks::{
     DeliveryBody, MAX_ATTEMPTS, SecretKey, WebhookBody, WebhookEvent, WebhookPayload, backoff, deliver_due,
     http_client, queue_webhook_events, run_webhooks, signature,
@@ -158,6 +160,22 @@ pub fn router(state: AppState) -> Router {
                         .saturating_add(64 * 1024),
                 ))
                 .layer(for_space.clone()),
+        )
+        .route(
+            "/admin/api/media/uploads",
+            post(uploads::start_upload).layer(for_space.clone()),
+        )
+        .route(
+            "/admin/api/media/uploads/{id}",
+            get(uploads::get_upload)
+                .patch(uploads::send_upload_part)
+                .delete(uploads::cancel_upload)
+                .layer::<_, std::convert::Infallible>(for_space.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(uploads::MAX_PART)),
+        )
+        .route(
+            "/admin/api/media/uploads/{id}/finish",
+            post(uploads::finish_upload).layer(for_space.clone()),
         )
         .route(
             "/admin/api/media/{id}",

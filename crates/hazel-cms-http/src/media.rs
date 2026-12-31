@@ -164,7 +164,7 @@ impl MediaSettings {
     }
 }
 
-fn too_large(max: u64) -> ApiError {
+pub(crate) fn too_large(max: u64) -> ApiError {
     ApiError::payload_too_large(format!(
         "the file is larger than the upload limit of {} MB",
         max.div_ceil(1024 * 1024)
@@ -191,8 +191,13 @@ impl Spool {
         }
     }
 
+    /// How much of the file there is.
+    pub(crate) fn size(&self) -> u64 {
+        self.size
+    }
+
     /// Writes `pieces` where that may take its time.
-    async fn take(mut self, pieces: Vec<Bytes>) -> Result<Self, ApiError> {
+    pub(crate) async fn take(mut self, pieces: Vec<Bytes>) -> Result<Self, ApiError> {
         use std::io::Write;
         tokio::task::spawn_blocking(move || pieces.iter().try_for_each(|p| self.write_all(p)).map(|()| self))
             .await
@@ -404,7 +409,7 @@ pub struct MediaUpdate {
     filename: Option<String>,
 }
 
-fn blobs(state: &AppState) -> Result<&std::sync::Arc<dyn hazel_cms_store::BlobStore>, ApiError> {
+pub(crate) fn blobs(state: &AppState) -> Result<&std::sync::Arc<dyn hazel_cms_store::BlobStore>, ApiError> {
     state
         .blobs()
         .ok_or_else(|| ApiError::not_found("this CMS has no media storage configured"))
@@ -548,10 +553,8 @@ pub async fn upload_media(
     access.require(Action::UploadMedia)?;
     let blobs = blobs(&state)?.clone();
     let opaque = asks_for_opaque(query.as_deref().unwrap_or(""))?;
-    if opaque && !takes_opaque(state.media_settings()) {
-        return Err(ApiError::unsupported_type(format!(
-            "this CMS looks into every file; `opaque` needs {OPAQUE_TYPE} among the allowed types"
-        )));
+    if opaque {
+        require_opaque(&state)?;
     }
     let mut form = form.map_err(|e| ApiError::bad_request(format!("send a multipart form with a `file`: {e}")))?;
     let max = state.media_settings().largest(opaque);
@@ -664,12 +667,27 @@ pub async fn upload_media(
             .audit(&access.id, "media.upload", None, Some(&media.id), None)
             .await;
     }
+    Ok(created(&state, &media, &access))
+}
+
+/// The answer to an upload.
+pub(crate) fn created(state: &AppState, media: &Media, access: &Access) -> Response {
     let location = state.url(&format!("/admin/api/media/{}", media.id));
-    let mut res = (StatusCode::CREATED, Json(MediaBody::new(&state, &media, Some(&access)))).into_response();
+    let mut res = (StatusCode::CREATED, Json(MediaBody::new(state, media, Some(access)))).into_response();
     if let Ok(v) = HeaderValue::from_str(&location) {
         res.headers_mut().insert(header::LOCATION, v);
     }
-    Ok(res)
+    res
+}
+
+/// Refuses what is stored without being looked into where the settings do not allow it.
+pub(crate) fn require_opaque(state: &AppState) -> Result<(), ApiError> {
+    if takes_opaque(state.media_settings()) {
+        return Ok(());
+    }
+    Err(ApiError::unsupported_type(format!(
+        "this CMS looks into every file; `opaque` needs {OPAQUE_TYPE} among the allowed types"
+    )))
 }
 
 /// Whether an upload's query says `opaque=true`.

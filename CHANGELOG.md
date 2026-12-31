@@ -3,6 +3,12 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- Large files can come in parts, in several requests: `/admin/api/media/uploads`. A connection that breaks costs only the part under
+  way, and a proxy's limit for one request does not matter. For files that are stored without being looked into (`?opaque=true`
+  for one request), so only where `allowed_types` names `application/octet-stream`; nothing changes elsewhere.
+
 ## 0.8.0
 
 - Files are sent in pieces as they are read, not held in memory whole, and a `Range` request gets a part of one: a download that broke

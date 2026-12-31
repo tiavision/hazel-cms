@@ -385,6 +385,37 @@ fn cases() -> Vec<Case> {
         c(Method::GET, "/admin/api/media?space={space}", None, READ),
         // JSON is not an upload (400), but only after the permission check.
         c(Method::POST, "/admin/api/media?space={space}", Some(json!({})), WRITE),
+        // (one nobody began is a 404, but only after the permission check)
+        c(
+            Method::POST,
+            "/admin/api/media/uploads?space={space}",
+            Some(json!({})),
+            WRITE,
+        ),
+        c(
+            Method::GET,
+            "/admin/api/media/uploads/{upload}?space={space}",
+            None,
+            WRITE,
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/media/uploads/{upload}?space={space}",
+            None,
+            WRITE,
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/media/uploads/{upload}?space={space}",
+            None,
+            WRITE,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/media/uploads/{upload}/finish?space={space}",
+            None,
+            WRITE,
+        ),
         c(Method::GET, "/admin/api/media/{media}", None, READ),
         c(Method::GET, "/admin/api/media/{media}/usage", None, READ),
         c(
@@ -430,7 +461,7 @@ async fn check(case: Case) -> Vec<String> {
             .replace("{media}", &f.media)
             .replace("{trashed}", &f.trashed);
         let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
-        let by_id = case.path.contains("/media/");
+        let by_id = case.path.contains("/media/") && !case.path.contains("/media/uploads");
         let member = matches!(who, Owner | Editor | Viewer);
         let expected = if case.allowed.contains(&who) {
             None
@@ -461,7 +492,10 @@ async fn check(case: Case) -> Vec<String> {
                     || (case.path == "/admin/api/spaces/{space}" && r.status == refused[1])
                     || (case.method == Method::DELETE && by_id && r.status == refused[1]);
                 let socket = case.path.contains("/live") && r.status == StatusCode::UPGRADE_REQUIRED;
-                r.status.is_success() || fine || socket
+                // No such upload; and this CMS looks into every file.
+                let upload = case.path.starts_with("/admin/api/media/uploads")
+                    && [StatusCode::NOT_FOUND, StatusCode::UNSUPPORTED_MEDIA_TYPE].contains(&r.status);
+                r.status.is_success() || fine || socket || upload
             }
         };
         if !ok {
@@ -503,6 +537,7 @@ async fn space_matrix_covers_every_operation() {
             let p = p
                 .replace("{page}", "{id}")
                 .replace("{media}", "{id}")
+                .replace("{upload}", "{id}")
                 .replace("{trashed}", "{id}")
                 .replace("/members/viewer", "/members/{user}")
                 .replace("/revisions/1", "/revisions/{rev}");

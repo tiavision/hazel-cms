@@ -858,3 +858,123 @@ async fn unused_files_stay_otherwise() {
         assert_eq!(library(&s.app, &[]).await, ["a.png"]);
     }
 }
+
+const UPLOADS: &str = "/admin/api/media/uploads";
+
+async fn part(app: &Router, uri: &str, offset: usize, bytes: &[u8], who: &[(&str, &str)]) -> Res {
+    let mut req = http::Request::builder()
+        .method(Method::PATCH)
+        .uri(uri)
+        .header("x-cms-request", "1")
+        .header("content-type", "application/octet-stream")
+        .header("upload-offset", offset);
+    for (k, v) in who {
+        req = req.header(*k, *v);
+    }
+    let res = tower::ServiceExt::oneshot(app.clone(), req.body(axum::body::Body::from(bytes.to_vec())).unwrap());
+    let res = res.await.unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = serde_json::from_slice(&bytes).unwrap_or_default();
+    Res { status, headers, body }
+}
+
+#[tokio::test]
+async fn a_large_file_can_come_in_parts() {
+    let s = setup(|b| b).await;
+    let start = json!({ "filename": "film.bin", "size": 9_000_000 });
+    let r = post(&s.app, UPLOADS, start.clone()).await;
+    assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{}", r.body);
+
+    let s = setup(|b| {
+        b.media_types(["image/*", "application/octet-stream"])
+            .media_max_bytes(1000)
+            .media_opaque_max_bytes(Some(10_000_000))
+    })
+    .await;
+    let app = &s.app;
+    for (body, status) in [
+        (
+            json!({ "filename": "a", "size": 10_000_001 }),
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+        (json!({ "filename": "a", "size": 0 }), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!({ "filename": "a" }), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!({ "size": 5 }), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            json!({ "filename": "a", "size": 5, "x": 1 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let r = post(app, UPLOADS, body).await;
+        assert_eq!(r.status, status, "{}", r.body);
+    }
+    let viewer = limited(app, "vic", "viewer", &[]).await;
+    let r = send(app, Method::POST, UPLOADS, Some(start.clone()), &viewer).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+
+    let bytes: Vec<u8> = (0..9_000_000u32).map(|i| (i % 251) as u8).collect();
+    let r = post(app, UPLOADS, start).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!((&r.body["offset"], &r.body["size"]), (&json!(0), &json!(9_000_000)));
+    let max = r.body["max_part"].as_u64().unwrap() as usize;
+    let one = format!("{UPLOADS}/{}", r.body["id"].as_str().unwrap());
+    let finish = format!("{one}/finish");
+
+    // Nobody else can see it, add to it or finish it, and it is for the space it was begun for.
+    let other = limited(app, "eve", "editor", &[]).await;
+    assert_eq!(
+        send(app, Method::GET, &one, None, &other).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(part(app, &one, 0, b"x", &other).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(app, Method::DELETE, &one, None, &other).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let home = format!("{one}?space=home");
+    assert_eq!(part(app, &home, 0, b"x", &[]).await.status, StatusCode::NOT_FOUND);
+
+    let r = part(app, &one, 0, &bytes[..=max], &[]).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", r.body);
+    assert_eq!(part(app, &one, 0, b"", &[]).await.status, StatusCode::BAD_REQUEST);
+    let r = part(app, &one, 0, &bytes[..max], &[]).await;
+    assert_eq!((r.status, &r.body["offset"]), (StatusCode::OK, &json!(max)));
+    // Sent again, since its answer was lost: it does not count twice.
+    let r = part(app, &one, 0, &bytes[..max], &[]).await;
+    assert_eq!((r.status, &r.body["offset"]), (StatusCode::CONFLICT, &json!(max)));
+    assert_eq!(r.body["code"], "upload_offset");
+    assert_eq!(get(app, &one).await.body["offset"], max);
+    let r = post(app, &finish, json!(null)).await;
+    assert_eq!((r.status, &r.body["offset"]), (StatusCode::CONFLICT, &json!(max)));
+    let r = part(app, &one, max, &bytes[max - 1..], &[]).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "past the end: {}", r.body);
+    let r = part(app, &one, max, &bytes[max..], &[]).await;
+    assert_eq!((r.status, &r.body["offset"]), (StatusCode::OK, &json!(9_000_000)));
+
+    let r = post(app, &finish, json!(null)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["mime_type"], "application/octet-stream");
+    assert_eq!(r.body["filename"], "film.bin");
+    let again = post(app, &finish, json!(null)).await;
+    assert_eq!((again.status, &again.body), (StatusCode::CREATED, &r.body));
+    assert_eq!(library(app, &[]).await, ["film.bin"]);
+    let (status, _, body) = get_raw(app, r.body["url"].as_str().unwrap(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body == bytes);
+
+    // One that is given up is gone, and too many end the one that waited longest.
+    let begin = || post(app, UPLOADS, json!({ "filename": "a", "size": 1 }));
+    let id = |r: Res| format!("{UPLOADS}/{}", r.body["id"].as_str().unwrap());
+    let given_up = id(begin().await);
+    assert_eq!(
+        send(app, Method::DELETE, &given_up, None, &[]).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(get(app, &given_up).await.status, StatusCode::NOT_FOUND);
+    let first = id(begin().await);
+    for _ in 0..16 {
+        begin().await;
+    }
+    assert_eq!(get(app, &first).await.status, StatusCode::NOT_FOUND);
+}

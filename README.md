@@ -860,6 +860,18 @@ region = "eu-central-1"
   use this way when they are of another type or larger than `max_size_mb`; pictures of such a type or size are left out.
 - **Large files.** A file that is looked into is held in memory while that lasts, so `max_size_mb` should stay small. One uploaded with
   `?opaque=true` goes to disk as it comes, so `opaque_max_size_mb` can be much larger. Every file is sent in pieces as it is read.
+- **Uploads in parts.** Such a file can also come in several requests, so that a connection that breaks costs only the part under
+  way, a proxy's limit for one request does not matter, and a client can make the file while it sends it:
+  1. `POST /admin/api/media/uploads` with `{"filename": "film.mp4", "size": 734003200}` answers with the upload's `id` and `max_part`
+     (8 MB). `size` is checked against `opaque_max_size_mb`.
+  2. `PATCH /admin/api/media/uploads/{id}` with the next bytes as the body and `Upload-Offset`, the byte they begin with, answers with
+     the new `offset`. A part counts once it is all there. After a broken connection `GET` says where to go on, and a part sent
+     twice is a 409 `upload_offset` that says so, too.
+  3. `POST /admin/api/media/uploads/{id}/finish` answers as an upload in one request does, also when it is asked again.
+
+  A file for a space names it (`?space=`) in each of these. `DELETE` gives an upload up. One without a new part for an hour is
+  forgotten, and so are all when the CMS restarts: which there are is kept in memory, what has come of them in a file without a name
+  beside the database. A person can have 16 under way; another one ends the one that has waited longest.
 - **Location.** An uploaded picture loses the position it was taken at (GPS, in its EXIF and XMP data), since the file
   becomes public with the entry that uses it. Every other byte stays: the picture, its colour profile, copyright and camera
   data. Files uploaded by an earlier version, and those an import brings along, stay as they are.

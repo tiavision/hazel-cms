@@ -797,6 +797,7 @@ impl Cms {
     }
 
     async fn prune(&self) {
+        hazel_cms_http::forget_idle_uploads(&self.inner.state);
         let store = self.store();
         let idle = self.inner.auth.session_idle_minutes as i64 * 60;
         let now = hazel_cms_core::time::now();
