@@ -5,6 +5,26 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
+AI agents can write in shared spaces and add files, large files can be uploaded in parts, and problems found in 0.8.0 are fixed.
+
+### Upgrading from 0.8.0
+
+1. Take a backup of the data directory ([how](https://github.com/tiavision/hazel-cms/blob/main/docs/deploy.md#back-up)). 0.8.0 does
+   not start on a database that this version has opened, so the backup is the way back.
+2. Replace the binary, the image or the crate, and restart. The database is migrated on start, and the first start reads all
+   published entries once. The config and the model files need no change.
+3. Look at what works differently now:
+   - **Sorting by text** ignores case and accents, in the public API too: with `sort=title`, "apple" and "Äpfel" come before "Zebra".
+   - **Keys with `draft:*` can upload files.** They cannot change or delete any. A key that should not upload needs
+     `draft:<collection>` instead: make a new one and revoke the old one.
+   - **Files that an entry in the trash uses** cannot be deleted by hand (409 `media_in_use`) until that entry is deleted for good.
+4. For an AI agent that should work in spaces, make a key with `--user`. Keys that exist stay out of spaces.
+
+For Rust hosts that use `Cms::builder()`, nothing has to change. Those that go deeper find the new fields and parameters at the
+end of the list below.
+
+### New and fixed
+
 - **AI agents work in shared spaces, too.** Over MCP, `list_spaces` names the spaces an agent can get to, and every tool that reads or
   writes takes one as `space`. An agent with an API key needs one that acts for a person, new too:
   `hazel-cms api-key create --name agent --scope 'draft:*' --user ann@example.com`. It reaches the spaces that person is in, and does

@@ -91,6 +91,8 @@ async fn an_internal_model_does_not_publish_its_files() {
 const POSTS: &str = "/admin/api/collections/posts/entries";
 
 async fn file(app: &Router, name: &str, who: &[(&str, &str)]) -> (String, String) {
+    // The library is sorted by id, and ids made in the same millisecond have no order.
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
     let m = upload(app, name, "image/png", &png(3, 2, name.len()), None, who).await;
     assert_eq!(m.status, StatusCode::CREATED, "{}", m.body);
     let of = |k: &str| m.body[k].as_str().unwrap().to_owned();
