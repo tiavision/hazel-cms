@@ -111,3 +111,24 @@ test('Schedule: set a publish time, see it in the list, keep or cancel it after 
   expect(await row.innerText()).toContain('Unpublishes');
   done();
 });
+
+test('A scheduled publish that cannot happen says so in the list and on the page', async () => {
+  const { page, done } = await signedIn('eli');
+  const first = await post(page, '/collections/news/entries', { data: { title: 'Opening', slug: 'opening' } });
+  await post(page, `/collections/news/entries/${first.id}/publish`, {});
+  const url = `${ORIGIN}/cms/admin/api/collections/news/entries`;
+  const headers = { 'x-cms-request': '1' };
+  await page.request.patch(`${url}/${first.id}`, { data: { data: { slug: 'old-opening' } }, headers });
+  // Its address is taken by what is published there.
+  const item = await post(page, '/collections/news/entries', { data: { title: 'New opening', slug: 'opening' } });
+  await page.request.put(`${url}/${item.id}/schedule`, { data: { publish_at: new Date(Date.now() - 1000).toISOString() }, headers });
+  // (the host looks every 30 seconds)
+  await expect.poll(async () => (await api(page, `/collections/news/entries/${item.id}`)).schedule_failed?.op, { timeout: 40_000 }).toBe('publish');
+
+  await page.goto(`${ORIGIN}/cms/admin/c/news?status=scheduled`);
+  const row = page.getByRole('row').filter({ hasText: 'New opening' });
+  await expect.poll(() => row.getByText('Schedule failed').count()).toBe(1);
+  await page.goto(`${ORIGIN}/cms/admin/c/news/${item.id}`);
+  await page.getByText(/^Not published on .* as planned: another page under the same parent already uses this slug/).waitFor();
+  done();
+}, 60_000);

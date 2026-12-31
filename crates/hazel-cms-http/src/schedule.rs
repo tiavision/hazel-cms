@@ -279,7 +279,7 @@ fn as_published(m: &Model, mut e: Entry) -> Entry {
 }
 
 /// Publishes and unpublishes what is due now; returns how many ran. Failures (a draft that no
-/// longer validates, a deleted entry) are logged and the schedule is dropped.
+/// longer validates) are logged and noted on the entry, and the schedule is dropped.
 pub async fn publish_due(state: &AppState) -> usize {
     let mut done = 0;
     loop {
@@ -318,10 +318,25 @@ pub async fn publish_due(state: &AppState) -> usize {
             };
             match result {
                 Ok(()) => done += 1,
-                Err(e) => tracing::warn!(
-                    collection = %d.collection, entry = %d.entry_id, locale = %d.locale, op = ?d.op,
-                    error = %e.body, "a scheduled change failed and was dropped"
-                ),
+                Err(e) => {
+                    tracing::warn!(
+                        collection = %d.collection, entry = %d.entry_id, locale = %d.locale, op = ?d.op,
+                        error = %e.body, "a scheduled change failed and was dropped"
+                    );
+                    // The editor shows it: whoever planned it does not read the log.
+                    let why = json!({
+                        "op": match d.op {
+                            ScheduleOp::Publish => "publish",
+                            ScheduleOp::Unpublish => "unpublish",
+                        },
+                        "at": d.at,
+                        "message": e.body["message"].as_str().unwrap_or("failed"),
+                        "errors": e.body["errors"].as_array().cloned().unwrap_or_default(),
+                    });
+                    if let Err(e) = state.store().schedule_failed(&d, &why).await {
+                        tracing::error!(error = %e, "could not note that a scheduled change failed");
+                    }
+                }
             }
         }
     }

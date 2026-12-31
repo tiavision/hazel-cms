@@ -8,13 +8,13 @@
      without it: people there read what is published, and everyone does once it is made public. A viewer (of the space, or of the CMS) gets the values to read, without the form. -->
 <template data-sn-props="{ model: string; id: string | null; singleton?: boolean }">
   <div data-tm-layout="stack" data-tm-gap="lg"
-       data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef(), sched: cms.scheduleForm(null), copied: '', here: cms.nobody(), place: cms.noPlace(), marks: cms.noMarks() }">
+       data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef(), sched: cms.scheduleForm(null), copied: '', failure: '', here: cms.nobody(), place: cms.noPlace(), marks: cms.noMarks() }">
     <sn-resource name="cmsModel" src="/admin/api/models/{model}"
                  then="form = form.entry || form.type ? form : cms.newForm(form.parent, cms.newType($result, $url.type))"></sn-resource>
     <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}?locale={$url.locale || null}&space={$url.space || null}" when="!singleton && id && id != 'new'"
-                 then="form = cms.loadedForm(form, $result, cmsModel)"></sn-resource>
+                 then="form = cms.loadedForm(form, $result, cmsModel); failure = cms.scheduleFailure($result)"></sn-resource>
     <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}?locale={$url.locale || null}" when="singleton"
-                 then="form = cms.loadedForm(form, $result, cmsModel)"></sn-resource>
+                 then="form = cms.loadedForm(form, $result, cmsModel); failure = cms.scheduleFailure($result)"></sn-resource>
     <sn-resource name="cmsRefs" type="CmsTitles" call="cmsApi.refTitles(cms.refTargets(cmsModel, cmsModels, form.base, form.baseParent), $url.space ?? '')" when="cmsModel"></sn-resource>
     <sn-resource name="cmsTemplates" type="CmsTreeNode[]" call="cmsApi.templates(model, cms.templatesPath(cmsModel), $url.locale ?? '', $url.space ?? '')"
                  when="id == 'new' && cms.templatesPath(cmsModel)"></sn-resource>
@@ -146,6 +146,13 @@
                     data-sn-then="linked = null; form = cms.newForm(); navigate('/__hazel__/admin/c/' + model + cms.pageQuery(cmsModel, $url.locale, $url.space))"
                     data-sn-catch="linked = null; errors = cms.formErrors($error, cms.blockNames(cmsModel)); form = cms.refusedForm(form, $error, cmsModel)" data-sn-text="m.deleteAnyway()"></button>
           </div>
+        </div>
+      </template>
+      <!-- (kept in the state: what puts errors into words is not needed before the first paint) -->
+      <template data-sn-if="form.entry?.schedule_failed">
+        <div data-tm-callout data-tm-tone="danger" data-tm-layout="stack" data-tm-gap="xs">
+          <strong data-sn-text="failure"></strong>
+          <span data-sn-text="m.publishOrScheduleAgain()"></span>
         </div>
       </template>
       <template data-sn-if="form.ask && form.entry?.publish_at">

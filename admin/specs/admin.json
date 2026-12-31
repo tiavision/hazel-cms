@@ -1687,7 +1687,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "The entries that refer to a media item, in their draft or published copy.",
+        "summary": "The entries that refer to a media item, in their draft or published copy, and those in the trash that do.",
         "operationId": "getMediaUsage",
         "parameters": [
           {
@@ -7376,6 +7376,13 @@
           "published": {
             "type": "boolean",
             "description": "Whether the published copy refers to it (else only the draft does)."
+          },
+          "trashed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The entry is in the trash: restored, it would use the file again. Left out for the others."
           }
         }
       },
@@ -8817,6 +8824,44 @@
             "format": "date-time",
             "description": "A scheduled unpublish."
           },
+          "schedule_failed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Why the last scheduled publish or unpublish did not happen. Null once the version is scheduled, published or unpublished again.",
+            "required": [
+              "op",
+              "at",
+              "message",
+              "errors"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "publish",
+                  "unpublish"
+                ]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When it was due."
+              },
+              "message": {
+                "type": "string"
+              },
+              "errors": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FieldErrorBody"
+                },
+                "description": "What was wrong with the draft, as in a 422."
+              }
+            },
+            "additionalProperties": false
+          },
           "cursor": {
             "type": "string",
             "description": "The `cursor` for the page after this item."
@@ -8946,6 +8991,44 @@
             ],
             "format": "date-time",
             "description": "A scheduled unpublish."
+          },
+          "schedule_failed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Why the last scheduled publish or unpublish did not happen. Null once the version is scheduled, published or unpublished again.",
+            "required": [
+              "op",
+              "at",
+              "message",
+              "errors"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "publish",
+                  "unpublish"
+                ]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When it was due."
+              },
+              "message": {
+                "type": "string"
+              },
+              "errors": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FieldErrorBody"
+                },
+                "description": "What was wrong with the draft, as in a 422."
+              }
+            },
+            "additionalProperties": false
           }
         }
       },

@@ -17,6 +17,18 @@ section here says what to do. Patch versions do not.
 - Large files can come in parts, in several requests: `/admin/api/media/uploads`. A connection that breaks costs only the part under
   way, and a proxy's limit for one request does not matter. For files that are stored without being looked into (`?opaque=true`
   for one request), so only where `allowed_types` names `application/octet-stream`; nothing changes elsewhere.
+- An export keeps every page. Before, a page with the slug `index` below another one made the zip archive fail (500), and
+  `hazel-cms export` wrote it over the page above it without a word. It now has a folder of its own, `guides/index/index.md`.
+- Two people who type at the same place of a text no longer mix their letters (sinter-richtext 0.4.1).
+- A file that an entry in the trash uses cannot be deleted by hand (409 `media_in_use`), so that the entry can be restored and saved. `usage`
+  lists such entries with `trashed: true`; delete them for good, and the file can go.
+- Lists and the media library find names in capitals and small letters beyond a to z, and so does `[[über uns]]`. Sorted by a text field,
+  "apple" and "Äpfel" come before "Zebra". **What changes for you:** `sort=title` and the like have this order in the public API, too.
+- A scheduled publish or unpublish that could not happen, such as when another entry has taken the slug, says so on the entry and in
+  the list, under "Scheduled" as well. In the admin API: `schedule_failed`.
+- A public file is served without looking through all published entries. After the update, the first start reads them once.
+- For Rust hosts: `Entry` has the new field `schedule_failed`, and `MediaUse` has `trashed` and `title`. A `Store` of your own can keep why a schedule failed
+  with the new method `schedule_failed`.
 
 ## 0.8.0
 

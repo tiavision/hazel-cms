@@ -466,3 +466,37 @@ async fn the_trash_keeps_all_of_a_revision() {
     }
     assert_eq!(columns[0], columns[1]);
 }
+
+#[tokio::test]
+async fn a_file_that_a_deleted_entry_uses_stays_until_the_entry_is_gone() {
+    let s = site(|b| b).await;
+    let m = upload(&s.app, "a.png", "image/png", &png(1, 1, 0), None, &[])
+        .await
+        .body;
+    let file = format!("/admin/api/media/{}", m["id"].as_str().unwrap());
+    let post = json!({ "data": { "title": "Hello", "cover": m["id"] } });
+    let id = s.create("posts", post.clone()).await;
+    let item = s.delete("posts", &id).await;
+
+    let uses = json!([{ "collection": "posts", "id": id, "title": "Hello", "published": false, "trashed": true }]);
+    assert_eq!(get(&s.app, &format!("{file}/usage")).await.body["items"], uses);
+    let r = send(&s.app, Method::DELETE, &file, None, &[]).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(r.body["uses"], uses);
+    assert!(
+        r.body["message"].as_str().unwrap().contains("in the trash"),
+        "{}",
+        r.body
+    );
+
+    // So the entry can be restored, and saved.
+    let r = s.restore("posts", &item, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let edit = json!({ "data": { "title": "Hello again" } });
+    s.ok(Method::PATCH, &at("posts", &format!("entries/{id}")), Some(edit))
+        .await;
+
+    let item = s.delete("posts", &id).await;
+    s.ok(Method::DELETE, &at("posts", &format!("trash/{item}")), None).await;
+    s.ok(Method::DELETE, &file, None).await;
+}

@@ -452,3 +452,40 @@ async fn files_of_any_kind_come_along_where_they_are_allowed() {
     let r = import(&f, ANN, &f.team, "", &zip).await;
     assert_ne!(r.status, StatusCode::OK, "{}", r.body);
 }
+
+#[tokio::test]
+async fn a_page_called_index_has_a_file_of_its_own() {
+    let f = fixture().await;
+    let guides = page(&f, ANN, &f.team, "Guides", None, "The guides").await;
+    page(&f, ANN, &f.team, "Index", Some(&guides), "All words").await;
+    page(&f, ANN, &f.team, "Setup", Some(&guides), "First").await;
+    let zip = export(&f, ANN, &f.team).await;
+    let names: Vec<String> = unzip(zip.clone()).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(
+        names,
+        [
+            "wiki/guides/index.md",
+            "wiki/guides/index/index.md",
+            "wiki/guides/setup.md"
+        ]
+    );
+    assert_eq!(counts(&import(&f, ANN, &f.team, "", &zip).await), [0, 0, 3, 0]);
+
+    let other = f.cms.create_space("Other", "ann", None).await.unwrap().id;
+    assert_eq!(
+        counts(&import(&f, ANN, &other, "&publish=true", &zip).await),
+        [3, 0, 0, 0]
+    );
+    assert_eq!(pages(&f, ANN, &other).await, pages(&f, ANN, &f.team).await);
+}
+
+#[tokio::test]
+async fn a_top_level_page_called_index_comes_back() {
+    let f = fixture().await;
+    page(&f, ANN, &f.team, "Index", None, "Start here").await;
+    let zip = export(&f, ANN, &f.team).await;
+    let other = f.cms.create_space("Other", "ann", None).await.unwrap().id;
+    let r = import(&f, ANN, &other, "&publish=true", &zip).await;
+    assert_eq!(counts(&r), [1, 0, 0, 0]);
+    assert_eq!(paths(&pages(&f, ANN, &other).await), ["index"]);
+}

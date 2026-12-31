@@ -5,7 +5,7 @@ import { API } from './base';
 import { insertMarkdown } from '@tiavision/sinter-richtext';
 import { discardLive as discard, LiveError, type LiveSession } from '../live/src/index';
 import { sessionOf } from './live';
-import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Comparison, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type Titles, type TreeNode } from './model';
+import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Comparison, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -35,6 +35,8 @@ export interface Saved {
   /** A scheduled publish and unpublish of this version. */
   publish_at?: string | null;
   unpublish_at?: string | null;
+  /** Why the last one did not happen. */
+  schedule_failed?: ScheduleFailed | null;
 }
 
 const enc = encodeURIComponent;

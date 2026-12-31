@@ -367,6 +367,9 @@ pub struct MediaUseBody {
     pub title: Option<String>,
     /// Whether the published copy refers to it (else only the draft does).
     pub published: bool,
+    /// The entry is in the trash: restored, it would use the file again. Left out for the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trashed: Option<bool>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1142,6 +1145,7 @@ async fn uses_with_titles(
             .or_else(|| state.models().get(&u.collection).cloned())
             .filter(|m| access.may_read(&m.name));
         let title = match model {
+            Some(_) if u.trashed => u.title,
             Some(model) => {
                 let lookup = if model.is_singleton() {
                     hazel_cms_store::Lookup::Singleton
@@ -1162,6 +1166,7 @@ async fn uses_with_titles(
             id: u.id,
             title,
             published: u.published,
+            trashed: u.trashed.then_some(true),
         });
     }
     Ok(out)
@@ -1172,7 +1177,7 @@ fn title_of(model: &Model, data: &Map<String, Value>) -> Option<String> {
     data.get(field).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// The entries that refer to a media item, in their draft or published copy.
+/// The entries that refer to a media item, in their draft or published copy, and those in the trash that do.
 #[utoipa::path(
     get,
     path = "/admin/api/media/{id}/usage",
@@ -1231,9 +1236,14 @@ pub async fn delete_media(
             body: json!(MediaInUseBody {
                 code: "media_in_use".into(),
                 message: format!(
-                    "{n} {} still refer{} to this file; remove it there first",
+                    "{n} {} still refer{} to this file{}",
                     if n == 1 { "entry" } else { "entries" },
-                    if n == 1 { "s" } else { "" }
+                    if n == 1 { "s" } else { "" },
+                    if uses.iter().all(|u| u.trashed.is_some()) {
+                        ", in the trash; delete it there for good first"
+                    } else {
+                        "; remove it there first"
+                    }
                 ),
                 uses,
             }),

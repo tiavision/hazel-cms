@@ -4,7 +4,7 @@
 //!
 //! - `<collection>/<slug>.md` for a flat collection (the id when an entry has no slug);
 //! - `<collection>/<path>.md` for a tree page, or `<collection>/<path>/index.md` when it has
-//!   published children;
+//!   published children, or its slug is `index`;
 //! - `<singleton>.md` for a singleton;
 //! - `media/<id>/<filename>` for every media item a published entry mentions.
 //!
@@ -141,22 +141,24 @@ fn file_of(m: &Model, e: &Entry, parents: &HashSet<(String, String)>) -> PathBuf
         return base.join(format!("{}.md", m.name));
     }
     let mut p = base.join(&m.name);
+    let md = |p: &mut PathBuf, name: &str| p.push(format!("{name}.md"));
     if let Some(path) = e.published_path.as_deref().filter(|_| m.is_tree()) {
         let segs: Option<Vec<&str>> = path.split('/').map(safe_segment).collect();
         if let Some(segs) = segs {
-            for s in &segs {
-                p.push(s);
-            }
-            if parents.contains(&(e.locale.clone(), path.to_owned())) {
-                p.push("index.md");
+            let (last, folders) = segs.split_last().expect("a path has a segment");
+            p.extend(folders);
+            // A page called `index` would take the file of the page it is under.
+            if *last == "index" || parents.contains(&(e.locale.clone(), path.to_owned())) {
+                p.push(last);
+                md(&mut p, "index");
             } else {
-                p.set_extension("md");
+                md(&mut p, last);
             }
             return p;
         }
     }
     let name = e.published_slug.as_deref().and_then(safe_segment).unwrap_or(&e.id);
-    p.push(format!("{name}.md"));
+    md(&mut p, name);
     p
 }
 
