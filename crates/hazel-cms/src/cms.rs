@@ -843,9 +843,44 @@ impl Cms {
     /// Creates an API key, e.g. for a first machine client before anyone has signed in.
     /// Returns the key's id and the full key, which is shown only here.
     pub async fn create_api_key(&self, name: &str, scopes: Vec<String>) -> Result<(String, String), Error> {
-        let (key, secret) = hazel_cms_http::issue_api_key(self.store().as_ref(), &self.models(), name, scopes, "cli")
-            .await
-            .map_err(|e| Error::Config(e.body["errors"].to_string()))?;
+        let (key, secret) =
+            hazel_cms_http::issue_api_key(self.store().as_ref(), &self.models(), name, scopes, None, "cli")
+                .await
+                .map_err(|e| Error::Config(e.body["errors"].to_string()))?;
+        Ok((key.id, secret))
+    }
+
+    /// Creates an API key that acts for one person, such as for their AI agent: it may do what its scopes and
+    /// that person's role both allow, and reaches their personal space and the shared ones they are in, with
+    /// their role there. `user` is their email address or user id; they have signed in before. A person whose
+    /// roles come from the host ([`Principal::roles`](crate::Principal)) has no user here that a key could act for.
+    pub async fn create_personal_api_key(
+        &self,
+        user: &str,
+        name: &str,
+        scopes: Vec<String>,
+    ) -> Result<(String, String), Error> {
+        let mut found = self.store().list_users().await?;
+        found.retain(|u| u.id == user || u.email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(user)));
+        let user = match found.as_slice() {
+            [u] => u.id.clone(),
+            [] => {
+                return Err(Error::Config(format!(
+                    "nobody with the address or id `{user}` has signed in"
+                )));
+            }
+            _ => {
+                let ids: Vec<&str> = found.iter().map(|u| u.id.as_str()).collect();
+                return Err(Error::Config(format!(
+                    "several users have the address `{user}`; name one by id: {}",
+                    ids.join(", ")
+                )));
+            }
+        };
+        let (key, secret) =
+            hazel_cms_http::issue_api_key(self.store().as_ref(), &self.models(), name, scopes, Some(user), "cli")
+                .await
+                .map_err(|e| Error::Config(e.body["errors"].to_string()))?;
         Ok((key.id, secret))
     }
 

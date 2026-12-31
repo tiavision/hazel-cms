@@ -5,6 +5,15 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
+- **AI agents work in shared spaces, too.** Over MCP, `list_spaces` names the spaces an agent can get to, and every tool that reads or
+  writes takes one as `space`. An agent with an API key needs one that acts for a person, new too:
+  `hazel-cms api-key create --name agent --scope 'draft:*' --user ann@example.com`. It reaches the spaces that person is in, and does
+  nothing they may not do. Other keys stay out of spaces, as before.
+- **AI agents can add files** over MCP, with `upload_file`, once `write_drafts = true` is set.
+  **What changes for you:** a key with `draft:*` can now upload files, which it could not before. It cannot change or delete any, and
+  readers see a file only once a page with it is published. `draft:media` is the same for a key with `draft:<collection>`.
+- For Rust hosts: `Cms::create_personal_api_key` makes such a key. `ApiKey` has a new field, `user_id`, and `issue_api_key` a new
+  parameter, `user`.
 - Large files can come in parts, in several requests: `/admin/api/media/uploads`. A connection that breaks costs only the part under
   way, and a proxy's limit for one request does not matter. For files that are stored without being looked into (`?opaque=true`
   for one request), so only where `allowed_types` names `application/octet-stream`; nothing changes elsewhere.

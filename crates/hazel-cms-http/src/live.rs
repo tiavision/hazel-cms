@@ -595,7 +595,7 @@ async fn editable(
     let api = collection_api(state, access, name)?;
     let m = api.model;
     access.require(Action::Read { collection: &m.name })?;
-    if !access.is_person() {
+    if access.via == Via::ApiKey {
         return Err(ApiError::forbidden(
             "people_only",
             "live editing is for signed-in people; an API key saves with PATCH",

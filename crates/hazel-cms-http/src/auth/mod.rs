@@ -52,9 +52,9 @@ impl Via {
 #[derive(Debug, Clone)]
 pub struct Access {
     /// Recorded as `created_by` / `updated_by`: the user id, the host principal id, or
-    /// `key:<id>`.
+    /// `key:<id>`. A key that acts for a person has that person's id.
     pub id: String,
-    /// The CMS user row, when there is one.
+    /// The CMS user row, when there is one. With an API key: the person it acts for.
     pub user_id: Option<String>,
     pub name: Option<String>,
     pub email: Option<String>,
@@ -211,6 +211,12 @@ impl Access {
             .any(|s| s.starts_with("write:") || s.starts_with("draft:"))
     }
 
+    fn uploads_with_key(&self) -> bool {
+        ["write:*", "write:media", "draft:*", "draft:media"]
+            .iter()
+            .any(|s| self.has_scope(s))
+    }
+
     /// Whether this is a key that saves drafts of a collection and must not change what readers see.
     pub(crate) fn drafts_only(&self, collection: &str) -> bool {
         self.via == Via::ApiKey && !self.can_write_with_key(collection)
@@ -272,11 +278,17 @@ impl Access {
                 Delete { collection, .. } | Publish { collection } => self.can_write_with_key(collection),
                 ManageUsers | ManageKeys | ReadAudit | ManageWebhooks => false,
                 ManageModels => self.has_scope("manage:models"),
-                UploadMedia | EditMedia { .. } | DeleteMedia { .. } => {
-                    self.has_scope("write:*") || self.has_scope("write:media")
-                }
+                // A new file changes nothing that readers see.
+                UploadMedia => self.uploads_with_key(),
+                EditMedia { .. } | DeleteMedia { .. } => self.has_scope("write:*") || self.has_scope("write:media"),
             };
-            return if ok { Ok(()) } else { Err(Denied::Forbidden) };
+            if !ok {
+                return Err(Denied::Forbidden);
+            }
+            // One that acts for a person may do what its scopes and that person's role both allow.
+            if !self.is_person() {
+                return Ok(());
+            }
         }
         let Some(role) = self.role else {
             return Err(Denied::NoRole);
@@ -326,21 +338,21 @@ impl Access {
         })
     }
 
-    /// Whether a person is calling, who can be in spaces. An API key belongs to nobody.
+    /// Whether this is a person, who can be in spaces, or an API key that acts for one. Other keys belong to
+    /// nobody.
     pub fn is_person(&self) -> bool {
-        self.via != Via::ApiKey
+        self.via != Via::ApiKey || self.user_id.is_some()
     }
 
     /// Whether the caller sees every shared file. Someone limited to some collections sees their
     /// own uploads and the files those collections use, and so does an API key that only writes
     /// some.
     pub fn sees_all_media(&self) -> bool {
-        match self.via {
-            Via::ApiKey => ["read:drafts", "write:*", "write:media", "draft:*"]
+        let key = self.via != Via::ApiKey
+            || ["read:drafts", "write:*", "write:media", "draft:*"]
                 .iter()
-                .any(|s| self.has_scope(s)),
-            _ => self.role == Some(Role::Admin) || self.collections.is_none(),
-        }
+                .any(|s| self.has_scope(s));
+        key && (!self.is_person() || self.role == Some(Role::Admin) || self.collections.is_none())
     }
 
     /// Whether the caller may read a collection at all (lists of models are filtered by it).
@@ -382,6 +394,25 @@ pub(crate) async fn key_access(state: &AppState, token: &str) -> Result<Access, 
         .is_none_or(|t| t < hazel_cms_core::time::from_now(-60).as_str())
     {
         state.store().touch_api_key(&key.id, &now).await?;
+    }
+    if let Some(id) = &key.user_id {
+        let user = state.store().get_user(id).await?.ok_or_else(invalid)?;
+        return Ok(Access {
+            // Histories show both: whose spaces it writes in, and that it was not they who typed.
+            name: Some(match user.name.as_deref().or(user.email.as_deref()) {
+                Some(person) => format!("{person} ({})", key.name),
+                None => key.name,
+            }),
+            id: user.acts_as().to_owned(),
+            user_id: Some(user.id),
+            email: user.email,
+            via: Via::ApiKey,
+            role: user.role,
+            collections: user.collections,
+            scopes: key.scopes,
+            space: None,
+            in_spaces: state.space_models(),
+        });
     }
     Ok(Access {
         id: format!("key:{}", key.id),
@@ -580,6 +611,7 @@ mod tests {
         Access {
             via: Via::ApiKey,
             role: None,
+            user_id: None,
             scopes: scopes.iter().map(|s| s.to_string()).collect(),
             ..person(None, None)
         }
@@ -677,13 +709,38 @@ mod tests {
             (key(&["draft:*"]), EditSingleton { collection: "settings" }, true),
             (key(&["draft:*"]), Publish { collection: "settings" }, false),
             (key(&["draft:*"]), del_own, false),
-            (key(&["draft:*"]), UploadMedia, false),
+            (key(&["draft:*"]), UploadMedia, true),
+            (key(&["draft:media"]), UploadMedia, true),
+            (key(&["draft:media"]), EditMedia { owner: "me" }, false),
+            (key(&["draft:pages"]), UploadMedia, false),
             (key(&["draft:*"]), DeleteMedia { owner: "me" }, false),
             (key(&["draft:*"]), ManageModels, false),
             // The wider of two scopes counts.
             (key(&["draft:*", "write:pages"]), Publish { collection: pages }, true),
             (key(&["draft:*", "write:pages"]), Publish { collection: "posts" }, false),
         ];
+        // A key that acts for someone does what it and they may do.
+        let for_person = |scopes: &[&str], role| Access {
+            role,
+            user_id: Some("me".into()),
+            ..key(scopes)
+        };
+        let author = Some(Role::Author);
+        let cases = cases.into_iter().chain([
+            (for_person(&["draft:*"], author), own, true),
+            (for_person(&["draft:*"], author), other, false),
+            (for_person(&["draft:*"], author), del_own, false),
+            (for_person(&["draft:*"], Some(Role::Viewer)), own, false),
+            (for_person(&["draft:*"], Some(Role::Viewer)), UploadMedia, false),
+            (for_person(&["draft:*"], None), own, false),
+            (for_person(&["read:drafts"], Some(Role::Admin)), own, false),
+            (
+                for_person(&["read:drafts", "write:*"], Some(Role::Admin)),
+                ManageUsers,
+                false,
+            ),
+            (for_person(&["write:*"], author), Publish { collection: pages }, false),
+        ]);
         for (who, action, allowed) in cases {
             assert_eq!(
                 who.check(action).is_ok(),

@@ -196,6 +196,12 @@ pub async fn delete_user(pool: &SqlitePool, id: &str) -> Result<()> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    // The keys that act for them are of no use any more, and the list should say so.
+    sqlx::query("UPDATE hazel_api_keys SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?")
+        .bind(hazel_cms_core::time::now())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM hazel_users WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)
@@ -352,6 +358,7 @@ struct KeyRow {
     prefix: String,
     secret_hash: String,
     scopes: String,
+    user_id: Option<String>,
     created_by: String,
     created_at: String,
     last_used_at: Option<String>,
@@ -367,6 +374,7 @@ impl TryFrom<KeyRow> for ApiKey {
             name: r.name,
             prefix: r.prefix,
             secret_hash: r.secret_hash,
+            user_id: r.user_id,
             created_by: r.created_by,
             created_at: r.created_at,
             last_used_at: r.last_used_at,
@@ -375,18 +383,20 @@ impl TryFrom<KeyRow> for ApiKey {
     }
 }
 
-const KEY_COLUMNS: &str = "id, name, prefix, secret_hash, scopes, created_by, created_at, last_used_at, revoked_at";
+const KEY_COLUMNS: &str =
+    "id, name, prefix, secret_hash, scopes, user_id, created_by, created_at, last_used_at, revoked_at";
 
 pub async fn create_api_key(pool: &SqlitePool, k: ApiKey) -> Result<()> {
     sqlx::query(
-        "INSERT INTO hazel_api_keys (id, name, prefix, secret_hash, scopes, created_by, created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO hazel_api_keys (id, name, prefix, secret_hash, scopes, user_id, created_by, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&k.id)
     .bind(&k.name)
     .bind(&k.prefix)
     .bind(&k.secret_hash)
     .bind(serde_json::to_string(&k.scopes).expect("serializes"))
+    .bind(&k.user_id)
     .bind(&k.created_by)
     .bind(&k.created_at)
     .execute(pool)

@@ -22,7 +22,7 @@ for (const t of ['search', 'get_page', 'tree', 'list_children', 'backlinks', 'li
   if (!names.includes(t)) fail(`tools/list lacks ${t}: ${names}`);
 }
 const writing = tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name);
-if (writing.join() != 'create_page,update_page') fail(`the tools that write should be create_page and update_page: ${writing}`);
+if (writing.join() != 'create_page,update_page,upload_file') fail(`the tools that write should be create_page, update_page and upload_file: ${writing}`);
 
 const text = (r) => r.content.map((c) => c.text).join('\n');
 const page = await client.callTool({ name: 'get_page', arguments: { path: 'guides' } });
@@ -51,6 +51,14 @@ const draft = await client.callTool({ name: 'get_page', arguments: { ...pages, i
 if (!text(draft).includes('Second draft.')) fail(`get_page of the draft: ${text(draft)}`);
 const unseen = await client.callTool({ name: 'get_page', arguments: { ...pages, id } });
 if (!unseen.isError) fail('a draft should not be readable as published content');
+
+// A file, sent to the address the tool answers with. The server may have no public address of its own.
+const upload = await client.callTool({ name: 'upload_file', arguments: { filename: 'dot.gif', alt: 'A dot' } });
+if (upload.isError) fail(`upload_file: ${text(upload)}`);
+const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+const sent = await fetch(new URL(upload.structuredContent.upload_url, base), { method: 'PUT', body: gif });
+const file = await sent.json();
+if (sent.status != 201 || !file.markdown?.startsWith('![A dot](')) fail(`the upload: ${sent.status} ${JSON.stringify(file)}`);
 
 const { resources } = await client.listResources();
 if (!resources.some((r) => r.uri === 'hazel-cms://pages/guides')) fail(`resources: ${JSON.stringify(resources)}`);

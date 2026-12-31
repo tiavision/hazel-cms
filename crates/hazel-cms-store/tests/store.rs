@@ -981,6 +981,7 @@ async fn auth(store: &dyn Store) {
         prefix: "abcd1234".into(),
         secret_hash: "hash".into(),
         scopes: vec!["read:drafts".into()],
+        user_id: Some(a.id.clone()),
         created_by: a.id.clone(),
         created_at: "2026-01-01T00:00:00.000Z".into(),
         last_used_at: None,

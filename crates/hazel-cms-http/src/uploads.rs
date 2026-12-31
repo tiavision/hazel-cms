@@ -96,6 +96,7 @@ impl Uploads {
 /// Forgets the uploads that nobody goes on with, and what had come of them.
 pub fn forget_idle_uploads(state: &AppState) {
     state.uploads().forget_idle();
+    state.mcp_uploads().forget_old();
 }
 
 /// A file that is to come in parts.

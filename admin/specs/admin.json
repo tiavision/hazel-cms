@@ -6386,6 +6386,13 @@
               "type": "string"
             }
           },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user it acts for: it has their role, and reaches the spaces they are in. Null for a key of nobody's."
+          },
           "created_by": {
             "type": "string"
           },
@@ -6423,7 +6430,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media),\n`write:<collection>`, `draft:*` or `draft:<collection>` (save drafts, but neither publish nor delete), or\n`manage:models`.",
+            "description": "`read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media),\n`write:<collection>`, `draft:*`, `draft:<collection>` or `draft:media` (save drafts and add files, but neither publish\nnor delete), or `manage:models`.",
             "minItems": 1
           }
         },

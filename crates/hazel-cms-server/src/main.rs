@@ -76,10 +76,14 @@ enum ApiKeyCommand {
     Create {
         #[arg(long)]
         name: String,
-        /// read:public, read:drafts, write:*, write:media, write:<collection>, draft:* or draft:<collection> (drafts only: no
-        /// publishing, no deleting), or manage:models. Repeat for several.
+        /// read:public, read:drafts, write:*, write:media, write:<collection>, draft:*, draft:media or draft:<collection> (drafts and
+        /// new files only: no publishing, no deleting), or manage:models. Repeat for several.
         #[arg(long = "scope", required = true)]
         scopes: Vec<String>,
+        /// Make a key that acts for this person (email address or user id), such as for their AI agent. It reaches
+        /// their personal space and the shared spaces they are in, and does nothing that they may not do.
+        #[arg(long)]
+        user: Option<String>,
     },
 }
 
@@ -185,9 +189,12 @@ async fn main() -> anyhow::Result<()> {
             eprintln!("Reindexed {n} entries");
             Ok(())
         }
-        Command::ApiKey(ApiKeyCommand::Create { name, scopes }) => {
+        Command::ApiKey(ApiKeyCommand::Create { name, scopes, user }) => {
             let cms = hazel_cms::Cms::builder().config(&config.cms).build().await?;
-            let (id, key) = cms.create_api_key(&name, scopes).await?;
+            let (id, key) = match user {
+                Some(user) => cms.create_personal_api_key(&user, &name, scopes).await?,
+                None => cms.create_api_key(&name, scopes).await?,
+            };
             eprintln!("Created API key {id}. It is shown only now:");
             println!("{key}");
             Ok(())

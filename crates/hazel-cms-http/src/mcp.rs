@@ -11,8 +11,12 @@
 //! for drafts; everyone else reads published content through the public API. So nothing is
 //! visible here that the caller could not read there.
 //!
-//! The tools that write ([`write`]) exist with [`AppState::mcp_write_drafts`] only.
+//! The tools that write ([`write`]) exist with [`AppState::mcp_write_drafts`] only. [`upload`] takes files.
+//!
+//! What is kept in spaces is read and written through the admin API only: a tool's `space` is sent along as `?space=`,
+//! and the API decides whether the caller is in it.
 
+pub(crate) mod upload;
 mod write;
 
 use axum::body::Body;
@@ -46,11 +50,24 @@ to see drafts can pass `drafts: true`.";
 
 /// The instructions of this server. They are the same for every caller, as they may be cached for all.
 fn instructions(state: &AppState) -> String {
-    if state.mcp_write_drafts() {
-        format!("{INSTRUCTIONS} {}", write::INSTRUCTIONS)
-    } else {
-        INSTRUCTIONS.to_owned()
+    let mut out = INSTRUCTIONS.to_owned();
+    if has_shared_spaces(state) {
+        out.push_str(
+            " Some collections are kept in spaces, each with pages and files of its own: `list_spaces` names \
+the caller's, and the other tools take the id as `space`. Without it, such a collection is the caller's personal one. \
+In a space, drafts are always included for those who may edit there.",
+        );
     }
+    if state.mcp_write_drafts() {
+        out.push(' ');
+        out.push_str(write::INSTRUCTIONS);
+    }
+    out
+}
+
+/// Whether there are collections that people share in spaces.
+fn has_shared_spaces(state: &AppState) -> bool {
+    state.models().iter().any(|m| m.spaces)
 }
 
 fn all_versions() -> Vec<&'static str> {
@@ -133,6 +150,15 @@ struct Ctx {
     /// The language a tool call asked for: sent as `locale` (with `fallback=true`) on every
     /// API call it makes.
     locale: Option<String>,
+    /// The space a tool call is about: sent as `space` on every call to the admin API that takes one.
+    space: Option<String>,
+}
+
+/// The routes of the admin API that take `?space=`, and that tools call.
+fn takes_space(path: &str) -> bool {
+    ["/admin/api/collections/", "/admin/api/search", "/admin/api/media"]
+        .iter()
+        .any(|p| path.starts_with(p))
 }
 
 /// An API call that failed: its status and message.
@@ -166,10 +192,34 @@ impl Ctx {
         body: Option<Value>,
         rev: Option<i64>,
     ) -> Result<Value, ApiFail> {
+        let json = body.as_ref().map(|_| HeaderValue::from_static("application/json"));
+        let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+        self.send(method, path, json, body, rev).await
+    }
+
+    /// [`Ctx::request`] with a body of any kind.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        content_type: Option<HeaderValue>,
+        body: Body,
+        rev: Option<i64>,
+    ) -> Result<Value, ApiFail> {
+        let uri = match &self.space {
+            Some(s) if takes_space(path) => {
+                format!(
+                    "{path}{}space={}",
+                    if path.contains('?') { '&' } else { '?' },
+                    segment(s)
+                )
+            }
+            _ => path.to_owned(),
+        };
         let mut req = http::Request::builder()
             .method(method)
-            .uri(path)
-            .body(body.as_ref().map_or_else(Body::empty, |b| Body::from(b.to_string())))
+            .uri(uri)
+            .body(body)
             .expect("a valid request");
         let mut headers = self.headers.clone();
         for h in [
@@ -180,8 +230,8 @@ impl Ctx {
         ] {
             headers.remove(h);
         }
-        if body.is_some() {
-            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        if let Some(t) = content_type {
+            headers.insert(header::CONTENT_TYPE, t);
         }
         if let Some(rev) = rev {
             headers.insert(header::IF_MATCH, HeaderValue::from(rev));
@@ -236,6 +286,7 @@ async fn reader(
         reader: Reader::Public,
         writes: false,
         locale: None,
+        space: None,
     };
     let has_bearer = headers.contains_key(header::AUTHORIZATION);
     match probe.get("/admin/api/me").await {
@@ -254,7 +305,7 @@ async fn reader(
             let writes = if me["via"] == "api_key" {
                 scopes
                     .iter()
-                    .any(|s| (s.starts_with("write:") && *s != "write:media") || s.starts_with("draft:"))
+                    .any(|s| (s.starts_with("write:") || s.starts_with("draft:")) && !s.ends_with(":media"))
             } else {
                 match me["role"].as_str() {
                     None => false,
@@ -417,6 +468,7 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
         extensions: parts.extensions,
         reader,
         locale: None,
+        space: None,
     };
     let result = match method.as_str() {
         "server/discover" => Ok(json!({
@@ -435,7 +487,7 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
             }))
         }
         "ping" if !modern => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools(&ctx.state.locales(), ctx.writes) })),
+        "tools/list" => Ok(json!({ "tools": tools(&ctx.state, ctx.writes) })),
         "tools/call" => call_tool(&ctx, &params).await,
         "resources/list" => list_resources(&ctx, &params).await,
         "resources/templates/list" => Ok(json!({ "resourceTemplates": [{
@@ -570,7 +622,8 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
 
 /// The tools, with a `locale` argument on those that read content when languages are configured.
 /// The tools that write are left out unless `writes`.
-fn tools(locales: &[String], writes: bool) -> Vec<Value> {
+fn tools(state: &AppState, writes: bool) -> Vec<Value> {
+    let locales = &*state.locales();
     let mut list = base_tools();
     if !locales.is_empty() {
         for t in list
@@ -589,6 +642,25 @@ fn tools(locales: &[String], writes: bool) -> Vec<Value> {
     }
     if writes {
         list.extend(write::tools(locales));
+    }
+    if has_shared_spaces(state) {
+        for t in list
+            .iter_mut()
+            .filter(|t| !matches!(t["name"].as_str(), Some("list_models" | "describe_model")))
+        {
+            t["inputSchema"]["properties"]["space"] = json!({
+                "type": "string",
+                "minLength": 1,
+                "description": "The id of a space (see list_spaces), for collections kept in spaces. Default: the caller's personal one.",
+            });
+        }
+        list.push(tool(
+            "list_spaces",
+            "List spaces",
+            "The spaces the caller is in, with their role in each: `home` is their personal one, the others are shared. `owner` and `editor` may write there, `viewer` reads what is published.",
+            json!({}),
+            &[],
+        ));
     }
     list
 }
@@ -688,7 +760,7 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
         Some(Value::Object(a)) => a.clone(),
         Some(_) => return Err(RpcError::invalid_params("`arguments` must be an object")),
     };
-    let known = tools(&ctx.state.locales(), ctx.state.mcp_write_drafts());
+    let known = tools(&ctx.state, ctx.state.mcp_write_drafts());
     let Some(def) = known.iter().find(|t| t["name"] == name) else {
         return Err(RpcError::invalid_params(format!("no tool `{name}`")));
     };
@@ -705,13 +777,19 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
     }
     let mut local = ctx.clone();
     local.locale = args.get("locale").and_then(Value::as_str).map(str::to_owned);
+    local.space = arg(&args, "space").map(str::to_owned);
     let ctx = &local;
+    if ctx.space.is_some() && ctx.reader != Reader::Drafts {
+        return Ok(tool_error(IN_SPACES.into()));
+    }
     let out = match name {
         "search" => search(ctx, &args).await,
         "get_page" => get_page(ctx, &args).await,
         "tree" => tree(ctx, &args, false).await,
         "list_children" => tree(ctx, &args, true).await,
         "backlinks" => backlinks(ctx, &args).await,
+        "list_spaces" => list_spaces(ctx).await,
+        "upload_file" => upload::upload_file(ctx, &args).await,
         "list_models" => Ok(list_models(ctx).await),
         "describe_model" => describe_model(ctx, &args).await,
         "create_page" => write::create_page(ctx, &args).await,
@@ -728,6 +806,8 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
         Err(ToolFail(m)) => tool_error(m),
     })
 }
+
+const IN_SPACES: &str = "not allowed: spaces are for people, and for API keys made for one person";
 
 fn tool_error(message: String) -> Value {
     json!({ "content": [{ "type": "text", "text": message }], "isError": true })
@@ -751,6 +831,11 @@ fn enc(s: &str) -> String {
     out
 }
 
+/// A path segment; unlike [`enc`], which keeps `/`.
+fn segment(s: &str) -> String {
+    enc(s).replace('/', "%2F")
+}
+
 /// Whether to read drafts: asked for, and allowed.
 fn wants_drafts(ctx: &Ctx, args: &Map<String, Value>) -> Result<bool, ToolFail> {
     let asked = args.get("drafts").and_then(Value::as_bool).unwrap_or(false);
@@ -760,6 +845,12 @@ fn wants_drafts(ctx: &Ctx, args: &Map<String, Value>) -> Result<bool, ToolFail> 
         ));
     }
     Ok(asked)
+}
+
+/// Whether to read a model through the admin API: drafts are wanted, or it is kept in spaces, which the public API
+/// knows nothing of. There the API decides who sees drafts.
+fn through_admin(ctx: &Ctx, args: &Map<String, Value>, m: &Model) -> Result<bool, ToolFail> {
+    Ok(wants_drafts(ctx, args)? || m.is_scoped())
 }
 
 /// The model a tool is about: `collection`, else the first tree (or the only model).
@@ -775,6 +866,7 @@ fn model_of(ctx: &Ctx, args: &Map<String, Value>) -> Result<std::sync::Arc<Model
         None => models
             .iter()
             .filter(visible)
+            .filter(|m| ctx.space.is_none() || m.is_scoped())
             .find(|m| m.is_tree())
             .cloned()
             .ok_or_else(|| ToolFail("give a `collection` (see list_models)".into())),
@@ -782,7 +874,11 @@ fn model_of(ctx: &Ctx, args: &Map<String, Value>) -> Result<std::sync::Arc<Model
 }
 
 async fn search(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
-    let drafts = wants_drafts(ctx, args)?;
+    // The public API knows nothing of spaces.
+    let kept_in_spaces = ctx.space.is_some()
+        || (ctx.reader == Reader::Drafts
+            && arg(args, "collection").is_some_and(|c| ctx.state.models().get(c).is_some_and(|m| m.is_scoped())));
+    let drafts = wants_drafts(ctx, args)? || kept_in_spaces;
     let q = arg(args, "query").unwrap_or("");
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10);
     let mut path = format!(
@@ -853,8 +949,8 @@ async fn page_id(ctx: &Ctx, m: &Model, args: &Map<String, Value>, drafts: bool) 
 }
 
 async fn get_page(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
-    let drafts = wants_drafts(ctx, args)?;
     let m = model_of(ctx, args)?;
+    let drafts = through_admin(ctx, args, &m)?;
     let e = if m.is_singleton() {
         if drafts {
             ctx.get(&format!("/admin/api/singletons/{}", enc(&m.name))).await?
@@ -1000,8 +1096,8 @@ fn page_markdown(m: &Model, e: &Value) -> String {
 }
 
 async fn tree(ctx: &Ctx, args: &Map<String, Value>, children: bool) -> ToolOut {
-    let drafts = wants_drafts(ctx, args)?;
     let m = model_of(ctx, args)?;
+    let drafts = through_admin(ctx, args, &m)?;
     if !m.is_tree() {
         return Err(ToolFail(format!("{} is not a page tree", m.name)));
     }
@@ -1063,8 +1159,8 @@ async fn tree(ctx: &Ctx, args: &Map<String, Value>, children: bool) -> ToolOut {
 }
 
 async fn backlinks(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
-    let drafts = wants_drafts(ctx, args)?;
     let m = model_of(ctx, args)?;
+    let drafts = through_admin(ctx, args, &m)?;
     let id = page_id(ctx, &m, args, drafts).await?;
     let path = if drafts {
         format!("/admin/api/collections/{}/entries/{}/backlinks", enc(&m.name), enc(&id))
@@ -1114,6 +1210,28 @@ fn kind_word(k: &FieldKind) -> String {
     }
 }
 
+async fn list_spaces(ctx: &Ctx) -> ToolOut {
+    if ctx.reader != Reader::Drafts {
+        return Err(ToolFail(IN_SPACES.into()));
+    }
+    let r = ctx.get("/admin/api/spaces").await?;
+    let mut text = String::new();
+    let mut items = Vec::new();
+    for s in r["items"].as_array().into_iter().flatten() {
+        let name = match s["personal"] == true {
+            true => "Personal space",
+            false => s["name"].as_str().unwrap_or_default(),
+        };
+        text.push_str(&format!(
+            "- {name} (id {}, {})\n",
+            s["id"].as_str().unwrap_or_default(),
+            s["role"].as_str().unwrap_or_default(),
+        ));
+        items.push(json!({ "id": s["id"], "name": name, "personal": s["personal"], "role": s["role"] }));
+    }
+    Ok((text.trim_end().to_owned(), json!({ "items": items })))
+}
+
 async fn list_models(ctx: &Ctx) -> (String, Value) {
     let models = readable_models(ctx).await;
     let mut text = String::new();
@@ -1127,7 +1245,14 @@ async fn list_models(ctx: &Ctx) -> (String, Value) {
             m.label,
             fields.join(", ")
         ));
-        items.push(json!({ "name": m.name, "label": m.label, "kind": m.kind.as_str(), "fields": fields }));
+        let mut item = json!({ "name": m.name, "label": m.label, "kind": m.kind.as_str(), "fields": fields });
+        if m.is_scoped() {
+            let kept = if m.spaces { "every space" } else { "personal spaces" };
+            text.truncate(text.trim_end().len());
+            text.push_str(&format!(" (kept in {kept})\n"));
+            item["kept_in"] = json!(if m.spaces { "spaces" } else { "personal" });
+        }
+        items.push(item);
     }
     if models.is_empty() {
         text = "No collections can be read.".into();
