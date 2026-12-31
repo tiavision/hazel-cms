@@ -24,11 +24,15 @@ enum Who {
     NonMember,
     Admin,
     Key,
+    /// A key for drafts that acts for an editor of the space.
+    EditorsKey,
 }
 
 use Who::*;
 
-const EVERYONE: &[Who] = &[Anonymous, NoRole, Owner, Editor, Viewer, NonMember, Admin, Key];
+const EVERYONE: &[Who] = &[
+    Anonymous, NoRole, Owner, Editor, Viewer, NonMember, Admin, Key, EditorsKey,
+];
 
 const WIKI: &str = "
 kind: tree
@@ -50,10 +54,11 @@ struct Fixture {
     media: String,
     trashed: String,
     key: String,
+    editors_key: String,
     _dir: tempfile::TempDir,
 }
 
-fn headers(who: Who, key: &str) -> Vec<(&'static str, String)> {
+fn headers(who: Who, key: &str, editors_key: &str) -> Vec<(&'static str, String)> {
     let person = |user: &str, role: &str| vec![("x-test-user", user.to_owned()), ("x-test-role", role.to_owned())];
     match who {
         Anonymous => vec![("x-test-anonymous", "1".into())],
@@ -64,11 +69,12 @@ fn headers(who: Who, key: &str) -> Vec<(&'static str, String)> {
         NonMember => person("other", "editor"),
         Admin => person("admin", "admin"),
         Key => vec![("authorization", format!("Bearer {key}"))],
+        EditorsKey => vec![("authorization", format!("Bearer {editors_key}"))],
     }
 }
 
 async fn call(f: &Fixture, who: Who, method: Method, uri: &str, body: Option<Value>) -> Res {
-    let h = headers(who, &f.key);
+    let h = headers(who, &f.key, &f.editors_key);
     let mut h: Vec<(&str, &str)> = h.iter().map(|(k, v)| (*k, v.as_str())).collect();
     if method == Method::PATCH || uri.contains("/restore") || uri.contains("/publish") {
         h.push(("if-match", "1"));
@@ -93,11 +99,26 @@ async fn fixture() -> Fixture {
         ("editor", hazel_cms::SpaceRole::Editor),
         ("viewer", hazel_cms::SpaceRole::Viewer),
         ("nobody", hazel_cms::SpaceRole::Owner),
+        ("principal", hazel_cms::SpaceRole::Editor),
     ] {
         cms.add_space_member(&space, user, None, role, "test").await.unwrap();
     }
     let (_, key) = cms
         .create_api_key("k", vec!["read:drafts".into(), "write:*".into()])
+        .await
+        .unwrap();
+    // Someone with a row in the role table, which is what a key can act for.
+    let who = limited(&app, "principal", "viewer", &["wiki"]).await;
+    send(&app, Method::GET, "/admin/api/me", None, &who).await;
+    let users = get(&app, "/admin/api/users").await.body;
+    let row = users["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["subject"] == "principal");
+    let row = row.unwrap()["id"].as_str().unwrap();
+    let (_, editors_key) = cms
+        .create_personal_api_key(row, "agent", vec!["draft:*".into()])
         .await
         .unwrap();
     let owner = [("x-test-user", "owner"), ("x-test-role", "viewer")];
@@ -145,6 +166,7 @@ async fn fixture() -> Fixture {
         app,
         space,
         key,
+        editors_key,
         _dir: dir,
     }
 }
@@ -163,8 +185,10 @@ fn cases() -> Vec<Case> {
         body,
         allowed,
     };
-    const READ: &[Who] = &[Owner, Editor, Viewer];
+    const READ: &[Who] = &[Owner, Editor, Viewer, EditorsKey];
     const WRITE: &[Who] = &[Owner, Editor];
+    // What an agent does, too: it saves drafts and adds files.
+    const DRAFT: &[Who] = &[Owner, Editor, EditorsKey];
     const OWN: &[Who] = &[Owner];
     let title = || Some(json!({ "data": { "title": "New" } }));
     vec![
@@ -228,7 +252,7 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/spaces/{space}/collections/wiki/entries",
             title(),
-            WRITE,
+            DRAFT,
         ),
         c(
             Method::GET,
@@ -252,7 +276,7 @@ fn cases() -> Vec<Case> {
             Method::PATCH,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}",
             title(),
-            WRITE,
+            DRAFT,
         ),
         c(
             Method::DELETE,
@@ -295,7 +319,7 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/translations",
             Some(json!({ "locale": "de" })),
-            WRITE,
+            DRAFT,
         ),
         c(
             Method::GET,
@@ -313,7 +337,7 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/revisions/1/restore",
             None,
-            WRITE,
+            DRAFT,
         ),
         // Nobody who may not edit gets as far as being told that this is a WebSocket.
         c(
@@ -384,37 +408,37 @@ fn cases() -> Vec<Case> {
         c(Method::GET, "/admin/api/events?space={space}", None, READ),
         c(Method::GET, "/admin/api/media?space={space}", None, READ),
         // JSON is not an upload (400), but only after the permission check.
-        c(Method::POST, "/admin/api/media?space={space}", Some(json!({})), WRITE),
+        c(Method::POST, "/admin/api/media?space={space}", Some(json!({})), DRAFT),
         // (one nobody began is a 404, but only after the permission check)
         c(
             Method::POST,
             "/admin/api/media/uploads?space={space}",
             Some(json!({})),
-            WRITE,
+            DRAFT,
         ),
         c(
             Method::GET,
             "/admin/api/media/uploads/{upload}?space={space}",
             None,
-            WRITE,
+            DRAFT,
         ),
         c(
             Method::PATCH,
             "/admin/api/media/uploads/{upload}?space={space}",
             None,
-            WRITE,
+            DRAFT,
         ),
         c(
             Method::DELETE,
             "/admin/api/media/uploads/{upload}?space={space}",
             None,
-            WRITE,
+            DRAFT,
         ),
         c(
             Method::POST,
             "/admin/api/media/uploads/{upload}/finish?space={space}",
             None,
-            WRITE,
+            DRAFT,
         ),
         c(Method::GET, "/admin/api/media/{media}", None, READ),
         c(Method::GET, "/admin/api/media/{media}/usage", None, READ),
@@ -462,7 +486,7 @@ async fn check(case: Case) -> Vec<String> {
             .replace("{trashed}", &f.trashed);
         let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
         let by_id = case.path.contains("/media/") && !case.path.contains("/media/uploads");
-        let member = matches!(who, Owner | Editor | Viewer);
+        let member = matches!(who, Owner | Editor | Viewer | EditorsKey);
         let expected = if case.allowed.contains(&who) {
             None
         } else if case.path.starts_with("/media/") {

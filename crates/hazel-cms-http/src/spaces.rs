@@ -57,13 +57,24 @@ fn no_space() -> ApiError {
 }
 
 fn person(access: &Access) -> Result<(), ApiError> {
-    if access.via == Via::ApiKey {
+    if !access.is_person() {
         return Err(ApiError::forbidden(
             "personal",
-            "spaces are for signed-in people; an API key cannot reach them",
+            "spaces are for people; an API key reaches them only if it was made for one person",
         ));
     }
     access.require(Action::ReadModels)
+}
+
+/// What is about a space itself and its members, not what is in it, is up to people.
+fn signed_in(access: &Access) -> Result<(), ApiError> {
+    if access.via == Via::ApiKey {
+        return Err(ApiError::forbidden(
+            "personal",
+            "spaces and their members are managed by signed-in people, not with an API key",
+        ));
+    }
+    person(access)
 }
 
 impl Access {
@@ -151,7 +162,8 @@ async fn as_member(state: &AppState, access: &Access, space: &Space) -> Result<O
         return Ok(None);
     };
     // The other members see people by the name they had when they were last here.
-    if let Some(name) = access.name.as_deref()
+    if access.via != Via::ApiKey
+        && let Some(name) = access.name.as_deref()
         && member.name.as_deref() != Some(name)
     {
         state.store().set_member_name(&access.id, name).await?;
@@ -672,7 +684,7 @@ fn flag(query: Option<&str>, name: &str) -> Result<bool, ApiError> {
 /// A shared space as the caller has it: their role, or `None` for an admin who is not in it. A
 /// 404 for everyone else.
 async fn shared(state: &AppState, access: &Access, id: &str) -> Result<(Space, Option<SpaceRole>), ApiError> {
-    person(access)?;
+    signed_in(access)?;
     if id == HOME_SPACE {
         return Err(ApiError::forbidden(
             "personal",
@@ -748,7 +760,7 @@ pub async fn list_spaces(
 }
 
 fn may_create(state: &AppState, access: &Access) -> bool {
-    state.models().iter().any(|m| m.spaces) && access.has_role(state.space_creators())
+    access.via != Via::ApiKey && state.models().iter().any(|m| m.spaces) && access.has_role(state.space_creators())
 }
 
 /// Create a shared space. The caller becomes its owner.
@@ -775,7 +787,7 @@ pub async fn create_space(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
-    person(&access)?;
+    signed_in(&access)?;
     if !access.has_role(state.space_creators()) {
         return Err(ApiError::forbidden(
             "forbidden",
@@ -811,7 +823,7 @@ pub async fn get_space(
     access: Access,
     Path(id): Path<String>,
 ) -> Result<Json<SpaceBody>, ApiError> {
-    person(&access)?;
+    signed_in(&access)?;
     if id == HOME_SPACE {
         return Ok(Json(home_body()));
     }

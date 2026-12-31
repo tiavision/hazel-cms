@@ -343,38 +343,38 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/media",
             Some(json!({})),
-            &[Admin, Editor, EditorSettingsOnly, Author],
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyDrafts],
         ),
         // (one nobody began is a 404, but only after the permission check)
         c(
             Method::POST,
             "/admin/api/media/uploads",
             Some(json!({})),
-            &[Admin, Editor, EditorSettingsOnly, Author],
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyDrafts],
         ),
         c(
             Method::GET,
             "/admin/api/media/uploads/{upload}",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author],
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyDrafts],
         ),
         c(
             Method::PATCH,
             "/admin/api/media/uploads/{upload}",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author],
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyDrafts],
         ),
         c(
             Method::DELETE,
             "/admin/api/media/uploads/{upload}",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author],
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyDrafts],
         ),
         c(
             Method::POST,
             "/admin/api/media/uploads/{upload}/finish",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author],
+            &[Admin, Editor, EditorSettingsOnly, Author, KeyDrafts],
         ),
         c(Method::GET, "/admin/api/media/{media}", None, media_readers),
         c(Method::GET, "/admin/api/media/{media}/usage", None, media_readers),
@@ -1023,7 +1023,7 @@ async fn a_key_for_drafts_changes_nothing_readers_see() {
     for (scopes, status) in [
         (json!(["draft:pages"]), StatusCode::CREATED),
         (json!(["draft:nope"]), StatusCode::UNPROCESSABLE_ENTITY),
-        (json!(["draft:media"]), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!(["draft:media"]), StatusCode::CREATED),
     ] {
         let r = post(&f.app, "/admin/api/api-keys", json!({ "name": "k", "scopes": scopes })).await;
         assert_eq!(r.status, status, "{}", r.body);

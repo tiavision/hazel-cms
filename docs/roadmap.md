@@ -297,7 +297,7 @@ is published is for the people of the space or, page by page, for everyone (`x-c
 pages"). An app that does not want to bother people with publishing does it for them.
 
 Left for later: public spaces, public links that expire or can be replaced, publishing a page with those below it, links between spaces, moving pages to another space (exporting and
-importing copies them), API keys and webhooks for spaces, invitation links.
+importing copies them), webhooks for spaces, invitation links.
 
 ## Trash
 

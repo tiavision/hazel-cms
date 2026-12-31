@@ -240,7 +240,12 @@ pub fn router(state: AppState) -> Router {
             post(admin::unpublish_singleton),
         );
     let router = if state.mcp_enabled() {
-        router.route("/mcp", post(mcp::post).get(mcp::not_allowed).delete(mcp::not_allowed))
+        let router = router.route("/mcp", post(mcp::post).get(mcp::not_allowed).delete(mcp::not_allowed));
+        if state.mcp_write_drafts() {
+            router.route("/mcp/uploads/{ticket}", put(mcp::upload::receive))
+        } else {
+            router
+        }
     } else {
         router
     };

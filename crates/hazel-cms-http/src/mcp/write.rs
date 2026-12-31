@@ -10,22 +10,26 @@
 use http::Method;
 use serde_json::{Map, Value, json};
 
-use super::{ApiFail, Ctx, ToolFail, ToolOut, arg, enc, model_of, page_id};
+use super::{ApiFail, Ctx, ToolFail, ToolOut, arg, enc, model_of, page_id, segment};
 use hazel_cms_core::Model;
 
 pub(super) const INSTRUCTIONS: &str = "If `create_page` and `update_page` are among the tools, you can write, too. \
 Everything you write is a draft: readers see it once a person publishes it, so tell the person what is waiting and \
 give them its `edit_url`. Read a page with `get_page` and `drafts: true` before you change it, and pass its `rev`. \
 For a small change to a long text use `edits` instead of sending the whole text. Link to other pages with \
-`[text](entry:<id>)`, or `[[Page title]]`.";
+`[text](entry:<id>)`, or `[[Page title]]`. For a picture or another file, call `upload_file` and put the Markdown it \
+answers into the page.";
 
 const MAX_EDITS: usize = 100;
 
 pub(super) fn is_write(tool: &str) -> bool {
-    matches!(tool, "create_page" | "update_page" | "start_translation")
+    matches!(
+        tool,
+        "create_page" | "update_page" | "start_translation" | "upload_file"
+    )
 }
 
-fn tool(name: &str, title: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+pub(super) fn tool(name: &str, title: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     let mut t = super::tool(name, title, description, properties, required);
     // An update replaces what the draft said; the other two only add.
     let update = name == "update_page";
@@ -110,12 +114,8 @@ pub(super) fn tools(locales: &[String]) -> Vec<Value> {
             &["collection", "locale"],
         ));
     }
+    list.push(super::upload::tool());
     list
-}
-
-/// A path segment; unlike [`enc`], which keeps `/`.
-fn segment(s: &str) -> String {
-    enc(s).replace('/', "%2F")
 }
 
 fn entries(m: &Model) -> String {
@@ -363,6 +363,9 @@ fn saved(ctx: &Ctx, m: &Model, e: &Value, what: &str) -> (String, Value) {
         .unwrap_or(&m.label);
     let id = e["id"].as_str().unwrap_or_default();
     let mut out = json!({ "title": title });
+    if let Some(s) = &ctx.space {
+        out["space"] = json!(s);
+    }
     for k in [
         "id",
         "collection",
@@ -388,12 +391,16 @@ fn saved(ctx: &Ctx, m: &Model, e: &Value, what: &str) -> (String, Value) {
     }
     text.push_str(&format!("- rev: {}\n", e["rev"]));
     if ctx.state.admin_ui() {
-        let locale = e["locale"]
-            .as_str()
-            .map(|l| format!("?locale={}", enc(l)))
-            .unwrap_or_default();
+        let locale = e["locale"].as_str().map(|l| format!("locale={}", enc(l)));
+        let space = ctx.space.as_ref().map(|s| format!("space={}", segment(s)));
+        let query: Vec<String> = locale.into_iter().chain(space).collect();
+        let query = if query.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", query.join("&"))
+        };
         let origin = ctx.state.public_url().unwrap_or_default().trim_end_matches('/');
-        let path = format!("/admin/c/{}/{}{locale}", segment(&m.name), segment(id));
+        let path = format!("/admin/c/{}/{}{query}", segment(&m.name), segment(id));
         let url = format!("{origin}{}", ctx.state.url(&path));
         text.push_str(&format!("- edit_url: {url}\n"));
         out["edit_url"] = json!(url);

@@ -101,6 +101,7 @@ struct Inner {
     webhook_wake: crate::webhooks::Wake,
     live: crate::live::Live,
     uploads: crate::uploads::Uploads,
+    mcp_uploads: crate::mcp::upload::Tickets,
     recent_events: Arc<crate::events::Recent>,
 }
 
@@ -248,6 +249,7 @@ impl AppState {
             webhook_wake: Default::default(),
             live: Default::default(),
             uploads: Default::default(),
+            mcp_uploads: Default::default(),
             recent_events: Default::default(),
         })))
     }
@@ -299,6 +301,10 @@ impl AppState {
     /// Where media bytes are stored; `None` when the CMS has no media storage.
     pub fn blobs(&self) -> Option<&Arc<dyn hazel_cms_store::BlobStore>> {
         self.0.blobs.as_ref()
+    }
+
+    pub(crate) fn mcp_uploads(&self) -> &crate::mcp::upload::Tickets {
+        &self.0.mcp_uploads
     }
 
     pub(crate) fn uploads(&self) -> &crate::uploads::Uploads {

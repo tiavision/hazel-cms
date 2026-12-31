@@ -119,6 +119,9 @@ pub struct ApiKeyBody {
     /// The start of the key, `hazel_<prefix>_…`, to recognise it.
     pub prefix: String,
     pub scopes: Vec<String>,
+    /// The user it acts for: it has their role, and reaches the spaces they are in. Null for a key of nobody's.
+    #[schema(nullable)]
+    pub user_id: Option<String>,
     pub created_by: String,
     pub created_at: String,
     #[schema(nullable)]
@@ -138,8 +141,8 @@ pub struct ApiKeyCreate {
     #[schema(min_length = 1, max_length = 100)]
     pub name: String,
     /// `read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media),
-    /// `write:<collection>`, `draft:*` or `draft:<collection>` (save drafts, but neither publish nor delete), or
-    /// `manage:models`.
+    /// `write:<collection>`, `draft:*`, `draft:<collection>` or `draft:media` (save drafts and add files, but neither publish
+    /// nor delete), or `manage:models`.
     #[schema(min_items = 1)]
     pub scopes: Vec<String>,
 }
@@ -194,6 +197,7 @@ fn key_body(k: ApiKey) -> ApiKeyBody {
         name: k.name,
         prefix: format!("{}{}_", keys::KEY_START, k.prefix),
         scopes: k.scopes,
+        user_id: k.user_id,
         created_by: k.created_by,
         created_at: k.created_at,
         last_used_at: k.last_used_at,
@@ -360,11 +364,7 @@ pub async fn delete_user(
         .await?
         .ok_or_else(|| ApiError::not_found("no such user"))?;
     // A host's people act under the host's id, everyone else under their user id.
-    let owner = if user.issuer == crate::auth::HOST_ISSUER {
-        &user.subject
-    } else {
-        &user.id
-    };
+    let owner = user.acts_as();
     let held = state.store().person_spaces(owner).await?;
     if !held.blocking.is_empty() {
         return Err(crate::spaces::owns_spaces(&held.blocking));
@@ -407,12 +407,15 @@ pub async fn list_api_keys(State(state): State<AppState>, access: Access) -> Res
     Ok(Json(ApiKeyList { items }))
 }
 
-/// Creates an API key and returns its secret, which is stored only as a hash.
+/// Creates an API key and returns its secret, which is stored only as a hash. With `user`, the id of a user's
+/// row, it acts for that person, and reaches what is in their spaces. No API offers that: an admin has no
+/// business in other people's spaces.
 pub async fn issue_api_key(
     store: &dyn Store,
     models: &Models,
     name: &str,
     scopes: Vec<String>,
+    user: Option<String>,
     created_by: &str,
 ) -> Result<(ApiKey, String), ApiError> {
     let name = name.trim();
@@ -420,7 +423,7 @@ pub async fn issue_api_key(
     if name.is_empty() || name.chars().count() > 100 {
         errors.push(FieldError::new("/name", "give a name of 1 to 100 characters"));
     }
-    if let Err(e) = keys::check_scopes(&scopes, models) {
+    if let Err(e) = keys::check_scopes(&scopes, models, user.is_some()) {
         errors.push(FieldError::new("/scopes", e));
     }
     if !errors.is_empty() {
@@ -433,6 +436,7 @@ pub async fn issue_api_key(
         prefix,
         secret_hash: keys::sha256_hex(&secret),
         scopes,
+        user_id: user,
         created_by: created_by.to_owned(),
         created_at: hazel_cms_core::time::now(),
         last_used_at: None,
@@ -471,6 +475,7 @@ pub async fn create_api_key(
         &state.models(),
         &body.name,
         body.scopes,
+        None,
         &access.id,
     )
     .await?;

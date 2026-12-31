@@ -406,6 +406,13 @@ pub struct LoginState {
     pub created_at: String,
 }
 
+impl User {
+    /// The id this person acts under: a host's people have the host's id, everyone else their user id.
+    pub fn acts_as(&self) -> &str {
+        if self.issuer == "host" { &self.subject } else { &self.id }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApiKey {
     pub id: String,
@@ -413,6 +420,8 @@ pub struct ApiKey {
     pub prefix: String,
     pub secret_hash: String,
     pub scopes: Vec<String>,
+    /// The user (their row's id) it acts for, if any.
+    pub user_id: Option<String>,
     pub created_by: String,
     pub created_at: String,
     pub last_used_at: Option<String>,

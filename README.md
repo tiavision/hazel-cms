@@ -112,16 +112,29 @@ way in: any role will do, and what someone may do there depends on the space.
 
 **API keys** (`Authorization: Bearer hazel_…`, only a hash is stored) carry scopes:
 `read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing),
-`draft:*` or `draft:<collection>`, `write:media`, and `manage:models` to create and change [content types](#content-types-in-the-admin-api).
+`draft:*` or `draft:<collection>`, `write:media`, `draft:media`, and `manage:models` to create and change [content types](#content-types-in-the-admin-api).
 Keys never manage users, keys or the audit log. Create them with the CLI, `Cms::create_api_key`,
 or `POST /admin/api/api-keys`. Set `public_api_key_required = true` to make the public API need
 a key with `read:public`.
 
 A key with `draft:<collection>` is for an AI agent or a script whose work a person looks over. It reads the
-collection with its drafts, creates entries and saves drafts, and that is all: it cannot publish, schedule, delete, use the trash,
-import, or upload files. Nor can it change what readers see in other ways: a draft that is scheduled to be published, and
+collection with its drafts, creates entries and saves drafts, and that is all: it cannot publish, schedule, delete, use the trash
+or import. With `draft:*` or `draft:media` it also uploads files, but does not change or delete any. Nor can it change what readers see in other ways: a draft that is scheduled to be published, and
 the place of a page that is published, are refused (403 `scheduled`, `published`). With several scopes, a key may do
 what any of them allows, so do not give it `write:` for the same collection.
+
+**A key for one person.** A key belongs to nobody, and so it is in no [space](#personal-collections-and-shared-spaces). One made with
+`--user` acts for a person who has signed in before, such as for their AI agent:
+
+```sh
+hazel-cms api-key create --name agent --scope 'draft:*' --user ann@example.com
+```
+
+It reaches that person's personal space and the shared spaces they are in. It may do what its scopes and the person's role, in
+the CMS and in the space, both allow, and loses at once what they lose. What it writes is theirs, and histories show both names:
+"Ann (agent)". It does not manage spaces or their members, and does not edit live. It is made on the server only (or with
+`Cms::create_personal_api_key`), not through the admin API, since an admin has no access to other people's spaces.
+The key works until it is revoked or the person has no role any more: when someone leaves your company, taking away their login is not enough.
 
 | Admin route | |
 |---|---|
@@ -350,8 +363,8 @@ fields:
   caller's own entries. Slugs and paths are unique per person, so everyone can have a `home`.
 - Nobody else gets them, admins included: not by id, in lists, search, backlinks, live events, the
   audit log, webhooks, `Cms::subscribe`, `hazel-cms export` or MCP. (They export and import them
-  [themselves](#export-and-import-as-a-zip-archive).) An API key belongs to nobody, so
-  it gets 403 `personal`, and so does MCP called with a key. They are not encrypted: whoever can
+  [themselves](#export-and-import-as-a-zip-archive).) An API key gets 403 `personal`, also over MCP, unless it is
+  [one for that person](#sign-in-roles-and-api-keys). They are not encrypted: whoever can
   read the database file can read them.
 - Everyone with a role can write in their own, viewers included; a user limited to some collections needs
   the model's name in that list.
@@ -893,7 +906,7 @@ region = "eu-central-1"
   typing into it. The days are for texts that are open somewhere and not saved yet. Leave it off if anything outside
   the CMS links to its files. In Rust: `CmsBuilder::delete_unused_media_after`.
 - **Roles.** Admins and editors manage every file. Authors upload, and edit or delete only
-  their own uploads. Viewers only look. API keys need `write:media` (or `write:*`) to upload.
+  their own uploads. Viewers only look. API keys need `write:media` (or `write:*`), or to upload only, `draft:media` (or `draft:*`).
 - **Collection limits.** Someone limited to some collections sees, in the library and by URL, the files
   that entries of those collections use (in a draft or a published copy), and their own uploads. Any other
   file is a 404 for them, unless it is public, and a save that names one is refused. The same goes for an
@@ -969,10 +982,18 @@ CMSs get it too: `Cms::builder().mcp(true)`). Point an agent at it to let it rea
   - Nothing goes online this way. There is no tool to publish or delete. A draft that is scheduled, and the place of a page
     that is published, are left to people.
   - `update_page` needs the `rev` the agent has read, so it cannot overwrite what someone changed since.
-  - Shared spaces, settings (singletons) and files cannot be written.
+  - Settings (singletons) cannot be written.
+  - `upload_file` adds a picture or another file. It answers with an address, and the agent sends the file there with a `PUT` request
+    (`curl -T boat.png '<address>'`); a very small file can come with the call, as Base64. The answer has the Markdown to put into
+    the page. An address takes one file within 15 minutes, and needs no key: whoever has it can upload in the caller's name.
+    With an API key, this needs `draft:*` or `draft:media` (or `write:`) next to the scope for the pages.
   - Give an agent a `draft:` key. With a `write:` key it could still publish and delete through the admin API, if it can
     send requests of its own.
   - A caller with a session or the host's sign-in instead of a key sends `X-CMS-Request: 1`, as everywhere in the admin API.
+- **Spaces**: `list_spaces` names the spaces the caller is in, and the other tools take one as `space`; without it, a collection
+  kept in spaces is the caller's personal one. An agent reads and writes there as the person it works for: drafts where they are an owner or
+  editor, and what is published where they are a viewer. That takes the person's own sign-in, or an API key
+  [made for them](#sign-in-roles-and-api-keys).
 - **Protocol**: stateless. Both the current revision (2026-07-28, per-request `_meta`, with the
   `Mcp-Method`/`Mcp-Name` header checks) and the `initialize`-based revisions 2025-03-26 to
   2025-11-25 are served on the same endpoint. No sessions, no GET stream, no server-to-client
