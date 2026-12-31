@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.8.0
 
 - Files are sent in pieces as they are read, not held in memory whole, and a `Range` request gets a part of one: a download that broke
   off can go on.
