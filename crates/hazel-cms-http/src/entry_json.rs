@@ -36,6 +36,7 @@ pub fn admin_entry(model: &Model, e: &Entry) -> Value {
     o.insert("published_at".into(), json!(e.published_at));
     o.insert("publish_at".into(), json!(e.publish_at));
     o.insert("unpublish_at".into(), json!(e.unpublish_at));
+    o.insert("schedule_failed".into(), json!(e.schedule_failed));
     Value::Object(o)
 }
 

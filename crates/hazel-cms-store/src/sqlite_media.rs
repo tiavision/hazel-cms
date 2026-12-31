@@ -102,10 +102,12 @@ pub(crate) async fn list(pool: &SqlitePool, query: &MediaQuery) -> Result<Vec<Me
     }
     q.push(")");
     if let Some(s) = query.search.as_deref().filter(|s| !s.is_empty()) {
-        let pattern = format!("%{}%", like_escape(&s.to_lowercase()));
-        q.push(" AND (lower(filename) LIKE ")
+        let (filename, text) = crate::text::any_case("filename", s);
+        let (alt, _) = crate::text::any_case("alt", s);
+        let pattern = format!("%{}%", like_escape(&text));
+        q.push(format!(" AND ({filename} LIKE "))
             .push_bind(pattern.clone())
-            .push(" ESCAPE '\\' OR lower(alt) LIKE ")
+            .push(format!(" ESCAPE '\\' OR {alt} LIKE "))
             .push_bind(pattern)
             .push(" ESCAPE '\\')");
     }
@@ -224,18 +226,38 @@ pub(crate) async fn uses(pool: &SqlitePool, id: &str) -> Result<Vec<MediaUse>> {
          FROM hazel_entries WHERE data LIKE ?1 ESCAPE '\\' OR published LIKE ?1 ESCAPE '\\' \
          ORDER BY collection, id",
     )
-    .bind(pattern)
+    .bind(&pattern)
     .fetch_all(pool)
     .await?;
-    Ok(rows
+    let mut uses: Vec<MediaUse> = rows
         .into_iter()
         .map(|(collection, id, locale, published)| MediaUse {
             collection,
             id,
             locale,
             published,
+            trashed: false,
+            title: None,
         })
-        .collect())
+        .collect();
+    // What comes back when an entry is restored: its draft, and what was typed into it.
+    let trashed: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT t.collection, t.entry_id, t.locale, t.title FROM hazel_trash t \
+         LEFT JOIN hazel_trash_revisions r ON r.trash_id = t.id AND r.rev = t.rev \
+         WHERE r.data LIKE ?1 ESCAPE '\\' OR t.live_content LIKE ?1 ESCAPE '\\' ORDER BY t.collection, t.id",
+    )
+    .bind(&pattern)
+    .fetch_all(pool)
+    .await?;
+    uses.extend(trashed.into_iter().map(|(collection, id, locale, title)| MediaUse {
+        collection,
+        id,
+        locale,
+        published: false,
+        trashed: true,
+        title,
+    }));
+    Ok(uses)
 }
 
 /// Whether a published entry of `collections` refers to it. Never for a file of a space: an id written
@@ -246,16 +268,57 @@ pub(crate) async fn is_published(pool: &SqlitePool, id: &str, collections: &[&st
     }
     let marks = vec!["?"; collections.len()].join(", ");
     let sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM hazel_entries e WHERE e.published LIKE ? ESCAPE '\\' AND e.collection IN ({marks}) \
+        "SELECT EXISTS (SELECT 1 FROM (SELECT row_id FROM hazel_media_refs WHERE media_id = ? \
+             UNION ALL SELECT row_id FROM hazel_media_refs_due) r CROSS JOIN hazel_entries e ON e.id = r.row_id \
+             WHERE e.published LIKE ? ESCAPE '\\' AND e.collection IN ({marks}) \
              AND (e.is_public OR NOT ? OR instr(e.collection, '~') = 0) \
              AND NOT EXISTS (SELECT 1 FROM hazel_media m WHERE m.id = ? AND m.space IS NOT NULL \
                AND substr(e.collection, instr(e.collection, '~') + 1) <> m.space))"
     );
-    let mut q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(format!("%{}%", like_escape(id)));
+    let mut q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
+        .bind(id.to_ascii_uppercase())
+        .bind(format!("%{}%", like_escape(id)));
     for c in collections {
         q = q.bind(*c);
     }
     Ok(q.bind(to_everyone).bind(id).fetch_one(pool).await? != 0)
+}
+
+/// Whether published copies have changed since [`read_refs`].
+pub(crate) async fn refs_are_due(pool: &SqlitePool) -> Result<bool> {
+    let due: i64 = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM hazel_media_refs_due)")
+        .fetch_one(pool)
+        .await?;
+    Ok(due != 0)
+}
+
+/// Notes the ids that the published copies which changed mention, for some of them. Returns whether there were any. The
+/// triggers of migration 0026 say which.
+pub(crate) async fn read_refs(pool: &SqlitePool) -> Result<bool> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let due: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT d.row_id, e.published FROM hazel_media_refs_due d LEFT JOIN hazel_entries e ON e.id = d.row_id LIMIT 200",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (row, published) in &due {
+        let mut ids = HashSet::new();
+        hazel_cms_core::entry::collect_ids(published.as_deref().unwrap_or(""), &mut ids);
+        let ids: Vec<String> = ids.into_iter().collect();
+        for sql in [
+            "DELETE FROM hazel_media_refs WHERE row_id = ?1 AND ?2 = ?2",
+            "INSERT INTO hazel_media_refs (media_id, row_id) SELECT value, ?1 FROM json_each(?2)",
+            "DELETE FROM hazel_media_refs_due WHERE row_id = ?1 AND ?2 = ?2",
+        ] {
+            sqlx::query(sql)
+                .bind(row)
+                .bind(serde_json::to_string(&ids).expect("strings serialize"))
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(!due.is_empty())
 }
 
 pub(crate) async fn set_image_info(pool: &SqlitePool, hash: &str, info: &MediaImageInfo) -> Result<()> {
@@ -402,4 +465,57 @@ pub(crate) async fn delete_unused(pool: &SqlitePool, found: Unused, before: &str
     }
     tx.commit().await?;
     Ok(gone)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Store;
+
+    /// Whoever writes published copies, and however: the answer is right before they are read, and after.
+    #[tokio::test]
+    async fn files_of_published_entries_are_known_at_once() {
+        let store = crate::SqliteStore::memory().await.unwrap();
+        store.migrate().await.unwrap();
+        let pool = store.pool();
+        let id = "01MB73D0Y9MM251SPX0E3J5F8T";
+        let uses = format!(r#"{{"cover":"{id}"}}"#);
+        let run =
+            |sql: &'static str, bind: String| async move { sqlx::query(sql).bind(bind).execute(pool).await.unwrap() };
+        let public = || async { is_published(pool, id, &["posts"], true).await.unwrap() };
+        let noted = || async {
+            let was_due = read_refs(pool).await.unwrap();
+            assert!(!refs_are_due(pool).await.unwrap());
+            was_due
+        };
+
+        run(
+            "INSERT INTO hazel_entries (id, entry_id, collection, status, data, published, rev, created_by, updated_by, \
+             created_at, updated_at) VALUES ('a', 'a', 'posts', 'published', '{}', ?, 1, 'x', 'x', '', '')",
+            uses.clone(),
+        )
+        .await;
+        assert!(public().await);
+        assert!(noted().await);
+        assert!(public().await);
+        assert!(!is_published(pool, id, &["pages"], true).await.unwrap());
+
+        // What is noted never opens a file that the published copy does not mention any more.
+        run("UPDATE hazel_entries SET published = ?", "{}".into()).await;
+        assert!(!public().await);
+        assert!(noted().await);
+        run("UPDATE hazel_entries SET published = ?", uses.clone()).await;
+        assert!(public().await);
+        assert!(noted().await);
+        // A save of the draft changes nothing here.
+        run("UPDATE hazel_entries SET data = ?", uses).await;
+        assert!(!noted().await);
+        run("DELETE FROM hazel_entries WHERE id = ?", "a".into()).await;
+        assert!(!public().await);
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM hazel_media_refs")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+    }
 }

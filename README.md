@@ -641,7 +641,8 @@ There it is out of every list, tree, search and API, and its address is free for
   has been written anew meanwhile is refused (409 `entry_exists`).
 - It has to fit its content type as it is now, or restoring answers 422 with what does not fit. Fields renamed or removed
   since are taken care of.
-- Files that it uses count as used until it is deleted for good, so `delete_unused_after_days` leaves them alone.
+- Files that it uses count as used until it is deleted for good: they cannot be deleted by hand, and `delete_unused_after_days`
+  leaves them alone.
 - A trashed entry is still in the database. Delete it for good if its content has to be gone. Deleting a space or a person
   deletes what they have in the trash, too.
 
@@ -694,9 +695,10 @@ only; an unknown or expired token is a 403 `invalid_preview`. Only the token's S
 version is published and unpublished (`null` clears one; editors and admins only). The
 background tasks (`Cms::run`) check every 30 seconds and publish the draft as it is then, as the
 user who scheduled it, through the same path as the Publish button: revisions, events, webhooks
-and the audit log. A publish that fails (the draft no longer validates) is logged and dropped.
+and the audit log. A publish that fails (the draft no longer validates, or another entry has taken its slug) is dropped and logged, and the entry says why in
+`schedule_failed` until it is scheduled, published or unpublished again; the admin shows it.
 Publishing or unpublishing by hand clears the matching schedule. Entries carry `publish_at` and
-`unpublish_at`; `?status=scheduled` lists the scheduled ones. A host that does not run the
+`unpublish_at`; `?status=scheduled` lists the scheduled ones, and those whose schedule failed. A host that does not run the
 background tasks can call `Cms::publish_due()` itself. In the admin: "Schedule…" on the form, the
 schedule as badges, a "Scheduled" list filter, and after saving a scheduled draft a reminder that
 this draft is what will go out, with a way to cancel the scheduled publish.
@@ -800,7 +802,7 @@ The `pages` model is a wiki: a tree with Markdown bodies that link to each other
   entries linking to it), or `"all"` above 500.
 - **Export.** `hazel-cms export --out dir` writes each published entry as Markdown with YAML front
   matter: `pages/guides/index.md` for a page with children, `pages/guides/setup.md` for one
-  without, `entry:` links as relative file links, and the media they use under `media/`, linked the same way. The
+  without (one with the slug `index` has a folder, too), `entry:` links as relative file links, and the media they use under `media/`, linked the same way. The
   front matter has a page's place among its siblings as `order`.
 - **Import.** `hazel-cms import --from dir` reads an export back (into another instance, or after
   editing the files with scripts); `--collection pages` reads any folder of Markdown notes, such as

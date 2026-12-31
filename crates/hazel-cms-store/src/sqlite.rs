@@ -26,7 +26,7 @@ const COLUMNS: &str = "hazel_entries.id AS row_id, COALESCE(entry_id, hazel_entr
                        parent_id, \
                        position, path, created_by, updated_by, created_at, updated_at, published_at, published_slug, \
                        published_parent_id, published_path, published_md, page_type, published_page_type, \
-                       publish_at, unpublish_at, schedule_by, is_public";
+                       publish_at, unpublish_at, schedule_by, schedule_failed, is_public";
 
 /// The SQLite implementation of [`Store`].
 #[derive(Debug, Clone)]
@@ -74,6 +74,7 @@ struct Row {
     publish_at: Option<String>,
     unpublish_at: Option<String>,
     schedule_by: Option<String>,
+    schedule_failed: Option<String>,
     is_public: bool,
 }
 
@@ -108,6 +109,8 @@ impl TryFrom<Row> for Entry {
             publish_at: r.publish_at,
             unpublish_at: r.unpublish_at,
             schedule_by: r.schedule_by,
+            // (written by this store only)
+            schedule_failed: r.schedule_failed.and_then(|t| serde_json::from_str(&t).ok()),
             is_public: r.is_public,
         })
     }
@@ -1166,7 +1169,12 @@ fn sort_expr(key: &SortKey, data_col: &str) -> String {
                 Value::Number(n) => n.to_string(),
                 _ => "''".into(),
             };
-            format!("COALESCE(json_extract({data_col}, '$.{name}'), {fallback})")
+            let value = format!("COALESCE(json_extract({data_col}, '$.{name}'), {fallback})");
+            // (as `sort_value` has it)
+            match missing {
+                Value::Number(_) => value,
+                _ => crate::text::sort_sql(&value),
+            }
         }
     }
 }
@@ -1189,6 +1197,8 @@ impl Store for SqliteStore {
         let mut migrator = sqlx::migrate!("./migrations/sqlite");
         migrator.dangerous_set_table_name(MIGRATIONS_TABLE);
         migrator.run(&self.pool).await?;
+        let _turn = self.turn().await;
+        while crate::sqlite_media::read_refs(&self.pool).await? {}
         Ok(())
     }
 
@@ -1368,7 +1378,7 @@ impl Store for SqliteStore {
             qb.push(" AND status = ").push_bind(status.as_str());
         }
         if query.scheduled {
-            qb.push(" AND (publish_at IS NOT NULL OR unpublish_at IS NOT NULL)");
+            qb.push(" AND (publish_at IS NOT NULL OR unpublish_at IS NOT NULL OR schedule_failed IS NOT NULL)");
         }
         let (state, path, parent) = match query.source {
             Source::Draft => ("draft", "path", "parent_id"),
@@ -1470,11 +1480,10 @@ impl Store for SqliteStore {
         }
         if let Some(search) = &query.search {
             check_identifier(&search.field)?;
-            qb.push(format!(
-                " AND instr(lower(json_extract({data_col}, '$.{}')), lower(",
-                search.field
-            ));
-            qb.push_bind(search.text.clone()).push(")) > 0");
+            let column = format!("json_extract({data_col}, '$.{}')", search.field);
+            let (column, text) = crate::text::any_case(&column, &search.text);
+            qb.push(format!(" AND instr({column}, "));
+            qb.push_bind(text).push(") > 0");
         }
         if let SortKey::Field { name, .. } = &query.sort.key {
             check_identifier(name)?;
@@ -1940,7 +1949,8 @@ impl Store for SqliteStore {
         sqlx::query(
             "UPDATE hazel_entries SET published = data, published_rev = rev, status = 'published', \
              published_at = ?, updated_by = ?, published_slug = slug, published_parent_id = parent_id, \
-             published_path = ?, published_md = ?, published_page_type = page_type, publish_at = NULL WHERE id = ?",
+             published_path = ?, published_md = ?, published_page_type = page_type, publish_at = NULL, \
+             schedule_failed = NULL WHERE id = ?",
         )
         .bind(at)
         .bind(by)
@@ -2163,8 +2173,9 @@ impl Store for SqliteStore {
             let mut qb: QueryBuilder<Sqlite> =
                 QueryBuilder::new(format!("SELECT {COLUMNS} FROM hazel_entries WHERE collection = "));
             qb.push_bind(collection.to_string());
-            qb.push(format!(" AND lower(json_extract(data, '$.{field}')) = lower("));
-            qb.push_bind(title.to_owned()).push(") AND locale IN (''");
+            let (column, title) = crate::text::any_case(&format!("json_extract(data, '$.{field}')"), title);
+            qb.push(format!(" AND {column} = "));
+            qb.push_bind(title).push(" AND locale IN (''");
             for l in locales {
                 qb.push(", ").push_bind(l.clone());
             }
@@ -2436,7 +2447,8 @@ impl Store for SqliteStore {
         sqlx::query(
             "UPDATE hazel_entries SET published = NULL, published_rev = NULL, status = 'draft', \
              published_at = NULL, published_slug = NULL, published_parent_id = NULL, published_path = NULL, \
-             published_md = NULL, published_page_type = NULL, unpublish_at = NULL, updated_by = ? \
+             published_md = NULL, published_page_type = NULL, unpublish_at = NULL, \
+             schedule_failed = NULL, updated_by = ? \
              WHERE collection = ? AND id = ?",
         )
         .bind(by)
@@ -2502,7 +2514,9 @@ impl Store for SqliteStore {
             .await?
             .ok_or(StoreError::NotFound)?;
         let by = (sc.publish_at.is_some() || sc.unpublish_at.is_some()).then_some(&sc.by);
-        sqlx::query("UPDATE hazel_entries SET publish_at = ?, unpublish_at = ?, schedule_by = ? WHERE id = ?")
+        sqlx::query(
+            "UPDATE hazel_entries SET publish_at = ?, unpublish_at = ?, schedule_by = ?, schedule_failed = NULL WHERE id = ?",
+        )
             .bind(&sc.publish_at)
             .bind(&sc.unpublish_at)
             .bind(by)
@@ -2559,6 +2573,20 @@ impl Store for SqliteStore {
         }
         tx.commit().await?;
         Ok(out)
+    }
+
+    async fn schedule_failed(&self, due: &DueSchedule, why: &Value) -> Result<()> {
+        let _turn = self.turn().await;
+        sqlx::query(
+            "UPDATE hazel_entries SET schedule_failed = ? WHERE +collection = ? AND entry_id = ? AND locale = ?",
+        )
+        .bind(why.to_string())
+        .bind(&due.collection)
+        .bind(&due.entry_id)
+        .bind(&due.locale)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     async fn create_preview(&self, token_hash: &str, g: &PreviewGrant, at: &str) -> Result<()> {
@@ -2796,6 +2824,13 @@ impl Store for SqliteStore {
     }
 
     async fn media_is_published(&self, id: &str, collections: &[&str], to_everyone: bool) -> Result<bool> {
+        // What was published since is read by whoever asks first, unless someone is writing: the answer is right either way.
+        if crate::sqlite_media::refs_are_due(&self.pool).await?
+            && let Ok(_turn) = self.writer.clone().try_lock_owned()
+            && let Err(e) = crate::sqlite_media::read_refs(&self.pool).await
+        {
+            tracing::debug!(error = %e, "could not note which files published entries use");
+        }
         crate::sqlite_media::is_published(&self.pool, id, collections, to_everyone).await
     }
 

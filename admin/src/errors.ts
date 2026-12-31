@@ -67,7 +67,7 @@ export function saidError(error: { body?: unknown; detail?: string | null; messa
 }
 
 /** One field's error. Its limit is the last number in the server's sentence. */
-export function saidField(error: { code?: string; message?: string }): string {
+export function saidField(error: { code?: string | null; message?: string }): string {
   const own = FIELDS[error.code ?? ''];
   if (getLocale() != 'en' && own) return own(/(-?[\d.]*\d)\D*$/.exec(error.message ?? '')?.[1] ?? '');
   return error.message ?? m.say.notValid();

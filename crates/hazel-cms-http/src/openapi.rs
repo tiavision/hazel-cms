@@ -475,6 +475,7 @@ fn admin_entry_schema(m: &Model, data: Value) -> Value {
         "unpublish_at".into(),
         json!({ "type": ["string", "null"], "format": "date-time", "description": "A scheduled unpublish." }),
     );
+    p.insert("schedule_failed".into(), schedule_failed_schema());
     let required: Vec<&String> = p.keys().collect();
     json!({ "type": "object", "required": required, "properties": p, "additionalProperties": false })
 }
@@ -2229,6 +2230,22 @@ const SCHEDULE_DESCRIPTION: &str = "Sets when the draft is published and when th
 const PREVIEW_DESCRIPTION: &str = "A token that lets the public API serve this version's draft for an hour \
     (`?preview=<token>` on its single-entry reads), and the model's preview page (`x-cms-preview-url`) with it.";
 
+/// Why a schedule did not run, on an entry.
+fn schedule_failed_schema() -> Value {
+    json!({
+        "type": ["object", "null"],
+        "description": "Why the last scheduled publish or unpublish did not happen. Null once the version is scheduled, published or unpublished again.",
+        "required": ["op", "at", "message", "errors"],
+        "properties": {
+            "op": { "type": "string", "enum": ["publish", "unpublish"] },
+            "at": { "type": "string", "format": "date-time", "description": "When it was due." },
+            "message": { "type": "string" },
+            "errors": { "type": "array", "items": schema_ref("FieldErrorBody"), "description": "What was wrong with the draft, as in a 422." },
+        },
+        "additionalProperties": false,
+    })
+}
+
 /// The bodies of the scheduling and preview operations.
 fn schedule_schemas(schemas: &mut Value) {
     schemas["ScheduleBody"] = json!({
@@ -2291,6 +2308,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
             "published_at": timestamp(true),
             "publish_at": { "type": ["string", "null"], "format": "date-time", "description": "A scheduled publish." },
             "unpublish_at": { "type": ["string", "null"], "format": "date-time", "description": "A scheduled unpublish." },
+            "schedule_failed": schedule_failed_schema(),
         },
     });
     schemas["EntryListItem"] = list_item(entry.clone());

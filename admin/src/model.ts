@@ -324,6 +324,17 @@ export interface EntryLike {
   /** A scheduled publish and unpublish of this version. */
   publish_at?: string | null;
   unpublish_at?: string | null;
+  /** Why the last one did not happen. */
+  schedule_failed?: ScheduleFailed | null;
+}
+
+/** A scheduled publish or unpublish that did not happen. */
+export interface ScheduleFailed {
+  op: 'publish' | 'unpublish';
+  /** When it was due. */
+  at: string;
+  message: string;
+  errors: FieldErrorBody[];
 }
 
 /** The text of one cell. Dates are written like `31 Dec 2026, 20:00`. */
@@ -500,7 +511,7 @@ interface FieldErrorBody {
   path?: string;
   message?: string;
   /** What is wrong: the schema's keyword, or a word such as `taken`. */
-  code?: string;
+  code?: string | null;
 }
 
 export interface FormErrors {
@@ -1219,6 +1230,8 @@ export interface MediaUse {
   id: string;
   title?: string | null;
   published: boolean;
+  /** The entry is in the trash. */
+  trashed?: boolean;
 }
 
 export const noUses = (): MediaUse[] => [];
@@ -1750,6 +1763,14 @@ export function scheduleLines(entry: EntryLike | null | undefined, locale = writ
   if (entry.publish_at) out.push(m.say.publishes({ date: shortDate(entry.publish_at, locale) }));
   if (entry.unpublish_at) out.push(m.say.unpublishes({ date: shortDate(entry.unpublish_at, locale) }));
   return out;
+}
+
+/** That a scheduled publish or unpublish did not happen, and why; '' when none failed. */
+export function scheduleFailure(entry: EntryLike | null | undefined, locale = writing()): string {
+  const failed = entry?.schedule_failed;
+  if (!failed) return '';
+  const say = { date: shortDate(failed.at, locale), why: errorText({ body: failed, message: failed.message }) };
+  return failed.op == 'publish' ? m.say.publishFailed(say) : m.say.unpublishFailed(say);
 }
 
 /** The schedule dialog's fields: `datetime-local` values. */

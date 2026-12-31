@@ -235,3 +235,48 @@ async fn an_author_cannot_change_what_is_scheduled() {
     let r = send(&app, Method::PATCH, &url, Some(edit), author).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 }
+
+#[tokio::test]
+async fn a_scheduled_publish_that_fails_says_why_on_the_entry() {
+    let (cms, app, _dir) = open_cms().await;
+    let first = create(&app, "News", None).await;
+    let first = format!("{PAGES}/{}", first["id"].as_str().unwrap());
+    assert_eq!(
+        post(&app, &format!("{first}/publish"), json!({})).await.status,
+        StatusCode::OK
+    );
+    let rename = json!({ "data": { "slug": "old-news" } });
+    assert_eq!(
+        send(&app, Method::PATCH, &first, Some(rename), &[]).await.status,
+        StatusCode::OK
+    );
+    // The address of the draft is free, but not that of the published copy.
+    let page = create(&app, "News", None).await;
+    assert_eq!(page["schedule_failed"], Value::Null);
+    let page = format!("{PAGES}/{}", page["id"].as_str().unwrap());
+    let past = json!({ "publish_at": "2020-01-01T00:00:00Z" });
+    schedule(&app, &format!("{page}/schedule"), past.clone()).await;
+    assert_eq!(cms.publish_due().await, 0);
+
+    let r = get(&app, &page).await;
+    assert_eq!(r.body["status"], "draft");
+    assert_eq!(r.body["publish_at"], Value::Null);
+    let failed = &r.body["schedule_failed"];
+    assert_eq!(failed["op"], "publish", "{}", r.body);
+    assert_eq!(failed["at"], "2020-01-01T00:00:00.000Z");
+    assert_eq!(failed["errors"][0]["code"], "taken", "{failed}");
+    let r = get(&app, &format!("{PAGES}?status=scheduled")).await;
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 1, "{}", r.body);
+
+    // Put right and planned again.
+    assert_eq!(
+        post(&app, &format!("{first}/publish"), json!({})).await.status,
+        StatusCode::OK
+    );
+    let r = schedule(&app, &format!("{page}/schedule"), past).await;
+    assert_eq!(r.body["schedule_failed"], Value::Null);
+    assert_eq!(cms.publish_due().await, 1);
+    let r = get(&app, &page).await;
+    assert_eq!(r.body["status"], "published");
+    assert_eq!(r.body["schedule_failed"], Value::Null);
+}

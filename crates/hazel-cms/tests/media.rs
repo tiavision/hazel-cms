@@ -978,3 +978,21 @@ async fn a_large_file_can_come_in_parts() {
     }
     assert_eq!(get(app, &first).await.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn files_are_found_whatever_the_case_of_their_letters() {
+    let s = setup(|b| b).await;
+    upload(
+        &s.app,
+        "Übersicht.png",
+        "image/png",
+        &png(1, 1, 0),
+        Some("Äpfel im Korb"),
+        &[],
+    )
+    .await;
+    for q in ["%C3%9Cbersicht", "%C3%BCbersicht", "%C3%A4pfel", "KORB"] {
+        let r = get(&s.app, &format!("/admin/api/media?q={q}")).await;
+        assert_eq!(r.body["items"].as_array().unwrap().len(), 1, "{q}: {}", r.body);
+    }
+}

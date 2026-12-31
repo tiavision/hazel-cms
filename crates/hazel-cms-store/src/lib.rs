@@ -18,6 +18,7 @@ mod sqlite_spaces;
 mod sqlite_trash;
 mod sqlite_tree;
 mod sqlite_webhooks;
+mod text;
 mod types;
 
 pub use blobs::{BlobStore, BlobStream, FsBlobStore, blob_key};
@@ -332,6 +333,13 @@ pub trait Store: Send + Sync + 'static {
     /// processes never run the same one.
     async fn take_due(&self, now: &str, limit: u32) -> Result<Vec<DueSchedule>>;
 
+    /// Notes on the version why a schedule that [`Store::take_due`] gave did not run (`Entry::schedule_failed`), until it is
+    /// scheduled, published or unpublished again. A store that does not say how keeps nothing.
+    async fn schedule_failed(&self, due: &DueSchedule, why: &serde_json::Value) -> Result<()> {
+        let _ = (due, why);
+        Ok(())
+    }
+
     /// Stores a preview token (its SHA-256, hex) for a grant.
     async fn create_preview(&self, token_hash: &str, grant: &PreviewGrant, at: &str) -> Result<()>;
 
@@ -418,7 +426,7 @@ pub trait Store: Send + Sync + 'static {
     /// item is used while an entry mentions it in its draft, its published copy, a stored revision or a live draft,
     /// and while an entry in the trash does.
     async fn delete_unused_media(&self, before: &str, now: &str) -> Result<DeletedMedia>;
-    /// Entries whose draft or published copy mention the media id.
+    /// Entries whose draft or published copy mention the media id, those in the trash too.
     async fn media_uses(&self, id: &str) -> Result<Vec<MediaUse>>;
     /// Whether an entry in one of `collections` mentions the media id, in its draft or published
     /// copy.

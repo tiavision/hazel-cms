@@ -9,8 +9,7 @@
   --rt-surface: var(--tm-surface-raised);
 }
 
-/* The Markdown is at least 12 lines high. Not <rt-visual>'s `rows`, which sinter-richtext 0.4.0 takes for the rows of a new
-   table, too: its picker then says "3 × 12" for each size. */
+/* The Markdown is at least 12 lines high. */
 rt-visual textarea {
   min-block-size: calc(12 * 1.5em + 20px);
 }

@@ -487,3 +487,46 @@ async fn export_writes_nested_markdown_files() {
     assert!(out.join(format!("media/{media}/dot.png")).is_file());
     assert!(!out.join("pages/draft.md").exists());
 }
+
+#[tokio::test]
+async fn titles_are_found_and_sorted_whatever_their_letters() {
+    let (_cms, app, _dir) = open_cms().await;
+    for title in ["Über uns", "apple", "Zebra", "Äpfel", "Banana"] {
+        page(&app, title, None, json!({})).await;
+    }
+    let titles = |r: Res| -> Vec<String> {
+        let items = r.body["items"].as_array().unwrap().iter();
+        items.map(|e| e["data"]["title"].as_str().unwrap().to_owned()).collect()
+    };
+    let entries = "/admin/api/collections/pages/entries";
+    for q in ["%C3%BCber", "%C3%9CBER", "%C3%9Cber"] {
+        assert_eq!(
+            titles(get(&app, &format!("{entries}?q={q}")).await),
+            ["Über uns"],
+            "{q}"
+        );
+    }
+    // Page by page, so that the cursors are in the same order.
+    let mut all = vec![];
+    let mut cursor = String::new();
+    loop {
+        let r = get(&app, &format!("{entries}?sort=title&limit=1{cursor}")).await;
+        let next = r.body["next"].as_str().map(|c| format!("&cursor={c}"));
+        all.extend(titles(r));
+        match next {
+            Some(c) => cursor = c,
+            None => break,
+        }
+    }
+    assert_eq!(all, ["Äpfel", "apple", "Banana", "Über uns", "Zebra"]);
+    let id = page(&app, "Links", None, json!({ "body": "[[über uns]]" })).await;
+    let r = get(&app, &format!("{entries}/{id}")).await;
+    assert!(
+        r.body["data"]["body"]
+            .as_str()
+            .unwrap()
+            .starts_with("[über uns](entry:"),
+        "{}",
+        r.body
+    );
+}

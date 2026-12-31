@@ -73,6 +73,26 @@ async function together(id: string) {
   } };
 }
 
+test('two people who write at the same place do not mix their letters', async () => {
+  const setup = await signedIn('eli');
+  const id = await newPage(setup.page, { title: 'One place', slug: 'one-place', body: 'Start' });
+  const { eli, ana, close } = await together(id);
+  for (const { page } of [eli, ana]) {
+    await text(page).getByText('Start').click();
+    await page.keyboard.press('End');
+  }
+  // In turns, each after the other's letter has arrived.
+  for (let i = 1; i <= 3; i++) {
+    for (const [mine, other, letter] of [[eli, ana, 'a'], [ana, eli, 'b']] as const) {
+      await mine.page.keyboard.type(letter);
+      await expect.poll(async () => (await text(other.page).innerText()).split(letter).length - 1).toBe('Start'.split(letter).length - 1 + i);
+    }
+  }
+  for (const { page } of [eli, ana]) await expect.poll(() => text(page).innerText()).toMatch(/Start(aaabbb|bbbaaa)/);
+  await close();
+  await setup.page.close();
+}, 60_000);
+
 test('two people type into one page and see each other do it; one save has it all', async () => {
   const setup = await signedIn('eli');
   const id = await newPage(setup.page, { title: 'Shared', slug: 'shared', body: 'The first part.\n\nThe second part.' });

@@ -75,6 +75,8 @@ pub struct Entry {
     pub publish_at: Option<String>,
     pub unpublish_at: Option<String>,
     pub schedule_by: Option<String>,
+    /// Why the last scheduled publish or unpublish did not happen: `{ op, at, message, errors }`.
+    pub schedule_failed: Option<Value>,
     /// Kept in a space: whether everyone may read what is published of it, not only the people in the
     /// space. The same for all its languages. Means nothing in other collections.
     pub is_public: bool,
@@ -96,6 +98,7 @@ impl Entry {
             publish_at: None,
             unpublish_at: None,
             schedule_by: None,
+            schedule_failed: None,
             ..self.clone()
         })
     }

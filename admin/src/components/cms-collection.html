@@ -124,6 +124,7 @@
                 <span data-tm-badge data-sn-let="{ s: cms.statusOf(e) }" data-sn-attr="{ 'data-tm-tone': s.tone }" data-sn-text="s.label"></span>
                 <template data-sn-if="e.public"><span data-tm-badge data-tm-tone="success" data-sn-text="m.public()"></span></template>
                 <template data-sn-for="l in cms.scheduleLines(e)"><span data-tm-badge data-sn-text="l"></span></template>
+                <template data-sn-if="e.schedule_failed"><span data-tm-badge data-tm-tone="danger" data-sn-text="m.scheduleFailed()"></span></template>
               </span>
             </td>
           </tr>

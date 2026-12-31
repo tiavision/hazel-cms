@@ -349,6 +349,7 @@ pub fn sort_value(entry: &Entry, key: &SortKey, source: Source) -> Value {
             };
             match data.and_then(|d| d.get(name)) {
                 Some(Value::Bool(b)) => Value::from(*b as i64),
+                Some(Value::String(s)) if !missing.is_number() => Value::String(crate::text::sort_text(s)),
                 Some(v @ (Value::String(_) | Value::Number(_))) => v.clone(),
                 _ => missing.clone(),
             }
@@ -667,6 +668,10 @@ pub struct MediaUse {
     pub locale: String,
     /// Whether the published copy refers to it (else only the draft does).
     pub published: bool,
+    /// Whether the entry is in the trash.
+    pub trashed: bool,
+    /// The title of an entry in the trash. The others are asked for theirs.
+    pub title: Option<String>,
 }
 
 /// A webhook: where to POST content changes, and which ones.
