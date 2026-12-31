@@ -2,10 +2,13 @@
 //! Either way a file is stored under its SHA-256 (`ab/cd/<hash>`), so the same bytes are stored
 //! once however often they are uploaded.
 
+use std::io::{Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use futures_util::stream::{self, BoxStream, StreamExt};
 
 use crate::{Result, StoreError};
 
@@ -22,6 +25,12 @@ fn check_hash(hash: &str) -> Result<()> {
     }
 }
 
+/// A file as it is read, piece by piece.
+pub type BlobStream = BoxStream<'static, Result<Bytes>>;
+
+/// A file is read from disk, and sent on, in pieces of this size.
+const PIECE: usize = 64 << 10;
+
 /// Stores file bytes by their SHA-256.
 #[async_trait]
 pub trait BlobStore: Send + Sync + 'static {
@@ -29,6 +38,34 @@ pub trait BlobStore: Send + Sync + 'static {
     /// no-op.
     async fn put(&self, hash: &str, bytes: Bytes) -> Result<()>;
     async fn get(&self, hash: &str) -> Result<Option<Bytes>>;
+    /// [`put`](Self::put) of a file on disk, however large, read from its start. A store that does not say how reads
+    /// it into memory.
+    async fn put_file(&self, hash: &str, file: std::fs::File) -> Result<()> {
+        let bytes = blocking(move || {
+            let (mut file, mut bytes) = (file, Vec::new());
+            file.rewind()?;
+            file.read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })
+        .await?;
+        self.put(hash, bytes.into()).await
+    }
+    /// The bytes in `range`, which lies within the file, piece by piece as they are asked for. A store that does not say
+    /// how reads the file into memory.
+    async fn read(&self, hash: &str, range: Range<u64>) -> Result<Option<BlobStream>> {
+        let Some(mut bytes) = self.get(hash).await? else {
+            return Ok(None);
+        };
+        let at = |n: u64| usize::try_from(n).unwrap_or(usize::MAX).min(bytes.len());
+        let (from, to) = (at(range.start), at(range.end));
+        bytes = bytes.slice(from..to.max(from));
+        Ok(Some(
+            stream::iter(std::iter::from_fn(move || {
+                (!bytes.is_empty()).then(|| Ok(bytes.split_to(bytes.len().min(PIECE))))
+            }))
+            .boxed(),
+        ))
+    }
     /// Removes the blob; a missing one is not an error.
     async fn delete(&self, hash: &str) -> Result<()>;
 }
@@ -55,6 +92,13 @@ impl FsBlobStore {
 
 fn io(e: std::io::Error) -> StoreError {
     StoreError::Blob(e.to_string())
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| StoreError::Blob(e.to_string()))?
+        .map_err(io)
 }
 
 #[async_trait]
@@ -84,6 +128,59 @@ impl BlobStore for FsBlobStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(io(e)),
         }
+    }
+
+    async fn put_file(&self, hash: &str, mut file: std::fs::File) -> Result<()> {
+        check_hash(hash)?;
+        let path = self.path(hash);
+        let tmp = path.with_file_name(format!(".{hash}.{}.tmp", hazel_cms_core::entry::new_id()));
+        blocking(move || {
+            if path.try_exists()? {
+                return Ok(());
+            }
+            std::fs::create_dir_all(path.parent().expect("a blob path has a parent"))?;
+            file.rewind()?;
+            let copied = std::fs::File::create(&tmp)
+                .and_then(|mut to| std::io::copy(&mut file, &mut to))
+                .and_then(|_| std::fs::rename(&tmp, &path));
+            if copied.is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+            copied
+        })
+        .await
+    }
+
+    async fn read(&self, hash: &str, range: Range<u64>) -> Result<Option<BlobStream>> {
+        check_hash(hash)?;
+        let path = self.path(hash);
+        let opened = blocking(move || match std::fs::File::open(path) {
+            Ok(mut f) => f.seek(SeekFrom::Start(range.start)).map(|_| Some(f)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        })
+        .await?;
+        let Some(file) = opened else { return Ok(None) };
+        let left = range.end.saturating_sub(range.start);
+        Ok(Some(
+            stream::try_unfold((file, left), |(mut file, left)| async move {
+                if left == 0 {
+                    return Ok(None);
+                }
+                let (piece, file) = blocking(move || {
+                    let mut piece = Vec::with_capacity(PIECE);
+                    (&mut file).take(left.min(PIECE as u64)).read_to_end(&mut piece)?;
+                    Ok((piece, file))
+                })
+                .await?;
+                if piece.is_empty() {
+                    return Err(StoreError::Blob("a file is shorter than it was".into()));
+                }
+                let left = left - piece.len() as u64;
+                Ok(Some((Bytes::from(piece), (file, left))))
+            })
+            .boxed(),
+        ))
     }
 
     async fn delete(&self, hash: &str) -> Result<()> {
@@ -182,6 +279,60 @@ impl BlobStore for S3BlobStore {
         check_hash(hash)?;
         match self.store.get(&self.path(hash)).await {
             Ok(r) => Ok(Some(r.bytes().await.map_err(s3)?)),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(s3(e)),
+        }
+    }
+
+    async fn put_file(&self, hash: &str, mut file: std::fs::File) -> Result<()> {
+        use object_store::ObjectStoreExt;
+        check_hash(hash)?;
+        let path = self.path(hash);
+        match self.store.head(&path).await {
+            Ok(_) => return Ok(()),
+            Err(object_store::Error::NotFound { .. }) => {}
+            Err(e) => return Err(s3(e)),
+        }
+        // (S3 takes parts of 5 MB and more, 10,000 of them)
+        const PART: usize = 8 << 20;
+        let upload = self.store.put_multipart(&path).await.map_err(s3)?;
+        let mut upload = object_store::WriteMultipart::new_with_chunk_size(upload, PART);
+        let sent = async {
+            file = blocking(move || file.rewind().map(|_| file)).await?;
+            loop {
+                let (piece, rest) = blocking(move || {
+                    let mut piece = Vec::with_capacity(PART);
+                    (&mut file).take(PART as u64).read_to_end(&mut piece)?;
+                    Ok((piece, file))
+                })
+                .await?;
+                if piece.is_empty() {
+                    return Ok(());
+                }
+                file = rest;
+                upload.wait_for_capacity(2).await.map_err(s3)?;
+                upload.put(piece.into());
+            }
+        }
+        .await;
+        match sent {
+            Ok(()) => upload.finish().await.map(|_| ()).map_err(s3),
+            Err(e) => {
+                let _ = upload.abort().await;
+                Err(e)
+            }
+        }
+    }
+
+    async fn read(&self, hash: &str, range: Range<u64>) -> Result<Option<BlobStream>> {
+        use object_store::ObjectStore;
+        check_hash(hash)?;
+        if range.is_empty() {
+            return Ok(Some(stream::empty().boxed()));
+        }
+        let options = object_store::GetOptions::default().with_range(Some(range));
+        match self.store.get_opts(&self.path(hash), options).await {
+            Ok(r) => Ok(Some(r.into_stream().map(|piece| piece.map_err(s3)).boxed())),
             Err(object_store::Error::NotFound { .. }) => Ok(None),
             Err(e) => Err(s3(e)),
         }

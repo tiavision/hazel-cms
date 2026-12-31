@@ -111,7 +111,7 @@ location / {
     proxy_set_header Connection $connection_upgrade;
     proxy_buffering off;          # event streams
     proxy_read_timeout 1h;
-    client_max_body_size 25m;     # cms.media.max_size_mb plus the form around it
+    client_max_body_size 25m;     # cms.media.max_size_mb (or opaque_max_size_mb) plus the form around it
 }
 ```
 

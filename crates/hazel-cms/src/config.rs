@@ -154,8 +154,10 @@ impl Default for Config {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MediaConfig {
-    /// The largest upload, in MB.
+    /// The largest upload, in MB. It is held in memory while it is looked into.
     pub max_size_mb: u64,
+    /// The largest upload with `?opaque=true`, in MB, which goes to disk as it comes. 0 (the default): as `max_size_mb`.
+    pub opaque_max_size_mb: u64,
     /// Accepted types, sniffed from the bytes: `image/png`, or `image/*` for a family. `application/octet-stream`, named
     /// as such, lets an upload ask with `?opaque=true` to be stored without being looked into.
     pub allowed_types: Vec<String>,
@@ -170,6 +172,7 @@ impl Default for MediaConfig {
     fn default() -> Self {
         Self {
             max_size_mb: 20,
+            opaque_max_size_mb: 0,
             allowed_types: hazel_cms_http::DEFAULT_ALLOWED_TYPES
                 .iter()
                 .map(|s| s.to_string())

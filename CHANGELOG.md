@@ -3,6 +3,17 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- Files are sent in pieces as they are read, not held in memory whole, and a `Range` request gets a part of one: a download that broke
+  off can go on.
+- Files uploaded with `?opaque=true` go to disk as they come. `opaque_max_size_mb` in `[cms.media]` lets them be larger than
+  `max_size_mb`; without it nothing changes.
+- An import takes files of any kind where `allowed_types` names `application/octet-stream`; before, it left out those it did not
+  recognise. Pictures it cannot show are still left out. The size in `![[boat.png|300]]` is kept, as `![|300](…)`. An archive can have 2 GB (500 MB before).
+- For Rust hosts: `MediaSettings` has a new field, `opaque_max_bytes`. A `BlobStore` of your own goes on working; with `put_file` and
+  `read` it can take and give files without holding them in memory.
+
 ## 0.7.2
 
 - Webhooks and the OIDC login use reqwest 0.13. **What changes for you:** secure connections are checked with the certificates of

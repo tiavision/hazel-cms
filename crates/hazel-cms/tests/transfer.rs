@@ -36,15 +36,17 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    tuned(|b| b).await
+}
+
+async fn tuned(tune: impl FnOnce(hazel_cms::CmsBuilder) -> hazel_cms::CmsBuilder) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let cms = hazel_cms::Cms::builder()
+    let b = hazel_cms::Cms::builder()
         .models(vec![hazel_cms::Model::from_yaml("wiki", WIKI).unwrap()])
         .database(hazel_cms::Database::path(dir.path().join("cms.db")))
         .media(hazel_cms::Media::fs(dir.path().join("media")))
-        .identity(TestIdentity)
-        .build()
-        .await
-        .unwrap();
+        .identity(TestIdentity);
+    let cms = tune(b).build().await.unwrap();
     let team = cms.create_space("Team Süd", "ann", None).await.unwrap().id;
     cms.add_space_member(&team, "ben", None, hazel_cms::SpaceRole::Viewer, "ann")
         .await
@@ -285,7 +287,10 @@ async fn a_zipped_vault_becomes_a_tree() {
     let f = fixture().await;
     let zip = zip_of(&[
         ("Vault/.obsidian/app.json", b"{}"),
-        ("Vault/Start.md", b"[[Lisbon]] ![[dot.png]] ![same](media/dot.png)"),
+        (
+            "Vault/Start.md",
+            b"[[Lisbon]] ![[dot.png|300]] ![same|40](media/dot.png)",
+        ),
         (
             "Vault/Trips/Lisbon.md",
             b"---\nid: 202612261749\ntype: note\n---\n# Lisbon in spring\n\nBack to [start](../Start.md).",
@@ -303,6 +308,7 @@ async fn a_zipped_vault_becomes_a_tree() {
     let start = &pages.iter().find(|(p, _)| p == "start").unwrap().1;
     assert!(start.starts_with("[Lisbon](entry:"), "{start}");
     assert_eq!(start.matches("/media/").count(), 2, "{start}");
+    assert!(start.contains("![|300](/") && start.contains("![same|40](/"), "{start}");
 }
 
 #[tokio::test]
@@ -390,4 +396,59 @@ async fn archives_that_cannot_be_read() {
     let r = import(&f, BEN, &f.team, "", &zip_of(&[("a.md", b"x")])).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
     drop(f.cms);
+}
+
+#[tokio::test]
+async fn files_of_any_kind_come_along_where_they_are_allowed() {
+    let notes: &[u8] = b"no format hazel-cms knows";
+    let long = [7u8; 3000];
+    let photo = [b"\0\0\0\x18ftypheic".as_slice(), &[0; 20]].concat();
+    let large_picture = png(2, 2, 3000);
+    let text = b"[notes](files/notes.txt) ![[long.bin]] ![[photo.heic]] ![[large.png]] ![[dot.png]]";
+    let zip = zip_of(&[
+        ("Start.md", text),
+        ("files/notes.txt", notes),
+        ("files/long.bin", &long),
+        ("files/photo.heic", &photo),
+        ("files/large.png", &large_picture),
+        ("files/dot.png", &png(1, 1, 0)),
+    ]);
+    let f = tuned(|b| {
+        b.media_types(["image/png", "application/octet-stream"])
+            .media_max_bytes(1000)
+            .media_opaque_max_bytes(Some(5000))
+    })
+    .await;
+    let r = import(&f, ANN, &f.team, "&dry_run=true", &zip).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = import(&f, ANN, &f.team, "&publish=true", &zip).await;
+    assert_eq!(counts(&r)[3], 3, "{}", r.body);
+    let left_out: Vec<&str> = r.body["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(left_out, ["files/photo.heic", "files/large.png"], "{}", r.body);
+    let start = &pages(&f, BEN, &f.team).await[0].1;
+    assert!(start.contains("[long.bin](/media/"), "a link, not a picture: {start}");
+    let url = start.split("[notes](").nth(1).unwrap().split(')').next().unwrap();
+    let (status, h, bytes) = get_raw(&f.app, url, &BEN).await;
+    assert_eq!((status, &bytes[..]), (StatusCode::OK, notes));
+    assert!(h["content-disposition"].to_str().unwrap().starts_with("attachment;"));
+
+    // Out again, and in once more: nothing is new.
+    let archive = export(&f, ANN, &f.team).await;
+    let files = unzip(archive.clone());
+    assert!(files.iter().any(|(n, b)| n.ends_with("/long.bin") && b == &long));
+    let r = import(&f, ANN, &f.team, "", &archive).await;
+    assert_eq!(counts(&r), [0, 0, 1, 0], "{}", r.body);
+    // Into another space the files go as well.
+    let r = import(&f, ANN, "home", "", &archive).await;
+    assert_eq!(counts(&r)[3], 3, "{}", r.body);
+
+    // Larger than any file may be.
+    let zip = zip_of(&[("a.md", b"[x](x.bin)"), ("x.bin", &[7; 5001])]);
+    let r = import(&f, ANN, &f.team, "", &zip).await;
+    assert_ne!(r.status, StatusCode::OK, "{}", r.body);
 }

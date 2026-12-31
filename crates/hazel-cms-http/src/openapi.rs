@@ -1878,7 +1878,7 @@ fn transfer_ops(paths: &mut Value, m: &Model, t: &str, tags: &Value) {
     paths[format!("{base}/import")]["post"] = json!({
         "operationId": format!("import{t}"),
         "summary": format!("Import Markdown files into {}", m.label),
-        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "description": "Takes a zip archive (up to 2 GB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
         "tags": tags,
         "parameters": params,
         "requestBody": {

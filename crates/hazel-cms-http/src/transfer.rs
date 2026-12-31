@@ -30,9 +30,9 @@ use crate::import::{Files, ImportChange, ImportError, ImportOptions, ImportProbl
 use crate::state::AppState;
 
 /// The largest archive that is taken.
-pub(crate) const MAX_ARCHIVE: u64 = 500 << 20;
+pub(crate) const MAX_ARCHIVE: u64 = 2 << 30;
 /// What its files may add up to.
-const MAX_UNPACKED: u64 = 2 << 30;
+const MAX_UNPACKED: u64 = 4 << 30;
 const MAX_FILES: usize = 10_000;
 /// The largest Markdown file: about what a save through the API takes.
 const MAX_TEXT: u64 = 2 << 20;
@@ -132,12 +132,15 @@ fn failed(e: impl std::fmt::Display) -> ApiError {
 }
 
 /// A file without a name, gone once it is closed.
-fn scratch(state: &AppState) -> Result<std::fs::File, ApiError> {
+pub(crate) fn scratch_file(state: &AppState) -> std::io::Result<std::fs::File> {
     match state.temp_dir() {
         Some(dir) => tempfile::tempfile_in(dir),
         None => tempfile::tempfile(),
     }
-    .map_err(failed)
+}
+
+pub(crate) fn scratch(state: &AppState) -> Result<std::fs::File, ApiError> {
+    scratch_file(state).map_err(failed)
 }
 
 // Export ---------------------------------------------------------------------------------------
@@ -160,7 +163,7 @@ fn zip_time(at: &str) -> Option<zip::DateTime> {
 }
 
 impl Output for Zip {
-    fn write(&mut self, path: &Path, bytes: &[u8], at: Option<&str>) -> Result<(), ExportError> {
+    fn start(&mut self, path: &Path, size: u64, at: Option<&str>) -> Result<(), ExportError> {
         let text = path.extension().is_some_and(|e| e == "md");
         let options = SimpleFileOptions::default()
             // Images and PDFs are compressed already.
@@ -169,11 +172,16 @@ impl Output for Zip {
             } else {
                 CompressionMethod::Stored
             })
+            // (4 GB and more need a longer header)
+            .large_file(size >= u64::from(u32::MAX))
             .last_modified_time(at.and_then(zip_time).unwrap_or_default());
         let name: Vec<_> = path.iter().map(|c| c.to_string_lossy()).collect();
         self.0
             .start_file(name.join("/"), options)
-            .map_err(|e| io(path)(e.into()))?;
+            .map_err(|e| io(path)(e.into()))
+    }
+
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
         self.0.write_all(bytes).map_err(io(path))
     }
 }
@@ -387,6 +395,29 @@ impl Files for Archive {
             return Err(std::io::Error::other(format!("the file is larger than {mb} MB")));
         }
         Ok(bytes)
+    }
+
+    fn size(&self, name: &str) -> std::io::Result<u64> {
+        let index = *self.files.get(name).ok_or(std::io::ErrorKind::NotFound)?;
+        let mut zip = self.zip.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(zip.by_index_raw(index)?.size())
+    }
+
+    fn copy(&self, name: &str, max: u64, to: &mut dyn Write) -> std::io::Result<()> {
+        let index = *self.files.get(name).ok_or(std::io::ErrorKind::NotFound)?;
+        let left = self.left.load(Ordering::Relaxed);
+        let mut zip = self.zip.lock().unwrap_or_else(PoisonError::into_inner);
+        // (the size a file has in the list of contents need not be true)
+        let size = std::io::copy(&mut zip.by_index(index)?.take(max.min(left) + 1), to)?;
+        if size > left {
+            return Err(std::io::Error::other("the archive's files are too large together"));
+        }
+        self.left.store(left - size, Ordering::Relaxed);
+        if size > max {
+            let mb = max.div_ceil(1 << 20);
+            return Err(std::io::Error::other(format!("the file is larger than {mb} MB")));
+        }
+        Ok(())
     }
 }
 
