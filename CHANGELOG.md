@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.9.0
 
 AI agents can write in shared spaces and add files, large files can be uploaded in parts, and problems found in 0.8.0 are fixed.
 

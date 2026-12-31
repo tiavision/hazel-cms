@@ -8,7 +8,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "x-hazel-version": "0.8.0"
+    "x-hazel-version": "0.9.0"
   },
   "paths": {
     "/api/v1/events": {
