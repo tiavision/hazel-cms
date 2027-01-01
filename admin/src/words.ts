@@ -1,8 +1,8 @@
 // What the components of the libraries say (sinter-richtext, sinter-alloy), in the page's language. They speak English
 // by themselves and take the words of another language as their `text`.
-import { getLocale } from '@tiaforge-ui/sinter/messages';
+import { getLocale, m } from '@tiaforge-ui/sinter/messages';
 import type { ComboboxText, SortableText } from '@tiavision/sinter-alloy';
-import type { RtText } from '@tiavision/sinter-richtext';
+import type { RtLead, RtText } from '@tiavision/sinter-richtext';
 
 const EDITOR: RtText = {
   write: 'Schreiben',
@@ -22,11 +22,21 @@ const EDITOR: RtText = {
   orderedList: 'Nummerierte Liste',
   taskList: 'Aufgabenliste',
   divider: 'Trennlinie',
+  undo: 'Rückgängig',
+  redo: 'Wiederholen',
+  indent: 'Einrücken',
+  outdent: 'Ausrücken',
+  moveUp: 'Nach oben verschieben',
+  moveDown: 'Nach unten verschieben',
   ctrl: 'Strg',
+  shift: 'Umschalt',
+  insert: 'Einfügen',
   kind: 'Art des Textes',
   paragraph: 'Text',
   headingOf: (level) => `Überschrift ${level}`,
   codeBlock: 'Code',
+  language: 'Sprache',
+  noLanguage: 'Keine Sprache',
   markdown: 'Markdown',
   visual: 'Als Text zeigen',
   leadsTo: 'Führt zu',
@@ -38,6 +48,21 @@ const EDITOR: RtText = {
   changeLink: 'Link ändern',
   removeLink: 'Link entfernen',
   cancel: 'Abbrechen',
+  linkText: 'Text',
+  open: 'Öffnen',
+  edit: 'Bearbeiten',
+  remove: 'Entfernen',
+  picture: 'Bild',
+  noDescription: 'Keine Beschreibung',
+  describe: 'Beschreiben',
+  replace: 'Ersetzen',
+  size: 'Größe',
+  description: 'Beschreibung',
+  descriptionHint: 'Was auf dem Bild zu sehen ist, für alle, die es nicht sehen können.',
+  saveDescription: 'Speichern',
+  file: 'Datei',
+  uploading: (name) => `${name} wird hochgeladen…`,
+  noFile: (name) => `${name} kann hier nicht eingefügt werden.`,
   tooLong: (over) => `${over} Zeichen zu lang, als Markdown gezählt.`,
   done: 'Erledigt',
   table: 'Tabelle',
@@ -83,6 +108,9 @@ const OWN = {};
 
 /** The Markdown editor's words. */
 export const editorText = (): Partial<RtText> => (getLocale() == 'de' ? EDITOR : OWN);
+
+/** What the editor's card says of a link to an entry, whose address (`entry:` and its id) tells nobody anything. */
+export const leadOf = (href: string): RtLead | null => (href.startsWith('entry:') ? { name: m.linkedEntry() } : null);
 
 /** A sortable list's words; the handle's name, where the list has one of its own. */
 export const sortableText = (handle?: (name: string) => string): Partial<SortableText> => ({

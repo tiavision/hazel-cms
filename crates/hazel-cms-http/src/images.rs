@@ -189,7 +189,7 @@ pub fn variant_key(hash: &str, format: Format, width: u32, height: u32, kind: Ki
         format.as_str(),
         if high { "/high" } else { "" }
     );
-    format!("{:x}", Sha256::digest(id.as_bytes()))
+    crate::auth::keys::hex(&Sha256::digest(id.as_bytes()))
 }
 
 /// Deletes the stored variants of a file's bytes (when the last record holding them is deleted).

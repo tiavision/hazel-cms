@@ -3,6 +3,24 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- **The Markdown editor is the new one** (sinter-richtext 0.7.0).
+  **What changes for you:** the button for a table is now in the menu of "+", with a quote, code and a divider. `/` typed at the
+  start of a line or after a space opens the same menu where you write.
+  - With the cursor in a link, or a picture selected, a card offers to open, edit, describe or remove it.
+  - On a phone the buttons are one row above the keyboard.
+  - There are buttons and keys to undo, redo and move lines (Alt+↑, Alt+↓), and undo goes on across the text and its Markdown.
+  - Pasted Markdown, such as an answer copied from a chat, becomes formatted text. What you copy is Markdown where formats are not taken.
+  - Typing in long texts is faster.
+- **Search in a language knows more word forms**: in German, "Kartoffeln" also finds "Kartoffel", and "überredet" finds
+  "Überredung". This changes `search.mode` for German, Romanian, and to a small degree English, French, Spanish, Finnish and
+  Norwegian. With any language as the mode, the first start makes the search index anew, which takes a few minutes with many
+  entries. Nothing changes for `default` and `trigram`.
+- An entry's page loads less before it is shown.
+- For Rust hosts: the types of `jiff` and `figment` in the API are now those of `jiff` 1 and `figment` 0.11.
+- All other dependencies are at the latest versions that work with Rust 1.94.
+
 ## 0.9.0
 
 AI agents can write in shared spaces and add files, large files can be uploaded in parts, and problems found in 0.8.0 are fixed.

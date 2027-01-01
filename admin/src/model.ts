@@ -2098,4 +2098,5 @@ export function usersInOrder<T extends UserLike>(users: readonly T[] | null | un
   return [...(users ?? [])].sort((a, b) => Number(a.role != null) - Number(b.role != null) || key(a).localeCompare(key(b)));
 }
 
-export * from './diff';
+export * from './revisions';
+export type { Comparison, DiffField, DiffLine, DiffPart } from './diff';

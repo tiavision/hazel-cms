@@ -5,7 +5,8 @@ import { API } from './base';
 import { insertMarkdown } from '@tiavision/sinter-richtext';
 import { discardLive as discard, LiveError, type LiveSession } from '../live/src/index';
 import { sessionOf } from './live';
-import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Comparison, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
+import { compareFields, type DiffField } from './diff';
+import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -157,8 +158,8 @@ export async function revision(model: string, id: string, singleton: boolean, re
 }
 
 /**
- * Two revisions to compare, with the titles of the entries and the names of the files their fields
- * hold. `model` is the entry's model, `models` all of them (for the title fields).
+ * The fields that differ between two revisions, with the titles of the entries and the names of the files they
+ * hold. Compared here, not in the page: the comparison would be in the script that runs before the first paint. `model` is the entry's model, `models` all of them (for the title fields).
  */
 export async function compare(
   model: ModelLike,
@@ -169,7 +170,7 @@ export async function compare(
   locale: string,
   space: string,
   ctx: Ctx,
-): Promise<Comparison> {
+): Promise<DiffField[]> {
   const get = (rev: number) => revision(model.name, id, model.kind == 'singleton', rev, locale, space, ctx);
   const [a, b] = await Promise.all([get(from), get(to)]);
   const fields = fieldsOf(model);
@@ -179,7 +180,7 @@ export async function compare(
     refTitles(refTargets(model, models, b.data, b.parent_id), space, ctx),
     mediaByIds(files, ctx),
   ]);
-  return { from: a, to: b, titles: { ...ta, ...tb, ...Object.fromEntries(media.map((file) => [file.id, file.filename])) } };
+  return compareFields(model, { from: a, to: b, titles: { ...ta, ...tb, ...Object.fromEntries(media.map((file) => [file.id, file.filename])) } });
 }
 
 /** Scrolls to the element `#id` and focuses its heading, unless the focus is already in there. */

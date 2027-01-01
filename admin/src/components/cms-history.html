@@ -9,7 +9,7 @@
   <section aria-labelledby="cms-history-title" data-tm-layout="stack" data-tm-gap="sm"
            data-sn-attr="{ hidden: !id }" data-sn-state="{ shown: cms.noRevision(), error: '' }">
     <sn-resource name="cmsRevisions" type="CmsRevision[]" call="cmsApi.revisions(model, id, singleton, rev, publishedAt, locale, space)" when="id"></sn-resource>
-    <sn-resource name="cmsCompared" type="CmsComparison"
+    <sn-resource name="cmsCompared" type="CmsDiffField[]"
                  call="cmsApi.compare(schema, models, id, cms.comparePair($url.compare, cmsRevisions)?.from ?? 0, cms.comparePair($url.compare, cmsRevisions)?.to ?? 0, locale, space)"
                  when="id && schema && cms.comparePair($url.compare, cmsRevisions)" then="run('cms-reveal-compare')"></sn-resource>
     <span hidden id="cms-reveal-compare" data-sn-call="cmsApi.reveal('cms-compare')"></span>
@@ -55,7 +55,7 @@
             <p data-tm-muted data-sn-text="$meta.cmsCompared.error.status == 404 ? m.oneOfTheseRevisionsIs() : m.couldNotCompare({ message: cms.saidError($meta.cmsCompared.error) })"></p>
           </template>
           <template data-sn-else data-sn-if="cmsCompared">
-            <template data-sn-for="f in cms.compareFields(schema, cmsCompared)" data-sn-key="f.name">
+            <template data-sn-for="f in cmsCompared" data-sn-key="f.name">
               <div data-tm-layout="stack" data-tm-gap="xs">
                 <h4 data-sn-text="f.label"></h4>
                 <div class="cms-diff" role="group" data-sn-attr="{ 'aria-label': m.changesTo({ label: f.label }) }">
@@ -66,7 +66,7 @@
                 </div>
               </div>
             </template>
-            <template data-sn-if="!cms.compareFields(schema, cmsCompared).length">
+            <template data-sn-if="!cmsCompared.length">
               <p data-tm-muted data-sn-text="m.theseTwoRevisionsAreThe()"></p>
             </template>
           </template>

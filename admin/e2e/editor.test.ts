@@ -537,7 +537,8 @@ test('a table is made, filled, changed by its menus and pasted from a spreadshee
   const text = page.getByRole('textbox', { name: 'Body' });
   await text.click();
   await page.keyboard.type('What it costs');
-  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByRole('button', { name: 'Insert', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Table', exact: true }).click();
   const sizes = page.getByRole('dialog', { name: 'Table' });
   const size = sizes.getByRole('button', { name: '2 columns, 2 rows', exact: true });
   await size.hover();

@@ -68,7 +68,7 @@ async fn upcoming_and_past_follow_end_time_or_end_of_start_day() {
     let (_cms, app, _dir) = cms().await;
     let now = Timestamp::now();
     let zone = TimeZone::get(ZONE).unwrap();
-    let start_of_today = now.to_zoned(zone).start_of_day().unwrap().timestamp();
+    let start_of_today = now.to_zoned_datetime(zone).start_of_day().unwrap().timestamp();
     let shows = [
         ("In two days", now + 48.hours(), None),
         ("Three days ago", now - 72.hours(), None),
@@ -85,7 +85,7 @@ async fn upcoming_and_past_follow_end_time_or_end_of_start_day() {
         publish(&app, data).await;
     }
     // Written with an offset instead of `Z`: compared as the same point in time.
-    let in_tokyo = (now + 96.hours()).to_zoned(TimeZone::get(ZONE).unwrap());
+    let in_tokyo = (now + 96.hours()).to_zoned_datetime(TimeZone::get(ZONE).unwrap());
     publish(
         &app,
         json!({ "title": "Written in Tokyo time", "starts_at": in_tokyo.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string() }),
@@ -138,7 +138,7 @@ async fn upcoming_and_past_follow_end_time_or_end_of_start_day() {
 #[tokio::test]
 async fn dates_and_numbers_compare_too() {
     let (_cms, app, _dir) = cms().await;
-    let today = Timestamp::now().to_zoned(TimeZone::get(ZONE).unwrap()).date();
+    let today = Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap()).date();
     for (title, day, price) in [
         ("Yesterday", today.yesterday().unwrap(), 10),
         ("Today", today, 25),

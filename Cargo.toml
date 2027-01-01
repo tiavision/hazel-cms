@@ -18,39 +18,39 @@ hazel-cms-http = { path = "crates/hazel-cms-http", version = "0.9.0", default-fe
 
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path", "original-uri", "multipart", "ws"] }
-base64 = "0.22"
+base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = { version = "0.3", default-features = false }
-getrandom = "0.3"
+getrandom = "0.4"
 openidconnect = { version = "4", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 deunicode = "1.6"
 emojis = "0.9"
-figment = { version = "0.10", features = ["toml", "env"] }
+figment = { version = "0.11", features = ["toml", "env"] }
 http = "1"
 http-body-util = "0.1"
-rust-stemmers = "1.2"
+rust-stemmers = "2"
 pulldown-cmark = { version = "0.13", default-features = false }
-jsonschema = { version = "0.67", default-features = false }
+jsonschema = { version = "0.68", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_norway = "0.9"
-sha2 = "0.10"
+sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
 thiserror = "2"
-jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net", "sync", "time"] }
 tokio-util = "0.7"
-tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
+tower-http = { version = "0.7", default-features = false, features = ["compression-gzip"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-ulid = "1"
+ulid = "3"
 yrs = { version = "0.28", features = ["sync"] }
 similar = "3"
 hyper = "1"
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 utoipa = { version = "6", features = ["preserve_order"] }
 tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
