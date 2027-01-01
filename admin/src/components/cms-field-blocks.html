@@ -4,8 +4,8 @@
      Every change emits `edit` with the whole new list. An item's fields are named by their place
      (`steps.2.title`), so errors, ids and the media and link pickers (`pick`, `linkto`, which bubble on to the
      editor) find them. A field's own `edit` stops at its wrapper, which emits the list from there (the wrapper
-     skips that event, its own target, so it goes on to the editor). `errors` are the form's; `media`, `titles` and `models` feed media and relation fields. -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; errors: CmsFormErrors; media?: CmsMedia[]; titles?: CmsTitles; models?: CmsModelLike[]; space?: string }"
+     skips that event, its own target, so it goes on to the editor). `errors` are the form's; `media`, `titles` and `models` feed media and relation fields, `links` the Markdown ones. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; errors: CmsFormErrors; media?: CmsMedia[]; titles?: CmsTitles; links?: CmsLinks; models?: CmsModelLike[]; space?: string }"
           data-sn-emits="{ edit: unknown }">
   <fieldset class="cms-blocks" data-tm-layout="stack" data-tm-gap="sm" data-sn-state="{ shut: cms.noKeys(), keys: cms.noKeys() }"
             data-sn-attr="{ id: 'cms-' + field.name, 'aria-describedby': cms.describedBy(field, error), 'aria-invalid': error ? 'true' : null }">
@@ -49,8 +49,11 @@
                   <template data-sn-if="sf.widget == 'media'">
                     <cms-field-media data-sn-with="{ field: sf, value: r.item[sf.name.split('.')[2] ?? ''], error: cms.errorFor(errors, sf.name), media: media ?? [] }"></cms-field-media>
                   </template>
+                  <template data-sn-else data-sn-if="sf.widget == 'markdown'">
+                    <cms-field-markdown data-sn-with="{ field: sf, value: r.item[sf.name.split('.')[2] ?? ''], error: cms.errorFor(errors, sf.name), links: links ?? {}, space: space ?? '' }"></cms-field-markdown>
+                  </template>
                   <template data-sn-else>
-                    <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', markdown: 'cms-field-markdown', tags: 'cms-field-tags', json: 'cms-field-json', blocks: 'cms-field-json' }[sf.widget]"
+                    <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', tags: 'cms-field-tags', json: 'cms-field-json', blocks: 'cms-field-json' }[sf.widget]"
                                   data-sn-with="{ field: sf, value: r.item[sf.name.split('.')[2] ?? ''], error: cms.errorFor(errors, sf.name) }"></sn-component>
                   </template>
                 </template>

@@ -17,35 +17,25 @@ fn address(e: &Entry) -> Option<&str> {
 /// Remembers where `e` was published, before it moves away or goes offline. The last one at an address keeps it.
 pub(crate) async fn remember(conn: &mut SqliteConnection, e: &Entry) -> Result<()> {
     let Some(address) = address(e) else { return Ok(()) };
+    remember_at(conn, &e.collection, &e.locale, address, &e.id).await
+}
+
+/// The same for the entry `id`, which was published at `address`.
+pub(crate) async fn remember_at(
+    conn: &mut SqliteConnection,
+    collection: &str,
+    locale: &str,
+    address: &str,
+    id: &str,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO hazel_old_addresses (collection, locale, address, entry_id) VALUES (?, ?, ?, ?) \
          ON CONFLICT (collection, locale, address) DO UPDATE SET entry_id = excluded.entry_id",
     )
-    .bind(&e.collection)
-    .bind(&e.locale)
-    .bind(address)
-    .bind(&e.id)
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-/// The same for all pages published below `path`, before they follow it.
-pub(crate) async fn remember_below(
-    conn: &mut SqliteConnection,
-    collection: &str,
-    locale: &str,
-    path: &str,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO hazel_old_addresses (collection, locale, address, entry_id) \
-         SELECT collection, locale, published_path, entry_id FROM hazel_entries \
-         WHERE collection = ? AND locale = ? AND published_path LIKE ? || '/%' \
-         ON CONFLICT (collection, locale, address) DO UPDATE SET entry_id = excluded.entry_id",
-    )
     .bind(collection)
     .bind(locale)
-    .bind(path)
+    .bind(address)
+    .bind(id)
     .execute(conn)
     .await?;
     Ok(())

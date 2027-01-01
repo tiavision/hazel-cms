@@ -299,3 +299,42 @@ async fn bad_files_are_skipped_and_reported() {
     assert!(msg("pages/odd.md").contains("not a type"));
     assert!(msg("nowhere.md").contains("--collection"));
 }
+
+/// A Mac writes `ö` in file names as two characters, and links to them have one.
+#[tokio::test]
+async fn file_names_from_a_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join("Ha\u{308}user")).unwrap();
+    std::fs::write(vault.join("Ha\u{308}user/Gro\u{308}ße.md"), "Groß.").unwrap();
+    std::fs::write(
+        vault.join("U\u{308}bersicht.md"),
+        "[[Größe]], [so](Häuser/Größe.md), [so](Ha%CC%88user/Gro%CC%88%C3%9Fe.md) ![[Bäume.png]]",
+    )
+    .unwrap();
+    std::fs::write(vault.join("Ba\u{308}ume.png"), png(2, 2, 0)).unwrap();
+    let (cms, app) = open_cms(dir.path()).await;
+    let opts = hazel_cms::ImportOptions {
+        collection: Some("pages".into()),
+        ..Default::default()
+    };
+    let report = cms.import(&vault, &opts).await.unwrap();
+    assert!(report.skipped.is_empty() && report.notes.is_empty(), "{report:?}");
+    assert_eq!((report.created, report.media), (3, 1), "{report:?}");
+    let (rows, data) = pages(&app).await;
+    assert_eq!(
+        rows,
+        [
+            "haeuser page Häuser",
+            "haeuser/groesse page Größe",
+            "uebersicht page Übersicht"
+        ]
+    );
+    let id = data[1].1["id"].as_str().unwrap();
+    let body = data[2].1["data"]["body"].as_str().unwrap();
+    let to = format!("(entry:{id}~groesse)");
+    assert!(
+        body.starts_with(&format!("[Größe]{to}, [so]{to}, [so]{to} ![](")),
+        "{body}"
+    );
+}

@@ -178,6 +178,7 @@ impl From<StoreError> for ApiError {
             StoreError::Cycle => {
                 ApiError::coded_field("/parent_id", "below_itself", "an entry cannot be moved below itself")
             }
+            StoreError::PublishedBelow => ApiError::coded_field("/parent_id", "published_below", e.to_string()),
             // Conflict and Duplicate need model context; handlers map them first.
             StoreError::Conflict(_) | StoreError::Duplicate(_) => ApiError::internal(e.to_string()),
             other => {

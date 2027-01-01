@@ -823,3 +823,53 @@ async fn a_shared_field_goes_online_in_every_language_at_once() {
     );
     assert_eq!(online("en").await.status, StatusCode::NOT_FOUND);
 }
+
+/// One save moves the page in every language and changes what all languages share.
+#[tokio::test]
+async fn a_move_goes_with_a_shared_field_or_another_type() {
+    let (_cms, app, _dir) = open_cms().await;
+    let guide = create(&app, "Guide", None).await;
+    let page = create(&app, "Page", None).await;
+    translate(&app, &page, "de").await;
+    let uri = |locale: &str| format!("{DOCS}/{page}?locale={locale}");
+    let save = json!({ "parent_id": guide, "data": { "owner": "ops" } });
+    let r = send(&app, Method::PATCH, &uri("en"), Some(save), &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let de = get(&app, &uri("de")).await.body;
+    assert_eq!(
+        (&de["parent_id"], &de["data"]["owner"], &de["path"], &de["rev"]),
+        (&json!(guide), &json!("ops"), &json!("guide/page"), &json!(2))
+    );
+    // Only the move: a revision of its own.
+    let save = json!({ "parent_id": null, "data": { "title": "Page 2" } });
+    let r = send(&app, Method::PATCH, &uri("en"), Some(save), &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(get(&app, &uri("de")).await.body["rev"], 3);
+    let r = get(&app, &format!("{DOCS}/{page}/revisions?locale=de")).await;
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 3, "{}", r.body);
+
+    // The same with page types.
+    let dir = tempfile::tempdir().unwrap();
+    let typed = format!("{DOCS_MODEL}types:\n  page: {{ label: Page }}\n  faq: {{ label: FAQ }}\ndefault_type: page\n");
+    let cms = hazel_cms::Cms::builder()
+        .models(vec![hazel_cms::Model::from_yaml("docs", &typed).unwrap()])
+        .locales(["en", "de"])
+        .database(hazel_cms::Database::path(dir.path().join("cms.db")))
+        .identity(TestIdentity)
+        .build()
+        .await
+        .unwrap();
+    let app = cms.router();
+    let guide = create(&app, "Guide", None).await;
+    let page = create(&app, "Page", None).await;
+    translate(&app, &page, "de").await;
+    let uri = |locale: &str| format!("{DOCS}/{page}?locale={locale}");
+    let save = json!({ "parent_id": guide, "type": "faq", "data": { "owner": "ops" } });
+    let r = send(&app, Method::PATCH, &uri("en"), Some(save), &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let de = get(&app, &uri("de")).await.body;
+    assert_eq!(
+        (&de["parent_id"], &de["type"], &de["data"]["owner"], &de["path"]),
+        (&json!(guide), &json!("faq"), &json!("ops"), &json!("guide/page"))
+    );
+}

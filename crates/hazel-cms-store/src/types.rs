@@ -41,6 +41,8 @@ pub struct Revision {
 pub struct LiveDraft {
     /// The version's row (`Entry::row_id`).
     pub row_id: String,
+    /// Its language: another version may take the row over.
+    pub locale: String,
     /// Names the shared text.
     pub doc: String,
     /// The shared text, as a Yjs update.

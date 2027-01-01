@@ -263,6 +263,27 @@ async fn who_only_reads_learns_of_no_draft() {
     let hits = f.read(&format!("/admin/api/search?q=open&space={s}"), &BEN).await;
     assert_eq!(ids(&hits), std::slice::from_ref(&page));
 
+    let linked = format!("/admin/api/linked?ids={draft},{page},{gone},{deleted}&locale=de&space={s}");
+    let links = f.read(&linked, &BEN).await;
+    assert_eq!(
+        links["items"],
+        json!([{ "id": page, "collection": "wiki", "title": "Open", "path": "open", "locale": "en" }])
+    );
+    // The author gets the drafts, in the language asked for where there is one.
+    let links = f.read(&linked, &ANN).await;
+    let names: Vec<(&Value, &Value)> = links["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (&i["locale"], &i["title"]))
+        .collect();
+    assert_eq!(names.len(), 3, "{links}");
+    assert!(names.contains(&(&json!("de"), &json!("Open"))), "{links}");
+    assert!(names.contains(&(&json!("en"), &json!(SECRET))), "{links}");
+    for bad in ["", "?ids=", "?ids=,", "?ids=a-b"] {
+        assert_eq!(f.status(&format!("/admin/api/linked{bad}"), &ANN).await, 400);
+    }
+
     for uri in [
         format!("{wiki}/entries/{draft}"),
         format!("{wiki}/entries/{gone}"),

@@ -21,6 +21,26 @@ section here says what to do. Patch versions do not.
 - For Rust hosts: the types of `jiff` and `figment` in the API are now those of `jiff` 1 and `figment` 0.11.
 - All other dependencies are at the latest versions that work with Rust 1.94.
 
+Markdown editor: the card at a link to another page says the page's title, and its "Open" button opens the page in a new tab. The
+titles come from the new `GET /admin/api/linked?ids=`.
+
+Fixed:
+
+- **Published subpages follow a page that comes back online.** When a page was renamed or moved while it was not published, and then
+  published, those below it stayed at their old public address. To repair subpages this happened to, publish them, or the page they
+  are under, once more. Their old addresses lead to the new ones.
+- Deleting one language of an entry no longer puts what was typed there, but not saved, into another language, nor loses what was
+  typed in that one.
+- On a page with several languages, a new parent can be saved together with a field that all languages share, or with another page
+  type. It was refused before.
+- Slugs with umlauts or `_`, which a content type with its own `pattern` for them can have, no longer break the public addresses of
+  subpages.
+- After a page and the one above it changed places, publishing them in the wrong order made both unreachable. The CMS now says which
+  one to publish first.
+- Import: files whose names come from a Mac, where an `ö` can be two characters, get the right slug, and links to them are found.
+- On phones and tablets, the bar with "Save" no longer covers the text while you write in the Markdown editor.
+- The address of an entry that was deleted says so, and no longer shows an empty form that would create another one.
+
 ## 0.9.0
 
 AI agents can write in shared spaces and add files, large files can be uploaded in parts, and problems found in 0.8.0 are fixed.

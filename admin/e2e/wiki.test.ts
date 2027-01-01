@@ -199,6 +199,12 @@ test('links: the picker, "Linked from", and the warning before deleting a linked
   const revs = await api(page, `/collections/pages/entries/${home.id}/revisions`);
   expect(revs.items[0].message).toBe('Linked the glossary');
 
+  // The card at the link names the page, and opens it.
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/${home.id}`);
+  await body.locator('a', { hasText: 'Glossary' }).click();
+  const open = body.page().getByRole('link', { name: /^Open/ });
+  await expect.poll(() => open.getAttribute('href')).toBe(`/cms/admin/c/pages/${target.id}`);
+
   // The target lists it under "Linked from".
   await page.goto(`${ORIGIN}/cms/admin/c/pages/${target.id}`);
   const linkedFrom = page.getByRole('region', { name: 'Linked from' });
@@ -211,6 +217,14 @@ test('links: the picker, "Linked from", and the warning before deleting a linked
   await page.waitForURL(`${ORIGIN}/cms/admin/c/pages`);
   const r = await page.request.get(`${ORIGIN}/cms/admin/api/collections/pages/entries/${target.id}`);
   expect(r.status()).toBe(404);
+  // Its address says so, and offers no form to fill in. A new page has one again.
+  await page.goto(`${ORIGIN}/cms/admin/c/pages/${target.id}`);
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('does not exist, or was deleted');
+  expect(await page.locator('#cms-save').isVisible()).toBe(false);
+  expect(await page.getByRole('heading', { level: 1 }).innerText()).toBe('Pages');
+  await page.getByRole('link', { name: 'Pages' }).first().click();
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await expect.poll(() => page.locator('#cms-save').isVisible()).toBe(true);
 
   // The list filter finds the page whose link broke.
   await page.goto(`${ORIGIN}/cms/admin/c/pages?links=broken`);

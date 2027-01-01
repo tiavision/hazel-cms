@@ -1013,7 +1013,7 @@ pub async fn delete_entry(
         }
     }
     // What people typed and nobody saved goes to the trash with it.
-    crate::live::keep_one(&state, &current.row_id).await?;
+    crate::live::keep_one(&state, &current).await?;
     state
         .store()
         .delete_entry(EntryDelete {

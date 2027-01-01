@@ -120,6 +120,7 @@
   "addTo": "{label} zu „{field}“ hinzufügen",
   "linkToAPageFrom": "Aus „{label}“ zu einer Seite verlinken",
   "linkPage": "Seite verlinken",
+  "linkedEntryGone": "Eine Seite, die es nicht mehr gibt oder die Sie nicht sehen dürfen",
   "linkedEntry": "Eine Seite dieses CMS",
   "insertAnImageOrFile": "Bild oder Datei in „{label}“ einfügen",
   "insertFile": "Datei einfügen",
@@ -452,6 +453,7 @@
   },
   "field": {
     "belowItself": "Ein Eintrag kann nicht unter sich selbst liegen",
+    "publishedBelow": "Die Seite darüber ist noch unter dieser hier veröffentlicht. Veröffentlichen Sie zuerst jene Seite",
     "enum": "Steht nicht zur Auswahl",
     "fileType": "Eine Datei dieser Art passt hier nicht",
     "format": "Hat nicht die richtige Form",

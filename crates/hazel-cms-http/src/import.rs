@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use hazel_cms_core::{Entry, Model, markdown, slugify};
+use hazel_cms_core::{Entry, Model, composed, markdown, slugify};
 use hazel_cms_store::{EntryUpdate, Lookup, NewEntry, RevisionMeta, SingletonPut, StoreError};
 use serde_json::{Map, Value};
 
@@ -160,6 +160,52 @@ impl Files for Folder<'_> {
             return Err(std::io::Error::other(format!("the file is larger than {mb} MB")));
         }
         Ok(())
+    }
+}
+
+/// The files with the letters of their names composed ([`composed`]), as links and titles have them.
+struct Composed<'a> {
+    files: &'a dyn Files,
+    names: Vec<String>,
+    /// What a file is really called, where that is different.
+    real: HashMap<String, String>,
+}
+
+impl<'a> Composed<'a> {
+    fn new(files: &'a dyn Files) -> Result<Self, ImportError> {
+        let mut names = files.names()?;
+        let taken: HashSet<String> = names.iter().cloned().collect();
+        let mut real = HashMap::new();
+        for name in &mut names {
+            let Cow::Owned(new) = composed(name) else { continue };
+            // Two files that differ in nothing else keep their names.
+            if !taken.contains(&new) && !real.contains_key(&new) {
+                real.insert(new.clone(), std::mem::replace(name, new));
+            }
+        }
+        Ok(Self { files, names, real })
+    }
+
+    fn real<'n>(&'n self, name: &'n str) -> &'n str {
+        self.real.get(name).map_or(name, String::as_str)
+    }
+}
+
+impl Files for Composed<'_> {
+    fn names(&self) -> Result<Vec<String>, ImportError> {
+        Ok(self.names.clone())
+    }
+
+    fn read(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.files.read(self.real(name))
+    }
+
+    fn size(&self, name: &str) -> std::io::Result<u64> {
+        self.files.size(self.real(name))
+    }
+
+    fn copy(&self, name: &str, max: u64, to: &mut dyn std::io::Write) -> std::io::Result<()> {
+        self.files.copy(self.real(name), max, to)
     }
 }
 
@@ -407,6 +453,7 @@ pub(crate) async fn import_files(
 ) -> Result<ImportReport, ImportError> {
     let _guard = state.lock_content().await;
     let models: Vec<&Model> = who.models.iter().map(|m| m.as_ref()).collect();
+    let from = &Composed::new(from)?;
     let files = from.names()?;
     let mut report = ImportReport::default();
 
@@ -798,7 +845,7 @@ pub(crate) async fn import_files(
         if let Some(d) = dir {
             by_file.insert(d.trim_end_matches('/').to_owned(), target.clone());
         }
-        let mut names: Vec<String> = vec![p.title.to_lowercase(), p.stem.to_lowercase()];
+        let mut names: Vec<String> = vec![composed(&p.title).to_lowercase(), p.stem.to_lowercase()];
         if let Some(path) = &p.path {
             names.push(path.clone());
         }
@@ -1170,7 +1217,7 @@ async fn rewrite_links(
             Some(i) => (&url[..i], &url[i..]),
             None => (url, ""),
         };
-        let path = percent_decode(path);
+        let path = composed(&percent_decode(path)).into_owned();
         let joined = if ctx.dir.is_empty() {
             path.clone()
         } else {
@@ -1197,7 +1244,7 @@ async fn rewrite_links(
         }
     }
     for e in markdown::wiki_embeds(src) {
-        let Some(f) = ctx.find_file(&e.target) else {
+        let Some(f) = ctx.find_file(&composed(&e.target)) else {
             if !e.target.contains('.') || e.target.ends_with(".md") {
                 continue; // an embedded note: left as typed
             }
@@ -1229,10 +1276,10 @@ async fn rewrite_links(
         }
     }
     for w in markdown::wiki_links(src) {
-        let key = w.target.trim_matches('/');
+        let key = composed(w.target.trim_matches('/'));
         let mut found = ctx.by_name.get(&key.to_lowercase()).cloned().unwrap_or_default();
         if found.is_empty() {
-            found = ctx.by_name.get(&slugify(key)).cloned().unwrap_or_default();
+            found = ctx.by_name.get(&slugify(&key)).cloned().unwrap_or_default();
         }
         match found.as_slice() {
             [] => {} // left for the save, which looks at existing entries

@@ -540,6 +540,7 @@ Every route that returns entries takes `related=author,topics` ([Related entries
 | `GET /admin/api/collections/{tree}/by-path?path=` | One page, ready to show on a site to someone signed in ([Pages for signed-in people](#pages-for-signed-in-people)). |
 | `GET /admin/api/changes?collections=a,b` (`limit`, `before`) | Recent changes, newest first: what was done to which entry, by whom, with the edit summary. Only collections the caller may read. |
 | `GET …/entries/{id}/backlinks`, `GET /admin/api/search?q=` | Drafts that link here; search drafts. With `published=true`: published copies only. The list also takes `links=broken\|orphans`. |
+| `GET /admin/api/linked?ids=` | The title, path and collection of the entries that `entry:` links lead to, by their ids (100 at most). |
 | `GET /admin/api/models`, `/admin/api/models/{name}` | Models with their compiled schemas. |
 | `POST /admin/api/media` (multipart `file`, `alt`) | Upload into the media library. `GET` lists it (`q`, `type=image`, `mine=true`, `cursor`). |
 | `GET, PATCH, DELETE /admin/api/media/{id}`, `…/usage` | One file: alt text and filename, where it is used, delete (409 while entries use it). |
@@ -629,7 +630,8 @@ The answers are `Cache-Control: private, no-store`.
 
 Saving changes only the draft. The public API serves the published copy, and with it the slug
 and tree path the entry was published with: renaming or moving a published page changes its
-public URL only when it is published again, and its published subpages follow it then. A
+public URL only when it is published again, and its published subpages follow it then. After two
+pages changed places, publish the one that is above now first; the other way round is a 422 (`published_below`). A
 published entry whose draft has changed shows `changed: true`.
 
 Every save (create, edit, restore) is a revision. The CMS keeps the last `keep_revisions` per

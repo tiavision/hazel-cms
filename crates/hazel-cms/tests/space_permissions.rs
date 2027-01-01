@@ -404,6 +404,7 @@ fn cases() -> Vec<Case> {
             WRITE,
         ),
         c(Method::GET, "/admin/api/search?q=plan&space={space}", None, READ),
+        c(Method::GET, "/admin/api/linked?ids={page}&space={space}", None, READ),
         c(Method::GET, "/admin/api/changes?space={space}", None, READ),
         c(Method::GET, "/admin/api/events?space={space}", None, READ),
         c(Method::GET, "/admin/api/media?space={space}", None, READ),
