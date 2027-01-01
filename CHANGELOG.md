@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.10.0
 
 The Markdown editor is a new one, search knows more word forms, and the addresses of moved pages stay right.
 
