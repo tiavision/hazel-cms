@@ -966,6 +966,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "prepare",
+            "in": "query",
+            "description": "Sizes of an image to make in the background, so that the first to ask `/img` for them need not wait: up to 8, separated by commas, each a width (`480`) or a width and a height to crop to (`320x320`). Nothing happens for files `/img` does not resize. Not with `opaque`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

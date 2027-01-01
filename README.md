@@ -953,6 +953,11 @@ sinter({ images: { remote: {
   for photos shown for their own sake, makes AVIF at quality 90 and JPEG at 92, with two to three times the bytes.
   Sizes are sRGB: colours of a photo with another profile (Display P3, Adobe RGB) are converted. The original keeps its profile.
   GIF, AVIF and SVG files are redirected to the file as it is.
+- **Sizes made ahead.** A size is made when it is first asked for, and that visitor waits for it. An upload can say which sizes will
+  be needed: `POST /admin/api/media?prepare=480,1440x810` (up to 8, each a width, or a width and a height to crop to). The answer does
+  not wait for them; they are made in the background, one after another, as AVIF (graphics as WebP), and are the same that
+  `/img?url=…&w=480` and `/img?url=…&w=1440&h=810&fit=cover` return. What is not ready yet, and JPEG and PNG for older browsers, is
+  made when it is asked for. So is what was still to be made when the server stopped.
 - **Caching.** Each size is encoded once (at most two at a time) and stored in the media storage
   next to the original; at most 100 per image are stored. Responses carry `Vary: Accept` and an
   `ETag`; once public, `Cache-Control: public, max-age=31536000, immutable`; for a file of a space an hour, as sharing

@@ -325,3 +325,97 @@ async fn gif_is_served_as_it_is() {
     assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(h["location"], url.as_str());
 }
+
+/// Waits until the blob store holds `n` files.
+async fn until_blobs(dir: &std::path::Path, n: usize) {
+    for _ in 0..600 {
+        if blobs(dir) >= n {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(blobs(dir), n);
+}
+
+#[tokio::test]
+async fn an_upload_can_have_sizes_made_ahead() {
+    let s = setup().await;
+    let uri = "/admin/api/media?prepare=300,480,200x200";
+    // 300 and 320 are the same size.
+    let r = upload_to(&s.app, &format!("{uri},320"), "beach.jpg", &photo(1200, 800), &[]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    until_blobs(s.dir.path(), 1 + 3).await;
+    let url = r.body["url"].as_str().unwrap().to_owned();
+    for rest in ["w=320", "w=480", "w=200&h=200&fit=cover"] {
+        let (status, h, _) = get_raw(&s.app, &img_url(&url, rest), &[BROWSER]).await;
+        assert_eq!(
+            (status, &h["content-type"]),
+            (StatusCode::OK, &"image/avif".parse().unwrap())
+        );
+    }
+    assert_eq!(blobs(s.dir.path()), 4, "they were the ones made ahead");
+    let (_, h, _) = get_raw(&s.app, &img_url(&url, "w=480"), &[OLD_BROWSER]).await;
+    assert_eq!(h["content-type"], "image/jpeg");
+    assert_eq!(blobs(s.dir.path()), 5);
+
+    // They go with the file.
+    let id = r.body["id"].as_str().unwrap();
+    let r = send(
+        &s.app,
+        http::Method::DELETE,
+        &format!("/admin/api/media/{id}"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(blobs(s.dir.path()), 0);
+
+    let r = upload_to(&s.app, uri, "logo.png", &graphic(600, 300), &[]).await;
+    until_blobs(s.dir.path(), 4).await;
+    let (_, h, _) = get_raw(&s.app, &img_url(r.body["url"].as_str().unwrap(), "w=480"), &[BROWSER]).await;
+    assert_eq!(h["content-type"], "image/webp");
+    assert_eq!(blobs(s.dir.path()), 4);
+}
+
+#[tokio::test]
+async fn sizes_to_make_ahead_are_checked_before_the_file_is_stored() {
+    let s = setup().await;
+    for bad in [
+        "prepare=",
+        "prepare=big",
+        "prepare=1,2,3,4,5,6,7,8,9",
+        "prepare=480&prepare=960",
+    ] {
+        let r = upload_to(
+            &s.app,
+            &format!("/admin/api/media?{bad}"),
+            "a.png",
+            &graphic(60, 60),
+            &[],
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.body);
+    }
+    assert_eq!(blobs(s.dir.path()), 0);
+}
+
+#[tokio::test]
+async fn a_file_deleted_before_its_sizes_are_made_leaves_none() {
+    let s = setup().await;
+    let uri = "/admin/api/media?prepare=1200,960,768,640,480";
+    let r = upload_to(&s.app, uri, "a.jpg", &photo(1200, 800), &[]).await;
+    let id = r.body["id"].as_str().unwrap();
+    let r = send(
+        &s.app,
+        http::Method::DELETE,
+        &format!("/admin/api/media/{id}"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    // Another file's sizes come after those.
+    upload_to(&s.app, "/admin/api/media?prepare=64", "b.png", &graphic(200, 200), &[]).await;
+    until_blobs(s.dir.path(), 2).await;
+}

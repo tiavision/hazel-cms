@@ -25,7 +25,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use bytes::Bytes;
 use hazel_cms_images::{Format, Info, Kind, Quality};
-use hazel_cms_store::{Media, MediaImageInfo};
+use hazel_cms_store::{BlobStore, Media, MediaImageInfo};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Semaphore};
@@ -262,16 +262,12 @@ pub async fn image(
         .blobs()
         .ok_or_else(|| ApiError::not_found("this CMS has no media storage configured"))?
         .clone();
-    let missing = || {
-        tracing::error!(id = %m.id, hash = %m.hash, "a media file is missing from storage");
-        not_found()
-    };
     let mut original: Option<Bytes> = None;
     let info = match info_of(&m) {
         Some(i) => i,
         None => {
             // uploaded before M13: analyse it now, once
-            let bytes = blobs.get(&m.hash).await?.ok_or_else(missing)?;
+            let bytes = blobs.get(&m.hash).await?.ok_or_else(|| file_missing(&m))?;
             let found = analyze(bytes.clone())
                 .await
                 .ok_or_else(|| unprocessable("this image cannot be read"))?;
@@ -320,25 +316,59 @@ pub async fn image(
         return Ok((h, bytes).into_response());
     }
 
-    // Not made yet: one encode of it at a time, at most ENCODES encodes in all.
     let Ok(_waiting) = WAITING.try_acquire() else {
         return Ok(busy());
     };
-    let flight = Flight::join(&key);
+    let variant = Variant {
+        format,
+        width: vw,
+        height: vh,
+        quality,
+    };
+    let bytes = make(&state, &blobs, &m, &info, &variant, &key, original).await?;
+    Ok((h, bytes).into_response())
+}
+
+/// A size of an image, as it is encoded.
+struct Variant {
+    format: Format,
+    width: u32,
+    height: u32,
+    quality: Quality,
+}
+
+/// Encodes a variant that is not stored yet, and stores it. One encode of it at a time, at most [`ENCODES`] in all.
+async fn make(
+    state: &AppState,
+    blobs: &Arc<dyn BlobStore>,
+    m: &Media,
+    info: &Info,
+    variant: &Variant,
+    key: &str,
+    original: Option<Bytes>,
+) -> Result<Bytes, ApiError> {
+    let flight = Flight::join(key);
     let _guard = flight.lock.lock().await;
-    if let Some(bytes) = blobs.get(&key).await? {
-        return Ok((h, bytes).into_response());
+    if let Some(bytes) = blobs.get(key).await? {
+        return Ok(bytes);
     }
     // Before the original is read, so that waiting requests hold no image.
     let permit = ENCODES.acquire().await.expect("never closed");
-    let source = match original.take() {
+    let source = match original {
         Some(b) => b,
-        None => blobs.get(&m.hash).await?.ok_or_else(missing)?,
+        None => blobs.get(&m.hash).await?.ok_or_else(|| file_missing(m))?,
     };
     let started = std::time::Instant::now();
+    let &Variant {
+        format,
+        width,
+        height,
+        quality,
+    } = variant;
+    let info = info.clone();
     let encoded = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        hazel_cms_images::resize_with(&source, &info, format, vw, vh, quality)
+        hazel_cms_images::resize_with(&source, &info, format, width, height, quality)
     })
     .await
     .map_err(|e| ApiError::internal(format!("image encode stopped: {e}")))?
@@ -346,18 +376,105 @@ pub async fn image(
         tracing::warn!(error = %e, id = %m.id, "could not resize an image");
         unprocessable("this image cannot be resized")
     })?;
-    tracing::debug!(id = %m.id, format = format.as_str(), vw, vh, ms = started.elapsed().as_millis() as u64, "encoded an image variant");
+    tracing::debug!(id = %m.id, format = format.as_str(), width, height, ms = started.elapsed().as_millis() as u64, "encoded an image variant");
     let bytes = Bytes::from(encoded);
+    // The file may have been deleted meanwhile, and its variants with it: this one would stay forever.
+    let _storing = state.storing_files().await;
+    if !state.store().media_hash_is_used(&m.hash).await? {
+        return Ok(bytes);
+    }
     if state.store().media_variant_count(&m.hash).await? < MAX_STORED_VARIANTS {
-        blobs.put(&key, bytes.clone()).await?;
+        blobs.put(key, bytes.clone()).await?;
         state
             .store()
-            .add_media_variant(&m.hash, &key, bytes.len() as i64, &hazel_cms_core::time::now())
+            .add_media_variant(&m.hash, key, bytes.len() as i64, &hazel_cms_core::time::now())
             .await?;
     } else {
         tracing::warn!(id = %m.id, "an image has {MAX_STORED_VARIANTS} stored variants; this one is not stored");
     }
-    Ok((h, bytes).into_response())
+    Ok(bytes)
+}
+
+fn file_missing(m: &Media) -> ApiError {
+    tracing::error!(id = %m.id, hash = %m.hash, "a media file is missing from storage");
+    ApiError::not_found("no such image")
+}
+
+/// A size an upload asks to have made ahead: a width, or a crop to a width and a height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Size {
+    width: u32,
+    cover: Option<u32>,
+}
+
+/// Sizes one upload can ask for.
+const MAX_PREPARED: usize = 8;
+
+/// The sizes an upload's query asks for: `prepare=480,1440,320x320`.
+pub(crate) fn sizes_to_prepare(query: &str) -> Result<Vec<Size>, ApiError> {
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query).map_err(|_| ApiError::bad_request("malformed query string"))?;
+    let mut values = pairs.iter().filter(|(k, _)| k == "prepare").map(|(_, v)| v.as_str());
+    let (Some(list), rest) = (values.next(), values.next()) else {
+        return Ok(vec![]);
+    };
+    let number = |n: &str| n.parse::<u32>().ok().filter(|n| (1..=10_000).contains(n));
+    let size = |s: &str| match s.split_once('x') {
+        None => number(s).map(|width| Size { width, cover: None }),
+        Some((w, h)) => Some(Size {
+            width: number(w)?,
+            cover: Some(number(h)?),
+        }),
+    };
+    list.split(',')
+        .map(|s| size(s.trim()))
+        .collect::<Option<Vec<_>>>()
+        .filter(|sizes| sizes.len() <= MAX_PREPARED && rest.is_none())
+        .ok_or_else(|| {
+            ApiError::bad_request(format!(
+                "`prepare` lists up to {MAX_PREPARED} sizes, each a width or a width and height to crop to: `480,1440,320x320`"
+            ))
+        })
+}
+
+/// One prepared size at a time, so that a visitor's request waits for one of them at most, however many were uploaded.
+static PREPARING: Semaphore = Semaphore::const_new(1);
+
+/// Makes sizes of a new image in the background, in the format most browsers ask for. What is not ready yet, or is lost
+/// because the server stops, is made when it is asked for, as any other size.
+pub(crate) fn prepare(state: &AppState, m: &Media, sizes: Vec<Size>) {
+    // (A file that `/img` does not resize has none.)
+    let (Some(info), Some(blobs)) = (info_of(m), state.blobs().cloned()) else {
+        return;
+    };
+    let (state, m) = (state.clone(), m.clone());
+    tokio::spawn(async move {
+        for size in sizes {
+            let _turn = PREPARING.acquire().await.expect("never closed");
+            let format = hazel_cms_images::pick_format(&info, true, true);
+            let (width, height) = hazel_cms_images::variant_size(&info, size.width, size.cover);
+            let quality = Quality::Standard;
+            let key = variant_key(&m.hash, format, width, height, info.kind, quality);
+            let variant = Variant {
+                format,
+                width,
+                height,
+                quality,
+            };
+            match state.store().media_hash_is_used(&m.hash).await {
+                Ok(true) => {}
+                // Deleted meanwhile.
+                Ok(false) => return,
+                Err(e) => {
+                    tracing::warn!(error = %e, id = %m.id, "could not prepare an image's sizes");
+                    return;
+                }
+            }
+            if let Err(e) = make(&state, &blobs, &m, &info, &variant, &key, None).await {
+                tracing::warn!(error = %e.body, id = %m.id, width, height, "could not prepare a size of an image");
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -378,6 +495,31 @@ mod tests {
         assert_eq!(media_id("file:///media/01ABC/a.png", ""), None);
         assert_eq!(media_id("/media/../etc/passwd", ""), None);
         assert_eq!(media_id("/media/", ""), None);
+    }
+
+    #[test]
+    fn prepared_sizes() {
+        let size = |width, cover| Size { width, cover };
+        assert_eq!(sizes_to_prepare("space=a").unwrap(), []);
+        assert_eq!(
+            sizes_to_prepare("prepare=480,1440,320x200&space=a").unwrap(),
+            [size(480, None), size(1440, None), size(320, Some(200))]
+        );
+        for bad in [
+            "",
+            "0",
+            "480,",
+            "480x",
+            "x480",
+            "1x2x3",
+            "10001",
+            "-1",
+            "big",
+            "1,2,3,4,5,6,7,8,9",
+            "1&prepare=2",
+        ] {
+            assert!(sizes_to_prepare(&format!("prepare={bad}")).is_err(), "{bad}");
+        }
     }
 
     #[test]
