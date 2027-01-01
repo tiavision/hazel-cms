@@ -37,6 +37,7 @@ Fixed:
   subpages.
 - Import: files whose names come from a Mac, where an `ö` can be two characters, get the right slug, and links to them are found.
 - On phones and tablets, the bar with "Save" no longer covers the text while you write in the Markdown editor.
+- The address of an entry that was deleted says so, and no longer shows an empty form that would create another one.
 
 ## 0.9.0
 

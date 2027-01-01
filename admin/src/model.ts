@@ -1595,6 +1595,12 @@ export function notTranslated(error: { status: number | null; body: unknown } | 
   return b.code == 'not_translated' && Array.isArray(b.locales) ? b.locales.filter((l): l is string => typeof l == 'string') : null;
 }
 
+/** Whether an entry's page has nothing to edit: the entry is not there, or not in this language. An entry that was
+ *  there when the page opened (`form.entry`) keeps its form, with what was typed. */
+export function nothingToEdit(form: Form, error: { status: number | null; body: unknown } | null | undefined): boolean {
+  return !!notTranslated(error) || (!!error && !form.entry);
+}
+
 /** `?locale=…&space=…` for links that keep the page's language and space, without what is the default. */
 export function pageQuery(model: ModelLike | null | undefined, locale: string | null | undefined, space?: string | null): string {
   const all = localesOf(model);
