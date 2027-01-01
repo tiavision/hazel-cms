@@ -232,3 +232,50 @@ async fn an_unknown_time_zone_is_a_config_error() {
         .expect("fails");
     assert!(err.to_string().contains("time_zone"), "{err}");
 }
+
+#[tokio::test]
+async fn times_are_in_order_whatever_offset_they_were_written_with() {
+    let (_cms, app, _dir) = cms().await;
+    // In the order of time; `c` and `d` are the same moment.
+    for (title, at) in [
+        ("d", "2099-05-01T09:30:00+02:00"),
+        ("f", "2099-05-01t08:00:00z"),
+        ("b", "2099-05-01T09:00:00+02:00"),
+        ("a", "2099-04-30T23:00:00-05:00"),
+        ("e", "2099-05-01T07:30:00.250Z"),
+        ("c", "2099-05-01T07:30:00Z"),
+    ] {
+        publish(&app, json!({ "title": title, "starts_at": at })).await;
+    }
+    publish(&app, json!({ "title": "none" })).await;
+    let all = ["a", "b", "d", "c", "e", "f"];
+    assert_eq!(titles(&app, "upcoming=starts_at").await, all);
+    assert_eq!(titles(&app, "sort=starts_at").await[1..], all);
+    assert_eq!(
+        titles(&app, "filter[starts_at][after]=2099-05-01T07:30:00Z&sort=starts_at").await,
+        ["e", "f"]
+    );
+
+    // Page by page, nothing is left out or comes twice.
+    for (sort, mut expected) in [("starts_at", all.to_vec()), ("-starts_at", all.to_vec())] {
+        expected.insert(0, "none");
+        if sort.starts_with('-') {
+            expected.reverse();
+        }
+        for limit in [1, 2, 3] {
+            let (mut seen, mut cursor) = (vec![], String::new());
+            loop {
+                let r = get(&app, &format!("/api/v1/shows?sort={sort}&limit={limit}{cursor}")).await;
+                assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+                for i in r.body["items"].as_array().unwrap() {
+                    seen.push(i["data"]["title"].as_str().unwrap().to_owned());
+                }
+                match r.body["next"].as_str() {
+                    Some(c) => cursor = format!("&cursor={c}"),
+                    None => break,
+                }
+            }
+            assert_eq!(seen, expected, "{sort}, {limit} a page");
+        }
+    }
+}

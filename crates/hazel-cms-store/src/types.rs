@@ -251,7 +251,18 @@ pub enum SortKey {
     /// A system column: `created_at`, `updated_at`, `published_at`, `slug`, `path`, `position`.
     Column(String),
     /// A top-level data field. Missing values sort as `missing`.
-    Field { name: String, missing: Value },
+    Field { name: String, missing: Value, by: SortBy },
+}
+
+/// What a list orders a field's values by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortBy {
+    /// Text, in the order of a dictionary.
+    Text,
+    /// The values as they are: numbers, yes or no.
+    Value,
+    /// RFC 3339 timestamps, as points in time whatever offset they were written with.
+    Instant,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -326,7 +337,7 @@ pub struct Page {
 
 pub const SYSTEM_COLUMNS: &[&str] = &["created_at", "updated_at", "published_at", "slug", "path", "position"];
 
-/// The value an entry sorts by, as the list query compares it.
+/// The value an entry sorts by, for a [`Position`]. (The list query reads the time zone of a [`SortBy::Instant`].)
 pub fn sort_value(entry: &Entry, key: &SortKey, source: Source) -> Value {
     match key {
         SortKey::Column(c) => {
@@ -344,14 +355,14 @@ pub fn sort_value(entry: &Entry, key: &SortKey, source: Source) -> Value {
             };
             Value::String(v.unwrap_or_default())
         }
-        SortKey::Field { name, missing } => {
+        SortKey::Field { name, missing, by } => {
             let data = match source {
                 Source::Draft => Some(&entry.data),
                 Source::Published => entry.published.as_ref(),
             };
             match data.and_then(|d| d.get(name)) {
                 Some(Value::Bool(b)) => Value::from(*b as i64),
-                Some(Value::String(s)) if !missing.is_number() => Value::String(crate::text::sort_text(s)),
+                Some(Value::String(s)) if *by == SortBy::Text => Value::String(crate::text::sort_text(s)),
                 Some(v @ (Value::String(_) | Value::Number(_))) => v.clone(),
                 _ => missing.clone(),
             }

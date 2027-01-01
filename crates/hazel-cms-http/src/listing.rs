@@ -5,7 +5,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hazel_cms_core::{EntryStatus, FieldKind, Model};
 use hazel_cms_store::{
-    Compare, CompareAs, CompareOp, Filter, ListQuery, Position, SYSTEM_COLUMNS, Search, Sort, SortKey, Source, Timeline,
+    Compare, CompareAs, CompareOp, Filter, ListQuery, Position, SYSTEM_COLUMNS, Search, Sort, SortBy, SortKey, Source,
+    Timeline,
 };
 use serde_json::{Value, json};
 
@@ -176,13 +177,15 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool, zone: &jiff::tz::Tim
         SortKey::Column(key_name.to_owned())
     } else {
         let f = model.field(key_name).expect("sort keys name fields");
-        let missing = match f.kind {
-            FieldKind::String => json!(""),
-            _ => json!(0),
+        let (missing, by) = match (&f.kind, ordered(f)) {
+            (_, Some(Ordered::DateTime)) => (json!(""), SortBy::Instant),
+            (FieldKind::String, _) => (json!(""), SortBy::Text),
+            _ => (json!(0), SortBy::Value),
         };
         SortKey::Field {
             name: key_name.to_owned(),
             missing,
+            by,
         }
     };
     let after = cursor.map(|c| decode_cursor(&c, &sort_str)).transpose()?;

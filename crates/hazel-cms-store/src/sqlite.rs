@@ -1154,13 +1154,25 @@ fn push_compare(qb: &mut QueryBuilder<Sqlite>, c: &Compare, data_col: &str) -> R
             qb.push(")");
         }
         CompareAs::Instant => {
-            // julianday() reads `Z` and `+01:00` alike; millisecond precision is plenty.
-            qb.push(format!("(julianday({value}) {op} julianday("));
-            bind_value(qb, &c.bound);
-            qb.push("))");
+            qb.push(format!("({} {op} ", utc_sql(&value)));
+            bind_utc(qb, &c.bound);
+            qb.push(")");
         }
     }
     Ok(())
+}
+
+/// An RFC 3339 timestamp in UTC, with milliseconds, so that the order of the text is the order in time; NULL for anything
+/// else. (`t` and `z` may be lowercase there, which SQLite does not read.)
+fn utc_sql(value: &str) -> String {
+    format!("strftime('%Y-%m-%dT%H:%M:%fZ', upper({value}))")
+}
+
+/// [`utc_sql`] of a value.
+fn bind_utc(qb: &mut QueryBuilder<Sqlite>, v: &Value) {
+    qb.push("strftime('%Y-%m-%dT%H:%M:%fZ', upper(");
+    bind_value(qb, v);
+    qb.push("))");
 }
 
 /// The SQL expression a list sorts by. SQLite-specific for data fields (`json_extract`).
@@ -1179,16 +1191,17 @@ fn sort_expr(key: &SortKey, data_col: &str) -> String {
                 _ => format!("COALESCE({col}, '')"),
             }
         }
-        SortKey::Field { name, missing } => {
+        SortKey::Field { name, missing, by } => {
             let fallback = match missing {
                 Value::Number(n) => n.to_string(),
                 _ => "''".into(),
             };
-            let value = format!("COALESCE(json_extract({data_col}, '$.{name}'), {fallback})");
+            let field = format!("json_extract({data_col}, '$.{name}')");
             // (as `sort_value` has it)
-            match missing {
-                Value::Number(_) => value,
-                _ => crate::text::sort_sql(&value),
+            match by {
+                SortBy::Value => format!("COALESCE({field}, {fallback})"),
+                SortBy::Text => crate::text::sort_sql(&format!("COALESCE({field}, {fallback})")),
+                SortBy::Instant => format!("COALESCE({}, '')", utc_sql(&field)),
             }
         }
     }
@@ -1511,13 +1524,29 @@ impl Store for SqliteStore {
         let key = sort_expr(&query.sort.key, data_col);
         let (cmp, dir) = if query.sort.desc { ("<", "DESC") } else { (">", "ASC") };
         if let Some(after) = &query.after {
+            let instant = matches!(
+                query.sort.key,
+                SortKey::Field {
+                    by: SortBy::Instant,
+                    ..
+                }
+            );
+            let bind = |qb: &mut QueryBuilder<Sqlite>| {
+                if instant {
+                    qb.push("COALESCE(");
+                    bind_utc(qb, &after.value);
+                    qb.push(", '')");
+                } else {
+                    bind_value(qb, &after.value);
+                }
+            };
             // The first condition says nothing new, but lets an index skip the pages before.
             qb.push(format!(" AND {key} {cmp}= "));
-            bind_value(&mut qb, &after.value);
+            bind(&mut qb);
             qb.push(format!(" AND ({key} {cmp} "));
-            bind_value(&mut qb, &after.value);
+            bind(&mut qb);
             qb.push(format!(" OR ({key} = "));
-            bind_value(&mut qb, &after.value);
+            bind(&mut qb);
             qb.push(format!(" AND hazel_entries.id {cmp} "))
                 .push_bind(after.id.clone())
                 .push("))");
