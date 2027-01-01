@@ -836,3 +836,83 @@ async fn deleting_a_language_leaves_what_is_typed_in_the_other() {
         assert!(f.call(Method::DELETE, &german, None, &EDITOR).await.status.is_success());
     }
 }
+
+/// What two people type in two languages, while the page and the one above it change around them.
+#[tokio::test]
+async fn what_is_typed_stays_while_the_page_changes_around_it() {
+    let f = fixture().await;
+    let docs = "/admin/api/collections/docs/entries";
+    let ok = async |method: Method, uri: String, body: Value| {
+        let r = f.call(method, &uri, Some(body), &EDITOR).await;
+        assert!(r.status.is_success(), "{uri}: {} {}", r.status, r.body);
+        r.body
+    };
+    let guide = f.page(docs, &EDITOR).await;
+    let guide_id = guide.rsplit('/').next().unwrap();
+    ok(
+        Method::PATCH,
+        format!("{guide}?locale=en"),
+        json!({ "data": { "slug": "manual" } }),
+    )
+    .await;
+    let page = f.page(docs, &EDITOR).await;
+    let id = page.rsplit('/').next().unwrap();
+    ok(
+        Method::POST,
+        format!("{page}/translations"),
+        json!({ "locale": "de", "from": "en" }),
+    )
+    .await;
+    for l in ["en", "de"] {
+        ok(Method::POST, format!("{page}/publish?locale={l}"), json!({})).await;
+    }
+    let join = async |locale: &str| {
+        Editor::open(&f.host, &format!("{page}/live?locale={locale}"), &EDITOR)
+            .await
+            .unwrap()
+    };
+    let (mut en, mut de) = (join("en").await, join("de").await);
+    en.type_in(14, " English.").await;
+    de.type_in(14, " Deutsch.").await;
+
+    // Moved, in one save with a new address; the page above is renamed and published; this one is published.
+    let save = json!({ "parent_id": guide_id, "data": { "slug": "start" } });
+    ok(Method::PATCH, format!("{page}?locale=en"), save).await;
+    ok(
+        Method::PATCH,
+        format!("{guide}?locale=en"),
+        json!({ "data": { "slug": "guide" } }),
+    )
+    .await;
+    ok(Method::POST, format!("{guide}/publish?locale=en"), json!({})).await;
+    for l in ["en", "de"] {
+        ok(Method::POST, format!("{page}/publish?locale={l}"), json!({})).await;
+    }
+    // Only what was saved went online.
+    let online = f
+        .call(Method::GET, &format!("/api/v1/docs/{id}?locale=en"), None, &EDITOR)
+        .await
+        .body;
+    assert_eq!(
+        (&online["path"], &online["data"]["body"]),
+        (&json!("guide/start"), &json!("One two three."))
+    );
+
+    // Both go on typing where they are, and who joins sees it.
+    en.type_in(23, " More.").await;
+    de.type_in(23, " Mehr.").await;
+    join("en").await.sees("One two three. English. More.").await;
+    join("de").await.sees("One two three. Deutsch. Mehr.").await;
+
+    // Saved in each language, on top of the move.
+    for (l, text) in [
+        ("en", "One two three. English. More."),
+        ("de", "One two three. Deutsch. Mehr."),
+    ] {
+        let saved = ok(Method::POST, format!("{page}/live?locale={l}"), json!({})).await;
+        assert_eq!(saved["data"]["body"], text, "{saved}");
+        assert_eq!(saved["parent_id"], json!(guide_id), "{saved}");
+    }
+    let en = ok(Method::GET, format!("{page}?locale=en"), json!(null)).await;
+    assert_eq!(en["path"], "guide/start", "{en}");
+}
