@@ -209,7 +209,8 @@ pub fn router(state: AppState) -> Router {
             axum::routing::patch(spaces::update_member).delete(spaces::remove_space_member),
         )
         .route("/admin/api/spaces/{space}/collections/{*rest}", in_space)
-        .route("/admin/api/search", get(wiki::admin_search).layer(for_space))
+        .route("/admin/api/search", get(wiki::admin_search).layer(for_space.clone()))
+        .route("/admin/api/linked", get(wiki::admin_linked).layer(for_space))
         .route(
             "/admin/api/singletons/{name}/schedule",
             put(schedule::schedule_singleton),

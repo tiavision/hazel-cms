@@ -20,6 +20,8 @@
                  when="id == 'new' && cms.templatesPath(cmsModel)"></sn-resource>
     <sn-resource name="cmsBacklinks" src="/admin/api/collections/{model}/entries/{id}/backlinks?locale={$url.locale || null}&space={$url.space || null}" select="items" key="id"
                  when="!singleton && id && id != 'new' && cms.hasMarkdown(cmsModel)"></sn-resource>
+    <sn-resource name="cmsLinks" type="CmsLinks" call="cmsApi.linked(cms.linkedIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft), cms.localeOf(cmsModel, $url.locale), $url.space ?? '')"
+                 when="cms.linkedIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft)"></sn-resource>
     <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft))" when="cmsModel"></sn-resource>
     <!-- Live: what someone else saves comes into the form, beside the edits here. This page's own save answers itself. -->
     <sn-sync src="/admin/api/events?collections={model}&space={$url.space || null}" heartbeat="30s">
@@ -227,10 +229,10 @@
                 <cms-field-media data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), media: cmsFormMedia ?? [] }"></cms-field-media>
               </template>
               <template data-sn-else data-sn-if="f.widget == 'blocks'">
-                <cms-field-blocks data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), errors, media: cmsFormMedia ?? [], titles: cmsRefs ?? {}, models: cmsModels ?? [], space: $url.space ?? '' }"></cms-field-blocks>
+                <cms-field-blocks data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), errors, media: cmsFormMedia ?? [], titles: cmsRefs ?? {}, links: cmsLinks ?? {}, models: cmsModels ?? [], space: $url.space ?? '' }"></cms-field-blocks>
               </template>
               <template data-sn-else data-sn-if="f.widget == 'markdown'">
-                <cms-field-markdown data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), cursors: cms.cursorsIn(marks, f.name, form.draft[f.name]) }"></cms-field-markdown>
+                <cms-field-markdown data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), cursors: cms.cursorsIn(marks, f.name, form.draft[f.name]), links: cmsLinks ?? {}, space: $url.space ?? '' }"></cms-field-markdown>
               </template>
               <template data-sn-else>
                 <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', tags: 'cms-field-tags', json: 'cms-field-json' }[f.widget]" data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name) }"></sn-component>

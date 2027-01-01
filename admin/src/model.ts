@@ -1213,6 +1213,25 @@ export function mediaIdsOf(fields: Field[], draft: Draft | null | undefined): st
   return [...new Set(ids)];
 }
 
+/** What `entry:` links lead to, by id; null for an entry that is gone, or that this person may not read. */
+export type Links = { [id: string]: { id: string; collection: string; title?: string | null; path?: string | null; locale?: string } | null };
+
+/** The id in the address of a link to an entry (`entry:<id>`, with its `~slug` or `#heading`); '' for another address. */
+export const entryOf = (href: string): string => /^entry:([0-9A-Za-z]+)/.exec(href)?.[1] ?? '';
+
+/** The ids of the entries that the Markdown of these fields links to, with commas between them. */
+export function linkedIdsOf(fields: Field[], draft: Draft | null | undefined): string {
+  const texts = fields.filter((f) => f.widget == 'markdown').map((f) => draft?.[f.name]);
+  for (const f of fields.filter((f) => f.widget == 'blocks')) {
+    for (const item of blockList(draft?.[f.name])) {
+      const kind = f.blocks.find((b) => b.name == item['type']);
+      for (const sub of kind?.fields ?? []) if (sub.widget == 'markdown') texts.push(item[sub.name]);
+    }
+  }
+  const ids = texts.flatMap((t) => [...String(t ?? '').matchAll(/\bentry:([0-9A-Za-z]+)/g)].map((found) => found[1]!));
+  return [...new Set(ids)].sort().join();
+}
+
 /** The draft after the media picker chose `id` for a media field (unchanged for a Markdown insert). */
 export function draftWithMedia(draft: Draft, pick: Pick | null, id: string): Draft {
   if (!pick || pick.into != 'field') return draft;

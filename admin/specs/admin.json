@@ -577,6 +577,97 @@
         }
       }
     },
+    "/admin/api/linked": {
+      "get": {
+        "tags": [
+          "Links"
+        ],
+        "summary": "The entries with these ids, whatever their collection: what the `entry:` links of a text lead to. Those that do not\nexist, or that the caller may not read, are left out.",
+        "operationId": "listLinkedEntries",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "Comma-separated ids of entries, 100 at most.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-Za-z]+(,[0-9A-Za-z]+){0,99}$"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "The language of the titles (localized models). An entry without it is named in the default language, or else in one it has.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "space",
+            "in": "query",
+            "description": "The space that links to collections kept in spaces lead into. Without it: the caller's personal space.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminLinkedList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No ids, too many, or what is none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/api/locales": {
       "put": {
         "tags": [
@@ -6203,6 +6294,56 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AdminBacklinkBody"
+            }
+          }
+        }
+      },
+      "AdminLinkedBody": {
+        "type": "object",
+        "description": "The entry that an `entry:` link leads to, as the admin sees it.",
+        "required": [
+          "id",
+          "collection"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page's path."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language the entry is named in, for localized models."
+          }
+        }
+      },
+      "AdminLinkedList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminLinkedBody"
             }
           }
         }

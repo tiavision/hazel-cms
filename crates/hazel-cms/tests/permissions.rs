@@ -406,6 +406,7 @@ fn cases() -> Vec<Case> {
             readers,
         ),
         c(Method::GET, "/admin/api/search?q=page", None, media_readers),
+        c(Method::GET, "/admin/api/linked?ids={admin_page}", None, media_readers),
         c(
             Method::POST,
             "/admin/api/collections/pages/entries/{admin_page}/move",

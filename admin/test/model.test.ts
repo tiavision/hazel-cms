@@ -546,6 +546,9 @@ describe('blocks', () => {
   test('finds media and relations in items', () => {
     const draft = { steps: [{ type: 'command', command: 'x', shot: 'm1' }, { type: 'note', page: 'p1' }] };
     expect(cms.mediaIdsOf([field], draft)).toEqual(['m1']);
+    const body = { name: 'body', widget: 'markdown' } as (typeof field);
+    expect(cms.linkedIdsOf([field, body], draft)).toBe('');
+    expect(cms.linkedIdsOf([field, body], { body: '[b](entry:01B~b) [a](entry:01A#x) [b](entry:01B) [c](https://c.test)' })).toBe('01A,01B');
     expect(cms.refTargets(model, [model], draft, null)).toEqual([{ collection: 'pages', titleField: null, ids: ['p1'] }]);
     const pick = { field: 'steps.0.shot', into: 'field' as const, accept: 'image/*', multiple: false };
     expect((cms.draftWithMedia(draft, pick, 'm2')['steps'] as { shot: string }[])[0]!.shot).toBe('m2');

@@ -851,6 +851,118 @@ pub async fn admin_backlinks(
     }))
 }
 
+// Where links lead, for the editor -----------------------------------------------------------------
+
+/// The most ids that `GET /admin/api/linked` takes.
+pub const MAX_LINKED: usize = 100;
+
+/// The entry that an `entry:` link leads to, as the admin sees it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminLinkedBody {
+    pub id: String,
+    pub collection: String,
+    #[schema(nullable)]
+    pub title: Option<String>,
+    /// Trees: the page's path.
+    #[schema(nullable)]
+    pub path: Option<String>,
+    /// The language the entry is named in, for localized models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminLinkedList {
+    pub items: Vec<AdminLinkedBody>,
+}
+
+/// The entries with these ids, whatever their collection: what the `entry:` links of a text lead to. Those that do not
+/// exist, or that the caller may not read, are left out.
+#[utoipa::path(
+    get,
+    path = "/admin/api/linked",
+    operation_id = "listLinkedEntries",
+    tags = ["Links"],
+    params(
+        ("ids" = String, Query, pattern = "^[0-9A-Za-z]+(,[0-9A-Za-z]+){0,99}$", description = "Comma-separated ids of entries, 100 at most."),
+        ("locale" = Option<String>, Query, description = "The language of the titles (localized models). An entry without it is named in the default language, or else in one it has."),
+        ("space" = Option<String>, Query, description = "The space that links to collections kept in spaces lead into. Without it: the caller's personal space."),
+    ),
+    responses(
+        (status = 200, description = "The entries", body = AdminLinkedList),
+        (status = 404, description = "No such space", body = crate::error::ErrorBody),
+        (status = 400, description = "No ids, too many, or what is none", body = crate::error::ErrorBody),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Not allowed", body = crate::error::ErrorBody),
+    )
+)]
+pub async fn admin_linked(
+    State(state): State<AppState>,
+    access: Access,
+    RawQuery(query): RawQuery,
+) -> Result<Json<AdminLinkedList>, ApiError> {
+    access.require(Action::ReadModels)?;
+    let pairs: HashMap<String, String> = serde_urlencoded::from_str(query.as_deref().unwrap_or(""))
+        .map_err(|_| ApiError::bad_request("malformed query string"))?;
+    let ids: Vec<String> = pairs
+        .get("ids")
+        .map_or("", String::as_str)
+        .split(',')
+        .map(str::to_owned)
+        .collect();
+    let is_id = |id: &String| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric());
+    if ids.len() > MAX_LINKED || !ids.iter().all(is_id) {
+        return Err(ApiError::bad_request(format!(
+            "`ids` must be 1 to {MAX_LINKED} ids of entries, with commas between them"
+        )));
+    }
+    let locale = pairs.get("locale").map_or("", String::as_str);
+    // The first that an entry has names it.
+    let mut locales = state.locale_chain(locale);
+    locales.extend(state.locales().iter().cloned());
+    locales.push(String::new());
+    // A page in a space also links to the collections that all share.
+    let models: Vec<Arc<Model>> = state
+        .models()
+        .iter()
+        .filter(|m| !m.is_singleton() && access.may_read(&m.name))
+        .filter_map(|m| state.bind(m, &access))
+        .collect();
+    let mut found: HashMap<String, AdminLinkedBody> = HashMap::new();
+    for l in locales {
+        let rest: Vec<String> = ids.iter().filter(|id| !found.contains_key(*id)).cloned().collect();
+        if rest.is_empty() {
+            break;
+        }
+        for e in state.store().get_entries(&rest, std::slice::from_ref(&l)).await? {
+            let Some(m) = models.iter().find(|m| m.key() == e.collection) else {
+                continue;
+            };
+            // Who only reads in a space sees what is published there.
+            let shown = if m.is_scoped() && !access.sees_drafts() {
+                e.as_published()
+            } else {
+                Some(e)
+            };
+            if let Some(e) = shown {
+                let body = AdminLinkedBody {
+                    id: e.id.clone(),
+                    collection: m.name.clone(),
+                    title: title_of(m, &e.data),
+                    path: e.path.clone(),
+                    locale: Some(e.locale.clone()).filter(|l| !l.is_empty()),
+                };
+                found.insert(e.id, body);
+            }
+        }
+    }
+    let items = unique(ids.into_iter())
+        .iter()
+        .filter_map(|id| found.remove(id))
+        .collect();
+    Ok(Json(AdminLinkedList { items }))
+}
+
 // Search ----------------------------------------------------------------------------------------
 
 /// The longest snippet, in characters.

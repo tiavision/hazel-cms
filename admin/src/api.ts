@@ -6,7 +6,7 @@ import { insertMarkdown } from '@tiavision/sinter-richtext';
 import { discardLive as discard, LiveError, type LiveSession } from '../live/src/index';
 import { sessionOf } from './live';
 import { compareFields, type DiffField } from './diff';
-import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Failure, type Form, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
+import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Failure, type Form, type Links, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -238,6 +238,17 @@ export async function refTitles(
       }),
     ),
   );
+  return out;
+}
+
+/** What the links to the entries `ids` (with commas between them) lead to. `space` is the page's. */
+export async function linked(ids: string, locale: string, space: string, ctx: Ctx): Promise<Links> {
+  const all = ids.split(',').filter(Boolean);
+  const out: Links = Object.fromEntries(all.map((id) => [id, null]));
+  for (let i = 0; i < all.length; i += 100) {
+    const url = `${API}/linked${query({ ids: all.slice(i, i + 100).join(), locale, space })}`;
+    for (const to of ((await ctx.request(url)) as { items: NonNullable<Links[string]>[] }).items) out[to.id] = to;
+  }
   return out;
 }
 

@@ -1,5 +1,7 @@
 // What the components of the libraries say (sinter-richtext, sinter-alloy), in the page's language. They speak English
 // by themselves and take the words of another language as their `text`.
+import { ADMIN } from './base';
+import { entryOf, type Links } from './model';
 import { getLocale, m } from '@tiaforge-ui/sinter/messages';
 import type { ComboboxText, SortableText } from '@tiavision/sinter-alloy';
 import type { RtLead, RtText } from '@tiavision/sinter-richtext';
@@ -109,8 +111,19 @@ const OWN = {};
 /** The Markdown editor's words. */
 export const editorText = (): Partial<RtText> => (getLocale() == 'de' ? EDITOR : OWN);
 
-/** What the editor's card says of a link to an entry, whose address (`entry:` and its id) tells nobody anything. */
-export const leadOf = (href: string): RtLead | null => (href.startsWith('entry:') ? { name: m.linkedEntry() } : null);
+/** What the editor's card says of a link to an entry, whose address (`entry:` and its id) tells nobody anything: its title, and
+ *  where it is edited, as far as `links` knows it. `space` is the page's. */
+export const leadOf =
+  (links: Links, space: string) =>
+  (href: string): RtLead | null => {
+    const id = entryOf(href);
+    if (!id) return null;
+    const to = links[id];
+    if (!to) return { name: to === null ? m.linkedEntryGone() : m.linkedEntry() };
+    const params = new URLSearchParams({ ...(to.locale ? { locale: to.locale } : {}), ...(space ? { space } : {}) });
+    const query = params.size ? `?${params}` : '';
+    return { name: to.title || to.path || m.linkedEntry(), href: `${ADMIN}/c/${to.collection}/${to.id}${query}` };
+  };
 
 /** A sortable list's words; the handle's name, where the list has one of its own. */
 export const sortableText = (handle?: (name: string) => string): Partial<SortableText> => ({

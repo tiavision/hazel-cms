@@ -56,8 +56,12 @@ describe('in German', () => {
 
   test('what the libraries say', () => {
     expect(words.editorText().bold).toBe('Fett');
-    expect(words.leadOf('entry:01ABC')).toEqual({ name: 'Eine Seite dieses CMS' });
-    expect(words.leadOf('https://beispiel.de')).toBeNull();
+    const lead = words.leadOf({ '01ABC': { id: '01ABC', collection: 'pages', title: 'Küche', locale: 'de' }, '01GONE': null }, 'team');
+    expect(lead('entry:01ABC~kueche#herd')).toEqual({ name: 'Küche', href: '/__hazel__/admin/c/pages/01ABC?locale=de&space=team' });
+    expect(lead('entry:01NEW')).toEqual({ name: 'Eine Seite dieses CMS' });
+    expect(lead('entry:01GONE')?.href).toBeUndefined();
+    expect(lead('entry:01GONE')?.name).toContain('nicht mehr gibt');
+    expect(lead('https://beispiel.de')).toBeNull();
     expect(words.sortableText((name) => `${name}!`).handle?.('A')).toBe('A!');
     expect(words.comboboxText('Seiten').count?.(2)).toBe('2 Vorschläge');
   });

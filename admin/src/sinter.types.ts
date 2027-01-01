@@ -10,6 +10,7 @@ export type {
   Choice as CmsChoice,
   Form as CmsForm,
   Ref as CmsRef,
+  Links as CmsLinks,
   Titles as CmsTitles,
   SavedLike as CmsEntryLike,
   RevisionInfo as CmsRevision,

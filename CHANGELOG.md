@@ -21,6 +21,9 @@ section here says what to do. Patch versions do not.
 - For Rust hosts: the types of `jiff` and `figment` in the API are now those of `jiff` 1 and `figment` 0.11.
 - All other dependencies are at the latest versions that work with Rust 1.94.
 
+Markdown editor: the card at a link to another page says the page's title, and its "Open" button opens the page in a new tab. The
+titles come from the new `GET /admin/api/linked?ids=`.
+
 Fixed:
 
 - **Published subpages follow a page that comes back online.** When a page was renamed or moved while it was not published, and then

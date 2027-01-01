@@ -120,6 +120,7 @@
   "addTo": "Add {label} to {field}",
   "linkToAPageFrom": "Link to a page from {label}",
   "linkPage": "Link page",
+  "linkedEntryGone": "A page that is gone, or that you can't see",
   "linkedEntry": "A page of this CMS",
   "insertAnImageOrFile": "Insert an image or file into {label}",
   "insertFile": "Insert file",
