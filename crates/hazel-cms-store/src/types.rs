@@ -199,6 +199,15 @@ pub enum Source {
     Published,
 }
 
+impl Source {
+    pub(crate) fn data_column(self) -> &'static str {
+        match self {
+            Source::Draft => "data",
+            Source::Published => "published",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Filter {
     pub field: String,
@@ -216,6 +225,16 @@ pub enum CompareOp {
     AtOrAfter,
     /// Earlier or smaller than the bound.
     Before,
+}
+
+impl CompareOp {
+    pub(crate) fn sql(self) -> &'static str {
+        match self {
+            CompareOp::After => ">",
+            CompareOp::AtOrAfter => ">=",
+            CompareOp::Before => "<",
+        }
+    }
 }
 
 /// What a field's value is compared as.
@@ -263,6 +282,15 @@ pub enum SortBy {
     Value,
     /// RFC 3339 timestamps, as points in time whatever offset they were written with.
     Instant,
+}
+
+/// A field whose lists have an index ([`crate::Store::index_fields`]): `name`, `missing` and `by` as in
+/// [`SortKey::Field`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexedField {
+    pub name: String,
+    pub missing: Value,
+    pub by: SortBy,
 }
 
 #[derive(Debug, Clone, PartialEq)]

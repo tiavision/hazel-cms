@@ -8,6 +8,7 @@ section here says what to do. Patch versions do not.
 For Rust hosts:
 
 - `SortKey::Field` has the new field `by`: whether the values are in order as text, as they are, or as points in time.
+- `Store` has the new method `index_fields`. A store of your own need not implement it.
 
 ### New and fixed
 
@@ -19,6 +20,9 @@ For Rust hosts:
   was missing from `upcoming=`, `past=`, `filter[field][after]=` and `[before]=`.
 - **Long lists are faster**: those sorted by a date about three times, and every page after the first where a list is sorted by text or
   a date. It shows from some thousand entries in a collection.
+- **A field can have an index.** With `x-cms-index: true`, lists sorted, compared or filtered by the field take a few milliseconds
+  however many entries there are: event archives, catalogues, imported data. Worth it from roughly 10,000 entries in a collection.
+  [More](https://github.com/tiavision/hazel-cms#long-lists).
 - **The admin's previews of images are small copies.** The media library, the picker and media fields loaded every image at its full size.
 
 ## 0.10.0

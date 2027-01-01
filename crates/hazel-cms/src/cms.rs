@@ -544,6 +544,7 @@ impl CmsBuilder {
                 tracing::info!(model = %m.name, entries = n, localized = m.localized, "updated entry languages");
             }
         }
+        hazel_cms_http::index_fields(&state).await;
         // A new search mode, or new stemming rules (or the first start since M8), rebuilds the index.
         if state
             .store()

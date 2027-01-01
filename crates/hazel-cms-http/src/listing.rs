@@ -5,8 +5,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hazel_cms_core::{EntryStatus, FieldKind, Model};
 use hazel_cms_store::{
-    Compare, CompareAs, CompareOp, Filter, ListQuery, Position, SYSTEM_COLUMNS, Search, Sort, SortBy, SortKey, Source,
-    Timeline,
+    Compare, CompareAs, CompareOp, Filter, IndexedField, ListQuery, Position, SYSTEM_COLUMNS, Search, Sort, SortBy,
+    SortKey, Source, Timeline,
 };
 use serde_json::{Value, json};
 
@@ -177,12 +177,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool, zone: &jiff::tz::Tim
         SortKey::Column(key_name.to_owned())
     } else {
         let f = model.field(key_name).expect("sort keys name fields");
-        let (missing, by) = match (&f.kind, ordered(f)) {
-            (_, Some(Ordered::DateTime)) => (json!(""), SortBy::Instant),
-            (_, Some(Ordered::Date)) => (json!(""), SortBy::Value),
-            (FieldKind::String, _) => (json!(""), SortBy::Text),
-            _ => (json!(0), SortBy::Value),
-        };
+        let (missing, by) = sorted_by(f);
         SortKey::Field {
             name: key_name.to_owned(),
             missing,
@@ -214,6 +209,39 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool, zone: &jiff::tz::Tim
         fields,
         sort: sort_str,
     })
+}
+
+/// What a list sorts a field by, and where entries without a value go.
+fn sorted_by(f: &hazel_cms_core::model::Field) -> (Value, SortBy) {
+    match (&f.kind, ordered(f)) {
+        (_, Some(Ordered::DateTime)) => (json!(""), SortBy::Instant),
+        (_, Some(Ordered::Date)) => (json!(""), SortBy::Value),
+        (FieldKind::String, _) => (json!(""), SortBy::Text),
+        _ => (json!(0), SortBy::Value),
+    }
+}
+
+/// Has the store index the fields with `x-cms-index`, and drop the indexes of others. Call it whenever the models
+/// changed. It fails nothing: without an index, lists are only slower.
+pub async fn index_fields(state: &crate::state::AppState) {
+    let models = state
+        .models()
+        .iter()
+        .map(|m| {
+            let fields = m.indexed_fields().map(|f| {
+                let (missing, by) = sorted_by(f);
+                IndexedField {
+                    name: f.name.clone(),
+                    missing,
+                    by,
+                }
+            });
+            (m.name.clone(), fields.collect())
+        })
+        .collect();
+    if let Err(e) = state.store().index_fields(&models).await {
+        tracing::warn!(error = %e, "could not update the indexes of fields; lists work, but slower");
+    }
 }
 
 impl ParsedList {
