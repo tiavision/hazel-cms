@@ -24,6 +24,13 @@ async fn site() -> (Router, tempfile::TempDir) {
         ("inside", format!("{TREE}public: false\n")),
         ("docs", format!("{TREE}localized: true\n")),
         ("wiki", format!("{TREE}spaces: true\n")),
+        (
+            "free",
+            TREE.replace(
+                "slug: { type: string }",
+                "slug: { type: string, pattern: \"^[a-zäöü0-9_]+$\" }",
+            ),
+        ),
         ("posts", TREE.replace("kind: tree\n", "")),
     ];
     let cms = Cms::builder()
@@ -252,4 +259,121 @@ async fn pages_for_signed_in_people() {
     assert_eq!(at(&app, uri).await, Some((id, json!("journal"), json!("diary"))));
     let other = send(&app, Method::GET, uri, None, &[("x-test-user", "ben")]).await;
     assert_eq!(other.status, StatusCode::NOT_FOUND);
+}
+
+/// The pages below a page follow it when it comes online, wherever it was before.
+#[tokio::test]
+async fn pages_below_follow_one_that_was_offline() {
+    let (app, _dir) = site().await;
+    let moved = |id: &str, to: &str, from: &str| Some((id.to_owned(), json!(to), json!(from)));
+    let post = async |id: &str, what: &str, body: Value| {
+        ok(&app, Method::POST, &format!("{}/{id}/{what}", entries("pages")), body).await
+    };
+    // Taken offline, renamed, and back.
+    let guides = add(&app, "pages", "guides", None).await;
+    let linux = add(&app, "pages", "linux", Some(&guides)).await;
+    let setup = add(&app, "pages", "setup", Some(&linux)).await;
+    post(&guides, "unpublish", json!({})).await;
+    let uri = format!("{}/{guides}", entries("pages"));
+    ok(&app, Method::PATCH, &uri, json!({ "data": { "slug": "docs" } })).await;
+    // Nothing moves before it is published.
+    assert!(at(&app, &page("guides/linux/setup")).await.is_some());
+    publish(&app, "pages", &guides, "").await;
+    assert_eq!(
+        at(&app, &page("guides/linux")).await,
+        moved(&linux, "docs/linux", "guides/linux")
+    );
+    assert_eq!(
+        at(&app, &page("guides/linux/setup")).await,
+        moved(&setup, "docs/linux/setup", "guides/linux/setup")
+    );
+
+    // Moved, with a page between them that is not online: its slug stays as it was for those below.
+    post(&linux, "unpublish", json!({})).await;
+    let uri = format!("{}/{linux}", entries("pages"));
+    ok(&app, Method::PATCH, &uri, json!({ "data": { "slug": "secret" } })).await;
+    post(&guides, "unpublish", json!({})).await;
+    let help = add(&app, "pages", "help", None).await;
+    post(&guides, "move", json!({ "parent_id": help })).await;
+    publish(&app, "pages", &guides, "").await;
+    assert_eq!(
+        at(&app, &page("docs/linux/setup")).await,
+        moved(&setup, "help/docs/linux/setup", "docs/linux/setup")
+    );
+    publish(&app, "pages", &linux, "").await;
+    assert_eq!(
+        at(&app, &page("docs/linux/setup")).await,
+        moved(&setup, "help/docs/secret/setup", "docs/linux/setup")
+    );
+
+    // Never online before.
+    let uri = entries("pages");
+    let new = ok(
+        &app,
+        Method::POST,
+        &uri,
+        json!({ "data": { "title": "New", "slug": "new" } }),
+    )
+    .await;
+    let new = new["id"].as_str().unwrap();
+    let below = add(&app, "pages", "below", Some(new)).await;
+    let uri = format!("{}/{new}", entries("pages"));
+    ok(&app, Method::PATCH, &uri, json!({ "data": { "slug": "newer" } })).await;
+    publish(&app, "pages", new, "").await;
+    assert_eq!(
+        at(&app, &page("new/below")).await,
+        moved(&below, "newer/below", "new/below")
+    );
+}
+
+/// A page without a version in a language leads to those below it that have one.
+#[tokio::test]
+async fn pages_below_follow_in_their_language() {
+    let (app, _dir) = site().await;
+    let top = add(&app, "docs", "top", None).await;
+    let middle = add(&app, "docs", "middle", Some(&top)).await;
+    let low = add(&app, "docs", "low", Some(&middle)).await;
+    for id in [&top, &low] {
+        let uri = format!("{}/{id}/translations", entries("docs"));
+        ok(&app, Method::POST, &uri, json!({ "locale": "de", "from": "en" })).await;
+        publish(&app, "docs", id, "?locale=de").await;
+    }
+    rename(&app, "docs", &top, "oben", "?locale=de").await;
+    let doc = |q: &str| format!("/api/v1/docs/by-path?path={q}");
+    assert_eq!(
+        at(&app, &doc("top/middle/low&locale=de")).await,
+        Some((low.clone(), json!("oben/middle/low"), json!("top/middle/low")))
+    );
+    assert_eq!(
+        at(&app, &doc("top/middle/low")).await,
+        Some((low, json!("top/middle/low"), Value::Null))
+    );
+}
+
+#[tokio::test]
+async fn slugs_with_umlauts_and_underscores() {
+    let (app, _dir) = site().await;
+    let free = |path: &str| format!("/api/v1/free/by-path?path={path}");
+    let about = add(&app, "free", "über", None).await;
+    let us = add(&app, "free", "uns", Some(&about)).await;
+    rename(&app, "free", &about, "neu", "").await;
+    assert_eq!(
+        at(&app, &free("neu/uns")).await,
+        Some((us.clone(), json!("neu/uns"), Value::Null))
+    );
+    assert_eq!(
+        at(&app, &free("%C3%BCber/uns")).await,
+        Some((us, json!("neu/uns"), json!("über/uns")))
+    );
+    // `_` is a letter like any other.
+    let a = add(&app, "free", "a_b", None).await;
+    let below_a = add(&app, "free", "x", Some(&a)).await;
+    let other = add(&app, "free", "acb", None).await;
+    let below_other = add(&app, "free", "x", Some(&other)).await;
+    rename(&app, "free", &a, "z", "").await;
+    assert_eq!(at(&app, &free("z/x")).await, Some((below_a, json!("z/x"), Value::Null)));
+    assert_eq!(
+        at(&app, &free("acb/x")).await,
+        Some((below_other, json!("acb/x"), Value::Null))
+    );
 }

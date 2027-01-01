@@ -661,10 +661,18 @@ async fn write_retyped(conn: &mut SqliteConnection, e: &Entry, retyped: &[Retype
     Ok(())
 }
 
-/// The other language versions of a tree page, with their draft paths (before a move).
-async fn other_versions(conn: &mut SqliteConnection, e: &Entry) -> Result<Vec<(String, Option<String>)>> {
+/// Another language version of a tree page, as it was before a move.
+#[derive(sqlx::FromRow)]
+struct Version {
+    id: String,
+    path: Option<String>,
+    rev: i64,
+}
+
+/// The other language versions of a tree page.
+async fn other_versions(conn: &mut SqliteConnection, e: &Entry) -> Result<Vec<Version>> {
     Ok(
-        sqlx::query_as("SELECT id, path FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND id <> ?")
+        sqlx::query_as("SELECT id, path, rev FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND id <> ?")
             .bind(&e.collection)
             .bind(&e.id)
             .bind(&e.row_id)
@@ -673,63 +681,62 @@ async fn other_versions(conn: &mut SqliteConnection, e: &Entry) -> Result<Vec<(S
     )
 }
 
-/// Gives the other language versions of `e` its new parent and position (the tree is shared);
-/// with `reparent`, as a change of their drafts (a new `rev`).
+/// Gives the other language versions of `e` its new parent and position (the tree is shared). For a new parent,
+/// [`followed_move`] makes that a change of their drafts.
 async fn move_versions(
     conn: &mut SqliteConnection,
     e: &Entry,
     parent: Option<&str>,
     position: Option<&str>,
-    reparent: bool,
-    by: &str,
-    at: &str,
 ) -> Result<()> {
-    let q = if reparent {
-        sqlx::query(
-            "UPDATE hazel_entries SET parent_id = ?, position = ?, rev = rev + 1, updated_by = ?, updated_at = ? \
-             WHERE +collection = ? AND entry_id = ? AND id <> ?",
-        )
-        .bind(parent)
-        .bind(position)
-        .bind(by)
-        .bind(at)
-    } else {
-        sqlx::query(
-            "UPDATE hazel_entries SET parent_id = ?, position = ? WHERE +collection = ? AND entry_id = ? AND id <> ?",
-        )
-        .bind(parent)
-        .bind(position)
-    };
-    q.bind(&e.collection)
-        .bind(&e.id)
-        .bind(&e.row_id)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "UPDATE hazel_entries SET parent_id = ?, position = ? WHERE +collection = ? AND entry_id = ? AND id <> ?",
+    )
+    .bind(parent)
+    .bind(position)
+    .bind(&e.collection)
+    .bind(&e.id)
+    .bind(&e.row_id)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
-/// After the other language versions followed a move (and `repath`): with `reparented`, a
-/// revision of each; and a `move` event each.
+/// After the other language versions followed a move (and `repath`): with `reparented`, a new `rev` and revision of
+/// each that the same save did not give one already; and a `move` event each.
 async fn followed_move(
     conn: &mut SqliteConnection,
     collection: &str,
-    others: &[(String, Option<String>)],
+    others: &[Version],
     reparented: bool,
     meta: &RevisionMeta,
     by: &str,
     at: &str,
 ) -> Result<()> {
-    for (row, old) in others {
-        let Some(e) = fetch_one_entry(conn, collection, row).await? else {
+    for was in others {
+        if reparented {
+            let changed = sqlx::query(
+                "UPDATE hazel_entries SET rev = rev + 1, updated_by = ?, updated_at = ? WHERE id = ? AND rev = ?",
+            )
+            .bind(by)
+            .bind(at)
+            .bind(&was.id)
+            .bind(was.rev)
+            .execute(&mut *conn)
+            .await?;
+            if changed.rows_affected() > 0
+                && let Some(e) = fetch_one_entry(conn, collection, &was.id).await?
+            {
+                let meta = RevisionMeta {
+                    message: Some("Moved together with its other languages".into()),
+                    ..meta.clone()
+                };
+                record_revision(conn, &e, &meta).await?;
+            }
+        }
+        let Some(e) = fetch_one_entry(conn, collection, &was.id).await? else {
             continue;
         };
-        if reparented {
-            let meta = RevisionMeta {
-                message: Some("Moved together with its other languages".into()),
-                ..meta.clone()
-            };
-            record_revision(conn, &e, &meta).await?;
-        }
         record_event(
             conn,
             NewEvent {
@@ -740,7 +747,7 @@ async fn followed_move(
                 locale: &e.locale,
                 rev: Some(e.rev),
                 path: e.path.as_deref(),
-                old_path: old.as_deref(),
+                old_path: was.path.as_deref(),
                 by,
                 at,
                 public: !reparented && e.published.is_some(),
@@ -768,7 +775,7 @@ async fn close_unpublished(conn: &mut SqliteConnection, collection: &str, id: &s
 
 /// Deletes the version in an entry's first row (whose id is the entry id, which `parent_id`
 /// references) by moving another version into that row: the default language's if there, else
-/// the first by language. Revisions and links follow the moved version.
+/// the first by language. Revisions, links and what is being typed follow the moved version.
 async fn keep_first_row(conn: &mut SqliteConnection, collection: &str, id: &str, default_locale: &str) -> Result<()> {
     let other: String = sqlx::query_scalar(
         "SELECT id FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND id <> ? \
@@ -781,7 +788,11 @@ async fn keep_first_row(conn: &mut SqliteConnection, collection: &str, id: &str,
     .fetch_one(&mut *conn)
     .await?;
     // What belonged to the deleted version.
-    for table in ["hazel_revisions WHERE entry_id = ?", "hazel_links WHERE source_id = ?"] {
+    for table in [
+        "hazel_revisions WHERE entry_id = ?",
+        "hazel_links WHERE source_id = ?",
+        "hazel_live_drafts WHERE entry_id = ?",
+    ] {
         sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
             .bind(id)
             .execute(&mut *conn)
@@ -815,7 +826,11 @@ async fn keep_first_row(conn: &mut SqliteConnection, collection: &str, id: &str,
     .bind(id)
     .execute(&mut *conn)
     .await?;
-    for table in ["hazel_revisions SET entry_id", "hazel_links SET source_id"] {
+    for table in [
+        "hazel_revisions SET entry_id",
+        "hazel_links SET source_id",
+        "hazel_live_drafts SET entry_id",
+    ] {
         let (t, col) = table.split_once(" SET ").expect("table and column");
         sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {t} SET {col} = ? WHERE {col} = ?")))
             .bind(id)
@@ -1577,16 +1592,7 @@ impl Store for SqliteStore {
         .await
         .map_err(|e| map_unique(e, u.tree))?;
         if moved {
-            move_versions(
-                &mut tx,
-                &current,
-                parent_id.as_deref(),
-                position.as_deref(),
-                true,
-                &u.by,
-                &u.at,
-            )
-            .await?;
+            move_versions(&mut tx, &current, parent_id.as_deref(), position.as_deref()).await?;
         }
         // Only these change where pages are.
         if u.tree && (moved || u.slug != current.slug) {
@@ -1960,23 +1966,8 @@ impl Store for SqliteStore {
         .execute(&mut *tx)
         .await
         .map_err(|e| map_unique(e, tree))?;
-        // Published descendants follow a renamed or moved page.
-        if let (Some(old), Some(new)) = (&current.published_path, &published_path)
-            && old != new
-        {
-            crate::sqlite_addresses::remember_below(&mut tx, collection, &current.locale, old).await?;
-            sqlx::query(
-                "UPDATE hazel_entries SET published_path = ? || substr(published_path, ?) \
-                 WHERE collection = ? AND locale = ? AND published_path LIKE ? || '/%'",
-            )
-            .bind(new)
-            .bind(old.len() as i64 + 1)
-            .bind(collection)
-            .bind(&current.locale)
-            .bind(old)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| map_unique(e, true))?;
+        if let Some(path) = &published_path {
+            crate::sqlite_tree::lead_published(&mut tx, collection, &current.locale, id, path, moves).await?;
         }
         sqlx::query("UPDATE hazel_revisions SET published = 1 WHERE entry_id = ? AND rev = ?")
             .bind(&row)
@@ -2067,9 +2058,9 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn delete_live_draft(&self, row_id: &str) -> Result<()> {
+    async fn delete_live_draft(&self, row_id: &str, locale: &str) -> Result<()> {
         let mut tx = self.begin_write().await?;
-        crate::sqlite_live::delete(&mut tx, row_id).await?;
+        crate::sqlite_live::delete(&mut tx, row_id, locale).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -2373,16 +2364,7 @@ impl Store for SqliteStore {
                 .execute(&mut *tx)
                 .await?;
         }
-        move_versions(
-            &mut tx,
-            &current,
-            mv.parent_id.as_deref(),
-            Some(&position),
-            reparent,
-            &mv.by,
-            &mv.at,
-        )
-        .await?;
+        move_versions(&mut tx, &current, mv.parent_id.as_deref(), Some(&position)).await?;
         if reparent {
             crate::sqlite_tree::repath(&mut tx, &mv.collection, &self.default_locale()).await?;
         }

@@ -261,7 +261,8 @@ pub trait Store: Send + Sync + 'static {
     async fn live_draft(&self, row_id: &str) -> Result<Option<LiveDraft>>;
     /// `NotFound` when the version does not exist (any more).
     async fn put_live_draft(&self, draft: LiveDraft) -> Result<()>;
-    async fn delete_live_draft(&self, row_id: &str) -> Result<()>;
+    /// Removes what is being typed into the version in the row `row_id`, if that is still the one in `locale`.
+    async fn delete_live_draft(&self, row_id: &str, locale: &str) -> Result<()>;
 
     /// Which of these entry ids, of any collection, have a published copy (in any language).
     async fn published_ids(&self, ids: &[String]) -> Result<std::collections::HashSet<String>>;

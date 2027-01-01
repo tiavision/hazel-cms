@@ -67,9 +67,12 @@ mod close {
     pub const TOO_LARGE: u16 = 4413;
 }
 
+/// An entry's id and a language. Not its row: when a version is deleted, another may move into its row.
+type RoomKey = (String, String);
+
 /// The texts that people have open now.
 pub(crate) struct Live {
-    rooms: Mutex<HashMap<String, Held>>,
+    rooms: Mutex<HashMap<RoomKey, Held>>,
     access: watch::Sender<u64>,
     connections: AtomicU64,
     /// How many connections each person has.
@@ -133,7 +136,6 @@ struct Held {
 }
 
 struct Room {
-    row_id: String,
     model: String,
     key: String,
     entry_id: String,
@@ -192,6 +194,10 @@ impl Drop for Waiting {
 }
 
 impl Room {
+    fn name(&self) -> RoomKey {
+        (self.entry_id.clone(), self.locale.clone())
+    }
+
     /// The model as it is now, bound to the space the entry is in.
     fn model(&self, state: &AppState) -> Option<Arc<Model>> {
         let m = state.models().get(&self.model)?.clone();
@@ -274,7 +280,7 @@ impl Room {
         let mut bytes = now.text.encode();
         let restarted = bytes.len() > MAX_STATE;
         if content == saved && !restarted {
-            state.store().delete_live_draft(&self.row_id).await?;
+            state.store().delete_live_draft(&e.row_id, &e.locale).await?;
             now.typed.clear();
             now.unkept = false;
             return Ok(());
@@ -293,7 +299,8 @@ impl Room {
             bytes = now.text.encode();
         }
         let kept = LiveDraft {
-            row_id: self.row_id.clone(),
+            row_id: e.row_id.clone(),
+            locale: e.locale.clone(),
             doc: now.doc.clone(),
             state: bytes,
             base: now.base.encode(),
@@ -373,7 +380,7 @@ impl Drop for Open {
 
 async fn leave(state: AppState, room: Arc<Room>) {
     let mut rooms = state.live().rooms.lock().await;
-    let Some(held) = rooms.get_mut(&room.row_id).filter(|h| Arc::ptr_eq(&h.room, &room)) else {
+    let Some(held) = rooms.get_mut(&room.name()).filter(|h| Arc::ptr_eq(&h.room, &room)) else {
         return;
     };
     held.users -= 1;
@@ -385,14 +392,15 @@ async fn leave(state: AppState, room: Arc<Room>) {
     if let Err(e) = room.keep(&state, &mut now).await {
         tracing::error!(error = %e, entry = %room.entry_id, "could not keep what was typed into an entry");
     }
-    rooms.remove(&room.row_id);
+    rooms.remove(&room.name());
     room.done.cancel();
 }
 
 /// Opens the shared text of `e`: the one people are working on, the one that was kept, or a new one.
 async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> {
+    let name = (e.id.clone(), e.locale.clone());
     let mut rooms = state.live().rooms.lock().await;
-    if let Some(held) = rooms.get_mut(&e.row_id) {
+    if let Some(held) = rooms.get_mut(&name) {
         if !held.room.now.lock().await.ended {
             held.users += 1;
             return Ok(Open {
@@ -401,7 +409,7 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
             });
         }
         held.room.done.cancel();
-        rooms.remove(&e.row_id);
+        rooms.remove(&name);
     }
     let kept = match state.store().live_draft(&e.row_id).await {
         // Better without what was typed than an entry that nobody can edit or save.
@@ -409,7 +417,8 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
             tracing::error!(why, entry = %e.id, "what was typed into an entry cannot be read; starting from its last version");
             None
         }
-        found => found?,
+        // (the version may have been deleted just now, and its row be another's)
+        found => found?.filter(|d| d.locale == e.locale),
     };
     let now = match kept {
         Some(d) => {
@@ -437,7 +446,6 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
     // Before the entry is read again below: what is saved after that, `tend` hears of.
     let seen = state.store().event_bounds().await?.map_or(0, |(_, max)| max);
     let room = Arc::new(Room {
-        row_id: e.row_id.clone(),
         model: m.name.clone(),
         key: m.key().to_owned(),
         entry_id: e.id.clone(),
@@ -448,7 +456,7 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
         done: CancellationToken::new(),
     });
     rooms.insert(
-        e.row_id.clone(),
+        name,
         Held {
             room: room.clone(),
             users: 1,
@@ -537,9 +545,10 @@ async fn saved_since(state: &AppState, room: &Room, seen: &mut i64, committed: i
     Ok(found)
 }
 
-/// Keeps what is typed into the row `row_id` now, before the entry goes to the trash.
-pub(crate) async fn keep_one(state: &AppState, row_id: &str) -> Result<(), StoreError> {
-    let room = state.live().rooms.lock().await.get(row_id).map(|h| h.room.clone());
+/// Keeps what is typed into `e` now, before it goes to the trash.
+pub(crate) async fn keep_one(state: &AppState, e: &Entry) -> Result<(), StoreError> {
+    let name = (e.id.clone(), e.locale.clone());
+    let room = state.live().rooms.lock().await.get(&name).map(|h| h.room.clone());
     let Some(room) = room else { return Ok(()) };
     let mut now = room.now.lock().await;
     room.keep(state, &mut now).await

@@ -8,6 +8,7 @@ use crate::{Result, StoreError};
 #[derive(sqlx::FromRow)]
 struct Row {
     entry_id: String,
+    locale: String,
     doc: String,
     state: Vec<u8>,
     base: Vec<u8>,
@@ -18,7 +19,8 @@ struct Row {
 
 pub(crate) async fn get(pool: &SqlitePool, row_id: &str) -> Result<Option<LiveDraft>> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT entry_id, doc, state, base, content, people, updated_at FROM hazel_live_drafts WHERE entry_id = ?",
+        "SELECT d.entry_id, e.locale, d.doc, d.state, d.base, d.content, d.people, d.updated_at \
+         FROM hazel_live_drafts d JOIN hazel_entries e ON e.id = d.entry_id WHERE d.entry_id = ?",
     )
     .bind(row_id)
     .fetch_optional(pool)
@@ -29,6 +31,7 @@ pub(crate) async fn get(pool: &SqlitePool, row_id: &str) -> Result<Option<LiveDr
             content: serde_json::from_str(&r.content).map_err(corrupt)?,
             people: serde_json::from_str(&r.people).map_err(corrupt)?,
             row_id: r.entry_id,
+            locale: r.locale,
             doc: r.doc,
             state: r.state,
             base: r.base,
@@ -39,10 +42,10 @@ pub(crate) async fn get(pool: &SqlitePool, row_id: &str) -> Result<Option<LiveDr
 }
 
 pub(crate) async fn put(conn: &mut sqlx::SqliteConnection, d: &LiveDraft) -> Result<()> {
-    // Selecting the entry writes nothing for one that was deleted meanwhile.
+    // Selecting the entry writes nothing for one that was deleted meanwhile, or whose row another language took over.
     let done = sqlx::query(
         "INSERT INTO hazel_live_drafts (entry_id, doc, state, base, content, people, updated_at) \
-         SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM hazel_entries WHERE id = ?1 \
+         SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM hazel_entries WHERE id = ?1 AND locale = ?8 \
          ON CONFLICT (entry_id) DO UPDATE SET doc = excluded.doc, state = excluded.state, base = excluded.base, \
          content = excluded.content, people = excluded.people, updated_at = excluded.updated_at",
     )
@@ -53,6 +56,7 @@ pub(crate) async fn put(conn: &mut sqlx::SqliteConnection, d: &LiveDraft) -> Res
     .bind(d.content.to_string())
     .bind(serde_json::to_string(&d.people).expect("JSON serializes"))
     .bind(&d.updated_at)
+    .bind(&d.locale)
     .execute(conn)
     .await?;
     if done.rows_affected() == 0 {
@@ -61,10 +65,14 @@ pub(crate) async fn put(conn: &mut sqlx::SqliteConnection, d: &LiveDraft) -> Res
     Ok(())
 }
 
-pub(crate) async fn delete(conn: &mut sqlx::SqliteConnection, row_id: &str) -> Result<()> {
-    sqlx::query("DELETE FROM hazel_live_drafts WHERE entry_id = ?")
-        .bind(row_id)
-        .execute(conn)
-        .await?;
+pub(crate) async fn delete(conn: &mut sqlx::SqliteConnection, row_id: &str, locale: &str) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM hazel_live_drafts WHERE entry_id = ?1 \
+         AND EXISTS (SELECT 1 FROM hazel_entries WHERE id = ?1 AND locale = ?2)",
+    )
+    .bind(row_id)
+    .bind(locale)
+    .execute(conn)
+    .await?;
     Ok(())
 }

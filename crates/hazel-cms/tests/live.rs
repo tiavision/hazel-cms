@@ -62,8 +62,10 @@ fields:
             model("pages", ""),
             model("notes", "personal: true"),
             model("wiki", "spaces: true"),
+            model("docs", "localized: true"),
             hazel_cms::Model::from_yaml("blocks", blocks).unwrap(),
         ])
+        .locales(["en", "de"])
         .database(hazel_cms::Database::path(dir.join("cms.db")))
         .media(hazel_cms::Media::fs(dir.join("media")))
         .identity(TestIdentity)
@@ -765,4 +767,72 @@ async fn what_is_typed_comes_back_from_the_trash() {
         .await;
     assert_eq!(r.body["data"]["body"], "One two three. Four.", "{}", r.body);
     assert_eq!(f.revisions(&page).await[0]["also_by"], json!(["ann"]));
+}
+
+/// The German version moves into the row of the English one, which is the first.
+#[tokio::test]
+async fn deleting_a_language_leaves_what_is_typed_in_the_other() {
+    let f = fixture().await;
+    for open in [true, false] {
+        let page = f.page("/admin/api/collections/docs/entries", &EDITOR).await;
+        let r = f
+            .call(
+                Method::POST,
+                &format!("{page}/translations"),
+                Some(json!({ "locale": "de" })),
+                &EDITOR,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+        let german = format!("{page}?locale=de");
+        let join = async |locale: &str| {
+            Editor::open(&f.host, &format!("{page}/live?locale={locale}"), &EDITOR)
+                .await
+                .unwrap()
+        };
+        let (mut en, mut de) = (join("en").await, join("de").await);
+        en.type_in(14, " English.").await;
+        de.type_in(14, " Deutsch.").await;
+        if !open {
+            drop(en);
+            drop(de);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let r = f
+                .call(Method::DELETE, &format!("{page}?locale=en"), None, &EDITOR)
+                .await;
+            assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+        } else {
+            let r = f
+                .call(Method::DELETE, &format!("{page}?locale=en"), None, &EDITOR)
+                .await;
+            assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+            assert_eq!(en.end().await, 4404);
+            // Who types goes on, and who comes now joins them.
+            let mut other = join("de").await;
+            assert_eq!(other.body(), "One two three. Deutsch.");
+            de.type_in(23, " Mehr.").await;
+            other.sees("One two three. Deutsch. Mehr.").await;
+            drop(other);
+            drop(de);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let text = if open {
+            "One two three. Deutsch. Mehr."
+        } else {
+            "One two three. Deutsch."
+        };
+        assert_eq!(join("de").await.body(), text);
+        let r = f
+            .call(
+                Method::POST,
+                &format!("{page}/live?locale=de"),
+                Some(json!({})),
+                &EDITOR,
+            )
+            .await;
+        assert_eq!(r.body["data"]["body"], text, "{}", r.body);
+        let r = f.call(Method::GET, &german, None, &EDITOR).await;
+        assert_eq!(r.body["data"]["body"], text, "{}", r.body);
+        assert!(f.call(Method::DELETE, &german, None, &EDITOR).await.status.is_success());
+    }
 }

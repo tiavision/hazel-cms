@@ -1654,6 +1654,7 @@ dependencies = [
  "thiserror 2.0.30",
  "time",
  "ulid",
+ "unicode-normalization",
 ]
 
 [[package]]

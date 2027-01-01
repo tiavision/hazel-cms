@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -133,14 +135,26 @@ pub fn collect_ids(text: &str, out: &mut std::collections::HashSet<String>) {
     }
 }
 
+/// `text` with every accented letter as one character: `ö`, not an `o` and the two dots after it, as file names from
+/// a Mac often have it. Both look the same, but they are not equal.
+pub fn composed(text: &str) -> Cow<'_, str> {
+    use unicode_normalization::{UnicodeNormalization, is_nfc};
+    if is_nfc(text) {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(text.nfc().collect())
+    }
+}
+
 /// A URL slug from free text: lowercase ASCII letters and digits joined by single hyphens.
 /// Common Latin accents and German umlauts are transliterated; other characters separate words.
 /// A text that leaves nothing that way is spelled out: emoji by their names, other scripts in Latin
 /// letters. Empty when there is still nothing (only punctuation, say).
 pub fn slugify(text: &str) -> String {
-    let slug = latin_slug(text);
+    let text = composed(text);
+    let slug = latin_slug(&text);
     if slug.is_empty() {
-        latin_slug(&spell_out(text))
+        latin_slug(&spell_out(&text))
     } else {
         slug
     }
@@ -259,6 +273,8 @@ mod tests {
         assert_eq!(slugify("Hello, World!"), "hello-world");
         assert_eq!(slugify("  Setup on Linux  "), "setup-on-linux");
         assert_eq!(slugify("Über Größe"), "ueber-groesse");
+        // The same, as a Mac writes it in file names.
+        assert_eq!(slugify("U\u{308}ber Gro\u{308}ße"), "ueber-groesse");
         assert_eq!(slugify("C++ & Rust 2026"), "c-rust-2026");
         assert_eq!(slugify("!!!"), "");
     }

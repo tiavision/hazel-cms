@@ -1,6 +1,6 @@
 //! Tree reads: navigation nodes and ancestors. SQLite-specific for the title (`json_extract`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sqlx::SqlitePool;
 
@@ -248,6 +248,113 @@ pub(crate) async fn repath(
             .map_err(|e| crate::sqlite::map_unique(e, true))?;
     }
     Ok(changes)
+}
+
+/// A page whose published subpages are looked for.
+struct Above {
+    /// The public path of the nearest published page, from this one up.
+    path: String,
+    /// How many pages lie between that one and the subpages: this one and those above it that are not published.
+    between: usize,
+}
+
+/// The public paths of the pages published below `id`, in `locale`, follow it to `path`, where it is published now.
+/// `moved`: that is another path than before (or it was not published). Then the pages below it that are not
+/// published (in this language) lead on to those below them, which keep the slugs they were published with.
+pub(crate) async fn lead_published(
+    conn: &mut sqlx::SqliteConnection,
+    collection: &str,
+    locale: &str,
+    id: &str,
+    path: &str,
+    moved: bool,
+) -> Result<()> {
+    /// Row id, entry id, published parent, public path, public slug.
+    type Below = (String, String, String, String, Option<String>);
+    let mut seen = HashSet::from([id.to_owned()]);
+    let top = Above {
+        path: path.to_owned(),
+        between: 0,
+    };
+    let mut level = HashMap::from([(id.to_owned(), top)]);
+    // Row id, entry id, old path, new path.
+    let mut changes: Vec<(String, String, String, String)> = Vec::new();
+    while !level.is_empty() {
+        let ids = serde_json::to_string(&level.keys().collect::<Vec<_>>()).expect("strings serialize");
+        let mut next = HashMap::new();
+        let published: Vec<Below> = sqlx::query_as(
+            "SELECT e.id, e.entry_id, e.published_parent_id, e.published_path, e.published_slug \
+             FROM json_each(?) above CROSS JOIN hazel_entries e ON e.published_parent_id = above.value \
+             WHERE +e.collection = ? AND e.locale = ? AND e.published_path IS NOT NULL",
+        )
+        .bind(&ids)
+        .bind(collection)
+        .bind(locale)
+        .fetch_all(&mut *conn)
+        .await?;
+        for (row, entry, parent, old, slug) in published {
+            let Some(above) = level.get(&parent) else { continue };
+            let own = match slug {
+                Some(slug) if above.between == 0 => slug,
+                _ => {
+                    let mut last: Vec<&str> = old.rsplit('/').take(above.between + 1).collect();
+                    last.reverse();
+                    last.join("/")
+                }
+            };
+            let new = format!("{}/{own}", above.path);
+            // Those below a page that is where it belongs are, too.
+            if new == old || !seen.insert(entry.clone()) {
+                continue;
+            }
+            let here = Above {
+                path: new.clone(),
+                between: 0,
+            };
+            next.insert(entry.clone(), here);
+            changes.push((row, entry, old, new));
+        }
+        if moved {
+            let unpublished: Vec<(String, String)> = sqlx::query_as(
+                "SELECT DISTINCT e.entry_id, e.parent_id \
+                 FROM json_each(?) above CROSS JOIN hazel_entries e ON e.parent_id = above.value \
+                 WHERE +e.collection = ? AND NOT EXISTS (SELECT 1 FROM hazel_entries p \
+                   WHERE p.entry_id = e.entry_id AND p.locale = ? AND p.published_path IS NOT NULL)",
+            )
+            .bind(&ids)
+            .bind(collection)
+            .bind(locale)
+            .fetch_all(&mut *conn)
+            .await?;
+            for (entry, parent) in unpublished {
+                let Some(above) = level.get(&parent) else { continue };
+                if seen.insert(entry.clone()) {
+                    let here = Above {
+                        path: above.path.clone(),
+                        between: above.between + 1,
+                    };
+                    next.insert(entry, here);
+                }
+            }
+        }
+        level = next;
+    }
+    for (_, entry, old, _) in &changes {
+        crate::sqlite_addresses::remember_at(conn, collection, locale, old, entry).await?;
+    }
+    // Two steps, as in `repath`.
+    for temporary in [true, false] {
+        for (row, _, _, new) in &changes {
+            let path = if temporary { format!("\u{1}{row}") } else { new.clone() };
+            sqlx::query("UPDATE hazel_entries SET published_path = ? WHERE id = ?")
+                .bind(path)
+                .bind(row)
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| crate::sqlite::map_unique(e, true))?;
+        }
+    }
+    Ok(())
 }
 
 fn effective_path(
