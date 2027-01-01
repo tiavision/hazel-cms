@@ -268,6 +268,20 @@ impl Room {
 
     /// Writes the text to the database, or removes it from there once it says what the entry says.
     async fn keep(&self, state: &AppState, now: &mut Now) -> Result<(), StoreError> {
+        let mut restarted = false;
+        // Deleting a language may move this one to another row just when it is written: then it is looked up again.
+        for _ in 0..5 {
+            match self.keep_in_row(state, now, &mut restarted).await {
+                Err(StoreError::NotFound) => {}
+                done => return done,
+            }
+        }
+        self.end(now, close::GONE);
+        Ok(())
+    }
+
+    /// `NotFound` when the version is not in the row any more that it was just read from.
+    async fn keep_in_row(&self, state: &AppState, now: &mut Now, restarted: &mut bool) -> Result<(), StoreError> {
         if !now.unkept || now.ended {
             return Ok(());
         }
@@ -278,8 +292,9 @@ impl Room {
         let content = now.text.content(&m);
         let saved = Content::of(&m, &e);
         let mut bytes = now.text.encode();
-        let restarted = bytes.len() > MAX_STATE;
-        if content == saved && !restarted {
+        let too_long = bytes.len() > MAX_STATE;
+        *restarted |= too_long;
+        if content == saved && !*restarted {
             state.store().delete_live_draft(&e.row_id, &e.locale).await?;
             now.typed.clear();
             now.unkept = false;
@@ -290,7 +305,7 @@ impl Room {
             self.end(now, close::TOO_LARGE);
             return Ok(());
         }
-        if restarted {
+        if too_long {
             // Without what was deleted. The copies people have cannot join that, so they start again too.
             now.base = SharedText::new(&m, &saved);
             now.text = SharedText::load(&now.base.encode()).unwrap_or_else(|_| SharedText::new(&m, &saved));
@@ -308,12 +323,9 @@ impl Room {
             people: now.typed.iter().map(|(id, name)| (id.clone(), name.clone())).collect(),
             updated_at: hazel_cms_core::time::now(),
         };
-        match state.store().put_live_draft(kept).await {
-            Ok(()) => now.unkept = false,
-            Err(StoreError::NotFound) => self.end(now, close::GONE),
-            Err(e) => return Err(e),
-        }
-        if restarted {
+        state.store().put_live_draft(kept).await?;
+        now.unkept = false;
+        if *restarted {
             self.end(now, close::RESTARTED);
         }
         Ok(())

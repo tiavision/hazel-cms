@@ -236,6 +236,17 @@ impl Editor {
         self.socket.send(Message::binary(update)).await.unwrap();
     }
 
+    /// Until the server says it has what was typed. What a connection that ends has not been told of may be lost.
+    async fn is_heard(&mut self) {
+        loop {
+            match next(&mut self.socket).await {
+                Some(Message::Text(t)) if serde_json::from_str::<Value>(&t).unwrap()["type"] == "got" => return,
+                Some(Message::Text(_)) => {}
+                m => panic!("not heard: {m:?}"),
+            }
+        }
+    }
+
     async fn sees(&mut self, body: &str) {
         while self.body() != body {
             self.take().await;
@@ -793,6 +804,8 @@ async fn deleting_a_language_leaves_what_is_typed_in_the_other() {
         let (mut en, mut de) = (join("en").await, join("de").await);
         en.type_in(14, " English.").await;
         de.type_in(14, " Deutsch.").await;
+        en.is_heard().await;
+        de.is_heard().await;
         if !open {
             drop(en);
             drop(de);

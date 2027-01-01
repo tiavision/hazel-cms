@@ -23,6 +23,8 @@ For Rust hosts:
 - **A field can have an index.** With `x-cms-index: true`, lists sorted, compared or filtered by the field take a few milliseconds
   however many entries there are: event archives, catalogues, imported data. Worth it from roughly 10,000 entries in a collection.
   [More](https://github.com/tiavision/hazel-cms#long-lists).
+- **Deleting a language of a page no longer ends live editing of another one.** At an unlucky moment it did, and the last words typed there
+  were lost.
 - **The admin's previews of images are small copies.** The media library, the picker and media fields loaded every image at its full size.
 
 ## 0.10.0
