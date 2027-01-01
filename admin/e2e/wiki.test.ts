@@ -284,6 +284,6 @@ test('page types: pick a type, its own fields, children get an allowed type', as
   await page.getByLabel('Page type').selectOption('page');
   await page.getByLabel('Title').fill('Notes');
   await save(page);
-  await expect.poll(() => page.getByRole('alert').innerText()).toContain('cannot go under a Runbook');
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('cannot go under a Runbook');
   done();
 });
