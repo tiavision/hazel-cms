@@ -35,6 +35,8 @@ Fixed:
   type. It was refused before.
 - Slugs with umlauts or `_`, which a content type with its own `pattern` for them can have, no longer break the public addresses of
   subpages.
+- After a page and the one above it changed places, publishing them in the wrong order made both unreachable. The CMS now says which
+  one to publish first.
 - Import: files whose names come from a Mac, where an `ö` can be two characters, get the right slug, and links to them are found.
 - On phones and tablets, the bar with "Save" no longer covers the text while you write in the Markdown editor.
 - The address of an entry that was deleted says so, and no longer shows an empty form that would create another one.

@@ -146,7 +146,8 @@ pub(crate) async fn nodes(
 /// Trees are at most this deep when walking up; a deeper chain means corrupt data.
 const MAX_DEPTH: i64 = 256;
 
-/// The ancestors of a page, root first, each in the first of `locales` it has.
+/// The ancestors of a page, root first, each in the first of `locales` it has. What is published may lead back to a page
+/// already passed where languages were published at different times: there, they end.
 pub(crate) async fn ancestors(
     pool: &SqlitePool,
     collection: &str,
@@ -162,10 +163,10 @@ pub(crate) async fn ancestors(
     let mut out: Vec<TreeNode> = Vec::new();
     let mut next = one(id.to_owned()).await?.and_then(|n| n.parent_id);
     while let Some(p) = next {
-        let Some(n) = one(p).await? else { break };
-        if out.len() as i64 >= MAX_DEPTH {
-            return Err(StoreError::Cycle);
+        if p == id || out.iter().any(|n| n.id == p) {
+            break;
         }
+        let Some(n) = one(p).await? else { break };
         next = n.parent_id.clone();
         out.push(n);
     }
@@ -353,6 +354,34 @@ pub(crate) async fn lead_published(
                 .await
                 .map_err(|e| crate::sqlite::map_unique(e, true))?;
         }
+    }
+    Ok(())
+}
+
+/// Checks that `parent`, which `id` is published below next, is not itself published below `id` in `locale`: after two
+/// pages changed places, the upper one has to be published first.
+pub(crate) async fn check_not_published_below(
+    conn: &mut sqlx::SqliteConnection,
+    collection: &str,
+    locale: &str,
+    id: &str,
+    parent: &str,
+) -> Result<()> {
+    let mut up = Some(parent.to_owned());
+    for _ in 0..MAX_DEPTH {
+        let Some(p) = up else { return Ok(()) };
+        if p == id {
+            return Err(StoreError::PublishedBelow);
+        }
+        up = sqlx::query_scalar(
+            "SELECT published_parent_id FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND locale = ?",
+        )
+        .bind(collection)
+        .bind(&p)
+        .bind(locale)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten();
     }
     Ok(())
 }

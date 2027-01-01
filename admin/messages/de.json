@@ -453,6 +453,7 @@
   },
   "field": {
     "belowItself": "Ein Eintrag kann nicht unter sich selbst liegen",
+    "publishedBelow": "Die Seite darüber ist noch unter dieser hier veröffentlicht. Veröffentlichen Sie zuerst jene Seite",
     "enum": "Steht nicht zur Auswahl",
     "fileType": "Eine Datei dieser Art passt hier nicht",
     "format": "Hat nicht die richtige Form",

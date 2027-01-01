@@ -326,6 +326,27 @@ async fn pages_below_follow_one_that_was_offline() {
     );
 }
 
+/// Two pages change places: the one that is above now is published first.
+#[tokio::test]
+async fn two_pages_change_places() {
+    let (app, _dir) = site().await;
+    let a = add(&app, "pages", "a", None).await;
+    let b = add(&app, "pages", "b", Some(&a)).await;
+    let uri = |id: &str, what: &str| format!("{}/{id}/{what}", entries("pages"));
+    ok(&app, Method::POST, &uri(&b, "move"), json!({ "parent_id": null })).await;
+    ok(&app, Method::POST, &uri(&a, "move"), json!({ "parent_id": b })).await;
+    let r = post(&app, &uri(&a, "publish"), json!({})).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+    assert_eq!(r.body["errors"][0]["code"], "published_below", "{}", r.body);
+    for (id, path) in [(&a, "a"), (&b, "a/b")] {
+        assert_eq!(at(&app, &page(path)).await.unwrap().0, **id);
+    }
+    publish(&app, "pages", &b, "").await;
+    publish(&app, "pages", &a, "").await;
+    assert_eq!(at(&app, &page("b/a")).await, Some((a, json!("b/a"), Value::Null)));
+    assert_eq!(at(&app, &page("a/b")).await, Some((b, json!("b"), json!("a/b"))));
+}
+
 /// A page without a version in a language leads to those below it that have one.
 #[tokio::test]
 async fn pages_below_follow_in_their_language() {

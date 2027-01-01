@@ -1910,6 +1910,9 @@ impl Store for SqliteStore {
             return Err(StoreError::Conflict(Box::new(current)));
         }
         let tree = current.path.is_some();
+        if let (true, Some(parent)) = (tree, &current.parent_id) {
+            crate::sqlite_tree::check_not_published_below(&mut tx, collection, &current.locale, id, parent).await?;
+        }
         // A tree page's public path: under its parent's public path (its draft path while the
         // parent was never published).
         let published_path = match (&current.path, &current.slug) {

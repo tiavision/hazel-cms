@@ -36,6 +36,7 @@ const ERRORS: { [code: string]: () => string } = {
 /** By the `code` of a field's error: a keyword of JSON Schema, or a word of the CMS. `n` is the limit. */
 const FIELDS: { [code: string]: (n: string) => string } = {
   below_itself: () => m.field.belowItself(),
+  published_below: () => m.field.publishedBelow(),
   const: () => m.field.enum(),
   enum: () => m.field.enum(),
   exclusiveMaximum: (n) => m.field.lessThan({ n }),

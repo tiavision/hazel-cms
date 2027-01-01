@@ -453,6 +453,7 @@
   },
   "field": {
     "belowItself": "An entry cannot be below itself",
+    "publishedBelow": "The page above this one is still published below it. Publish that page first",
     "enum": "Not one of the choices",
     "fileType": "Not a file of this kind",
     "format": "Not in the right form",

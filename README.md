@@ -630,7 +630,8 @@ The answers are `Cache-Control: private, no-store`.
 
 Saving changes only the draft. The public API serves the published copy, and with it the slug
 and tree path the entry was published with: renaming or moving a published page changes its
-public URL only when it is published again, and its published subpages follow it then. A
+public URL only when it is published again, and its published subpages follow it then. After two
+pages changed places, publish the one that is above now first; the other way round is a 422 (`published_below`). A
 published entry whose draft has changed shows `changed: true`.
 
 Every save (create, edit, restore) is a revision. The CMS keeps the last `keep_revisions` per

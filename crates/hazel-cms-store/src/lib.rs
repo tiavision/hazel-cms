@@ -48,6 +48,9 @@ pub enum StoreError {
     ParentNotFound,
     #[error("an entry cannot be moved below itself")]
     Cycle,
+    /// A page was moved below one that is still published below it.
+    #[error("the page above this one is still published below it: publish that one first")]
+    PublishedBelow,
     /// A move named a sibling to follow that is not a child of the new parent.
     #[error("`after` is not a page under the new parent")]
     NotASibling,
