@@ -2,11 +2,11 @@
 // editor started from, and searches whose results go into a component's own state.
 import { m } from '@tiaforge-ui/sinter/messages';
 import { API } from './base';
-import { insertMarkdown } from '@tiavision/sinter-richtext';
+import { insertMarkdown, placeFile, type RtFiles } from '@tiavision/sinter-richtext';
 import { discardLive as discard, LiveError, type LiveSession } from '../live/src/index';
 import { sessionOf } from './live';
 import { compareFields, type DiffField } from './diff';
-import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, liveUrl, mediaIdsOf, mergeForm, patchBody, putData, refTargets, typedForm, whileSaving, type Failure, type Form, type Links, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
+import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, isUploading, liveUrl, mediaIdsOf, mediaMarkdown, mergeForm, patchBody, putData, refTargets, saidError, typedForm, whileSaving, whileUploading, type Failure, type Form, type Links, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -270,6 +270,7 @@ async function send(model: string, id: string | null, singleton: boolean, form: 
 export async function save(model: ModelLike | null | undefined, id: string | null, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<SaveResult> {
   // a copy: the form goes on changing while the request is out
   if (!model) throw new Error(m.say.modelNotLoaded());
+  if (isUploading()) throw new Error(m.say.stillUploading());
   const sent = typedForm(copyOf(form), model);
   let now = sent;
   const live = sessionOf(liveUrl(model, sent, space));
@@ -311,6 +312,7 @@ export async function discardLive(url: string, ctx: Ctx): Promise<null> {
  */
 export async function createAndPublish(model: ModelLike | null | undefined, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<PublishResult> {
   if (!model) throw new Error(m.say.modelNotLoaded());
+  if (isUploading()) throw new Error(m.say.stillUploading());
   const sent = typedForm(copyOf(form), model);
   const entry = await send(model.name, null, singleton, sent, message, locale, space, ctx);
   return publishSaved(model.name, singleton, entry, sent, space, ctx);
@@ -334,6 +336,7 @@ const publishRev = (model: string, singleton: boolean, e: SavedLike, space: stri
  */
 export async function saveAndPublish(model: ModelLike | null | undefined, singleton: boolean, form: Form, message: string, locale: string, space: string, ctx: Ctx): Promise<PublishResult> {
   if (!model) throw new Error(m.say.modelNotLoaded());
+  if (isUploading()) throw new Error(m.say.stillUploading());
   const sent = typedForm(copyOf(form), model);
   const loaded = sent.entry;
   if (!loaded) throw new Error('nothing to publish yet');
@@ -392,6 +395,26 @@ export async function insertText(targetId: string, text: string, _ctx: Ctx): Pro
 export async function insertInline(targetId: string, text: string, _ctx: Ctx): Promise<null> {
   insertMarkdown(document.getElementById(targetId), text);
   return null;
+}
+
+/**
+ * Uploads the files that were pasted or dropped into the Markdown editor `field` (or chosen there), one after the
+ * other, and puts each where the editor keeps its place: a picture, or a link to another file. Says which could not be
+ * uploaded, and why, or nothing.
+ */
+export async function putFiles(field: Element, { files }: RtFiles, space: string, ctx: Ctx): Promise<string> {
+  const failed: string[] = [];
+  await whileUploading(async () => {
+    for (const { id, file } of files) {
+      try {
+        placeFile(field, id, mediaMarkdown(await uploadMedia(file, '', space, ctx)), { block: true });
+      } catch (e) {
+        placeFile(field, id, null);
+        failed.push(m.say.notUploaded({ name: file.name, why: saidError(e as Error) }));
+      }
+    }
+  });
+  return failed.join(' ');
 }
 
 /** Uploads files one after the other; stops at the first that fails. */

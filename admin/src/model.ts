@@ -990,6 +990,18 @@ export async function whileSaving<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+let uploads = 0;
+/** Whether a file is on its way into a text: what is saved meanwhile would be without it. */
+export const isUploading = () => uploads > 0;
+export async function whileUploading<T>(run: () => Promise<T>): Promise<T> {
+  uploads++;
+  try {
+    return await run();
+  } finally {
+    uploads--;
+  }
+}
+
 /** What a save did. */
 export interface SaveResult {
   entry: SavedLike;
@@ -1171,6 +1183,10 @@ export function mediaMarkdown(file: MediaItem): string {
   const url = file.url.includes(' ') || file.url.includes(')') ? `<${file.url}>` : file.url;
   return isImage(file) ? `![${text}](${url})` : `[${text}](${url})`;
 }
+
+/** Where the files go that are uploaded from an entry's page: into its space (`home` for the personal one), or with `''`
+ *  into the shared library. `space` is the page's. */
+export const uploadSpace = (model: ModelLike | null | undefined, space: string | null | undefined): string => (isKept(model) ? space || 'home' : '');
 
 /** A media field's value after choosing `id`: the id, or the list with it added. */
 export function withMedia(value: unknown, id: string, multiple: boolean): string | string[] {

@@ -264,7 +264,7 @@ test('page types: pick a type, its own fields, children get an allowed type', as
   await type.selectOption('runbook');
   await page.getByLabel('Title').fill('Deploys');
   await save(page);
-  await expect.poll(() => page.getByRole('alert').innerText()).toContain('Owner');
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('Owner');
   await page.getByLabel('Owner').fill('platform');
   await save(page);
   await page.waitForURL(/\/c\/pages\/(?!new)[A-Z0-9]+$/);
@@ -284,6 +284,6 @@ test('page types: pick a type, its own fields, children get an allowed type', as
   await page.getByLabel('Page type').selectOption('page');
   await page.getByLabel('Title').fill('Notes');
   await save(page);
-  await expect.poll(() => page.getByRole('alert').innerText()).toContain('cannot go under a Runbook');
+  await expect.poll(() => page.getByRole('alert').first().innerText()).toContain('cannot go under a Runbook');
   done();
 });

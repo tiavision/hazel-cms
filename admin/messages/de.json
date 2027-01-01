@@ -422,6 +422,8 @@
     "singleton": "Einzelne Seite",
     "modelNotLoaded": "Der Inhaltstyp ist noch nicht geladen.",
     "liveLost": "Die Verbindung zum gemeinsamen Bearbeiten ist unterbrochen. Versuchen Sie es gleich noch einmal.",
+    "notUploaded": "{name} wurde nicht hochgeladen: {why}",
+    "stillUploading": "Eine Datei wird noch hochgeladen. Speichern Sie noch einmal, wenn sie da ist.",
     "noCopy": "Dieser Browser erlaubt das Kopieren nicht. Markieren Sie die Adresse und kopieren Sie sie."
   },
   "error": {

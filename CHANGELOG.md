@@ -12,6 +12,10 @@ section here says what to do. Patch versions do not.
   - On a phone the buttons are one row above the keyboard.
   - There are buttons and keys to undo, redo and move lines (Alt+↑, Alt+↓), and undo goes on across the text and its Markdown.
   - Pasted Markdown, such as an answer copied from a chat, becomes formatted text. What you copy is Markdown where formats are not taken.
+  - **Pictures and files can be pasted or dropped into the text.** They are uploaded to the media library (on a personal page or in a
+    space, to the files there) and stand where you put them: a picture, or a link to any other file. What the CMS does not accept is named,
+    with the reason. While a file is on its way, the entry cannot be saved without it.
+  - "Link page" and "Insert file" are in the menu of "+" and `/`, too.
   - Typing in long texts is faster.
 - **Search in a language knows more word forms**: in German, "Kartoffeln" also finds "Kartoffel", and "überredet" finds
   "Überredung". This changes `search.mode` for German, Romanian, and to a small degree English, French, Spanish, Finnish and
@@ -38,6 +42,7 @@ Fixed:
 - After a page and the one above it changed places, publishing them in the wrong order made both unreachable. The CMS now says which
   one to publish first.
 - Import: files whose names come from a Mac, where an `ö` can be two characters, get the right slug, and links to them are found.
+- In a list of content blocks, a text that is moved with its item keeps what can be undone.
 - On phones and tablets, the bar with "Save" no longer covers the text while you write in the Markdown editor.
 - The address of an entry that was deleted says so, and no longer shows an empty form that would create another one.
 

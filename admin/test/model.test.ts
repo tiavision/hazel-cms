@@ -725,3 +725,9 @@ describe('the trash', () => {
     expect(cms.restoreError(item, { status: 409, body: {}, detail: 'it exists again', message: 'x' })).toBe('“Release” was not restored. it exists again');
   });
 });
+
+test('files uploaded from a page go where the page is', () => {
+  expect(cms.uploadSpace(pages, 'team')).toBe('');
+  expect(cms.uploadSpace({ ...pages, personal: true }, null)).toBe('home');
+  expect(cms.uploadSpace({ ...pages, personal: true }, 'team')).toBe('team');
+});

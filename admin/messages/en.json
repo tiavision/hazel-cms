@@ -422,6 +422,8 @@
     "singleton": "singleton",
     "modelNotLoaded": "The model is not loaded yet.",
     "liveLost": "The connection for live editing is lost. Try again in a moment.",
+    "notUploaded": "{name} was not uploaded: {why}",
+    "stillUploading": "A file is still being uploaded. Save again when it is there.",
     "noCopy": "This browser does not let the page copy. Select the address and copy it."
   },
   "error": {
