@@ -12,7 +12,7 @@ use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use serde_json::{Value, json};
 
 /// The CMS's time zone: one in which no day begins or ends while the tests run, or a few minutes before.
-fn zone() -> &'static str {
+fn cms_zone() -> &'static str {
     static ZONE: OnceLock<&str> = OnceLock::new();
     ZONE.get_or_init(|| {
         let tokyo = Timestamp::now().to_zoned_datetime(TimeZone::get("Asia/Tokyo").unwrap());
@@ -30,7 +30,7 @@ async fn cms() -> (hazel_cms::Cms, axum::Router, tempfile::TempDir) {
         .models_dir(models_dir())
         .database(hazel_cms::Database::path(dir.path().join("cms.db")))
         .identity(TestIdentity)
-        .time_zone(zone())
+        .time_zone(cms_zone())
         .build()
         .await
         .unwrap();
@@ -79,7 +79,7 @@ fn at(t: Timestamp) -> String {
 async fn upcoming_and_past_follow_end_time_or_end_of_start_day() {
     let (_cms, app, _dir) = cms().await;
     let now = Timestamp::now();
-    let zone = TimeZone::get(zone()).unwrap();
+    let zone = TimeZone::get(cms_zone()).unwrap();
     let start_of_today = now.to_zoned_datetime(zone).start_of_day().unwrap().timestamp();
     let shows = [
         ("In two days", now + 48.hours(), None),
@@ -97,7 +97,7 @@ async fn upcoming_and_past_follow_end_time_or_end_of_start_day() {
         publish(&app, data).await;
     }
     // Written with an offset instead of `Z`: compared as the same point in time.
-    let elsewhere = (now + 96.hours()).to_zoned_datetime(TimeZone::get(zone()).unwrap());
+    let elsewhere = (now + 96.hours()).to_zoned_datetime(TimeZone::get(cms_zone()).unwrap());
     publish(
         &app,
         json!({ "title": "Written with an offset", "starts_at": elsewhere.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string() }),
@@ -151,7 +151,7 @@ async fn upcoming_and_past_follow_end_time_or_end_of_start_day() {
 async fn dates_and_numbers_compare_too() {
     let (_cms, app, _dir) = cms().await;
     let today = Timestamp::now()
-        .to_zoned_datetime(TimeZone::get(zone()).unwrap())
+        .to_zoned_datetime(TimeZone::get(cms_zone()).unwrap())
         .date();
     for (title, day, price) in [
         ("Yesterday", today.yesterday().unwrap(), 10),
