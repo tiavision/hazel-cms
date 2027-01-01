@@ -78,18 +78,18 @@ async fn indexes_follow_model_files() {
 
     // The next start: still there, then a field without it, and a model that has another name.
     drop(app);
-    start(&dir).await;
+    drop(start(&dir).await);
     assert_eq!(indexed(&dir).await, ["shows:starts_at"]);
     write_model(&dir, "shows", "format: date-time");
     write_model(&dir, "talks", "x-cms-index: true");
-    start(&dir).await;
+    drop(start(&dir).await);
     assert_eq!(indexed(&dir).await, ["talks:starts_at"]);
     std::fs::rename(
         dir.path().join("models/talks.yaml"),
         dir.path().join("models/concerts.yaml"),
     )
     .unwrap();
-    start(&dir).await;
+    drop(start(&dir).await);
     assert_eq!(indexed(&dir).await, ["concerts:starts_at"]);
 }
 
