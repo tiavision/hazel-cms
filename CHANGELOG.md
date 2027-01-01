@@ -16,6 +16,7 @@ For Rust hosts:
   was missing from `upcoming=`, `past=`, `filter[field][after]=` and `[before]=`.
 - **Long lists are faster**: those sorted by a date about three times, and every page after the first where a list is sorted by text or
   a date. It shows from some thousand entries in a collection.
+- **The admin's previews of images are small copies.** The media library, the picker and media fields loaded every image at its full size.
 
 ## 0.10.0
 

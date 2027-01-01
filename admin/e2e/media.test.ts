@@ -62,6 +62,38 @@ async function pngOf(page: Page, w: number, h: number, color: string): Promise<B
   return Buffer.from(b64, 'base64');
 }
 
+test('a preview is a small copy of a large image, and the file itself where that is small', async () => {
+  const { page, done } = await signedIn('eli');
+  await page.goto(`${ORIGIN}/cms/admin/media`);
+  await page.getByLabel('Upload').setInputFiles([
+    { name: 'large.png', mimeType: 'image/png', buffer: await pngOf(page, 1600, 1200, 'green') },
+    { name: 'small.png', mimeType: 'image/png', buffer: await pngOf(page, 40, 30, 'green') },
+  ]);
+  const shown = (name: string) =>
+    page
+      .getByRole('list', { name: 'Files' })
+      .getByRole('listitem')
+      .filter({ hasText: name })
+      .locator('img')
+      .evaluate((img: HTMLImageElement) => [img.naturalWidth, new URL(img.currentSrc).pathname.split('/')[2]]);
+  await expect.poll(() => shown('large.png')).toEqual([480, 'img']);
+  await expect.poll(() => shown('small.png')).toEqual([40, 'media']);
+  // the link still opens the file as it is
+  const files = page.getByRole('list', { name: 'Files' }).getByRole('listitem');
+  await files.filter({ hasText: 'large.png' }).getByRole('button', { name: 'Details' }).click();
+  expect(await page.locator('#cms-media-item').getByRole('link', { name: 'Open' }).getAttribute('href')).toMatch(/\/media\/[^/]+\/large\.png$/);
+  // (the next test begins with an empty library)
+  const ids: string[] = await page.evaluate(async () => {
+    const { items } = (await (await fetch('/cms/admin/api/media')).json()) as { items: { id: string }[] };
+    return items.map((i) => i.id);
+  });
+  for (const id of ids) {
+    const r = await page.request.delete(`${ORIGIN}/cms/admin/api/media/${id}`, { headers: { 'x-cms-request': '1' } });
+    expect(r.ok()).toBe(true);
+  }
+  done();
+});
+
 test('the library uploads, describes and deletes files', async () => {
   const { page, done } = await signedIn('eli');
   await page.getByRole('navigation').getByRole('link', { name: 'Media' }).click();
