@@ -1124,6 +1124,8 @@ export interface MediaItem {
   size: number;
   width?: number | null;
   height?: number | null;
+  /** `photo` or `graphic`; none for a file that is no image the server could read. */
+  kind?: string | null;
   alt: string;
   url: string;
   created_by?: string | null;
@@ -1205,9 +1207,20 @@ export function filesOf(list: FileList | null | undefined): File[] {
   return list ? Array.from(list) : [];
 }
 
-/** The URL a preview loads: the file itself (the admin may see files no published entry uses yet). */
+/** The URL of the file itself (the admin may see files no published entry uses yet). */
 export function mediaSrc(file: MediaItem): string {
   return file.url;
+}
+
+/** Wide enough for a preview's box on a screen with two pixels per point. */
+const PREVIEW_WIDTH = 480;
+
+/** The URL a preview loads: a small copy, or the file itself where that is small, or the server makes no copies of it (GIF,
+ *  AVIF, and an image it could not read, which has no `kind`). */
+export function previewSrc(file: MediaItem): string {
+  const at = file.url.lastIndexOf(`/media/${file.id}/`);
+  const copies = /^image\/(png|jpeg|webp)$/.test(file.mime_type) && !!file.kind && (file.width ?? 0) > PREVIEW_WIDTH;
+  return copies && at >= 0 ? `${file.url.slice(0, at)}/img?url=${encodeURIComponent(file.url)}&w=${PREVIEW_WIDTH}` : file.url;
 }
 
 /** A short name for a file's type: `PDF`, `SVG`, `MP4`. */

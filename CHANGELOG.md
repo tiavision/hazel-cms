@@ -3,6 +3,21 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+For Rust hosts:
+
+- `SortKey::Field` has the new field `by`: whether the values are in order as text, as they are, or as points in time.
+
+### New and fixed
+
+- **Times written with a time zone are listed in the right order.** `sort=` on a date with a time, and the order of `upcoming=` and
+  `past=`, went by the text, so `09:00+02:00` came after `08:00Z`, which is an hour later. A time written with a small `t` or `z`
+  was missing from `upcoming=`, `past=`, `filter[field][after]=` and `[before]=`.
+- **Long lists are faster**: those sorted by a date about three times, and every page after the first where a list is sorted by text or
+  a date. It shows from some thousand entries in a collection.
+- **The admin's previews of images are small copies.** The media library, the picker and media fields loaded every image at its full size.
+
 ## 0.10.0
 
 The Markdown editor is a new one, search knows more word forms, and the addresses of moved pages stay right.

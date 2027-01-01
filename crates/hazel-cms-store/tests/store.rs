@@ -339,6 +339,7 @@ async fn lists(store: &dyn Store) {
             key: SortKey::Field {
                 name: "title".into(),
                 missing: json!(""),
+                by: SortBy::Text,
             },
             desc: false,
         },
@@ -369,6 +370,7 @@ async fn lists(store: &dyn Store) {
             key: SortKey::Field {
                 name: "n".into(),
                 missing: json!(0),
+                by: SortBy::Value,
             },
             desc: true,
         },
