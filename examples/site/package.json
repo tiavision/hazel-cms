@@ -11,14 +11,14 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@tiaforge-ui/sinter": "0.26.1",
-    "@tiaforge-ui/sinter-markdown": "0.26.1",
+    "@tiaforge-ui/sinter": "0.27.0",
+    "@tiaforge-ui/sinter-markdown": "0.27.0",
     "@tiaforge-ui/temper": "0.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.0"
   }
 }

@@ -114,7 +114,7 @@ impl Entry {
 
 /// A new ULID, the id format of every entry.
 pub fn new_id() -> String {
-    ulid::Ulid::new().to_string()
+    ulid::Ulid::generate().to_string()
 }
 
 /// Every id-shaped run of characters in `text`, in upper case, added to `out`: what may be a

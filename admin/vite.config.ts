@@ -45,7 +45,7 @@ export default defineConfig({
                     priority: 5,
                     // what it shares with the other pages (sinter's runtime) stays in the shared chunk
                     includeDependenciesRecursively: false,
-                    test: /[\\/]node_modules[\\/](?:prosemirror-|orderedmap|w3c-keyname|rope-sequence|@tiaforge-ui[\\/]sinter-markdown|@tiavision[\\/]sinter-richtext[\\/]sinter[\\/](?:components|visual))/,
+                    test: /[\\/]node_modules[\\/](?:prosemirror-|orderedmap|w3c-keyname|rope-sequence|@tiaforge-ui[\\/]sinter-markdown|@tiavision[\\/]sinter-richtext[\\/]sinter[\\/](?:(?:components|visual)[\\/]|(?:caret|dock|files|flag|menu|reveal|roving)\.))/,
                   },
                 ],
               },

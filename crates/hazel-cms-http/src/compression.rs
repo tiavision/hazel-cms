@@ -30,7 +30,7 @@ impl Predicate for IsText {
 }
 
 /// Smaller answers fit in one packet either way.
-const MIN_BYTES: u16 = 1024;
+const MIN_BYTES: u64 = 1024;
 
 pub(crate) fn layer() -> CompressionLayer<And<SizeAbove, IsText>> {
     CompressionLayer::new()

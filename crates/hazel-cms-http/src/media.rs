@@ -241,8 +241,8 @@ pub(crate) enum Incoming {
 impl Incoming {
     pub(crate) fn hash(&self) -> String {
         match self {
-            Self::Looked(bytes) | Self::Small(bytes) => format!("{:x}", Sha256::digest(bytes)),
-            Self::Spooled(s) => format!("{:x}", s.hasher.clone().finalize()),
+            Self::Looked(bytes) | Self::Small(bytes) => crate::auth::keys::hex(&Sha256::digest(bytes)),
+            Self::Spooled(s) => crate::auth::keys::hex(&s.hasher.clone().finalize()),
         }
     }
 }

@@ -43,7 +43,7 @@ const LANGUAGES: &[(&str, Algorithm)] = &[
 ];
 
 impl SearchMode {
-    /// The name in the config (and stored with the index, which is rebuilt when it changes).
+    /// The name in the config.
     pub fn name(&self) -> &'static str {
         match self {
             SearchMode::Default => "default",
@@ -53,6 +53,16 @@ impl SearchMode {
                 .find(|(_, x)| x == a)
                 .map(|(n, _)| *n)
                 .unwrap_or("default"),
+        }
+    }
+
+    /// What the index is made with, stored beside it: another one than stored has it rebuilt on start. That is the
+    /// mode and, for a language, the version of its stemming rules: count it up when an update of `rust-stemmers`
+    /// changes stems, since the words in the index would no longer be those that are looked for.
+    pub fn index_name(&self) -> String {
+        match self {
+            SearchMode::Stemmed(_) => format!("{} 2", self.name()),
+            _ => self.name().to_owned(),
         }
     }
 
@@ -403,6 +413,10 @@ mod tests {
         let t = SearchMode::Trigram;
         assert_eq!(t.match_expr("ab straße").unwrap(), "\"straße\"");
         assert!("klingon".parse::<SearchMode>().is_err());
+        // An index with the stems of an older version is made anew.
+        assert_eq!((g.name(), g.index_name().as_str()), ("german", "german 2"));
+        assert_eq!(m.index_name(), "default");
+        assert_eq!(g.match_expr("abgebildet").unwrap(), "\"abgebild\"*");
     }
 
     #[test]

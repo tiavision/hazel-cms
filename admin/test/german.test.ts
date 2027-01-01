@@ -56,6 +56,8 @@ describe('in German', () => {
 
   test('what the libraries say', () => {
     expect(words.editorText().bold).toBe('Fett');
+    expect(words.leadOf('entry:01ABC')).toEqual({ name: 'Eine Seite dieses CMS' });
+    expect(words.leadOf('https://beispiel.de')).toBeNull();
     expect(words.sortableText((name) => `${name}!`).handle?.('A')).toBe('A!');
     expect(words.comboboxText('Seiten').count?.(2)).toBe('2 Vorschläge');
   });

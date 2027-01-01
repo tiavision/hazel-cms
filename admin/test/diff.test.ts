@@ -1,31 +1,32 @@
 import { expect, test } from 'vitest';
 import * as cms from '../src/model';
+import { compareFields, compareLines } from '../src/diff';
 
 /** Lines as text: `-`, `+`, a space or `…` before each, changed words in brackets. */
 const show = (lines: cms.DiffLine[]) =>
   lines.map((l) => ({ del: '-', add: '+', same: ' ', gap: '…' })[l.kind] + l.parts.map((p) => (p.hit ? `[${p.text}]` : p.text)).join(''));
 
 test('a changed line shows before and after with the changed words marked', () => {
-  expect(show(cms.compareLines('one\nthe quick fox jumps\nthree', 'one\nthe slow fox jumps\nthree'))).toEqual([
+  expect(show(compareLines('one\nthe quick fox jumps\nthree', 'one\nthe slow fox jumps\nthree'))).toEqual([
     ' one', '-the [quick] fox jumps', '+the [slow] fox jumps', ' three',
   ]);
   // Nothing in common: whole lines, no marks.
-  expect(show(cms.compareLines('alpha beta', 'something else entirely'))).toEqual(['-alpha beta', '+something else entirely']);
+  expect(show(compareLines('alpha beta', 'something else entirely'))).toEqual(['-alpha beta', '+something else entirely']);
 });
 
 test('added and removed lines, empty lines and empty texts', () => {
-  expect(show(cms.compareLines('', 'a\n\nb'))).toEqual(['+a', '+', '+b']);
-  expect(show(cms.compareLines('a\nb', 'a'))).toEqual([' a', '-b']);
-  expect(show(cms.compareLines('a\nb', 'a\n\nb'))).toEqual([' a', '+', ' b']);
-  expect(show(cms.compareLines('same', 'same'))).toEqual([' same']);
+  expect(show(compareLines('', 'a\n\nb'))).toEqual(['+a', '+', '+b']);
+  expect(show(compareLines('a\nb', 'a'))).toEqual([' a', '-b']);
+  expect(show(compareLines('a\nb', 'a\n\nb'))).toEqual([' a', '+', ' b']);
+  expect(show(compareLines('same', 'same'))).toEqual([' same']);
 });
 
 test('long unchanged stretches fold into one line', () => {
   const many = Array.from({ length: 10 }, (_, i) => `l${i}`);
-  expect(show(cms.compareLines(many.join('\n'), [...many, 'new'].join('\n')))).toEqual(['…8 unchanged lines', ' l8', ' l9', '+new']);
+  expect(show(compareLines(many.join('\n'), [...many, 'new'].join('\n')))).toEqual(['…8 unchanged lines', ' l8', ' l9', '+new']);
   const middle = [`x`, ...many, 'y'];
   const after = ['X!', ...many, 'Y!'];
-  expect(show(cms.compareLines(middle.join('\n'), after.join('\n')))).toEqual([
+  expect(show(compareLines(middle.join('\n'), after.join('\n')))).toEqual([
     '-x', '+X!', ' l0', ' l1', '…6 unchanged lines', ' l8', ' l9', '-y', '+Y!',
   ]);
 });
@@ -56,7 +57,7 @@ test('compareFields lists only what differs, with titles for ids', () => {
     to: rev(2, { title: 'A', tags: ['x', 'z'], related: '2', done: true, steps: [{ type: 'step', title: 'Go' }] }, { parent_id: '3', type: 'runbook' }),
     titles: { '1': 'First', '2': 'Second', '3': 'Guides' },
   };
-  const got = Object.fromEntries(cms.compareFields(model, c).map((f) => [f.name, show(f.lines)]));
+  const got = Object.fromEntries(compareFields(model, c).map((f) => [f.name, show(f.lines)]));
   expect(got).toEqual({
     parent_id: ['+Guides'],
     type: ['-Page', '+Runbook'],
@@ -65,7 +66,7 @@ test('compareFields lists only what differs, with titles for ids', () => {
     related: ['-First', '+Second'],
     steps: ['+[Step]', '+Title: Go'],
   });
-  expect(cms.compareFields(model, { ...c, to: c.from })).toEqual([]);
+  expect(compareFields(model, { ...c, to: c.from })).toEqual([]);
 });
 
 test('comparePair reads the URL', () => {

@@ -12,20 +12,20 @@
     "e2e": "vitest run --config e2e/vitest.config.ts"
   },
   "dependencies": {
-    "@tiaforge-ui/sinter": "0.26.1",
-    "@tiaforge-ui/sinter-markdown": "0.26.1",
+    "@tiaforge-ui/sinter": "0.27.0",
+    "@tiaforge-ui/sinter-markdown": "0.27.0",
     "@tiaforge-ui/temper": "0.5.0",
-    "@tiavision/sinter-alloy": "0.3.0",
-    "@tiavision/sinter-richtext": "0.4.1",
-    "diff": "9.0.0",
+    "@tiavision/sinter-alloy": "0.4.0",
+    "@tiavision/sinter-richtext": "0.7.0",
+    "diff": "10.0.1",
     "yjs": "13.6.33"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
-    "jsdom": "^30.1.3",
-    "playwright": "^1.63.0",
+    "jsdom": "^31.3.0",
+    "playwright": "^1.66.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.0"
   }
 }

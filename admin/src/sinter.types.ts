@@ -28,7 +28,7 @@ export type {
   MovePlan as CmsMovePlan,
   BlockRow as CmsBlockRow,
   ModelLike as CmsModelLike,
-  Comparison as CmsComparison,
+  DiffField as CmsDiffField,
   Change as CmsChange,
   Space as CmsSpace,
   Content as CmsContent,

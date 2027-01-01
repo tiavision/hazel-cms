@@ -274,7 +274,7 @@ struct Clock {
 
 impl Clock {
     fn new(zone: &jiff::tz::TimeZone) -> Self {
-        let now = jiff::Timestamp::now().to_zoned(zone.clone());
+        let now = jiff::Timestamp::now().to_zoned_datetime(zone.clone());
         let start = now.start_of_day().map(|z| z.timestamp()).unwrap_or(now.timestamp());
         Self {
             now: instant(now.timestamp()),
@@ -365,7 +365,7 @@ fn compare(model: &Model, name: &str, op: &str, raw: &str, clock: &Clock) -> Res
                         instant(t)
                     } else {
                         let d = raw.parse::<jiff::civil::Date>().map_err(|_| bad(what))?;
-                        let z = d.to_zoned(clock.zone.clone()).map_err(|_| bad(what))?;
+                        let z = d.to_zoned_datetime(clock.zone.clone()).map_err(|_| bad(what))?;
                         instant(z.timestamp())
                     }
                 }
