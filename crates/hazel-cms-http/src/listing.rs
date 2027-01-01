@@ -179,6 +179,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool, zone: &jiff::tz::Tim
         let f = model.field(key_name).expect("sort keys name fields");
         let (missing, by) = match (&f.kind, ordered(f)) {
             (_, Some(Ordered::DateTime)) => (json!(""), SortBy::Instant),
+            (_, Some(Ordered::Date)) => (json!(""), SortBy::Value),
             (FieldKind::String, _) => (json!(""), SortBy::Text),
             _ => (json!(0), SortBy::Value),
         };

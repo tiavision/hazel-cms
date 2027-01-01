@@ -1540,16 +1540,10 @@ impl Store for SqliteStore {
                     bind_value(qb, &after.value);
                 }
             };
-            // The first condition says nothing new, but lets an index skip the pages before.
-            qb.push(format!(" AND {key} {cmp}= "));
+            // (Compared as a pair, `key` is worked out once.)
+            qb.push(format!(" AND ({key}, hazel_entries.id) {cmp} ("));
             bind(&mut qb);
-            qb.push(format!(" AND ({key} {cmp} "));
-            bind(&mut qb);
-            qb.push(format!(" OR ({key} = "));
-            bind(&mut qb);
-            qb.push(format!(" AND hazel_entries.id {cmp} "))
-                .push_bind(after.id.clone())
-                .push("))");
+            qb.push(", ").push_bind(after.id.clone()).push(")");
         }
         qb.push(format!(" ORDER BY {key} {dir}, hazel_entries.id {dir} LIMIT "));
         qb.push_bind(i64::from(query.limit) + 1);

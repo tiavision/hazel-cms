@@ -259,7 +259,7 @@ pub enum SortKey {
 pub enum SortBy {
     /// Text, in the order of a dictionary.
     Text,
-    /// The values as they are: numbers, yes or no.
+    /// The values as they are: numbers, yes or no, and dates written `YYYY-MM-DD`.
     Value,
     /// RFC 3339 timestamps, as points in time whatever offset they were written with.
     Instant,

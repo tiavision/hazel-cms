@@ -14,6 +14,8 @@ For Rust hosts:
 - **Times written with a time zone are listed in the right order.** `sort=` on a date with a time, and the order of `upcoming=` and
   `past=`, went by the text, so `09:00+02:00` came after `08:00Z`, which is an hour later. A time written with a small `t` or `z`
   was missing from `upcoming=`, `past=`, `filter[field][after]=` and `[before]=`.
+- **Long lists are faster**: those sorted by a date about three times, and every page after the first where a list is sorted by text or
+  a date. It shows from some thousand entries in a collection.
 
 ## 0.10.0
 
