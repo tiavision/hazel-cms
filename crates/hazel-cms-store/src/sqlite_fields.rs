@@ -312,7 +312,14 @@ pub(crate) async fn sync(
 }
 
 async fn run(pool: &SqlitePool, sql: String) -> Result<()> {
-    sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // A connection notices only when it reads that another one dropped an index; until then it says that there is one of
+    // that name already.
+    sqlx::query("SELECT COUNT(*) FROM sqlite_master")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(())
 }
 

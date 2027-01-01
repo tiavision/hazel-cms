@@ -517,3 +517,31 @@ async fn lists_work_without_an_index_that_cannot_be_made() {
     assert_eq!(store.index_fields(&models(&[("shows", fields())])).await.unwrap(), 11);
     assert_eq!(prices().await, before);
 }
+
+/// A connection of the pool may not have heard yet that another one dropped the index.
+#[tokio::test]
+async fn an_index_is_made_anew_when_its_field_changes_whichever_connection_does_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteStore::open(&dir.path().join("cms.db")).await.unwrap();
+    store.migrate().await.unwrap();
+    for round in 0..20 {
+        let day = IndexedField {
+            name: "day".into(),
+            missing: json!(""),
+            by: if round % 2 == 0 { SortBy::Text } else { SortBy::Value },
+        };
+        let models = BTreeMap::from([("shows".to_owned(), vec![day])]);
+        let changed = store.index_fields(&models).await.unwrap();
+        assert_eq!(changed, if round == 0 { 2 } else { 4 }, "round {round}");
+        // All connections know the indexes there are now.
+        let mut all = vec![];
+        for _ in 0..4 {
+            let mut c = store.pool().acquire().await.unwrap();
+            sqlx::query("SELECT count(*) FROM hazel_entries")
+                .execute(&mut *c)
+                .await
+                .unwrap();
+            all.push(c);
+        }
+    }
+}
