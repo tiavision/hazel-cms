@@ -162,3 +162,13 @@ rt-visual textarea {
 #cms-compare-title:focus {
   outline: none;
 }
+/* On a phone or tablet the keyboard and the editor's buttons leave little room, so that the bar with "Save" goes back to the
+   end of the form while someone writes in the Markdown editor; there, it can be scrolled clear of those buttons. */
+@media (pointer: coarse) {
+  #cms-save:has(.cms-markdown .ProseMirror:focus, .cms-markdown textarea:focus) > [data-tm-sticky] {
+    position: static;
+  }
+  body {
+    padding-block-end: var(--rt-dock, 0px);
+  }
+}

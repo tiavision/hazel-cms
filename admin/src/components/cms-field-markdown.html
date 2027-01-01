@@ -8,7 +8,7 @@
      Native `change` events from inside the editor (its link panel) carry no detail: only the editor's own, with the
      text, is passed on. -->
 <template data-sn-props="{ field: CmsField; value: unknown; error: string | null; cursors?: CmsCursor[]; links?: CmsLinks; space?: string }" data-sn-emits="{ edit: unknown; pick: CmsPick; linkto: string }">
-  <div data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }"
+  <div class="cms-markdown" data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }"
        data-sn-state="{ mode: cms.textMode() }" data-sn-persist="markdown-editor">
     <!-- rt-visual names its field itself (label); the label above it is only visible text. -->
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-align="center">
