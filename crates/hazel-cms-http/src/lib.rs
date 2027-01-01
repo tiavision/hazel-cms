@@ -49,6 +49,7 @@ pub use events::{ContentEventBody, HEARTBEAT};
 pub use export::{ExportError, ExportReport, export};
 pub use identity::{BackLink, Identity, Principal};
 pub use import::{ImportChange, ImportError, ImportOptions, ImportProblem, ImportReport, ImportedEntry, import};
+pub use listing::index_fields;
 pub use live::{LiveSaveBody, keep_live_drafts};
 pub use media::{
     DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings, OPAQUE_TYPE, delete_unused as delete_unused_media,

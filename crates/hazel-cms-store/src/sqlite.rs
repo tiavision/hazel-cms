@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
@@ -8,6 +9,7 @@ use serde_json::Value;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
+use crate::sqlite_fields::{Indexed, Plan, key_sql, push_of, utc_sql, value_sql};
 use crate::types::*;
 use crate::{Result, Store, StoreError, json_object};
 
@@ -39,6 +41,8 @@ pub struct SqliteStore {
     /// The default language (set by [`Store::normalize_locales`]), whose slug a tree path uses
     /// for an ancestor without a version in a page's language.
     default_locale: std::sync::Arc<std::sync::RwLock<String>>,
+    /// The fields with an index (set by [`Store::index_fields`]).
+    indexed: std::sync::Arc<std::sync::RwLock<Indexed>>,
 }
 
 fn changes_channel() -> std::sync::Arc<tokio::sync::watch::Sender<i64>> {
@@ -154,6 +158,7 @@ impl SqliteStore {
             changes: changes_channel(),
             writer: Default::default(),
             default_locale: Default::default(),
+            indexed: Default::default(),
         })
     }
 
@@ -172,6 +177,7 @@ impl SqliteStore {
             changes: changes_channel(),
             writer: Default::default(),
             default_locale: Default::default(),
+            indexed: Default::default(),
         })
     }
 
@@ -183,7 +189,200 @@ impl SqliteStore {
             changes: changes_channel(),
             writer: Default::default(),
             default_locale: Default::default(),
+            indexed: Default::default(),
         }
+    }
+
+    /// How a list uses the indexes of fields.
+    pub(crate) async fn plan(&self, query: &ListQuery) -> Result<Plan> {
+        let model = query.collection.split('~').next().unwrap_or_default();
+        let fields = self.indexed.read().ok().and_then(|i| i.get(model).cloned());
+        let data_col = query.source.data_column();
+        Plan::new(&self.pool, query, data_col, &fields.unwrap_or_default()).await
+    }
+
+    /// The statement of [`Store::list_entries`], after `start` (`EXPLAIN QUERY PLAN `, in a test).
+    pub(crate) fn list_query(&self, start: &str, query: &ListQuery, plan: &Plan) -> Result<QueryBuilder<Sqlite>> {
+        let data_col = match query.source {
+            Source::Draft => "data",
+            Source::Published => "published",
+        };
+        let mut qb: QueryBuilder<Sqlite> =
+            QueryBuilder::new(format!("{start}SELECT {COLUMNS} FROM hazel_entries WHERE "));
+        qb.push(if query.parent.is_some() {
+            "+collection = "
+        } else {
+            "collection = "
+        });
+        qb.push_bind(query.collection.clone());
+        match (&query.locale, &query.fallback) {
+            (Some(locale), Some(fallback)) if fallback != locale => {
+                let published = if query.source == Source::Published {
+                    " AND o.published IS NOT NULL"
+                } else {
+                    ""
+                };
+                qb.push(" AND (locale = ").push_bind(locale.clone());
+                qb.push(" OR (locale = ").push_bind(fallback.clone());
+                qb.push(
+                    " AND NOT EXISTS (SELECT 1 FROM hazel_entries o WHERE o.entry_id = hazel_entries.entry_id \
+                     AND o.locale = ",
+                );
+                qb.push_bind(locale.clone()).push(format!("{published})))"));
+            }
+            (Some(locale), _) => {
+                qb.push(" AND locale = ").push_bind(locale.clone());
+            }
+            (None, _) => {}
+        }
+        if query.source == Source::Published {
+            qb.push(" AND published IS NOT NULL");
+        }
+        if let Some(status) = query.status {
+            qb.push(" AND status = ").push_bind(status.as_str());
+        }
+        if query.scheduled {
+            qb.push(" AND (publish_at IS NOT NULL OR unpublish_at IS NOT NULL OR schedule_failed IS NOT NULL)");
+        }
+        let (state, path, parent) = match query.source {
+            Source::Draft => ("draft", "path", "parent_id"),
+            Source::Published => ("published", "published_path", "published_parent_id"),
+        };
+        match query.links {
+            Some(LinkFilter::Broken) => {
+                qb.push(format!(
+                    " AND EXISTS (SELECT 1 FROM hazel_links l WHERE l.source_id = hazel_entries.id \
+                     AND l.state = '{state}' AND NOT EXISTS (SELECT 1 FROM hazel_entries t WHERE t.entry_id = l.target_id))",
+                ));
+            }
+            Some(LinkFilter::Orphans) => {
+                qb.push(format!(
+                    " AND NOT EXISTS (SELECT 1 FROM hazel_links l JOIN hazel_entries s ON s.id = l.source_id \
+                     WHERE l.target_id = hazel_entries.entry_id AND l.state = '{state}' \
+                     AND s.entry_id <> hazel_entries.entry_id \
+                     AND (instr(s.collection, '~') = 0 OR s.collection = hazel_entries.collection)) \
+                     AND NOT ({path} IS NOT NULL AND {parent} IS NULL)",
+                ));
+            }
+            None => {}
+        }
+        if let Some(tf) = &query.page_types {
+            let col = match query.source {
+                Source::Draft => "page_type",
+                Source::Published => "COALESCE(published_page_type, page_type)",
+            };
+            qb.push(format!(" AND ({col} IN ("));
+            let mut sep = qb.separated(", ");
+            sep.push_bind("");
+            for t in &tf.types {
+                sep.push_bind(t.clone());
+            }
+            qb.push(")");
+            if tf.with_untyped {
+                qb.push(format!(" OR {col} IS NULL OR {col} NOT IN ("));
+                let mut sep = qb.separated(", ");
+                sep.push_bind("");
+                for t in &tf.known {
+                    sep.push_bind(t.clone());
+                }
+                qb.push(")");
+            }
+            qb.push(")");
+        }
+        if let Some(parent) = &query.parent {
+            qb.push(match query.source {
+                Source::Draft => " AND parent_id = ",
+                Source::Published => " AND published_parent_id = ",
+            })
+            .push_bind(parent.clone());
+        }
+        // JSON field filters: SQLite-specific (json_extract / json_each).
+        for f in &query.filters {
+            check_identifier(&f.field)?;
+            if f.in_array {
+                qb.push(format!(
+                    " AND EXISTS (SELECT 1 FROM json_each({data_col}, '$.{}') AS j WHERE j.value = ",
+                    f.field
+                ));
+                bind_value(&mut qb, &f.value);
+                qb.push(")");
+            } else {
+                qb.push(format!(" AND {} = ", value_sql(data_col, &f.field)));
+                bind_value(&mut qb, &f.value);
+            }
+        }
+        for c in &query.compares {
+            qb.push(" AND ");
+            push_compare(&mut qb, c, data_col)?;
+        }
+        if let Some(t) = &query.timeline {
+            check_identifier(&t.start.field)?;
+            qb.push(if t.past { " AND NOT " } else { " AND " });
+            qb.push("COALESCE(");
+            match &t.end {
+                Some(end) => {
+                    check_identifier(&end.field)?;
+                    qb.push(format!(
+                        "CASE WHEN json_extract({data_col}, '$.{}') IS NOT NULL THEN ",
+                        end.field
+                    ));
+                    push_compare(&mut qb, end, data_col)?;
+                    qb.push(" ELSE ");
+                    push_compare(&mut qb, &t.start, data_col)?;
+                    qb.push(" END");
+                }
+                None => {
+                    push_compare(&mut qb, &t.start, data_col)?;
+                }
+            }
+            // Entries without a start are neither upcoming nor past.
+            qb.push(format!(
+                ", {}) AND json_extract({data_col}, '$.{}') IS NOT NULL",
+                if t.past { 1 } else { 0 },
+                t.start.field
+            ));
+        }
+        plan.push(&mut qb, data_col);
+        if let Some(search) = &query.search {
+            check_identifier(&search.field)?;
+            let column = format!("json_extract({data_col}, '$.{}')", search.field);
+            let (column, text) = crate::text::any_case(&column, &search.text);
+            qb.push(format!(" AND instr({column}, "));
+            qb.push_bind(text).push(") > 0");
+        }
+        if let SortKey::Field { name, .. } = &query.sort.key {
+            check_identifier(name)?;
+        }
+        if let SortKey::Column(c) = &query.sort.key
+            && !SYSTEM_COLUMNS.contains(&c.as_str())
+        {
+            return Err(StoreError::Corrupt(format!("cannot sort by `{c}`")));
+        }
+        let key = sort_expr(&query.sort.key, data_col);
+        let (cmp, dir) = if query.sort.desc { ("<", "DESC") } else { (">", "ASC") };
+        if let Some(after) = &query.after {
+            let bind = |qb: &mut QueryBuilder<Sqlite>| match &query.sort.key {
+                SortKey::Field {
+                    by: SortBy::Instant, ..
+                } => push_of(qb, &after.value, |v| key_sql(v, &"".into(), SortBy::Instant)),
+                _ => bind_value(qb, &after.value),
+            };
+            // Says nothing new, but lets an index skip the pages before: SQLite finds no index of an expression by a pair.
+            // (Without an index it would only work `key` out once more.)
+            if !plan.find_first && (plan.sorted || matches!(query.sort.key, SortKey::Column(_))) {
+                qb.push(format!(" AND {key} {cmp}= "));
+                bind(&mut qb);
+            }
+            // (Compared as a pair, `key` is worked out once.)
+            qb.push(format!(" AND ({key}, hazel_entries.id) {cmp} ("));
+            bind(&mut qb);
+            qb.push(", ").push_bind(after.id.clone()).push(")");
+        }
+        // (With a `+`, no index is used for the order.)
+        let plus = if plan.find_first { "+" } else { "" };
+        qb.push(format!(" ORDER BY {plus}{key} {dir}, hazel_entries.id {dir} LIMIT "));
+        qb.push_bind(i64::from(query.limit) + 1);
+        Ok(qb)
     }
 
     fn default_locale(&self) -> String {
@@ -1126,7 +1325,7 @@ pub(crate) fn map_unique(e: sqlx::Error, tree: bool) -> StoreError {
     StoreError::Database(e)
 }
 
-fn bind_value(qb: &mut QueryBuilder<Sqlite>, v: &Value) {
+pub(crate) fn bind_value(qb: &mut QueryBuilder<Sqlite>, v: &Value) {
     match v {
         Value::Bool(b) => qb.push_bind(*b as i64),
         Value::Number(n) => match n.as_i64() {
@@ -1141,38 +1340,20 @@ fn bind_value(qb: &mut QueryBuilder<Sqlite>, v: &Value) {
 /// `field <op> bound`, NULL when the entry has no value for the field. SQLite-specific.
 fn push_compare(qb: &mut QueryBuilder<Sqlite>, c: &Compare, data_col: &str) -> Result<()> {
     check_identifier(&c.field)?;
-    let op = match c.op {
-        CompareOp::After => ">",
-        CompareOp::AtOrAfter => ">=",
-        CompareOp::Before => "<",
-    };
-    let value = format!("json_extract({data_col}, '$.{}')", c.field);
+    let op = c.op.sql();
+    let value = value_sql(data_col, &c.field);
     match c.kind {
         CompareAs::Value => {
             qb.push(format!("({value} {op} "));
             bind_value(qb, &c.bound);
-            qb.push(")");
         }
         CompareAs::Instant => {
             qb.push(format!("({} {op} ", utc_sql(&value)));
-            bind_utc(qb, &c.bound);
-            qb.push(")");
+            push_of(qb, &c.bound, utc_sql);
         }
     }
+    qb.push(")");
     Ok(())
-}
-
-/// An RFC 3339 timestamp in UTC, with milliseconds, so that the order of the text is the order in time; NULL for anything
-/// else. (`t` and `z` may be lowercase there, which SQLite does not read.)
-fn utc_sql(value: &str) -> String {
-    format!("strftime('%Y-%m-%dT%H:%M:%fZ', upper({value}))")
-}
-
-/// [`utc_sql`] of a value.
-fn bind_utc(qb: &mut QueryBuilder<Sqlite>, v: &Value) {
-    qb.push("strftime('%Y-%m-%dT%H:%M:%fZ', upper(");
-    bind_value(qb, v);
-    qb.push("))");
 }
 
 /// The SQL expression a list sorts by. SQLite-specific for data fields (`json_extract`).
@@ -1191,23 +1372,11 @@ fn sort_expr(key: &SortKey, data_col: &str) -> String {
                 _ => format!("COALESCE({col}, '')"),
             }
         }
-        SortKey::Field { name, missing, by } => {
-            let fallback = match missing {
-                Value::Number(n) => n.to_string(),
-                _ => "''".into(),
-            };
-            let field = format!("json_extract({data_col}, '$.{name}')");
-            // (as `sort_value` has it)
-            match by {
-                SortBy::Value => format!("COALESCE({field}, {fallback})"),
-                SortBy::Text => crate::text::sort_sql(&format!("COALESCE({field}, {fallback})")),
-                SortBy::Instant => format!("COALESCE({}, '')", utc_sql(&field)),
-            }
-        }
+        SortKey::Field { name, missing, by } => key_sql(&value_sql(data_col, name), missing, *by),
     }
 }
 
-fn check_identifier(name: &str) -> Result<()> {
+pub(crate) fn check_identifier(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && name
             .chars()
@@ -1367,187 +1536,16 @@ impl Store for SqliteStore {
         crate::sqlite_spaces::delete_person(&self.pool, user).await
     }
 
-    async fn list_entries(&self, query: &ListQuery) -> Result<Page> {
-        let data_col = match query.source {
-            Source::Draft => "data",
-            Source::Published => "published",
-        };
-        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {COLUMNS} FROM hazel_entries WHERE "));
-        qb.push(if query.parent.is_some() {
-            "+collection = "
-        } else {
-            "collection = "
-        });
-        qb.push_bind(query.collection.clone());
-        match (&query.locale, &query.fallback) {
-            (Some(locale), Some(fallback)) if fallback != locale => {
-                let published = if query.source == Source::Published {
-                    " AND o.published IS NOT NULL"
-                } else {
-                    ""
-                };
-                qb.push(" AND (locale = ").push_bind(locale.clone());
-                qb.push(" OR (locale = ").push_bind(fallback.clone());
-                qb.push(
-                    " AND NOT EXISTS (SELECT 1 FROM hazel_entries o WHERE o.entry_id = hazel_entries.entry_id \
-                     AND o.locale = ",
-                );
-                qb.push_bind(locale.clone()).push(format!("{published})))"));
-            }
-            (Some(locale), _) => {
-                qb.push(" AND locale = ").push_bind(locale.clone());
-            }
-            (None, _) => {}
+    async fn index_fields(&self, models: &BTreeMap<String, Vec<IndexedField>>) -> Result<usize> {
+        let (indexed, changed) = crate::sqlite_fields::sync(&self.pool, &self.writer, models).await?;
+        if let Ok(mut i) = self.indexed.write() {
+            *i = indexed;
         }
-        if query.source == Source::Published {
-            qb.push(" AND published IS NOT NULL");
-        }
-        if let Some(status) = query.status {
-            qb.push(" AND status = ").push_bind(status.as_str());
-        }
-        if query.scheduled {
-            qb.push(" AND (publish_at IS NOT NULL OR unpublish_at IS NOT NULL OR schedule_failed IS NOT NULL)");
-        }
-        let (state, path, parent) = match query.source {
-            Source::Draft => ("draft", "path", "parent_id"),
-            Source::Published => ("published", "published_path", "published_parent_id"),
-        };
-        match query.links {
-            Some(LinkFilter::Broken) => {
-                qb.push(format!(
-                    " AND EXISTS (SELECT 1 FROM hazel_links l WHERE l.source_id = hazel_entries.id \
-                     AND l.state = '{state}' AND NOT EXISTS (SELECT 1 FROM hazel_entries t WHERE t.entry_id = l.target_id))",
-                ));
-            }
-            Some(LinkFilter::Orphans) => {
-                qb.push(format!(
-                    " AND NOT EXISTS (SELECT 1 FROM hazel_links l JOIN hazel_entries s ON s.id = l.source_id \
-                     WHERE l.target_id = hazel_entries.entry_id AND l.state = '{state}' \
-                     AND s.entry_id <> hazel_entries.entry_id \
-                     AND (instr(s.collection, '~') = 0 OR s.collection = hazel_entries.collection)) \
-                     AND NOT ({path} IS NOT NULL AND {parent} IS NULL)",
-                ));
-            }
-            None => {}
-        }
-        if let Some(tf) = &query.page_types {
-            let col = match query.source {
-                Source::Draft => "page_type",
-                Source::Published => "COALESCE(published_page_type, page_type)",
-            };
-            qb.push(format!(" AND ({col} IN ("));
-            let mut sep = qb.separated(", ");
-            sep.push_bind("");
-            for t in &tf.types {
-                sep.push_bind(t.clone());
-            }
-            qb.push(")");
-            if tf.with_untyped {
-                qb.push(format!(" OR {col} IS NULL OR {col} NOT IN ("));
-                let mut sep = qb.separated(", ");
-                sep.push_bind("");
-                for t in &tf.known {
-                    sep.push_bind(t.clone());
-                }
-                qb.push(")");
-            }
-            qb.push(")");
-        }
-        if let Some(parent) = &query.parent {
-            qb.push(match query.source {
-                Source::Draft => " AND parent_id = ",
-                Source::Published => " AND published_parent_id = ",
-            })
-            .push_bind(parent.clone());
-        }
-        // JSON field filters: SQLite-specific (json_extract / json_each).
-        for f in &query.filters {
-            check_identifier(&f.field)?;
-            if f.in_array {
-                qb.push(format!(
-                    " AND EXISTS (SELECT 1 FROM json_each({data_col}, '$.{}') AS j WHERE j.value = ",
-                    f.field
-                ));
-                bind_value(&mut qb, &f.value);
-                qb.push(")");
-            } else {
-                qb.push(format!(" AND json_extract({data_col}, '$.{}') = ", f.field));
-                bind_value(&mut qb, &f.value);
-            }
-        }
-        for c in &query.compares {
-            qb.push(" AND ");
-            push_compare(&mut qb, c, data_col)?;
-        }
-        if let Some(t) = &query.timeline {
-            check_identifier(&t.start.field)?;
-            qb.push(if t.past { " AND NOT " } else { " AND " });
-            qb.push("COALESCE(");
-            match &t.end {
-                Some(end) => {
-                    check_identifier(&end.field)?;
-                    qb.push(format!(
-                        "CASE WHEN json_extract({data_col}, '$.{}') IS NOT NULL THEN ",
-                        end.field
-                    ));
-                    push_compare(&mut qb, end, data_col)?;
-                    qb.push(" ELSE ");
-                    push_compare(&mut qb, &t.start, data_col)?;
-                    qb.push(" END");
-                }
-                None => {
-                    push_compare(&mut qb, &t.start, data_col)?;
-                }
-            }
-            // Entries without a start are neither upcoming nor past.
-            qb.push(format!(
-                ", {}) AND json_extract({data_col}, '$.{}') IS NOT NULL",
-                if t.past { 1 } else { 0 },
-                t.start.field
-            ));
-        }
-        if let Some(search) = &query.search {
-            check_identifier(&search.field)?;
-            let column = format!("json_extract({data_col}, '$.{}')", search.field);
-            let (column, text) = crate::text::any_case(&column, &search.text);
-            qb.push(format!(" AND instr({column}, "));
-            qb.push_bind(text).push(") > 0");
-        }
-        if let SortKey::Field { name, .. } = &query.sort.key {
-            check_identifier(name)?;
-        }
-        if let SortKey::Column(c) = &query.sort.key
-            && !SYSTEM_COLUMNS.contains(&c.as_str())
-        {
-            return Err(StoreError::Corrupt(format!("cannot sort by `{c}`")));
-        }
-        let key = sort_expr(&query.sort.key, data_col);
-        let (cmp, dir) = if query.sort.desc { ("<", "DESC") } else { (">", "ASC") };
-        if let Some(after) = &query.after {
-            let instant = matches!(
-                query.sort.key,
-                SortKey::Field {
-                    by: SortBy::Instant,
-                    ..
-                }
-            );
-            let bind = |qb: &mut QueryBuilder<Sqlite>| {
-                if instant {
-                    qb.push("COALESCE(");
-                    bind_utc(qb, &after.value);
-                    qb.push(", '')");
-                } else {
-                    bind_value(qb, &after.value);
-                }
-            };
-            // (Compared as a pair, `key` is worked out once.)
-            qb.push(format!(" AND ({key}, hazel_entries.id) {cmp} ("));
-            bind(&mut qb);
-            qb.push(", ").push_bind(after.id.clone()).push(")");
-        }
-        qb.push(format!(" ORDER BY {key} {dir}, hazel_entries.id {dir} LIMIT "));
-        qb.push_bind(i64::from(query.limit) + 1);
+        Ok(changed)
+    }
 
+    async fn list_entries(&self, query: &ListQuery) -> Result<Page> {
+        let mut qb = self.list_query("", query, &self.plan(query).await?)?;
         let rows: Vec<Row> = qb.build_query_as().fetch_all(&self.pool).await?;
         let mut items = rows.into_iter().map(Entry::try_from).collect::<Result<Vec<_>>>()?;
         let next = if items.len() > query.limit as usize {

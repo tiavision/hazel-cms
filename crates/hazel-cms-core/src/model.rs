@@ -616,6 +616,13 @@ impl Model {
             {
                 return Err(err(format!("field `{fname}`: `x-cms-localized` must be true or false")));
             }
+            match f.get("x-cms-index") {
+                None | Some(Value::Bool(false)) => {}
+                Some(Value::Bool(true)) => {
+                    check_index(kind, fname, &probe).map_err(|m| err(format!("field `{fname}`: {m}")))?;
+                }
+                Some(_) => return Err(err(format!("field `{fname}`: `x-cms-index` must be true or false"))),
+            }
             if Some(fname.as_str()) == slug_field.as_deref() && !f.contains_key("pattern") {
                 f.insert("pattern".into(), json!(SLUG_PATTERN));
                 f.entry("maxLength").or_insert(json!(120));
@@ -864,6 +871,13 @@ impl Model {
             .filter(|f| f.schema.get("x-cms-localized") == Some(&Value::Bool(false)))
             .map(|f| f.name.as_str())
             .collect()
+    }
+
+    /// Fields that lists have an index for (`x-cms-index: true`).
+    pub fn indexed_fields(&self) -> impl Iterator<Item = &Field> {
+        self.fields
+            .iter()
+            .filter(|f| f.schema.get("x-cms-index") == Some(&Value::Bool(true)))
     }
 
     /// Validates entry data, with error paths prefixed by `prefix` (e.g. `/data`).
@@ -1126,6 +1140,22 @@ impl Model {
         }
         keys.iter().flat_map(|k| [k.clone(), format!("-{k}")]).collect()
     }
+}
+
+/// Whether an index of the field would serve its lists.
+fn check_index(kind: ModelKind, name: &str, schema: &Value) -> Result<(), String> {
+    if kind == ModelKind::Singleton {
+        return Err("`x-cms-index` is for collections and trees; a singleton has no lists".into());
+    }
+    if !FieldKind::of(schema).is_scalar() {
+        return Err("`x-cms-index` is for texts, dates, numbers and yes/no fields".into());
+    }
+    if SYSTEM_SORT_KEYS.contains(&name) || TREE_SORT_KEYS.contains(&name) {
+        return Err(format!(
+            "`x-cms-index` would not help: `sort={name}` goes by what the CMS keeps for each entry, not by the field"
+        ));
+    }
+    Ok(())
 }
 
 fn default_widget(f: &Map<String, Value>) -> Option<&'static str> {
@@ -1694,6 +1724,37 @@ default_type: page
         ] {
             assert!(m(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_index_is_for_fields_that_lists_sort_and_compare() {
+        let m = |field: &str, extra: &str| {
+            Model::from_yaml(
+                "shows",
+                &format!("title_field: t\nfields: {{ t: {{ type: string }}, {field} }}\n{extra}"),
+            )
+        };
+        for ok in [
+            "at: { type: string, format: date-time, x-cms-index: true }",
+            "price: { type: number, x-cms-index: true }",
+            "sold_out: { type: boolean, x-cms-index: true }",
+            "state: { enum: [a, b], x-cms-index: true }",
+        ] {
+            assert_eq!(m(ok, "").unwrap().indexed_fields().count(), 1, "{ok}");
+        }
+        let off = m("tags: { type: array, x-cms-index: false }", "").unwrap();
+        assert_eq!(off.indexed_fields().count(), 0);
+        for bad in [
+            "at: { type: string, x-cms-index: yes please }",
+            "tags: { type: array, items: { type: string }, x-cms-index: true }",
+            "place: { type: object, x-cms-index: true }",
+            "slug: { type: string, x-cms-index: true }",
+            "position: { type: integer, x-cms-index: true }",
+        ] {
+            let e = m(bad, "").unwrap_err().to_string();
+            assert!(e.contains("field `") && e.contains("x-cms-index"), "{bad}: {e}");
+        }
+        assert!(m("n: { type: integer, x-cms-index: true }", "kind: singleton").is_err());
     }
 
     #[test]

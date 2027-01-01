@@ -10,6 +10,7 @@ mod sqlite;
 mod sqlite_addresses;
 mod sqlite_auth;
 mod sqlite_changes;
+mod sqlite_fields;
 mod sqlite_live;
 mod sqlite_media;
 mod sqlite_models;
@@ -26,6 +27,8 @@ pub use blobs::{BlobStore, BlobStream, FsBlobStore, blob_key};
 pub use blobs::{S3BlobStore, S3Config};
 pub use sqlite::{MIGRATIONS_TABLE, SqliteStore};
 pub use types::*;
+
+use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use hazel_cms_core::Entry;
@@ -100,6 +103,12 @@ pub trait Store: Send + Sync + 'static {
     /// without a language get `default_locale`; a model that is no longer localized uses the
     /// default language's variants. Returns how many rows changed.
     async fn normalize_locales(&self, collection: &str, localized: bool, default_locale: &str) -> Result<u64>;
+
+    /// Has an index for the lists of these fields, by model, and for no others, and returns how many were made or dropped.
+    /// An index only makes lists faster: one that cannot be made is logged and is no error, and a store may have none.
+    async fn index_fields(&self, _models: &BTreeMap<String, Vec<IndexedField>>) -> Result<usize> {
+        Ok(0)
+    }
 
     /// The languages added while the CMS runs, as [`Store::set_locales`] left them.
     async fn locales(&self) -> Result<Vec<String>>;

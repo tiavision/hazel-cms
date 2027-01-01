@@ -344,6 +344,7 @@ pub async fn put_model(
                     .await?;
             }
             state.install_models(prepared);
+            crate::index_fields(&state).await;
             Ok::<_, StoreError>(report)
         }
     });
@@ -491,6 +492,7 @@ pub async fn delete_model(
             let _guard = guard;
             state.store().delete_model(&name).await?;
             state.install_models(prepared);
+            crate::index_fields(&state).await;
             Ok::<_, StoreError>(())
         }
     });

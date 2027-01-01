@@ -229,6 +229,7 @@ Fields are JSON Schema plus one shorthand, `required: true`. Keywords starting w
 (`x-cms-widget`, `x-cms-relation`, `x-cms-label`, `x-cms-help`, ...) pass through to the specs.
 `list` names the columns of the admin's list and its order. Without columns it shows the title, the first
 date field of the model (such as `starts_at` of an event) and the last update.
+`x-cms-index: true` on a field keeps [long lists](#long-lists) fast.
 `public: false` keeps a model out of the public API. Changing a model file means editing it
 and restarting; entries that no longer match are reported at startup.
 
@@ -560,6 +561,36 @@ Writes take `If-Match: <rev>` (entry responses send `ETag: "<rev>"`); a stale re
 `errors: [{ "path": "/data/title", "message": "...", "code": "maxLength" }]`, paths as JSON Pointers into the body.
 `code` says what is wrong in one word, for a client that says it in its own language: the keyword of the schema, or a word
 of the CMS's own (`taken`, `not_found`). Not every error has one.
+
+### Long lists
+
+A list sorted, compared or filtered by a field of the model reads every entry of the collection. That takes a few milliseconds
+with a thousand entries, and about half a second to three seconds with 200,000. For the fields that lists go by, such as the date
+in an archive of events, or the price and the maker in a catalogue or in imported data, have an index:
+
+```yaml
+# models/events.yaml
+fields:
+  starts_at: { type: string, format: date-time, x-cms-index: true }
+  ends_at: { type: string, format: date-time, x-cms-index: true }
+  venue: { type: string, x-cms-index: true }
+```
+
+`sort=`, `filter[field]=`, `[after]` / `[before]`, `upcoming=` and `past=` on these fields then take a few milliseconds
+however long the collection is, on every page, in the public API and the admin. What a list has and its order stay the same. For
+`upcoming=starts_at,ends_at`, index both fields.
+
+It is worth it from roughly 10,000 entries in a collection. Each field makes saves up to a tenth slower and the database
+larger (27 MB for a date in 200,000 published entries, which are indexed as drafts and as published). So index what
+lists go by, not every field, and no long texts.
+
+- It works on texts, dates, numbers and yes/no fields of collections and trees, also in [spaces](#personal-collections-and-shared-spaces)
+  and with [languages](#languages). Lists by what the CMS keeps for each entry (`published_at`, `updated_at`, `slug`, ...) do not use
+  it, so a field of such a name cannot have it.
+- The index is made at the next start, or when the content type is saved through the API, and dropped when the setting or the
+  field goes. With 200,000 entries that takes up to two seconds for each copy (drafts and published); saves wait meanwhile, and a
+  start is over when it is done. If it fails, the log says so and lists work as without it.
+- One index serves a list. A filter that many entries match, together with an order that has no index, still reads all of those.
 
 ### Related entries
 
