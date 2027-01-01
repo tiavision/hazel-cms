@@ -178,7 +178,7 @@ and so on; "Markdown" switches to the Markdown with a live preview beside it, an
 kept in their browser. A save changes only the parts of the text that were edited: the rest stays as it was
 written. Tables are edited as tables: type into the cells, add, move, align and delete columns and rows from the menus at
 their edges, or paste cells from a spreadsheet. HTML, and a table inside a list or a quote, is shown as Markdown in place.
-Markdown fields have "Link page" (find a page, insert an `entry:` link);
+Markdown fields have "Link page" (find a page, insert an `entry:` link) and "Insert file", over the text and in the menu of "+" and `/`;
 the form shows which pages link here ("Linked from") and asks before deleting a linked page. The
 list filters pages with broken links and pages nothing links to, and Search (in the rail) searches
 all content.
@@ -902,7 +902,8 @@ region = "eu-central-1"
   cover public files or `/img`, so that pages can show them.
 - **References.** A media field (`x-cms-media: image/*`) holds a media id. On save, the id must
   exist and have an accepted type. Markdown refers to a file by its URL: the editor's
-  "Insert file" puts `![alt](/media/<id>/<name>)` at the cursor. Deleting a file that an entry
+  "Insert file" puts `![alt](/media/<id>/<name>)` at the cursor, and a file that is pasted or dropped into the text is uploaded and goes in
+  the same way (without an alt text, which "Describe" at the picture adds). Deleting a file that an entry
   still uses, in its draft or its published copy, is refused with the list of those entries.
 - **Unused files** stay in the library, unless `delete_unused_after_days` in `[cms.media]` is set (`0`, the default, is off):
   then a file is deleted once no entry has used it for that many days, whether its entry was deleted for good or it was uploaded and

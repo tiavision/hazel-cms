@@ -30,7 +30,7 @@
       <sn-event name="content" type="{ id: string }" resource="cmsSingle" op="refresh" when="$event.id == form.entry?.id && !cms.isSaving()"></sn-event>
       <sn-event name="reset" resource="cmsSingle" op="refresh"></sn-event>
     </sn-sync>
-    <cms-unsaved data-sn-on-leave="cms.losesEdits(form) && $event.preventDefault()"></cms-unsaved>
+    <cms-unsaved data-sn-on-leave="(cms.losesEdits(form) || cms.isUploading()) && $event.preventDefault()"></cms-unsaved>
     <template data-sn-if="cms.liveUrl(cmsModel, form, $url.space) && cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
       <cms-live data-sn-with="{ url: cms.liveUrl(cmsModel, form, $url.space), content: cms.contentOf(form), base: cms.baseContent(form), place }"
                 data-sn-on-news="form = cms.livedForm(form, $event.detail, cms.liveUrl(cmsModel, form, $url.space))"
@@ -38,7 +38,7 @@
                 data-sn-on-here="here = $event.detail; form = cms.hereForm(form, here)"></cms-live>
     </template>
     <!-- One media picker for every media and Markdown field: `pick` says which field asked, and how. -->
-    <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null, space: cms.isKept(cmsModel) ? $url.space || 'home' : '' }"
+    <cms-media-picker data-sn-with="{ accept: pick?.accept ?? null, space: cms.uploadSpace(cmsModel, $url.space) }"
                       data-sn-on-choose="chosen = $event.detail; form.draft = cms.draftWithMedia(form.draft, pick, $event.detail.id); pick?.into == 'markdown' && run('cms-insert-media')"></cms-media-picker>
     <!-- One link picker for every Markdown field: `linkField` says which field asked. -->
     <cms-link-picker data-sn-with="{ collections: cms.linkCollections(cmsModel, cmsModels), space: $url.space ?? '' }" data-sn-on-choose="linkTo = $event.detail; run('cms-insert-link')"></cms-link-picker>
@@ -229,10 +229,10 @@
                 <cms-field-media data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), media: cmsFormMedia ?? [] }"></cms-field-media>
               </template>
               <template data-sn-else data-sn-if="f.widget == 'blocks'">
-                <cms-field-blocks data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), errors, media: cmsFormMedia ?? [], titles: cmsRefs ?? {}, links: cmsLinks ?? {}, models: cmsModels ?? [], space: $url.space ?? '' }"></cms-field-blocks>
+                <cms-field-blocks data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), errors, media: cmsFormMedia ?? [], titles: cmsRefs ?? {}, links: cmsLinks ?? {}, models: cmsModels ?? [], space: $url.space ?? '', filesIn: cms.uploadSpace(cmsModel, $url.space) }"></cms-field-blocks>
               </template>
               <template data-sn-else data-sn-if="f.widget == 'markdown'">
-                <cms-field-markdown data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), cursors: cms.cursorsIn(marks, f.name, form.draft[f.name]), links: cmsLinks ?? {}, space: $url.space ?? '' }"></cms-field-markdown>
+                <cms-field-markdown data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name), cursors: cms.cursorsIn(marks, f.name, form.draft[f.name]), links: cmsLinks ?? {}, space: $url.space ?? '', filesIn: cms.uploadSpace(cmsModel, $url.space) }"></cms-field-markdown>
               </template>
               <template data-sn-else>
                 <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', tags: 'cms-field-tags', json: 'cms-field-json' }[f.widget]" data-sn-with="{ field: f, value: form.draft[f.name], error: cms.errorFor(errors, f.name) }"></sn-component>

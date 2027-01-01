@@ -4,7 +4,7 @@ import { ADMIN } from './base';
 import { entryOf, type Links } from './model';
 import { getLocale, m } from '@tiaforge-ui/sinter/messages';
 import type { ComboboxText, SortableText } from '@tiavision/sinter-alloy';
-import type { RtLead, RtText } from '@tiavision/sinter-richtext';
+import type { RtEntry, RtLead, RtText } from '@tiavision/sinter-richtext';
 
 const EDITOR: RtText = {
   write: 'Schreiben',
@@ -110,6 +110,12 @@ const OWN = {};
 
 /** The Markdown editor's words. */
 export const editorText = (): Partial<RtText> => (getLocale() == 'de' ? EDITOR : OWN);
+
+/** What the CMS adds to the editor's menu: a link to a page, and the media library in the place of the editor's own "File". */
+export const editorEntries = (): RtEntry[] => [
+  { id: 'page', label: m.linkPage() },
+  { id: 'file', label: m.insertFile() },
+];
 
 /** What the editor's card says of a link to an entry, whose address (`entry:` and its id) tells nobody anything: its title, and
  *  where it is edited, as far as `links` knows it. `space` is the page's. */

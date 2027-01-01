@@ -56,6 +56,7 @@ describe('in German', () => {
 
   test('what the libraries say', () => {
     expect(words.editorText().bold).toBe('Fett');
+    expect(words.editorEntries().map((e) => e.label)).toEqual(['Seite verlinken', 'Datei einfügen']);
     const lead = words.leadOf({ '01ABC': { id: '01ABC', collection: 'pages', title: 'Küche', locale: 'de' }, '01GONE': null }, 'team');
     expect(lead('entry:01ABC~kueche#herd')).toEqual({ name: 'Küche', href: '/__hazel__/admin/c/pages/01ABC?locale=de&space=team' });
     expect(lead('entry:01NEW')).toEqual({ name: 'Eine Seite dieses CMS' });

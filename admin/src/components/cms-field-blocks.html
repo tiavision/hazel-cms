@@ -4,8 +4,8 @@
      Every change emits `edit` with the whole new list. An item's fields are named by their place
      (`steps.2.title`), so errors, ids and the media and link pickers (`pick`, `linkto`, which bubble on to the
      editor) find them. A field's own `edit` stops at its wrapper, which emits the list from there (the wrapper
-     skips that event, its own target, so it goes on to the editor). `errors` are the form's; `media`, `titles` and `models` feed media and relation fields, `links` the Markdown ones. -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; errors: CmsFormErrors; media?: CmsMedia[]; titles?: CmsTitles; links?: CmsLinks; models?: CmsModelLike[]; space?: string }"
+     skips that event, its own target, so it goes on to the editor). `errors` are the form's; `media`, `titles` and `models` feed media and relation fields, `links` and `filesIn` the Markdown ones. -->
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; errors: CmsFormErrors; media?: CmsMedia[]; titles?: CmsTitles; links?: CmsLinks; models?: CmsModelLike[]; space?: string; filesIn?: string }"
           data-sn-emits="{ edit: unknown }">
   <fieldset class="cms-blocks" data-tm-layout="stack" data-tm-gap="sm" data-sn-state="{ shut: cms.noKeys(), keys: cms.noKeys() }"
             data-sn-attr="{ id: 'cms-' + field.name, 'aria-describedby': cms.describedBy(field, error), 'aria-invalid': error ? 'true' : null }">
@@ -40,7 +40,8 @@
         </template>
         <template data-sn-if="open && r.kind">
           <div class="cms-block-fields" data-tm-layout="stack" data-tm-gap="md">
-            <template data-sn-for="sf in cms.blockFields(field, r)" data-sn-key="sf.name">
+            <!-- by its name in the item, not by its place: an item that is moved keeps its fields as they are, with a file on its way -->
+            <template data-sn-for="sf in cms.blockFields(field, r)" data-sn-key="sf.name.split('.')[2]">
               <div data-sn-on-edit="$event.target != $el && $event.preventDefault(); $event.target != $el && emit('edit', cms.blockSet(value, sf.name, $event.detail))">
                 <template data-sn-if="sf.widget == 'relation'">
                   <cms-field-relation data-sn-with="{ field: sf, value: r.item[sf.name.split('.')[2] ?? ''], error: cms.errorFor(errors, sf.name), titles: titles ?? {}, titleField: cms.titleFieldOf(models ?? [], sf.relation), space: cms.spaceFor(models ?? [], sf.relation, space) }"></cms-field-relation>
@@ -50,7 +51,7 @@
                     <cms-field-media data-sn-with="{ field: sf, value: r.item[sf.name.split('.')[2] ?? ''], error: cms.errorFor(errors, sf.name), media: media ?? [] }"></cms-field-media>
                   </template>
                   <template data-sn-else data-sn-if="sf.widget == 'markdown'">
-                    <cms-field-markdown data-sn-with="{ field: sf, value: r.item[sf.name.split('.')[2] ?? ''], error: cms.errorFor(errors, sf.name), links: links ?? {}, space: space ?? '' }"></cms-field-markdown>
+                    <cms-field-markdown data-sn-with="{ field: sf, value: r.item[sf.name.split('.')[2] ?? ''], error: cms.errorFor(errors, sf.name), links: links ?? {}, space: space ?? '', filesIn: filesIn ?? '' }"></cms-field-markdown>
                   </template>
                   <template data-sn-else>
                     <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', tags: 'cms-field-tags', json: 'cms-field-json', blocks: 'cms-field-json' }[sf.widget]"

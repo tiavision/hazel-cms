@@ -3,13 +3,16 @@
      ("Markdown" / "Show as text"), kept in their browser.
      "Insert file" asks the editor for the media picker (`pick`); the chosen file goes in at the cursor.
      "Link page" asks for the link picker (`linkto`, with the field's name); the link goes in at the cursor.
+     Both are also in the menu of "+" and of a typed `/`, which only the text has, not its Markdown.
+     Files that are pasted or dropped are uploaded at once, to where the picker uploads too (`filesIn`), and stand where
+     they were put; of one that could not be uploaded it says why.
      `links` is what the text's links to entries lead to, for the card at a link; `space` is the page's.
      `cursors` are others who write in the text; the editor's `cursor` event, where this person does, goes on up as it is.
      Native `change` events from inside the editor (its link panel) carry no detail: only the editor's own, with the
      text, is passed on. -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; cursors?: CmsCursor[]; links?: CmsLinks; space?: string }" data-sn-emits="{ edit: unknown; pick: CmsPick; linkto: string }">
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; cursors?: CmsCursor[]; links?: CmsLinks; space?: string; filesIn?: string }" data-sn-emits="{ edit: unknown; pick: CmsPick; linkto: string }">
   <div class="cms-markdown" data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }"
-       data-sn-state="{ mode: cms.textMode() }" data-sn-persist="markdown-editor">
+       data-sn-state="{ mode: cms.textMode(), notUploaded: '' }" data-sn-persist="markdown-editor">
     <!-- rt-visual names its field itself (label); the label above it is only visible text. -->
     <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-align="center">
       <label data-tm-grow data-sn-text="field.label"></label>
@@ -21,11 +24,18 @@
               data-sn-attr="{ 'aria-label': m.insertAnImageOrFile({ label: field.label }) }"
               data-sn-on-click="emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })" data-sn-text="m.insertFile()"></button>
     </div>
-    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error, cursors: cursors ?? [], lead: words.leadOf(links ?? {}, space ?? ''), text: words.editorText() }"
+    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error, cursors: cursors ?? [], lead: words.leadOf(links ?? {}, space ?? ''), files: '*/*', entries: words.editorEntries(), text: words.editorText() }"
                data-sn-on-mode="mode = $event.detail"
+               data-sn-on-entry="$event.detail == 'page' ? emit('linkto', field.name) : emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })"
+               data-sn-on-files="notUploaded = ''"
+               data-sn-call="cmsApi.putFiles($el, $event.detail, filesIn ?? '')" data-sn-trigger="files"
+               data-sn-then="notUploaded = $result || notUploaded"
                data-sn-on-change="typeof $event.detail === 'string' && emit('edit', $event.detail)">
       <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: md.parse(String(value ?? '')) }"></md-doc>
     </rt-visual>
+    <div role="alert">
+      <template data-sn-if="notUploaded"><small data-tm-tone="danger" data-sn-text="notUploaded"></small></template>
+    </div>
     <template data-sn-if="field.help">
       <small data-tm-muted data-sn-attr="{ id: 'cms-' + field.name + '-help' }" data-sn-text="field.help"></small>
     </template>
