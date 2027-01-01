@@ -5,6 +5,29 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
+The Markdown editor is a new one, search knows more word forms, and the addresses of moved pages stay right.
+
+### Upgrading from 0.9.0
+
+1. Take a backup of the data directory ([how](https://github.com/tiavision/hazel-cms/blob/main/docs/deploy.md#back-up)).
+2. Replace the binary, the image or the crate, and restart. The database has no migration this time, and the config and the model
+   files need no change. With a language as `search.mode`, the first start makes the search index anew, which takes a few minutes
+   with many entries.
+3. Where a page was renamed or moved while it was not published, and then published, publish it once more: the published pages below
+   it then get their right addresses.
+4. Look at what works differently now:
+   - **In the Markdown editor**, the button for a table is in the menu of "+".
+   - **Publishing two pages that changed places** has an order: first the one that is above now. The other way round is a 422
+     (`published_below`).
+
+For Rust hosts:
+
+- `jiff` is now version 1 and `figment` 0.11. Where you pass their types to hazel-cms or get them from it, use the same versions.
+- With a `Store` of your own, `delete_live_draft` has a new parameter, `locale`: delete the draft only if the row still holds that
+  language. `LiveDraft` has the new field `locale`, and `StoreError` the new case `PublishedBelow`.
+
+### New and fixed
+
 - **The Markdown editor is the new one** (sinter-richtext 0.7.0).
   **What changes for you:** the button for a table is now in the menu of "+", with a quote, code and a divider. `/` typed at the
   start of a line or after a space opens the same menu where you write.
