@@ -11,6 +11,9 @@ For Rust hosts:
 
 ### New and fixed
 
+- **An upload can have sizes of an image made ahead.** `POST /admin/api/media?prepare=480,1440x810` makes them in the background, so that
+  the first visitor of a page with new images does not wait for them. [More](https://github.com/tiavision/hazel-cms#image-sizes).
+- A size of an image that was deleted while the size was being made no longer stays in the media storage.
 - **Times written with a time zone are listed in the right order.** `sort=` on a date with a time, and the order of `upcoming=` and
   `past=`, went by the text, so `09:00+02:00` came after `08:00Z`, which is an hour later. A time written with a small `t` or `z`
   was missing from `upcoming=`, `past=`, `filter[field][after]=` and `[before]=`.

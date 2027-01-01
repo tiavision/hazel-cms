@@ -532,7 +532,8 @@ async fn load(state: &AppState, access: &Access, id: &str) -> Result<(Media, Acc
     operation_id = "uploadMedia",
     tags = ["Media"],
     params(("space" = Option<String>, Query, description = "The space the file is for: only those in it see it, and only its entries can use it."),
-        ("opaque" = Option<bool>, Query, description = "`true` stores the file as it is, without looking into it: its type is `application/octet-stream`, it has no size in pixels, a photo keeps its location, and it is always served as a download. Only where the CMS's `allowed_types` name `application/octet-stream`.")),
+        ("opaque" = Option<bool>, Query, description = "`true` stores the file as it is, without looking into it: its type is `application/octet-stream`, it has no size in pixels, a photo keeps its location, and it is always served as a download. Only where the CMS's `allowed_types` name `application/octet-stream`."),
+        ("prepare" = Option<String>, Query, description = "Sizes of an image to make in the background, so that the first to ask `/img` for them need not wait: up to 8, separated by commas, each a width (`480`) or a width and a height to crop to (`320x320`). Nothing happens for files `/img` does not resize. Not with `opaque`.")),
     request_body(content = MediaUpload, content_type = "multipart/form-data"),
     responses(
         (status = 201, description = "Uploaded", body = MediaBody,
@@ -556,8 +557,14 @@ pub async fn upload_media(
     access.require(Action::UploadMedia)?;
     let blobs = blobs(&state)?.clone();
     let opaque = asks_for_opaque(query.as_deref().unwrap_or(""))?;
+    let prepare = crate::images::sizes_to_prepare(query.as_deref().unwrap_or(""))?;
     if opaque {
         require_opaque(&state)?;
+        if !prepare.is_empty() {
+            return Err(ApiError::bad_request(
+                "`prepare` needs an image the CMS looks into; leave out `opaque`",
+            ));
+        }
     }
     let mut form = form.map_err(|e| ApiError::bad_request(format!("send a multipart form with a `file`: {e}")))?;
     let max = state.media_settings().largest(opaque);
@@ -669,6 +676,9 @@ pub async fn upload_media(
         state
             .audit(&access.id, "media.upload", None, Some(&media.id), None)
             .await;
+    }
+    if !prepare.is_empty() {
+        crate::images::prepare(&state, &media, prepare);
     }
     Ok(created(&state, &media, &access))
 }
