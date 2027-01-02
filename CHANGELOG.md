@@ -3,7 +3,7 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
-## Unreleased
+## 0.11.0
 
 The first start adds two migrations (the event log takes changed content types, and an index for page trees); the config and the model files need no change.
 
