@@ -27,6 +27,8 @@ For Rust hosts:
 - **Content types can be created and changed in the admin**, under Admin, Content types: a name, fields in everyday kinds, and their order.
   Before a change is saved, a review says what it does to the entries there are, and asks for values where a field becomes required. Forms, the
   API and both specs follow at once. [More](https://github.com/tiavision/hazel-cms#content-types-in-the-admin-api).
+- **API keys can be made and revoked in the admin**, under Admin, API keys: a name, and what the key may read and change, such as only
+  saving drafts of one collection. The list says when each key was last used. [More](https://github.com/tiavision/hazel-cms#sign-in-roles-and-api-keys).
 - **A content type can move into a model file.** "Download as model file" (or `GET /admin/api/models/{name}/file`) gives the file; in the models
   directory it takes the type over at the next start, with all entries. Before, a file with the name of a stored type always stopped the start; now
   only one that says something else does.

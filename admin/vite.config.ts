@@ -28,7 +28,7 @@ export default defineConfig({
         },
       },
     }),
-    // temper's icon set plus src/icons: `grip-vertical` (Lucide, ISC), the handle of sinter-alloy's sortable.
+    // temper's icon set plus src/icons: `grip-vertical`, the handle of sinter-alloy's sortable, and `key` (both Lucide, ISC).
     temper({ icons: { dir: 'src/icons', lucide: false } }),
     // sinter puts the packages several pages use in one chunk that every page loads. The Markdown editor (most of it
     // ProseMirror) gets its own: only an entry's page needs it.

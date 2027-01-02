@@ -8,6 +8,7 @@ import { sessionOf } from './live';
 import { compareFields, type DiffField } from './diff';
 import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, isUploading, liveUrl, mediaIdsOf, mediaMarkdown, mergeForm, patchBody, putData, refTargets, saidError, typedForm, whileSaving, whileUploading, type Failure, type Form, type Links, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
 import { noReview, putBody, reviewOf, settledForm, typeProblem, type Review, type TypeForm } from './content-types';
+import { scopesOf, type KeyForm, type KeyLike } from './api-keys';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -476,6 +477,13 @@ export async function preview(collection: string | null, id: string, locale: str
 export async function copy(text: string): Promise<void> {
   if (!navigator.clipboard) throw new Error(m.say.noCopy());
   await navigator.clipboard.writeText(text);
+}
+
+/** Makes an API key. `key` is the key itself, which is in this answer only. */
+export async function createKey(form: KeyForm, ctx: Ctx): Promise<{ key: string; api_key: KeyLike }> {
+  const scopes = scopesOf(form);
+  if (!scopes.length) throw new Error(m.keys.nothingChosen());
+  return (await ctx.request(`${API}/api-keys`, { method: 'POST', body: { name: form.name, scopes }, headers: csrf })) as { key: string; api_key: KeyLike };
 }
 
 const typeUrl = (form: TypeForm, dryRun: boolean) => `${API}/models/${enc(form.name)}${dryRun ? '?dry_run=true' : ''}`;
