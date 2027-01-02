@@ -816,6 +816,50 @@ async fn sqlite() -> SqliteStore {
     s
 }
 
+/// Deleting the first language moves another one into its row, with what is being typed into it.
+async fn a_moved_live_draft(store: &dyn Store) {
+    let version = |id: &str, locale: &str| NewEntry {
+        id: id.into(),
+        locale: locale.into(),
+        ..new_entry("docs", "plan", json!({ "title": "Plan" }), false, None)
+    };
+    let en = store.create_entry(version("e1", "en")).await.unwrap();
+    let de = store.create_entry(version("e1", "de")).await.unwrap();
+    let draft = LiveDraft {
+        row_id: de.row_id.clone(),
+        locale: "de".into(),
+        doc: "d".into(),
+        state: vec![1],
+        base: vec![2],
+        content: json!({}),
+        people: vec![],
+        updated_at: hazel_cms_core::time::now(),
+    };
+    store.put_live_draft(draft.clone()).await.unwrap();
+    let delete = EntryDelete {
+        locale: "en".into(),
+        ..deletion("docs", "e1", None, "tester", "2026-01-01T00:00:00.000Z")
+    };
+    store.delete_entry(delete).await.unwrap();
+    let moved = store.get_entry("docs", "de", Lookup::Id("e1")).await.unwrap().unwrap();
+    assert_eq!(moved.row_id, en.row_id);
+
+    // Who still has the row of before is told, and nothing is lost or left there unnoticed.
+    let gone = |r: Result<()>| assert!(matches!(r, Err(StoreError::NotFound)), "{r:?}");
+    gone(store.put_live_draft(draft).await);
+    gone(store.delete_live_draft(&de.row_id, "de").await);
+    gone(store.delete_live_draft(&en.row_id, "en").await);
+    assert!(store.live_draft(&moved.row_id).await.unwrap().is_some());
+    store.delete_live_draft(&moved.row_id, "de").await.unwrap();
+    assert!(store.live_draft(&moved.row_id).await.unwrap().is_none());
+    store.delete_live_draft(&moved.row_id, "de").await.unwrap();
+}
+
+#[tokio::test]
+async fn sqlite_a_moved_live_draft() {
+    a_moved_live_draft(&sqlite().await).await;
+}
+
 #[tokio::test]
 async fn sqlite_crud() {
     crud(&sqlite().await).await;

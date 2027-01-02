@@ -850,6 +850,52 @@ async fn deleting_a_language_leaves_what_is_typed_in_the_other() {
     }
 }
 
+/// The German version changes its row at the very time that someone discards its text, or opens it.
+#[tokio::test]
+async fn a_text_is_found_while_another_language_is_deleted() {
+    let f = fixture().await;
+    for round in 0..24 {
+        let page = f.page("/admin/api/collections/docs/entries", &EDITOR).await;
+        let de = Some(json!({ "locale": "de" }));
+        let r = f.call(Method::POST, &format!("{page}/translations"), de, &EDITOR).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+        let live = format!("{page}/live?locale=de");
+        let join = async || Editor::open(&f.host, &live, &EDITOR).await.unwrap();
+        let mut typing = join().await;
+        typing.type_in(14, " Deutsch.").await;
+        typing.is_heard().await;
+        drop(typing);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let delete = async {
+            let r = f
+                .call(Method::DELETE, &format!("{page}?locale=en"), None, &EDITOR)
+                .await;
+            assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+        };
+        // Each round a little later.
+        let later = tokio::time::sleep(Duration::from_micros(round / 2 * 400));
+        if round % 2 == 0 {
+            let discard = async {
+                later.await;
+                let r = f.call(Method::DELETE, &live, None, &EDITOR).await;
+                assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+            };
+            tokio::join!(delete, discard);
+            assert_eq!(join().await.body(), "One two three.", "round {round}");
+        } else {
+            let open = async {
+                later.await;
+                join().await.body()
+            };
+            let ((), body) = tokio::join!(delete, open);
+            assert_eq!(body, "One two three. Deutsch.", "round {round}");
+        }
+        let german = format!("{page}?locale=de");
+        let r = f.call(Method::DELETE, &german, None, &EDITOR).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    }
+}
+
 /// What two people type in two languages, while the page and the one above it change around them.
 #[tokio::test]
 async fn what_is_typed_stays_while_the_page_changes_around_it() {

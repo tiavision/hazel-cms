@@ -66,13 +66,17 @@ pub(crate) async fn put(conn: &mut sqlx::SqliteConnection, d: &LiveDraft) -> Res
 }
 
 pub(crate) async fn delete(conn: &mut sqlx::SqliteConnection, row_id: &str, locale: &str) -> Result<()> {
-    sqlx::query(
-        "DELETE FROM hazel_live_drafts WHERE entry_id = ?1 \
-         AND EXISTS (SELECT 1 FROM hazel_entries WHERE id = ?1 AND locale = ?2)",
-    )
-    .bind(row_id)
-    .bind(locale)
-    .execute(conn)
-    .await?;
+    let there: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM hazel_entries WHERE id = ? AND locale = ?)")
+        .bind(row_id)
+        .bind(locale)
+        .fetch_one(&mut *conn)
+        .await?;
+    if !there {
+        return Err(StoreError::NotFound);
+    }
+    sqlx::query("DELETE FROM hazel_live_drafts WHERE entry_id = ?")
+        .bind(row_id)
+        .execute(conn)
+        .await?;
     Ok(())
 }
