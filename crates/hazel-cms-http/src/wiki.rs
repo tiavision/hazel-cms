@@ -1303,7 +1303,7 @@ pub async fn public_search(
             })
         })
         .collect();
-    Ok(json_with_etag(&headers, &json!(SearchResults { items, next })))
+    Ok(json_with_etag(&headers, &SearchResults { items, next }))
 }
 
 /// Search the collections the caller may read: their drafts, or what is published.
