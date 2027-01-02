@@ -11,24 +11,47 @@ use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
 use crate::sqlite_fields::{Indexed, Plan, key_sql, push_of, utc_sql, value_sql};
 use crate::types::*;
-use crate::{Result, Store, StoreError, json_object};
+use crate::{Result, Store, StoreError, json_fields, json_object};
 
 /// The table that records the CMS's applied migrations. Separate from sqlx's default
 /// `_sqlx_migrations`, so a host app's own sqlx migrations in the same file never collide.
 pub const MIGRATIONS_TABLE: &str = "hazel_migrations";
 
+/// What an [`Entry`] is made of, with expressions for the content: the draft, the published copy and its parsed trees.
+macro_rules! columns {
+    ($data:literal, $published:literal, $md:literal) => {
+        concat!(
+            "hazel_entries.id AS row_id, COALESCE(entry_id, hazel_entries.id) AS id, locale, collection, \
+             slug, status, rev, published_rev, parent_id, \
+             position, path, created_by, updated_by, created_at, updated_at, published_at, published_slug, \
+             published_parent_id, published_path, page_type, published_page_type, \
+             publish_at, unpublish_at, schedule_by, schedule_failed, is_public, ",
+            $data,
+            " AS data, ",
+            $published,
+            " AS published, ",
+            $md,
+            " AS published_md"
+        )
+    };
+}
 /// The columns of an entry. `id` is the shared entry id (parent ids are entry ids too); the
 /// row's own key is `row_id`. Only for queries whose
 /// `FROM` names `hazel_entries` without an alias.
 ///
 /// Where a query names a collection and an entry or a parent, it says `+collection`: SQLite would otherwise look
 /// through the whole collection when it cannot tell which index is the better one.
-const COLUMNS: &str = "hazel_entries.id AS row_id, COALESCE(entry_id, hazel_entries.id) AS id, locale, collection, \
-                       slug, status, data, published, rev, published_rev, \
-                       parent_id, \
-                       position, path, created_by, updated_by, created_at, updated_at, published_at, published_slug, \
-                       published_parent_id, published_path, published_md, page_type, published_page_type, \
-                       publish_at, unpublish_at, schedule_by, schedule_failed, is_public";
+const COLUMNS: &str = columns!("data", "published", "published_md");
+
+/// The columns of a list, without the content it leaves out: most of an entry is that, and reading it takes the longest.
+fn list_columns(query: &ListQuery) -> &'static str {
+    match (&query.content, query.source) {
+        (Content::Whole, _) => COLUMNS,
+        (Content::Shown { md: true, .. }, Source::Published) => columns!("'{}'", "published", "published_md"),
+        (Content::Shown { .. }, Source::Published) => columns!("'{}'", "published", "NULL"),
+        (Content::Shown { .. }, Source::Draft) => columns!("data", "iif(published IS NULL, NULL, '{}')", "NULL"),
+    }
+}
 
 /// The SQLite implementation of [`Store`].
 #[derive(Debug, Clone)]
@@ -49,7 +72,15 @@ fn changes_channel() -> std::sync::Arc<tokio::sync::watch::Sender<i64>> {
     std::sync::Arc::new(tokio::sync::watch::channel(0).0)
 }
 
-#[derive(sqlx::FromRow)]
+/// Starts a query that gives all rows of the one in the parentheses as a single text, each with the fields of [`Row`] in
+/// their order: sqlx takes longer to hand over each row and value than SQLite to read it.
+const AS_ONE: &str = "SELECT json_group_array(json_array(row_id, id, locale, collection, slug, status, data, published, \
+         rev, published_rev, parent_id, position, path, created_by, updated_by, created_at, updated_at, \
+         published_at, published_slug, published_parent_id, published_path, published_md, page_type, \
+         published_page_type, publish_at, unpublish_at, schedule_by, schedule_failed, json(iif(is_public, \
+         'true', 'false')))) FROM (";
+
+#[derive(sqlx::FromRow, serde::Deserialize)]
 struct Row {
     row_id: String,
     id: String,
@@ -85,6 +116,15 @@ struct Row {
 impl TryFrom<Row> for Entry {
     type Error = StoreError;
     fn try_from(r: Row) -> Result<Entry> {
+        r.entry(None)
+    }
+}
+
+impl Row {
+    /// The entry, with only some `fields` of its content.
+    fn entry(self, fields: Option<&[&str]>) -> Result<Entry> {
+        let r = self;
+        let json_object = |text: &str| json_fields(text, fields);
         Ok(Entry {
             status: EntryStatus::from_str(&r.status).map_err(StoreError::Corrupt)?,
             data: json_object(&r.data)?,
@@ -211,8 +251,10 @@ impl SqliteStore {
             Source::Draft => "data",
             Source::Published => "published",
         };
-        let mut qb: QueryBuilder<Sqlite> =
-            QueryBuilder::new(format!("{start}SELECT {COLUMNS} FROM hazel_entries WHERE "));
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+            "{start}SELECT {} FROM hazel_entries WHERE ",
+            list_columns(query)
+        ));
         qb.push(if query.parent.is_some() {
             "+collection = "
         } else {
@@ -1700,9 +1742,33 @@ impl Store for SqliteStore {
     }
 
     async fn list_entries(&self, query: &ListQuery) -> Result<Page> {
-        let mut qb = self.list_query("", query, &self.plan(query).await?)?;
-        let rows: Vec<Row> = qb.build_query_as().fetch_all(&self.pool).await?;
-        let mut items = rows.into_iter().map(Entry::try_from).collect::<Result<Vec<_>>>()?;
+        let plan = self.plan(query).await?;
+        let rows: Vec<Row> = match query.content {
+            // These can be too large for one text.
+            Content::Whole => {
+                let mut qb = self.list_query("", query, &plan)?;
+                qb.build_query_as().fetch_all(&self.pool).await?
+            }
+            Content::Shown { .. } => {
+                let mut qb = self.list_query(AS_ONE, query, &plan)?;
+                let rows: String = qb.push(")").build_query_scalar().fetch_one(&self.pool).await?;
+                crate::sqlite_tree::read_rows(&rows)?
+            }
+        };
+        let fields = match &query.content {
+            Content::Shown { fields: Some(f), .. } => {
+                let sorted_by = match &query.sort.key {
+                    SortKey::Field { name, .. } => Some(name),
+                    SortKey::Column(_) => None,
+                };
+                Some(f.iter().chain(sorted_by).map(String::as_str).collect::<Vec<_>>())
+            }
+            _ => None,
+        };
+        let mut items = rows
+            .into_iter()
+            .map(|r| r.entry(fields.as_deref()))
+            .collect::<Result<Vec<_>>>()?;
         let next = if items.len() > query.limit as usize {
             items.truncate(query.limit as usize);
             items.last().map(|e| Position {

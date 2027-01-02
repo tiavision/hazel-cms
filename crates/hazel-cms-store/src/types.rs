@@ -313,6 +313,20 @@ pub struct Position {
     pub id: String,
 }
 
+/// How much of its entries' content a list reads.
+#[derive(Debug, Clone)]
+pub enum Content {
+    /// Both copies and the parsed trees.
+    Whole,
+    /// What is shown of the copy in [`ListQuery::source`]. The other copy is an empty object, if there is one.
+    Shown {
+        /// Only these fields, and the one the list is sorted by.
+        fields: Option<Vec<String>>,
+        /// Also the parsed trees (`published_md`).
+        md: bool,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct ListQuery {
     pub collection: String,
@@ -323,6 +337,7 @@ pub struct ListQuery {
     /// published it), in this language instead.
     pub fallback: Option<String>,
     pub source: Source,
+    pub content: Content,
     pub status: Option<EntryStatus>,
     /// Only entries with a scheduled publish or unpublish.
     pub scheduled: bool,

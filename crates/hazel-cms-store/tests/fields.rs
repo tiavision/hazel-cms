@@ -170,6 +170,7 @@ fn list(collection: &str) -> ListQuery {
         locale: Some(String::new()),
         fallback: None,
         source: Source::Draft,
+        content: Content::Whole,
         status: None,
         scheduled: false,
         filters: vec![],

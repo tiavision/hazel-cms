@@ -8,6 +8,8 @@ section here says what to do. Patch versions do not.
 - **Saving and publishing are faster**: about a quarter less time for a page that is saved and published in one request, and a sixth less for a
   page saved first and then published. Markdown is read once instead of twice, and a save takes half as many trips to the database.
   What is stored stays the same.
+- **Lists are faster**: they read only what they show, not also the draft, the parsed Markdown and fields that `fields` leaves out. A list of 20
+  pages with three fields takes about half the time. In Rust, `ListQuery` has a new field `content` (`Content::Whole` is what it was).
 
 ## 0.11.0
 

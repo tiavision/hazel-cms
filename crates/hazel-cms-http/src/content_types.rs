@@ -825,6 +825,7 @@ async fn check_content(
         page_types: None,
         collection: old.key().to_owned(),
         source: Source::Draft,
+        content: hazel_cms_store::Content::Whole,
         status: None,
         scheduled: false,
         filters: vec![],

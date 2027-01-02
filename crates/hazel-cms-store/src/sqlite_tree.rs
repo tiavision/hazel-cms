@@ -43,7 +43,7 @@ impl From<NodeRow> for TreeNode {
     }
 }
 
-fn read_rows<T: serde::de::DeserializeOwned>(json: &str) -> Result<Vec<T>> {
+pub(crate) fn read_rows<T: serde::de::DeserializeOwned>(json: &str) -> Result<Vec<T>> {
     serde_json::from_str(json).map_err(|e| StoreError::Corrupt(e.to_string()))
 }
 

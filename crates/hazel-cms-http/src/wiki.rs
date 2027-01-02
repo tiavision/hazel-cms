@@ -1431,6 +1431,7 @@ pub async fn reindex_model(state: &AppState, m: &Model) -> Result<usize, hazel_c
                 locale: None,
                 fallback: None,
                 source: Source::Draft,
+                content: hazel_cms_store::Content::Whole,
                 status: None,
                 scheduled: false,
                 filters: vec![],
