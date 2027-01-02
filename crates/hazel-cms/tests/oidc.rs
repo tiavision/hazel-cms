@@ -98,7 +98,9 @@ async fn discovery(State(f): State<Fake>) -> Json<Value> {
 }
 
 async fn jwks(State(f): State<Fake>) -> Json<CoreJsonWebKeySet> {
-    Json(CoreJsonWebKeySet::new(vec![f.key.lock().unwrap().as_verification_key()]))
+    Json(CoreJsonWebKeySet::new(vec![
+        f.key.lock().unwrap().as_verification_key(),
+    ]))
 }
 
 async fn authorize(State(f): State<Fake>, Query(q): Query<HashMap<String, String>>) -> Response {

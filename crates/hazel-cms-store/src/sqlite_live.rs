@@ -82,7 +82,11 @@ pub(crate) async fn delete(conn: &mut sqlx::SqliteConnection, row_id: &str, loca
 }
 
 /// Rewrites what is typed into the entries of a content type whose definition changes, those in the trash included.
-pub(crate) async fn migrate(conn: &mut sqlx::SqliteConnection, collection: &str, rewrite: &RewriteTypedFn) -> Result<()> {
+pub(crate) async fn migrate(
+    conn: &mut sqlx::SqliteConnection,
+    collection: &str,
+    rewrite: &RewriteTypedFn,
+) -> Result<()> {
     type Kept = (String, String, Vec<u8>, Vec<u8>, String);
     for (select, update) in [
         (

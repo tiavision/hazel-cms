@@ -240,7 +240,8 @@ fn on_sign_in_page(
     if !accept.is_some_and(|a| a.contains("text/html")) || !state.admin_ui() || !AdminUi::available() {
         return Err(error);
     }
-    let next: String = openidconnect::url::form_urlencoded::byte_serialize(safe_return_to(state, return_to).as_bytes()).collect();
+    let next: String =
+        openidconnect::url::form_urlencoded::byte_serialize(safe_return_to(state, return_to).as_bytes()).collect();
     Ok(redirect(&state.url(&format!("/admin/login?problem={why}&next={next}"))))
 }
 

@@ -67,7 +67,13 @@ struct Site {
 
 async fn site(set: impl FnOnce(CmsBuilder) -> CmsBuilder) -> Site {
     let dir = tempfile::tempdir().unwrap();
-    let models = [("pages", PAGES), ("typed", TYPED), ("local", LOCAL), ("posts", POSTS), ("short", SHORT)];
+    let models = [
+        ("pages", PAGES),
+        ("typed", TYPED),
+        ("local", LOCAL),
+        ("posts", POSTS),
+        ("short", SHORT),
+    ];
     let builder = Cms::builder()
         .models(models.map(|(n, y)| Model::from_yaml(n, y).unwrap()).to_vec())
         .locales(["en", "de"])
@@ -241,7 +247,8 @@ async fn a_slug_that_was_taken_meanwhile_gets_a_number() {
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
         assert_eq!(r.body["data"]["slug"], slug);
         let uri = at("short", &format!("entries/{old}"));
-        s.ok(Method::PATCH, &uri, Some(json!({ "data": { "title": "Again" } }))).await;
+        s.ok(Method::PATCH, &uri, Some(json!({ "data": { "title": "Again" } })))
+            .await;
     }
 }
 
