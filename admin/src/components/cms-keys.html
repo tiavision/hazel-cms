@@ -1,0 +1,160 @@
+<!-- API keys (admins only): what each may do and when it was last used, Revoke, and a dialog to make one. The new
+     key is shown once: the server keeps only its hash. -->
+<template>
+  <div data-tm-layout="stack" data-tm-gap="lg"
+       data-sn-state="{ form: keys.keyForm(), news: keys.keyNews(), error: '', problem: '' }">
+    <sn-resource name="cmsKeys" src="/admin/api/api-keys" select="items" key="id" when="cmsMe?.role == 'admin'"></sn-resource>
+    <sn-resource name="cmsUsers" src="/admin/api/users" select="items" key="id" when="(cmsKeys ?? []).some((k) => k.user_id)"></sn-resource>
+
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>
+      <h1 data-tm-grow data-sn-text="m.keys.apiKeys()"></h1>
+      <template data-sn-if="cmsMe?.role == 'admin'">
+        <button type="button" data-tm-icon="plus"
+                data-sn-on-click="form = keys.keyForm(); problem = ''; openDialog('cms-key')"><span data-sn-text="m.keys.newKey()"></span></button>
+      </template>
+    </div>
+    <p data-tm-muted><template data-sn-text="m.keys.intro()"></template> <code>Authorization: Bearer hazel_…</code></p>
+
+    <div role="alert">
+      <template data-sn-if="cmsMe && cmsMe.role != 'admin'">
+        <div data-tm-callout data-tm-tone="warning" data-sn-text="m.keys.adminsOnly()"></div>
+      </template>
+      <template data-sn-if="error || $meta.cmsKeys.error">
+        <div data-tm-callout data-tm-tone="danger" data-sn-text="error || cms.saidError($meta.cmsKeys.error)"></div>
+      </template>
+    </div>
+    <div role="status">
+      <template data-sn-if="news.secret">
+        <div data-tm-callout data-tm-tone="success" data-tm-layout="stack" data-tm-gap="xs">
+          <strong data-sn-text="m.keys.copyNow()"></strong>
+          <span data-sn-text="m.keys.onlyOnce()"></span>
+          <label><span data-tm-sr-only data-sn-text="m.keys.key()"></span>
+            <input readonly id="cms-key-secret" data-sn-attr="{ value: news.secret }" data-sn-on-focus="$el.select()">
+          </label>
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="wrap">
+            <button type="button" data-sn-call="cmsApi.copy(news.secret)"
+                    data-sn-then="news.copied = m.copied()" data-sn-catch="news.copied = cms.errorText($error)" data-sn-text="m.keys.copy()"></button>
+            <button type="button" data-tm-variant="secondary" data-sn-on-click="news = keys.keyNews()" data-sn-text="m.done()"></button>
+            <span data-tm-muted data-sn-text="news.copied"></span>
+          </div>
+        </div>
+      </template>
+      <span data-tm-muted data-sn-text="news.saved"></span>
+    </div>
+
+    <div data-tm-scroll>
+      <table>
+        <thead><tr><th scope="col" data-sn-text="m.name()"></th><th scope="col" data-sn-text="m.keys.may()"></th><th scope="col" data-sn-text="m.keys.lastUsed()"></th><th scope="col" data-sn-text="m.keys.created()"></th><th scope="col"><span data-tm-sr-only data-sn-text="m.actions()"></span></th></tr></thead>
+        <tbody>
+          <template data-sn-for="k in keys.keysInOrder(cmsKeys, false)" data-sn-key="k.id">
+            <tr>
+              <td>
+                <div data-tm-layout="stack" data-tm-gap="xs">
+                  <strong data-sn-text="k.name"></strong>
+                  <small data-tm-muted><code data-sn-text="k.prefix + '…'"></code></small>
+                  <template data-sn-if="k.user_id">
+                    <small data-tm-muted data-sn-text="keys.keyFor(k, cmsUsers)"></small>
+                  </template>
+                </div>
+              </td>
+              <td>
+                <div data-tm-layout="stack" data-tm-gap="xs">
+                  <template data-sn-for="line in keys.scopeLines(k.scopes, cms.modelLabels(cmsModels))"><span data-sn-text="line"></span></template>
+                </div>
+              </td>
+              <td data-sn-text="k.last_used_at ? cms.shortDate(k.last_used_at) : m.keys.never()"></td>
+              <td data-sn-text="cms.shortDate(k.created_at)"></td>
+              <td>
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger"
+                        data-sn-attr="{ 'aria-label': m.keys.revokeKey({ name: k.name }) }"
+                        data-sn-confirm="m.keys.revokeSure({ name: k.name })"
+                        data-sn-delete="/admin/api/api-keys/{k.id}"
+                        data-sn-then="error = ''; news = keys.keyNews(news.secret, m.keys.wasRevoked({ name: k.name })); refresh(cmsKeys)"
+                        data-sn-catch="news.saved = ''; error = cms.saidError($error)" data-sn-text="m.keys.revoke()"></button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <div role="status">
+      <template data-sn-if="$meta.cmsKeys.loadedAt && !keys.keysInOrder(cmsKeys, false).length && !$meta.cmsKeys.loading">
+        <p data-tm-muted data-sn-text="m.keys.noneYet()"></p>
+      </template>
+    </div>
+    <template data-sn-if="keys.keysInOrder(cmsKeys, true).length">
+      <details>
+        <summary data-sn-text="m.keys.revoked({ n: keys.keysInOrder(cmsKeys, true).length })"></summary>
+        <ul data-sn-attr="{ 'aria-label': m.keys.revokedKeys() }">
+          <template data-sn-for="k in keys.keysInOrder(cmsKeys, true)" data-sn-key="k.id">
+            <li><span data-sn-text="k.name"></span> <code data-sn-text="k.prefix + '…'"></code> <span data-tm-muted data-sn-text="cms.shortDate(k.revoked_at ?? '')"></span></li>
+          </template>
+        </ul>
+      </details>
+    </template>
+
+    <dialog id="cms-key" aria-labelledby="cms-key-title" closedby="any">
+      <header>
+        <h2 id="cms-key-title" data-sn-text="m.keys.newKey()"></h2>
+        <button type="button" commandfor="cms-key" command="close" data-sn-attr="{ 'aria-label': m.close() }"></button>
+      </header>
+      <form id="cms-key-create" data-tm-layout="stack" data-tm-gap="md"
+            data-sn-call="cmsApi.createKey(form)"
+            data-sn-then="news = keys.keyNews($result.key); error = ''; closeDialog('cms-key'); refresh(cmsKeys)"
+            data-sn-catch="problem = cms.errorText($error)">
+        <div role="alert">
+          <template data-sn-if="problem"><div data-tm-callout data-tm-tone="danger" data-sn-text="problem"></div></template>
+        </div>
+        <div data-tm-layout="stack" data-tm-gap="xs">
+          <label><template data-sn-text="m.name()"></template>
+            <input required maxlength="100" autocomplete="off" aria-describedby="cms-key-name-help" data-sn-attr="{ value: form.name }"
+                   data-sn-on-input="form = keys.keyWith(form, { name: $el.value })">
+          </label>
+          <small id="cms-key-name-help" data-tm-muted data-sn-text="m.keys.nameHelp()"></small>
+        </div>
+        <fieldset data-tm-layout="stack" data-tm-gap="sm">
+          <legend data-sn-text="m.keys.read()"></legend>
+          <label><input type="checkbox" aria-describedby="cms-key-published-help" data-sn-attr="{ checked: form.published }"
+                        data-sn-on-change="problem = ''; form = keys.keyWith(form, { published: $el.checked })">
+            <template data-sn-text="m.keys.published()"></template></label>
+          <small id="cms-key-published-help" data-tm-muted data-sn-text="m.keys.publishedHelp()"></small>
+          <label><input type="checkbox" data-sn-attr="{ checked: form.drafts }"
+                        data-sn-on-change="problem = ''; form = keys.keyWith(form, { drafts: $el.checked })">
+            <template data-sn-text="m.keys.drafts()"></template></label>
+        </fieldset>
+        <fieldset data-tm-layout="stack" data-tm-gap="sm">
+          <legend data-sn-text="m.keys.change()"></legend>
+          <small data-tm-muted data-sn-text="m.keys.changeHelp()"></small>
+          <label><template data-sn-text="m.keys.everything()"></template>
+            <select data-sn-on-change="problem = ''; form = keys.keyWith(form, { all: keys.levelOf($el.value) })">
+              <template data-sn-for="l in keys.levels()" data-sn-key="l.value">
+                <option data-sn-attr="{ value: l.value, selected: form.all == l.value }" data-sn-text="l.label"></option>
+              </template>
+            </select>
+          </label>
+          <template data-sn-if="!form.all">
+            <div data-tm-layout="stack" data-tm-gap="sm">
+              <template data-sn-for="p in keys.places(cmsModels)" data-sn-key="p.name">
+                <label><template data-sn-text="p.label"></template>
+                  <select data-sn-on-change="problem = ''; form = keys.keyAt(form, p.name, keys.levelOf($el.value))">
+                    <template data-sn-for="l in keys.levels(p.files)" data-sn-key="l.value">
+                      <option data-sn-attr="{ value: l.value, selected: (form.each[p.name] ?? '') == l.value }" data-sn-text="l.label"></option>
+                    </template>
+                  </select>
+                </label>
+              </template>
+            </div>
+          </template>
+          <label><input type="checkbox" data-sn-attr="{ checked: form.types }"
+                        data-sn-on-change="problem = ''; form = keys.keyWith(form, { types: $el.checked })">
+            <template data-sn-text="m.keys.types()"></template></label>
+        </fieldset>
+        <template data-sn-if="cmsModels.some((x) => cms.isKept(x))">
+          <small data-tm-muted><template data-sn-text="m.keys.notSpaces()"></template> <code>hazel-cms api-key create --user</code></small>
+        </template>
+        <button data-tm-self="start" data-sn-text="m.keys.create()"></button>
+      </form>
+    </dialog>
+  </div>
+</template>

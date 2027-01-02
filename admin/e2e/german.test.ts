@@ -107,7 +107,7 @@ test('every page in a German browser', async () => {
   await page.goto(`${entry.split('?')[0]}?compare=1`);
   await speaksGerman(page, 'its history');
 
-  for (const path of ['c/pages', 'c/pages?view=list', 'media', 'search?q=Hallo', 'search?q=nichts', 'changes', 'trash/pages', 'users', 'types', 'types/pages', 'new-type', 'webhooks', 'spaces', 's/settings', 'c/nope']) {
+  for (const path of ['c/pages', 'c/pages?view=list', 'media', 'search?q=Hallo', 'search?q=nichts', 'changes', 'trash/pages', 'users', 'types', 'types/pages', 'new-type', 'keys', 'webhooks', 'spaces', 's/settings', 'c/nope']) {
     await page.goto(`${ADMIN}/${path}`);
     await speaksGerman(page, path);
   }

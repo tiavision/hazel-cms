@@ -113,7 +113,7 @@ way in: any role will do, and what someone may do there depends on the space.
 **API keys** (`Authorization: Bearer hazel_…`, only a hash is stored) carry scopes:
 `read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing),
 `draft:*` or `draft:<collection>`, `write:media`, `draft:media`, and `manage:models` to create and change [content types](#content-types-in-the-admin-api).
-Keys never manage users, keys or the audit log. Create them with the CLI, `Cms::create_api_key`,
+Keys never manage users, keys or the audit log. Create them in the admin under Admin, API keys, with the CLI, `Cms::create_api_key`,
 or `POST /admin/api/api-keys`. Set `public_api_key_required = true` to make the public API need
 a key with `read:public`.
 
@@ -199,6 +199,9 @@ all content.
   it does to the entries there are and asks for what these need. Content blocks and page types are kept as they are and
   changed through the API; types from model files are shown, and changed in their file. See
   [Content types in the admin API](#content-types-in-the-admin-api).
+- Admins make and revoke API keys under Admin, API keys: a name and what the key may read and change. The page shows a new key
+  once, and of each key what it may do and when it was last used. A key for one person is made on the server; see
+  [Sign-in, roles and API keys](#sign-in-roles-and-api-keys).
 - `admin_ui = false` in `[cms]` (or `.admin_ui(false)` on the builder) turns it off; the API stays.
 - Its pages only place components (`cms-shell`, `cms-collection`, `cms-editor`, `cms-field-*`),
   its helpers are named `cms.*` and its types `Cms*`, so a later release can ship them as a
