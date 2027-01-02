@@ -762,3 +762,127 @@ async fn who_sees_no_drafts_hears_nothing_of_them_from_a_passage() {
     let list = s.list(&page, &ANN).await;
     assert_eq!(list["items"][0]["passage"]["draft"], json!({ "from": 16, "to": 22 }));
 }
+
+#[tokio::test]
+async fn a_suggestion_is_applied_by_who_may_save() {
+    let s = site().await;
+    let page = s.entry("notes", "Plan", &ANN).await;
+    let text = "We open on Monday. Bring tea.";
+    let rev = write(&s, &page, 1, text).await;
+    s.publish(&page, &rev.to_string(), &ADMIN).await;
+    let better = json!({ "body": "Later", "field": "body", "passage": { "quote": "on Monday" }, "suggestion": "on **Tuesday**" });
+    let t = s.say(&page, better, &VIC).await;
+    assert_eq!(
+        t["suggestion"],
+        json!({ "text": "on **Tuesday**", "applied_at": null, "fits": true, "can_apply": false })
+    );
+    let apply = format!("{page}/comments/{}/apply", id(&t));
+    assert_eq!(s.call(Method::POST, &apply, None, &VIC).await.0, 403);
+    assert_eq!(s.call(Method::POST, &apply, None, &BEN).await.0, 403);
+    assert_eq!(s.list(&page, &ANN).await["items"][0]["suggestion"]["can_apply"], true);
+    let t = s.ok(Method::POST, &apply, None, &ANN).await;
+    assert_eq!(t["resolved_by"], "ann");
+    assert!(t["suggestion"]["applied_at"].is_string());
+    assert_eq!(t["suggestion"]["can_apply"], false);
+    let e = s.ok(Method::GET, &page, None, &ANN).await;
+    assert_eq!(e["data"]["body"], "We open on **Tuesday**. Bring tea.");
+    assert_eq!(
+        (&e["rev"], &e["changed"]),
+        (&json!(rev + 1), &json!(true)),
+        "only the draft"
+    );
+
+    // Not twice, and not when it was resolved without it.
+    let (status, body) = s.call(Method::POST, &apply, None, &ANN).await;
+    assert_eq!((status, &body["code"]), (409, &json!("resolved")));
+    let open = Some(json!({ "resolved": false }));
+    s.ok(Method::PATCH, &format!("{page}/comments/{}", id(&t)), open, &ANN)
+        .await;
+    let (status, body) = s.call(Method::POST, &apply, None, &ANN).await;
+    assert_eq!((status, &body["code"]), (409, &json!("passage_changed")));
+}
+
+#[tokio::test]
+async fn a_suggestion_fits_only_the_words_it_was_made_for() {
+    let s = site().await;
+    let page = s.entry("notes", "Plan", &ANN).await;
+    let rev = write(&s, &page, 1, "We open on Monday morning at nine. Bring tea.").await;
+    let about = |quote: &str, to: &str| json!({ "body": "?", "field": "body", "passage": { "quote": quote }, "suggestion": to });
+    let t = s.say(&page, about("on Monday morning at nine", "at noon"), &ANN).await;
+    let tea = s.say(&page, about(" Bring tea.", ""), &ANN).await;
+    // The passage is still there, but it says something else.
+    write(&s, &page, rev, "We open on Monday morning at ten. Bring tea.").await;
+    let list = s.list(&page, &ANN).await;
+    assert!(list["items"][0]["passage"]["draft"].is_object());
+    assert_eq!(list["items"][0]["suggestion"]["fits"], false);
+    let apply = |t: &Value| format!("{page}/comments/{}/apply", id(t));
+    let (status, body) = s.call(Method::POST, &apply(&t), None, &ANN).await;
+    assert_eq!((status, &body["code"]), (409, &json!("passage_changed")));
+    // Elsewhere, and empty: that takes the words out.
+    s.ok(Method::POST, &apply(&tea), None, &ANN).await;
+    let e = s.ok(Method::GET, &page, None, &ANN).await;
+    assert_eq!(e["data"]["body"], "We open on Monday morning at ten.");
+
+    let comments = format!("{page}/comments");
+    for (body, code) in [
+        (about("We open", "We open"), "same"),
+        (json!({ "body": "?", "field": "body", "suggestion": "x" }), "required"),
+        (about("We open", &"x".repeat(10_001)), "maxLength"),
+    ] {
+        let (status, r) = s.call(Method::POST, &comments, Some(body), &ANN).await;
+        assert_eq!((status, &r["errors"][0]["code"]), (422, &json!(code)), "{r}");
+        assert_eq!(r["errors"][0]["path"], "/suggestion");
+    }
+    let plain = s.say(&page, json!({ "body": "?" }), &ANN).await;
+    assert!(plain["suggestion"].is_null());
+    let (status, body) = s.call(Method::POST, &apply(&plain), None, &ANN).await;
+    assert_eq!((status, &body["code"]), (409, &json!("no_suggestion")));
+}
+
+#[tokio::test]
+async fn a_suggestion_credits_its_writer_and_goes_with_the_comment() {
+    let s = site().await;
+    let settings = "/admin/api/singletons/settings";
+    let title = Some(json!({ "data": { "site_title": "Tee house" } }));
+    s.ok(Method::PUT, settings, title, &ADMIN).await;
+    let fix = json!({ "body": "Typo", "field": "site_title", "passage": { "quote": "Tee" }, "suggestion": "Tea" });
+    let t = s.say(settings, fix, &VIC).await;
+    s.ok(
+        Method::POST,
+        &format!("{settings}/comments/{}/apply", id(&t)),
+        None,
+        &ADMIN,
+    )
+    .await;
+    let e = s.ok(Method::GET, settings, None, &ADMIN).await;
+    assert_eq!(e["data"]["site_title"], "Tea house");
+
+    let page = s.entry("notes", "Plan", &ANN).await;
+    write(&s, &page, 1, "Bring tee.").await;
+    let (_, key) = s
+        .cms
+        .create_api_key("Reviewer", vec!["comment:notes".into()])
+        .await
+        .unwrap();
+    let bearer = format!("Bearer {key}");
+    let agent = [("authorization", bearer.as_str())];
+    let fix = json!({ "body": "Typo", "field": "body", "passage": { "quote": "tee" }, "suggestion": "tea" });
+    let uri = format!("{page}/comments");
+    let t = s.ok(Method::POST, &uri, Some(fix.clone()), &agent).await;
+    let apply = format!("{uri}/{}/apply", id(&t));
+    assert_eq!(s.call(Method::POST, &apply, None, &agent).await.0, 403);
+    s.ok(Method::POST, &apply, None, &ANN).await;
+    let revs = s.ok(Method::GET, &format!("{page}/revisions"), None, &ANN).await;
+    assert_eq!(revs["items"][0]["also_by"], json!(["Reviewer"]));
+
+    // With its text goes what it suggested, also when answers keep its place.
+    let mut again = fix;
+    again["passage"] = json!({ "quote": "tea" });
+    again["suggestion"] = json!("coffee");
+    let t = s.ok(Method::POST, &uri, Some(again), &ANN).await;
+    s.say(&page, json!({ "body": "No", "thread": t["id"] }), &BEN).await;
+    s.ok(Method::DELETE, &format!("{uri}/{}", id(&t)), None, &ANN).await;
+    let list = s.list(&page, &ANN).await;
+    let left = list["items"].as_array().unwrap().iter().find(|x| x["id"] == t["id"]);
+    assert!(left.unwrap()["suggestion"].is_null());
+}

@@ -1,0 +1,25 @@
+<!-- The text that a comment suggests to put in the place of the words it is about. It takes the focus when it comes. -->
+<template data-sn-props="{ text: string }" data-sn-emits="{ typed: string }">
+  <label data-tm-layout="stack" data-tm-gap="xs">
+    <span data-sn-text="m.talk.instead()"></span>
+    <textarea data-sn-ref="box" rows="3" maxlength="10000" data-sn-attr="{ value: text }" data-sn-on-input="emit('typed', $el.value)"></textarea>
+    <small data-tm-muted data-sn-text="m.talk.insteadHelp()"></small>
+  </label>
+</template>
+<style>
+  textarea { inline-size: 100%; }
+</style>
+
+<script lang="ts">
+  import { CmsInsteadComponent } from './cms-instead.html';
+
+  export class CmsInstead extends CmsInsteadComponent {
+    connected() {
+      const { box } = this.refs;
+      requestAnimationFrame(() => {
+        box?.focus();
+        box?.setSelectionRange(box.value.length, box.value.length);
+      });
+    }
+  }
+</script>

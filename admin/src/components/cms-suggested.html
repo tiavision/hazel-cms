@@ -1,0 +1,11 @@
+<!-- What a thread suggests to write in the place of `quote`: in one text, the words that go and those that come marked, for
+     a screen reader too. -->
+<template data-sn-props="{ quote: string; text: string }">
+  <!-- On one line: the text keeps its own spaces (pre-wrap), so the markup must add none. -->
+  <span class="cms-suggested"><template data-sn-for="p in talk.suggestedParts(quote, text)"><template data-sn-if="p.kind == 'del'"><del data-tm-tone="danger"><span data-tm-sr-only data-sn-text="m.talk.goes()"></span><template data-sn-text="p.text"></template></del></template><template data-sn-if="p.kind == 'add'"><ins data-tm-tone="success"><span data-tm-sr-only data-sn-text="m.talk.comes()"></span><template data-sn-text="p.text"></template></ins></template><template data-sn-if="p.kind == 'same'"><template data-sn-text="p.text"></template></template></template></span>
+</template>
+<style>
+  .cms-suggested { white-space: pre-wrap; overflow-wrap: anywhere; }
+  del, ins { color: inherit; background: var(--tm-tone-soft); border-radius: 2px; }
+  ins { text-decoration-thickness: 1px; }
+</style>

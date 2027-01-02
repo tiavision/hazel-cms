@@ -10,6 +10,8 @@ const ERRORS: { [code: string]: () => string } = {
   busy: () => m.error.busy(),
   changed: () => m.error.typeChanged(),
   comments_off: () => m.error.commentsOff(),
+  passage_changed: () => m.talk.noLongerFits(),
+  resolved: () => m.error.threadResolved(),
   conflict: () => m.error.conflict(),
   defined_in_file: () => m.error.definedInFile(),
   entry_exists: () => m.error.entryExists(),

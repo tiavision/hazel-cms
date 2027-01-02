@@ -331,6 +331,10 @@ value, so two people who both change it are asked which one to keep.
 **Step 1, built**: threads on entries and their fields ([Comments](editing.md#comments)).
 **Step 2, built**: mentions and notifications, which a host app can show as its own.
 **Step 3, built**: comments on a passage of a text, outside content blocks.
+**Step 4, built**: agents read comments and review pages over MCP, and keys that may only comment.
+**Step 5, built**: a comment suggests a change, which is applied as a new version of the draft. Only if the words are there exactly as quoted, so that
+nothing is replaced that nobody looked at.
+**Step 6**: comments in exports, when asked for.
 
 ## M15: Content types without code
 

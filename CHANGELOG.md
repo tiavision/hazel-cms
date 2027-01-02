@@ -3,6 +3,20 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+The first start adds one migration, for suggested changes.
+
+For Rust hosts:
+
+- `Store` has the new method `comment_applied`, and `Comment` the new fields `suggestion` and `applied_at`.
+
+### New and fixed
+
+- **Suggested changes**: a comment on a passage can say what to write there instead, and who may edit applies it with one click, as a new version of the
+  draft. Viewers can suggest, and AI agents in a review over MCP. [More](https://github.com/tiavision/hazel-cms/blob/main/docs/editing.md#suggested-changes).
+- A comment on selected words where an entry is only read now includes the punctuation that was selected with them.
+
 ## 0.12.0
 
 The first start adds three migrations (comments, notifications about them, and comments on a passage).

@@ -8,7 +8,6 @@ Is something missing that you need? [Open an issue](https://github.com/tiavision
 
 ## Next
 
-- **Suggested changes**, which a person accepts or turns down.
 - **Comments in exports**, when asked for.
 
 ## Later
@@ -20,6 +19,7 @@ Is something missing that you need? [Open an issue](https://github.com/tiavision
 - **Spaces:** public spaces, invitation links, public links that expire, links between spaces, webhooks for spaces.
 - **Trash:** deleting a page together with its subpages, emptying the trash at once, a trash for files.
 - **Templates** with the pages below them, and for collections that are not trees.
+- **A small typed JavaScript client** for sites that are not built with [sinter](../examples/starter).
 
 ## Not planned
 

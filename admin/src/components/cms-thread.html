@@ -1,7 +1,7 @@
 <!-- One thread of comments: who wrote what and when, with a reply, Resolve, and changing or deleting what one may. Each
      request answers with what the server made of it, and all of the page's comments are then read again. `label` is
      the field that it is about, where the list shows those of several (else ''). Of a passage it shows the words, which lead to
-     where they stand (`passage`, with the thread's id), as long as they do. `named` gives it the id that a
+     where they stand (`passage`, with the thread's id), as long as they do; with a suggestion, also what it changes in them. `named` gives it the id that a
      notification's link leads to, once on a page. Who has seen its end has read it. -->
 <template data-sn-props="{ thread: CmsThread; about: CmsAbout; label: string; named: boolean }" data-sn-emits="{ passage: string }">
   <article class="cms-thread" tabindex="-1" data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ 'data-thread': thread.id, id: named ? 'cms-thread-' + thread.id : null, 'aria-label': talk.writerOf(thread.comments[0]) + ', ' + talk.whenOf(thread.comments[0]) }"
@@ -21,8 +21,11 @@
         </template>
         <template data-sn-else>
           <blockquote class="cms-quote" data-sn-text="talk.quoteText(thread.passage.quote)"></blockquote>
-          <small data-tm-muted data-sn-text="m.talk.passageChanged()"></small>
         </template>
+        <template data-sn-if="thread.suggestion">
+          <div role="group" data-sn-attr="{ 'aria-label': m.talk.suggested() }"><cms-suggested data-sn-with="{ quote: thread.passage.quote, text: thread.suggestion.text }"></cms-suggested></div>
+        </template>
+        <template data-sn-if="talk.awayText(thread, about.reads)"><small data-tm-muted data-sn-text="talk.awayText(thread, about.reads)"></small></template>
       </div>
     </template>
     <ol data-tm-layout="stack" data-tm-gap="sm" role="list">
@@ -80,9 +83,15 @@
     </template>
     <template data-sn-else>
       <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="wrap">
+        <!-- The form takes the change in like one that someone else saved, beside what is being edited in it. -->
+        <template data-sn-if="thread.suggestion?.can_apply">
+          <button type="button" data-tm-size="sm" data-tm-icon="check"
+                  data-sn-call="cmsApi.applySuggestion(about, thread.id)"
+                  data-sn-then="error = ''; refresh(cmsEntry, cmsSingle, cmsComments)" data-sn-catch="error = cms.saidError($error); refresh(cmsComments)"><span data-sn-text="m.talk.apply()"></span></button>
+        </template>
         <button type="button" data-tm-size="sm" data-tm-variant="secondary" data-sn-on-click="answering = true" data-sn-text="m.talk.answer()"></button>
         <template data-sn-if="thread.can_resolve">
-          <button type="button" data-tm-size="sm" data-tm-variant="ghost" data-sn-attr="{ 'data-tm-icon': thread.resolved_at ? null : 'check' }"
+          <button type="button" data-tm-size="sm" data-tm-variant="ghost" data-sn-attr="{ 'data-tm-icon': thread.resolved_at || thread.suggestion?.can_apply ? null : 'check' }"
                   data-sn-call="cmsApi.changeComment(about, thread.id, { resolved: !thread.resolved_at })"
                   data-sn-then="error = ''; refresh(cmsComments)" data-sn-catch="error = cms.saidError($error); refresh(cmsComments)"><span data-sn-text="thread.resolved_at ? m.talk.reopen() : m.talk.resolve()"></span></button>
         </template>

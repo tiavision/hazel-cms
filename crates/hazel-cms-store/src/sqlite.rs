@@ -2182,6 +2182,12 @@ impl Store for SqliteStore {
         tx.commit().await
     }
 
+    async fn comment_applied(&self, thread: &str, by: &CommentWriter, at: &str) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        crate::sqlite_comments::applied(&mut tx, thread, by, at).await?;
+        tx.commit().await
+    }
+
     async fn delete_comment(&self, id: &str, at: &str) -> Result<Vec<String>> {
         let mut tx = self.begin_write().await?;
         let told = crate::sqlite_notifications::forget(&mut tx, "id = ?", id).await?;

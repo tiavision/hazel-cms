@@ -166,6 +166,7 @@ struct PublicFixed;
         crate::comments::CommentThread,
         crate::comments::CommentPassage,
         crate::comments::CommentSpan,
+        crate::comments::CommentSuggestion,
         crate::comments::NewPassage,
         crate::comments::CommentList,
         crate::comments::Review,
@@ -2213,6 +2214,23 @@ fn comment_ops(
             "403": resp_ref("Forbidden"),
             "404": resp_ref("NotFound"),
             "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
+    let apply = format!("{item}/apply");
+    paths[&apply]["parameters"] = paths[&item]["parameters"].clone();
+    paths[&apply]["post"] = json!({
+        "operationId": format!("apply{t}Comment"),
+        "summary": "Apply what a comment suggests",
+        "description": "For who may save the entry. Puts the `suggestion` of the thread in the place of its passage in the saved draft, as a new version, and resolves the thread. What is published stays as it is. Answers with the thread.",
+        "tags": tags,
+        "responses": {
+            "200": ok_json("The thread", schema_ref("CommentThread"), false),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "403": resp_ref("Forbidden"),
+            "404": resp_ref("NotFound"),
+            "409": error("`passage_changed`: the words that it replaces are not in the draft as they were. `no_suggestion`: it suggests nothing. `resolved`: the thread is resolved. `conflict`: someone saved the entry at the same moment"),
             "422": resp_ref("ValidationFailed"),
         },
     });

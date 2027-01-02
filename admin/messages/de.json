@@ -392,7 +392,17 @@
     "showPassage": "Diese Wörter im Text zeigen: {quote}",
     "notSaved": "Diese Wörter sind noch nicht gespeichert. Speichere zuerst den Entwurf, um sie zu kommentieren.",
     "wholeField": "Stattdessen das ganze Feld kommentieren",
-    "commentOnSelected": "Markierte Wörter kommentieren"
+    "commentOnSelected": "Markierte Wörter kommentieren",
+    "suggest": "Änderung vorschlagen",
+    "instead": "Text stattdessen",
+    "insteadHelp": "Wer bearbeiten kann, übernimmt ihn mit einem Klick. Leer lassen, um die Wörter zu streichen.",
+    "sendSuggestion": "Vorschlagen",
+    "suggested": "Änderungsvorschlag",
+    "apply": "Übernehmen",
+    "appliedBy": "Übernommen von {name}, {date}",
+    "noLongerFits": "Dieser Text wurde geändert, der Vorschlag lässt sich nicht mehr übernehmen.",
+    "goes": "Gestrichen: ",
+    "comes": "Eingefügt: "
   },
   "say": {
     "sameInEveryLanguage": "In jeder Sprache gleich: Eine Änderung hier ändert alle.",
@@ -496,6 +506,7 @@
   },
   "error": {
     "commentsOff": "Dieser Inhaltstyp nimmt keine Kommentare an.",
+    "threadResolved": "Dieser Thread ist erledigt. Öffnen Sie ihn zuerst wieder.",
     "tooManyComments": "Dieser Eintrag hat so viele Kommentare, wie er haben kann. Lösche zuerst einige.",
     "alreadyMember": "Diese Person gehört schon zum Bereich.",
     "badRequest": "Der Server konnte die Anfrage nicht lesen.",

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { askAbout, askedIn, marksOf, passageFor, placed, quoteText, type About, type Thread } from '../src/comments';
+import { askAbout, askedIn, awayText, insteadOf, marksOf, passageFor, placed, quoteText, suggestFor, suggestedParts, suggests, typedWith, type About, type Thread } from '../src/comments';
 import { markAt, movedSpan, shownAt, sourceOf, wordsIn } from '../src/passages';
 
 const at = (text: string, words: string) => ({ from: text.indexOf(words), to: text.indexOf(words) + words.length });
@@ -67,16 +67,60 @@ test('words on the screen are found in the Markdown', () => {
 
 test('a selection becomes a place in the Markdown, and back', () => {
   const words = wordsIn(SOURCE, PIECES, true);
-  const span = sourceOf(words, { piece: 2, at: 0 }, { piece: 5, at: 3 })!;
+  const span = sourceOf(words, { piece: 2, at: 0 }, { piece: 5, at: 3 }, SOURCE, PIECES)!;
   expect(SOURCE.slice(span.from, span.to)).toBe('open](https://example.com/open-on "on") on **Mon**day');
   expect(shownAt(words, span)).toEqual({ start: { piece: 2, at: 0 }, end: { piece: 5, at: 3 } });
   // From the end of one piece to the start of another: nothing of either.
-  expect(sourceOf(words, { piece: 1, at: 3 }, { piece: 4, at: 0 })).toEqual({ from: SOURCE.indexOf('open'), to: SOURCE.indexOf(' **Mon') });
-  expect(sourceOf(words, { piece: 6, at: 0 }, { piece: 6, at: 1 })).toBe(null);
+  expect(sourceOf(words, { piece: 1, at: 3 }, { piece: 4, at: 0 }, SOURCE, PIECES)).toEqual({ from: SOURCE.indexOf('open'), to: SOURCE.indexOf('**Mon') });
+  expect(sourceOf(words, { piece: 6, at: 0 }, { piece: 6, at: 1 }, SOURCE, PIECES)).toBe(null);
   expect(shownAt(words, at(SOURCE, 'a.png'))).toBe(null);
+  // Signs beside the words, where the Markdown has the same.
+  const pieces = ['Go (now).', 'Really', '!'];
+  const said = (source: string, start: number, piece: number, end: number) => {
+    const span = sourceOf(wordsIn(source, pieces, true), { piece: 0, at: start }, { piece, at: end }, source, pieces)!;
+    return source.slice(span.from, span.to);
+  };
+  expect(said('Go (now).\n\n**Really**!', 3, 0, 9)).toBe('(now).');
+  expect(said('Go (now).\n\n**Really**!', 4, 0, 8)).toBe('now)');
+  expect(said('Go (now).\n\n**Really**!', 2, 2, 1)).toBe(' (now).\n\n**Really');
+  expect(said('Go \\(now\\).\n\nReally!', 3, 0, 9)).toBe('now');
 });
 
 test('of several at one place the shortest is chosen', () => {
   const marks = [{ id: 'long', from: 0, to: 10 }, { id: 'short', from: 2, to: 5 }];
   expect([1, 3, 5, 10].map((i) => markAt(marks, i)?.id)).toEqual(['long', 'short', 'long', undefined]);
+});
+
+test('a suggestion belongs to the words that were selected for it', () => {
+  const text = 'We open on Monday.';
+  const asked = askAbout('body', text, { from: 11, to: 18 });
+  const same = suggestFor('Monday.', 'Monday.');
+  expect(insteadOf(null, asked, text)).toBeNull();
+  expect([insteadOf(same, asked, text), suggests(same, asked, text)]).toEqual(['Monday.', false]);
+  const other = suggestFor('Monday.', '');
+  expect([insteadOf(other, asked, text), suggests(other, asked, text)]).toEqual(['', true]);
+  expect([insteadOf(other, null, text), suggests(other, null, text)]).toEqual([null, false]);
+  expect(suggests(other, askAbout('body', text, { from: 0, to: 2 }), text)).toBe(false);
+  expect(typedWith({ body: ' ', people: [] }, true).body).toBe('Suggested change');
+  expect(typedWith({ body: 'Why?', people: [] }, true).body).toBe('Why?');
+});
+
+test('a suggestion shows what goes and what comes', () => {
+  const said = (a: string, b: string) => suggestedParts(a, b).map((p) => (p.kind == 'same' ? p.text : `${p.kind == 'del' ? '-' : '+'}[${p.text}]`)).join('');
+  expect(said('open on Monday at nine', 'open on Tuesday at nine')).toBe('open on -[Monday]+[Tuesday] at nine');
+  expect(said('very very good', 'very good')).toBe('very -[very ]good');
+  expect(said('Größe 1', 'Großer 1')).toBe('-[Größe]+[Großer] 1');
+  expect(said('tea', '')).toBe('-[tea]');
+  expect(said('tea', '**tea**')).toBe('-[tea]+[**tea**]');
+  expect(said('a 👩‍💻', 'a 👩')).not.toContain('\uFFFD');
+});
+
+test('whether a suggestion still fits is said where it can be applied', () => {
+  const change = { text: 'x', applied_at: null, fits: false, can_apply: false };
+  const t = { ...thread('a', 'tea and cake', 'tea'), place: { text: 'tea', span: { from: 0, to: 3 } } };
+  expect(awayText(t, 'draft')).toBe('');
+  expect(awayText({ ...t, suggestion: change }, 'draft')).toContain('cannot be applied');
+  expect(awayText({ ...t, suggestion: change }, 'published')).toBe('');
+  expect(awayText({ ...t, place: undefined, suggestion: { ...change, applied_at: '2030-03-01T09:00:00Z' } }, 'draft')).toBe('');
+  expect(awayText({ ...t, place: undefined }, 'draft')).toBe('This text has changed.');
 });

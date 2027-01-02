@@ -20,13 +20,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use utoipa::ToSchema;
 
-use crate::admin::{collection_api, load_singleton, load_to_read, singleton_api};
+use crate::admin::{Save, collection_api, load_singleton, load_to_read, save_draft, save_singleton, singleton_api};
 use crate::auth::{Access, Action, Via};
 use crate::body::json_body;
 use crate::error::ApiError;
 use crate::locales::LocaleParams;
 use crate::notifications::{Person, PersonList, Place};
-use crate::passages::{Changes, Missing, find, passage, same_surroundings, units};
+use crate::passages::{Changes, Missing, bytes, find, passage, same_surroundings, units};
 use crate::state::AppState;
 
 const DEFAULT_LIMIT: u32 = 50;
@@ -44,6 +44,9 @@ const AGENT_COMMENTS: usize = 300;
 
 /// The longest passage, in characters.
 const MAX_QUOTE: usize = 5000;
+
+/// The longest text that a comment can suggest, in characters.
+const MAX_SUGGESTION: usize = 10_000;
 
 /// How long a request looks for where passages went.
 const LOOK_FOR: Duration = Duration::from_millis(300);
@@ -103,6 +106,21 @@ pub struct CommentItem {
     pub mentions: Vec<Person>,
 }
 
+/// What a thread suggests to put in the place of its passage.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CommentSuggestion {
+    /// With its Markdown. Empty: take the words out.
+    pub text: String,
+    /// When someone applied it; null when nobody has.
+    #[schema(nullable)]
+    pub applied_at: Option<String>,
+    /// Whether the words it replaces are in the draft as they were quoted, so that it can be applied. `false` for those who
+    /// see no drafts.
+    pub fits: bool,
+    /// Whether the caller can apply it: it fits, the thread is open, and they may save the entry.
+    pub can_apply: bool,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CommentThread {
     /// That of its first comment.
@@ -113,6 +131,9 @@ pub struct CommentThread {
     /// The words of that field it is about; null for all of it. They stay as they were when the thread was started.
     #[schema(nullable)]
     pub passage: Option<CommentPassage>,
+    /// What to put there instead, when its first comment suggests something.
+    #[schema(nullable)]
+    pub suggestion: Option<CommentSuggestion>,
     /// Those who see no drafts do not see threads on them.
     pub on: CommentsOn,
     /// The revision it was started on.
@@ -179,6 +200,11 @@ pub struct NewCommentBody {
     #[serde(default)]
     #[schema(nullable)]
     pub passage: Option<NewPassage>,
+    /// With a `passage`: the text to put in its place, with its Markdown. Empty suggests to take the words out. Who may
+    /// save the entry applies it with `POST …/comments/{comment}/apply`.
+    #[serde(default)]
+    #[schema(nullable, max_length = 10000)]
+    pub suggestion: Option<String>,
     /// For a new thread: whether it is about the draft, so that only those who see drafts see it, or about what is
     /// published. Default: `published` while the draft is what is published, else `draft`.
     #[serde(default)]
@@ -347,13 +373,7 @@ impl<'a> Target<'a> {
 
     /// Whoever may save the entry decides what is done about it, and so does who started the thread.
     fn may_resolve(&self, first: &Comment) -> bool {
-        let (collection, owner) = (self.m.name.as_str(), self.e.created_by.as_str());
-        let save = if self.m.is_singleton() {
-            Action::EditSingleton { collection }
-        } else {
-            Action::Update { collection, owner }
-        };
-        self.wrote(first) || (self.access.check(save).is_ok() && !self.access.drafts_only(collection))
+        self.wrote(first) || (self.may_save() && !self.access.drafts_only(&self.m.name))
     }
 
     fn sees(&self, first: &Comment) -> bool {
@@ -427,12 +447,43 @@ impl<'a> Target<'a> {
         Ok((threads.into_iter().zip(found)).map(|(t, p)| self.show(t, p)).collect())
     }
 
+    /// Whether the caller may change the text of the entry.
+    fn may_save(&self) -> bool {
+        self.access.check(self.saving()).is_ok()
+    }
+
+    fn saving(&self) -> Action<'_> {
+        let (collection, owner) = (self.m.name.as_str(), self.e.created_by.as_str());
+        if self.m.is_singleton() {
+            Action::EditSingleton { collection }
+        } else {
+            Action::Update { collection, owner }
+        }
+    }
+
+    fn suggestion(&self, first: &Comment, passage: Option<&CommentPassage>) -> Option<CommentSuggestion> {
+        let text = first.suggestion.clone()?;
+        let fits = || {
+            let (p, at) = (passage?, passage?.draft?);
+            let says = self.data(true)?.get(first.field.as_ref()?)?.as_str()?;
+            Some(says[bytes(says, at.from, at.to)?] == p.quote)
+        };
+        let fits = fits().unwrap_or(false);
+        Some(CommentSuggestion {
+            text,
+            applied_at: first.applied_at.clone(),
+            fits,
+            can_apply: fits && first.resolved_at.is_none() && self.may_save(),
+        })
+    }
+
     fn show(&self, comments: Vec<Comment>, passage: Option<CommentPassage>) -> CommentThread {
         let first = &comments[0];
         let moderates = self.moderates();
         CommentThread {
             id: first.id.clone(),
             field: first.field.clone(),
+            suggestion: self.suggestion(first, passage.as_ref()),
             passage,
             on: if first.on_draft {
                 CommentsOn::Draft
@@ -648,6 +699,8 @@ impl<'a> Target<'a> {
             locale: self.e.locale.clone(),
             field: None,
             passage: None,
+            suggestion: None,
+            applied_at: None,
             on_draft: false,
             rev: None,
             resolved_at: None,
@@ -671,6 +724,9 @@ impl<'a> Target<'a> {
             }
             if body.passage.is_some() {
                 return Err(ApiError::field("/passage", only_new));
+            }
+            if body.suggestion.is_some() {
+                return Err(ApiError::field("/suggestion", only_new));
             }
             if body.on.is_some() {
                 return Err(ApiError::field("/on", only_new));
@@ -696,6 +752,17 @@ impl<'a> Target<'a> {
             comment.on_draft = self.on_draft(body.on)?;
             if let Some(p) = &body.passage {
                 comment.passage = Some(self.new_passage(p, body.field.as_deref(), comment.on_draft)?);
+            }
+            if let Some(text) = body.suggestion {
+                let bad = |code, message: String| Err(ApiError::coded_field("/suggestion", code, message));
+                match &comment.passage {
+                    None => return bad("required", "needs the `passage` that it replaces".into()),
+                    Some(p) if p.quote == text => return bad("same", "says what is there already".into()),
+                    Some(_) if text.chars().count() > MAX_SUGGESTION => {
+                        return bad("maxLength", format!("longer than {MAX_SUGGESTION} characters"));
+                    }
+                    Some(_) => comment.suggestion = Some(text),
+                }
             }
             comment.field = body.field;
             comment.rev = if comment.on_draft {
@@ -885,6 +952,65 @@ impl<'a> Target<'a> {
         Ok(Json(self.thread(&first.id).await?))
     }
 
+    /// Puts what the thread suggests into the draft, as a new version, and resolves the thread.
+    async fn apply(mut self, id: &str) -> Result<Json<CommentThread>, ApiError> {
+        let (thread, _) = self.find(id).await?;
+        let first = thread[0].clone();
+        self.access.require(self.saving())?;
+        let thread = self.thread(&first.id).await?;
+        let conflict = |code, message: &str| Err(ApiError::plain(StatusCode::CONFLICT, code, message));
+        let (Some(suggestion), Some(passage), Some(field)) = (thread.suggestion, thread.passage, thread.field) else {
+            return conflict("no_suggestion", "this comment suggests no change");
+        };
+        if first.resolved_at.is_some() {
+            return conflict(
+                "resolved",
+                "this thread is resolved; open it again to apply what it suggests",
+            );
+        }
+        let says = self.e.data.get(&field).and_then(Value::as_str).unwrap_or_default();
+        let at = passage
+            .draft
+            .filter(|_| suggestion.fits)
+            .and_then(|at| bytes(says, at.from, at.to));
+        let Some(at) = at else {
+            return conflict("passage_changed", "the words that it replaces have changed since");
+        };
+        let mut text = says.to_owned();
+        text.replace_range(at, &suggestion.text);
+        let mut data = self.e.data.clone();
+        data.insert(field, Value::String(text));
+        if self.m.is_singleton() {
+            let (rev, locale) = (Some(self.e.rev), self.e.locale.clone());
+            (self.e, _) = save_singleton(self.state, self.access, self.m, &locale, rev, data, None, false).await?;
+        } else {
+            let save = Save {
+                data,
+                parent_id: None,
+                page_type: None,
+                message: None,
+                // The words are theirs.
+                also_by: (first.by_name.clone())
+                    .filter(|_| first.created_by != self.access.id || first.agent)
+                    .into_iter()
+                    .collect(),
+                publish: false,
+            };
+            self.e = save_draft(self.state, self.access, self.m, &self.e, save).await?;
+        }
+        let by = CommentWriter {
+            id: self.access.id.clone(),
+            name: self.access.name.clone(),
+        };
+        self.state
+            .store()
+            .comment_applied(&first.id, &by, &hazel_cms_core::time::now())
+            .await
+            .map_err(store_error)?;
+        self.tell(&first);
+        Ok(Json(self.thread(&first.id).await?))
+    }
+
     async fn delete(&self, id: &str, query: Option<&str>) -> Result<StatusCode, ApiError> {
         self.access.require(Action::Comment {
             collection: &self.m.name,
@@ -1046,6 +1172,17 @@ pub async fn update_entry_comment(
     target.change(&comment, &headers, &bytes).await
 }
 
+pub async fn apply_entry_comment(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, id, comment)): Path<(String, String, String)>,
+    lp: LocaleParams,
+) -> Result<Json<CommentThread>, ApiError> {
+    let api = collection_api(&state, &access, &name)?;
+    let target = Target::entry(&state, &access, &api.model, &id, &lp).await?;
+    target.apply(&comment).await
+}
+
 pub async fn delete_entry_comment(
     State(state): State<AppState>,
     access: Access,
@@ -1107,6 +1244,17 @@ pub async fn update_singleton_comment(
     let api = singleton_api(&state, &name)?;
     let target = Target::singleton(&state, &access, &api.model, &lp).await?;
     target.change(&comment, &headers, &bytes).await
+}
+
+pub async fn apply_singleton_comment(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, comment)): Path<(String, String)>,
+    lp: LocaleParams,
+) -> Result<Json<CommentThread>, ApiError> {
+    let api = singleton_api(&state, &name)?;
+    let target = Target::singleton(&state, &access, &api.model, &lp).await?;
+    target.apply(&comment).await
 }
 
 pub async fn delete_singleton_comment(

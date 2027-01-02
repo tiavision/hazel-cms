@@ -1442,26 +1442,50 @@ pub async fn put_singleton(
     if !errors.is_empty() {
         return Err(ApiError::validation(errors));
     }
-    let mut data = take_object(&mut body, "data");
+    let data = take_object(&mut body, "data");
     let message = take_message(&mut body);
+    let (e, created) = save_singleton(&state, &access, m, &locale, expected, data, message, and_publish).await?;
+    entry_response(
+        &state,
+        if created { StatusCode::CREATED } else { StatusCode::OK },
+        m,
+        &e,
+        None,
+    )
+    .await
+}
+
+/// Checks and saves the draft of a singleton, and says whether it is new. The caller has checked that `access` may edit it, and
+/// publish it with `and_publish`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn save_singleton(
+    state: &AppState,
+    access: &Access,
+    m: &Model,
+    locale: &str,
+    expected: Option<i64>,
+    mut data: Map<String, Value>,
+    message: Option<String>,
+    and_publish: bool,
+) -> Result<(Entry, bool), ApiError> {
     check(m, &data)?;
-    crate::media::check_media_fields(&state, m, &data).await?;
-    crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
-    crate::media::check_media_reach(&state, &access, &data).await?;
-    let (derived, publish) = derive_to_save(&state, m, &locale, &data, and_publish, false).await?;
-    let shared = shared_fields(&state, m, &data);
-    check_singleton_reach(&state, &access, m, &locale, &shared).await?;
+    crate::media::check_media_fields(state, m, &data).await?;
+    crate::wiki::prepare_save(state, Some(access), m, locale, &mut data).await?;
+    crate::media::check_media_reach(state, access, &data).await?;
+    let (derived, publish) = derive_to_save(state, m, locale, &data, and_publish, false).await?;
+    let shared = shared_fields(state, m, &data);
+    check_singleton_reach(state, access, m, locale, &shared).await?;
     let (e, created) = state
         .store()
         .put_singleton(SingletonPut {
             collection: m.key().to_owned(),
-            locale,
+            locale: locale.to_owned(),
             shared,
             expected_rev: expected,
             data,
             by: access.id.clone(),
             at: hazel_cms_core::time::now(),
-            revision: state.revision_meta(m, &access, message),
+            revision: state.revision_meta(m, access, message),
             derived,
             publish,
         })
@@ -1476,15 +1500,8 @@ pub async fn put_singleton(
             Some(json!({ "rev": e.rev })),
         )
         .await;
-    audit_published_too(&state, m, &e, and_publish, &access.id).await;
-    entry_response(
-        &state,
-        if created { StatusCode::CREATED } else { StatusCode::OK },
-        m,
-        &e,
-        None,
-    )
-    .await
+    audit_published_too(state, m, &e, and_publish, &access.id).await;
+    Ok((e, created))
 }
 
 pub async fn publish_singleton(

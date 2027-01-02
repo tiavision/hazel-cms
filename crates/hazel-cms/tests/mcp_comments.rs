@@ -294,6 +294,36 @@ async fn a_review_is_saved_as_a_whole_or_not_at_all() {
 }
 
 #[tokio::test]
+async fn an_agent_suggests_a_change() {
+    let s = site().await;
+    let id = s.page().await;
+    let bearer = s.key(&["comment:pages"]).await;
+    let agent = [("authorization", bearer.as_str())];
+    let review = json!({ "collection": "pages", "id": id, "comments": [
+        { "body": "Closed on Mondays.", "quote": "on Monday", "suggestion": "on Tuesday" },
+        { "body": "Once is enough.", "quote": ", or more tea", "suggestion": "" },
+    ] });
+    let (_, out) = s.done("add_review", review, &agent).await;
+    let list = json!({ "collection": "pages", "id": id, "state": "all" });
+    let (text, _) = s.done("list_comments", list.clone(), &agent).await;
+    assert!(text.contains("Suggested instead:\n\n> on Tuesday\n"), "{text}");
+    assert!(text.contains("Suggested: take it out\n"), "{text}");
+    for i in 0..2 {
+        let to = thread(&out, i);
+        let apply = format!("/admin/api/collections/pages/entries/{id}/comments/{to}/apply");
+        s.ok(Method::POST, &apply, None, &ADMIN).await;
+    }
+    let page = format!("/admin/api/collections/pages/entries/{id}");
+    let e = s.ok(Method::GET, &page, None, &ADMIN).await;
+    assert_eq!(e["data"]["body"], "We **open** on Tuesday.\n\nBring tea.");
+    let (text, _) = s.done("list_comments", list, &agent).await;
+    assert!(text.contains("Suggested instead (applied)"), "{text}");
+    let lone = json!({ "collection": "pages", "id": id, "comments": [{ "body": "x", "suggestion": "y" }] });
+    let text = s.refused("add_review", lone, &agent).await;
+    assert!(text.contains("comment 1, `suggestion`"), "{text}");
+}
+
+#[tokio::test]
 async fn whoever_created_the_page_hears_of_a_review_once() {
     let s = site().await;
     let id = s.page().await;

@@ -127,6 +127,8 @@
               this.#words,
               { piece: first.piece, at: first.p == range.startContainer ? range.startOffset : 0 },
               { piece: final.piece, at: final.p == range.endContainer ? range.endOffset : final.p.length },
+              this.props.text,
+              this.#pieces.map((p) => p.data),
             )
           : null;
       this.state.offered = !!this.#selected;

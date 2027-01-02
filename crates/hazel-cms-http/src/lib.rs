@@ -252,6 +252,10 @@ pub fn router(state: AppState) -> Router {
             get(comments::mentionable_on_singleton),
         )
         .route(
+            "/admin/api/singletons/{name}/comments/{comment}/apply",
+            post(comments::apply_singleton_comment),
+        )
+        .route(
             "/admin/api/singletons/{name}/comments/{comment}",
             axum::routing::patch(comments::update_singleton_comment).delete(comments::delete_singleton_comment),
         )
@@ -404,6 +408,10 @@ fn collection_routes() -> Router<AppState> {
         .route(
             "/admin/api/collections/{collection}/entries/{id}/mentionable",
             get(comments::mentionable_on_entry),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/comments/{comment}/apply",
+            post(comments::apply_entry_comment),
         )
         .route(
             "/admin/api/collections/{collection}/entries/{id}/comments/{comment}",

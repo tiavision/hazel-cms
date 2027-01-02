@@ -88,9 +88,10 @@ x-cms-comments: { pattern: "^enc1:[A-Za-z0-9+/=]+$", maxLength: 20000 }   # defa
 | Admin route | |
 |---|---|
 | `GET …/entries/{id}/comments` | The threads, the oldest first. `state=open`, `resolved` or `all` (the default); `limit`, and `after` with the `next` of the page before. |
-| `POST …/entries/{id}/comments` | `{"body": "…"}` starts a thread, with `"field"` about a field, with [`"passage"`](#comments-on-a-passage) about words in it; with `"thread"` it answers one. |
+| `POST …/entries/{id}/comments` | `{"body": "…"}` starts a thread, with `"field"` about a field, with [`"passage"`](#comments-on-a-passage) about words in it, and a [`"suggestion"`](#suggested-changes) for them; with `"thread"` it answers one. |
 | `POST …/entries/{id}/review` | `{"comments": [ … ]}` takes up to 50 of these at once and saves all or none. A 422 names everything that is wrong. Who created the entry is told once. |
 | `PATCH …/comments/{comment}` | `{"body": "…"}` changes the text, `{"resolved": true}` resolves the thread. |
+| `POST …/comments/{comment}/apply` | Puts what the thread [suggests](#suggested-changes) into the draft, and resolves the thread. |
 | `DELETE …/comments/{comment}` | Deletes a comment, with `?thread=true` the whole thread. |
 
 Singletons have them at `/admin/api/singletons/{name}/comments`, spaces below their own address. The text is plain text. An API key that reads drafts
@@ -119,6 +120,25 @@ is published, null where it is gone:
 Places are counted in UTF-16 units, as JavaScript does. Where the words are now is worked out from the version the thread was started on, so that
 version is kept, even when `x-cms-revisions` would let it go. A content type whose comments have a `pattern` takes no passages, as the quote would be
 readable: an encrypting app puts the words into the text of the comment and finds them itself. Texts inside content blocks have none yet.
+
+### Suggested changes
+
+A comment on a passage can say what to write there instead: press "Suggest a change" and change the words, or empty the box to suggest taking them out.
+Saying why is optional. Everyone who can comment can suggest; the thread shows what goes and what comes.
+
+Whoever may edit the entry gets a button "Apply". It saves the change as a new version of the draft, in the name of the person who pressed it "with" the one who suggested it,
+and resolves the thread. What is published stays as it is until someone publishes. Open editors take the change in beside what is being typed there. When the
+words have changed since, the suggestion no longer fits and cannot be applied; when they are back, it can. To turn one down, resolve the thread.
+
+Over the API, `"suggestion"` goes beside `"passage"`: the new text with its Markdown, 10,000 characters at most, empty to take the words out. It stays as
+it was written; to change it, delete the comment and write a new one. A thread has it with whether it `fits` the draft, and whether the caller `can_apply` it:
+
+```json
+"suggestion": { "text": "open on Tuesday", "applied_at": null, "fits": true, "can_apply": true }
+```
+
+`POST …/comments/{comment}/apply` answers with the thread. It is a 409 `passage_changed` when the words are no longer there as quoted, `resolved` when
+the thread is, and `no_suggestion` when it suggests nothing. An API key needs `draft:` or `write:` for it.
 
 ### Mentions and notifications
 
