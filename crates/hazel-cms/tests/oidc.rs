@@ -8,7 +8,7 @@ mod common;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get as route_get, post as route_post};
@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::*;
-use http::{Method, StatusCode};
+use http::{Method, Request, StatusCode};
 use openidconnect::core::{
     CoreGenderClaim, CoreJsonWebKeySet, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm,
     CoreRsaPrivateSigningKey,
@@ -28,6 +28,7 @@ use openidconnect::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tower::ServiceExt;
 
 const CLIENT_ID: &str = "hazel-cms-test";
 const CLIENT_SECRET: &str = "s3cret";
@@ -75,7 +76,7 @@ struct Pending {
 #[derive(Clone)]
 struct Fake {
     issuer: String,
-    key: Arc<CoreRsaPrivateSigningKey>,
+    key: Arc<Mutex<Arc<CoreRsaPrivateSigningKey>>>,
     next: Arc<Mutex<NextLogin>>,
     codes: Arc<Mutex<HashMap<String, Pending>>>,
 }
@@ -97,7 +98,9 @@ async fn discovery(State(f): State<Fake>) -> Json<Value> {
 }
 
 async fn jwks(State(f): State<Fake>) -> Json<CoreJsonWebKeySet> {
-    Json(CoreJsonWebKeySet::new(vec![f.key.as_verification_key()]))
+    Json(CoreJsonWebKeySet::new(vec![
+        f.key.lock().unwrap().as_verification_key(),
+    ]))
 }
 
 async fn authorize(State(f): State<Fake>, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -171,7 +174,7 @@ async fn token(State(f): State<Fake>, headers: http::HeaderMap, body: Bytes) -> 
     .set_nonce(Some(Nonce::new(nonce)));
     let id_token = IdToken::<Groups, CoreGenderClaim, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm>::new(
         claims,
-        f.key.as_ref(),
+        f.key.lock().unwrap().as_ref(),
         CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
         Some(&access),
         None,
@@ -186,15 +189,18 @@ async fn token(State(f): State<Fake>, headers: http::HeaderMap, body: Bytes) -> 
     .into_response()
 }
 
+fn signing_key(id: &str) -> Arc<CoreRsaPrivateSigningKey> {
+    let pem = include_str!("fixtures/oidc-test-key.pem");
+    Arc::new(CoreRsaPrivateSigningKey::from_pem(pem, Some(JsonWebKeyId::new(id.into()))).unwrap())
+}
+
 /// Starts the fake provider on a free port.
 async fn fake_provider() -> Fake {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let issuer = format!("http://{}", listener.local_addr().unwrap());
-    let pem = include_str!("fixtures/oidc-test-key.pem");
-    let key = CoreRsaPrivateSigningKey::from_pem(pem, Some(JsonWebKeyId::new("k1".into()))).unwrap();
     let fake = Fake {
         issuer,
-        key: Arc::new(key),
+        key: Arc::new(Mutex::new(signing_key("k1"))),
         next: Arc::new(Mutex::new(NextLogin::new("nobody", "nobody@example.com"))),
         codes: Arc::default(),
     };
@@ -492,6 +498,43 @@ async fn bad_logins_are_refused() {
     }
 }
 
+/// People who cancel at the provider, or whose sign-in fails, come back to the sign-in page.
+#[tokio::test]
+async fn a_person_whose_sign_in_fails_can_try_again() {
+    let fake = fake_provider().await;
+    let (_cms, app, _dir) = cms(&fake).await;
+    let browser = async |path: &str, cookie: &str| {
+        let req = Request::get(path)
+            .header("accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .unwrap();
+        let r = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(r.status(), StatusCode::SEE_OTHER, "{path}");
+        r.headers()["location"].to_str().unwrap().to_owned()
+    };
+    let who = || NextLogin::new("ana-sub", "ana@example.com");
+
+    let (path, cookie) = start_login(&app, &fake, who(), Some("/admin/c/pages")).await;
+    let state = path.split("state=").nth(1).unwrap().split('&').next().unwrap();
+    let refused = format!("/auth/callback?error=access_denied&state={state}");
+    let back = "/admin/login?problem=cancelled&next=";
+    assert_eq!(browser(&refused, &cookie).await, format!("{back}%2Fadmin%2Fc%2Fpages"));
+    // That login is over, and another browser's is left alone.
+    assert_eq!(browser(&refused, &cookie).await, format!("{back}%2Fadmin%2F"));
+
+    let failed = "/admin/login?problem=failed&next=%2Fadmin%2F";
+    let mut wrong = who();
+    wrong.wrong_nonce = true;
+    let (path, cookie) = start_login(&app, &fake, wrong, None).await;
+    assert_eq!(browser(&path, &cookie).await, failed);
+    assert_eq!(browser("/auth/callback?error=server_error", "a=b").await, failed);
+    assert_eq!(
+        browser("/auth/login?provider=nope&return_to=//evil.example", "a=b").await,
+        failed
+    );
+}
+
 /// Otherwise a callback link would sign someone else in to the sender's account.
 #[tokio::test]
 async fn a_login_ends_in_the_browser_that_started_it() {
@@ -574,4 +617,16 @@ async fn replayed_callback_is_refused() {
     let again = as_cookie(&app, Method::GET, &callback, None, cookie).await;
     assert_eq!(again.status, StatusCode::BAD_REQUEST);
     assert!(again.body["message"].as_str().unwrap().contains("already used"));
+}
+
+/// The provider signs with another key from now on: the first login after that works, too.
+#[tokio::test]
+async fn a_login_after_the_provider_changed_its_key() {
+    let fake = fake_provider().await;
+    let (_cms, app, _dir) = cms(&fake).await;
+    let ana = || NextLogin::new("ana", "ana@example.com");
+    assert_eq!(login(&app, &fake, ana(), None).await.status, StatusCode::SEE_OTHER);
+    *fake.key.lock().unwrap() = signing_key("k2");
+    let r = login(&app, &fake, ana(), None).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
 }

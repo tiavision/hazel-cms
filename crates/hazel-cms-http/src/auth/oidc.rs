@@ -21,6 +21,7 @@ use openidconnect::{
 use serde_json::{Value, json};
 
 use super::{CSRF_HEADER, OidcProviderConfig, cookie, highest, keys};
+use crate::admin_ui::AdminUi;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -216,9 +217,36 @@ fn http_only_cookie(state: &AppState, name: &str, value: &str, max_age: i64) -> 
 }
 
 /// `GET /auth/login?provider=<id>&return_to=<path>`: starts a login at the provider.
-pub async fn login(State(state): State<AppState>, RawQuery(query): RawQuery) -> Result<Response, ApiError> {
+pub async fn login(
+    State(state): State<AppState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let pairs = query_pairs(query.as_deref());
-    let p = provider(&state, param(&pairs, "provider"))?;
+    let started = start(&state, &pairs).await;
+    started.or_else(|e| on_sign_in_page(&state, &headers, "failed", param(&pairs, "return_to"), e))
+}
+
+/// A sign-in that failed, for a person: the sign-in page, which says so (`why`) and lets them try again. Others, and
+/// everyone without that page, get the error.
+fn on_sign_in_page(
+    state: &AppState,
+    headers: &HeaderMap,
+    why: &str,
+    return_to: Option<&str>,
+    error: ApiError,
+) -> Result<Response, ApiError> {
+    let accept = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok());
+    if !accept.is_some_and(|a| a.contains("text/html")) || !state.admin_ui() || !AdminUi::available() {
+        return Err(error);
+    }
+    let next: String =
+        openidconnect::url::form_urlencoded::byte_serialize(safe_return_to(state, return_to).as_bytes()).collect();
+    Ok(redirect(&state.url(&format!("/admin/login?problem={why}&next={next}"))))
+}
+
+async fn start(state: &AppState, pairs: &[(String, String)]) -> Result<Response, ApiError> {
+    let p = provider(state, param(pairs, "provider"))?;
     let d = p.discover(false).await?;
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let client = p.client(&d);
@@ -241,14 +269,14 @@ pub async fn login(State(state): State<AppState>, RawQuery(query): RawQuery) -> 
             provider: p.config.id.clone(),
             nonce: nonce.secret().clone(),
             pkce_verifier: verifier.secret().clone(),
-            return_to: Some(safe_return_to(&state, param(&pairs, "return_to"))),
+            return_to: Some(safe_return_to(state, param(pairs, "return_to"))),
             created_at: hazel_cms_core::time::now(),
         })
         .await?;
     let mut res = redirect(url.as_str());
     res.headers_mut().insert(
         header::SET_COOKIE,
-        http_only_cookie(&state, &login_cookie_name(&state, csrf.secret()), "1", LOGIN_TTL_SECS),
+        http_only_cookie(state, &login_cookie_name(state, csrf.secret()), "1", LOGIN_TTL_SECS),
     );
     Ok(res)
 }
@@ -296,15 +324,31 @@ pub async fn callback(
     let pairs = query_pairs(query.as_deref());
     if let Some(err) = param(&pairs, "error") {
         let desc = param(&pairs, "error_description").unwrap_or("");
-        return Err(ApiError::bad_request(format!(
-            "the login provider refused: {err} {desc}"
-        )));
+        let error = ApiError::bad_request(format!("the login provider refused: {err} {desc}"));
+        // The person's own "cancel" is no failure.
+        let why = if err == "access_denied" {
+            "cancelled"
+        } else {
+            tracing::warn!(error = %err, "the login provider refused: {desc}");
+            "failed"
+        };
+        let ours = param(&pairs, "state").filter(|s| cookie(&headers, &login_cookie_name(&state, s)).is_some());
+        let login = match ours {
+            Some(s) => state.store().take_login_state(s).await?,
+            None => None,
+        };
+        return on_sign_in_page(&state, &headers, why, login.and_then(|l| l.return_to).as_deref(), error);
     }
-    let (Some(code), Some(state_param)) = (param(&pairs, "code"), param(&pairs, "state")) else {
+    let finished = finish(&state, &pairs, &headers).await;
+    finished.or_else(|e| on_sign_in_page(&state, &headers, "failed", None, e))
+}
+
+async fn finish(state: &AppState, pairs: &[(String, String)], headers: &HeaderMap) -> Result<Response, ApiError> {
+    let (Some(code), Some(state_param)) = (param(pairs, "code"), param(pairs, "state")) else {
         return Err(ApiError::bad_request("missing `code` or `state`"));
     };
-    let login_cookie = login_cookie_name(&state, state_param);
-    if cookie(&headers, &login_cookie).is_none() {
+    let login_cookie = login_cookie_name(state, state_param);
+    if cookie(headers, &login_cookie).is_none() {
         return Err(ApiError::bad_request(
             "this login was not started in this browser, or it expired; start again",
         ));
@@ -314,9 +358,9 @@ pub async fn callback(
     if login.created_at < hazel_cms_core::time::from_now(-LOGIN_TTL_SECS) {
         return Err(expired());
     }
-    let p = provider(&state, Some(&login.provider))?;
+    let p = provider(state, Some(&login.provider))?;
     let d = p.discover(false).await?;
-    let client = p.client(&d);
+    let mut client = p.client(&d);
     let failed = |what: &str, e: &dyn std::fmt::Display| {
         tracing::warn!(provider = %p.config.id, error = %e, "login failed: {what}");
         ApiError::unauthenticated_with("login_failed", &format!("login failed: {what}"), state.login_url())
@@ -331,11 +375,13 @@ pub async fn callback(
     let id_token = token.id_token().ok_or_else(|| failed("no ID token", &"missing"))?;
     let nonce = Nonce::new(login.nonce.clone());
     // Signature, issuer, audience, expiry and nonce. On a key rotation, refresh the keys once.
-    let claims = match id_token.claims(&client.id_token_verifier(), &nonce) {
-        Ok(c) => c.clone(),
+    let known = id_token.claims(&client.id_token_verifier(), &nonce).cloned();
+    let claims = match known {
+        Ok(c) => c,
         Err(_) => {
             let d = p.discover(true).await?;
-            let client = p.client(&d);
+            // (the access token's hash is checked with the new keys, too)
+            client = p.client(&d);
             id_token
                 .claims(&client.id_token_verifier(), &nonce)
                 .map_err(|e| failed("ID token", &e))?
@@ -374,13 +420,13 @@ pub async fn callback(
             &now,
         )
         .await?;
-    let bootstrap = is_bootstrap_admin(&state, &issuer, &subject, &raw);
+    let bootstrap = is_bootstrap_admin(state, &issuer, &subject, &raw);
     if user.role.is_none() && bootstrap {
         user = store.set_user_role(&user.id, Some(Role::Admin), None).await?;
         tracing::info!(user = %user.id, "bootstrap admin signed in");
     }
     if state.auth().config.role_from_claim.is_some() {
-        let applied = match claim_role(&state, &raw) {
+        let applied = match claim_role(state, &raw) {
             Some(role) if user.role != Some(role) || !user.role_from_claim => {
                 store.set_claim_role(&user.id, Some(role)).await
             }
@@ -420,9 +466,9 @@ pub async fn callback(
 
     let mut res = redirect(login.return_to.as_deref().unwrap_or(&state.url("/admin/")));
     res.headers_mut()
-        .append(header::SET_COOKIE, session_cookie(&state, &session_token, max_age));
+        .append(header::SET_COOKIE, session_cookie(state, &session_token, max_age));
     res.headers_mut()
-        .append(header::SET_COOKIE, http_only_cookie(&state, &login_cookie, "", 0));
+        .append(header::SET_COOKIE, http_only_cookie(state, &login_cookie, "", 0));
     Ok(res)
 }
 

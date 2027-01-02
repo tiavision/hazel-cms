@@ -200,6 +200,20 @@ describe('the form', () => {
     expect(cms.loadedForm(both, saved, pages)).toBe(both);
   });
 
+  test('the content type changed: edits follow a renamed field, and go with a removed one', () => {
+    const from = { ...saved, data: { title: 'T', text: 'Hello', note: 'n', kind: 'a' } };
+    // `text` is `body` now and `note` is gone, in the same revision
+    const now = { ...from, data: { title: 'T', body: 'Hello', kind: 'a' } };
+    const form = cms.loadedForm(edited({ text: 'Hello you', note: 'mine', kind: 'b' }, from), now, pages);
+    expect([form.draft, form.base, names(form)]).toEqual([{ title: 'T', body: 'Hello you', kind: 'b' }, now.data, []]);
+    expect(cms.loadedForm(form, now, pages)).toBe(form);
+    // also when someone else has saved since
+    const later = cms.loadedForm(edited({ text: 'Hello you', note: 'mine' }, from), { ...now, rev: 3 }, pages);
+    expect([later.draft, names(later)]).toEqual([{ title: 'T', body: 'Hello you', kind: 'a' }, []]);
+    // what was typed into an empty field that is gone is not sent
+    expect(cms.typedForm(edited({ nowhere: 'x' }), pages).draft).toEqual({ title: 'Mine' });
+  });
+
   test('a field someone else emptied goes, and one they left stays emptied', () => {
     const from = { ...saved, data: { title: 'T', kind: 'a', tags: ['x'] } };
     const form = cms.loadedForm(edited({ kind: '' }, from), { ...from, rev: 3, data: { title: 'T', kind: 'a' } }, pages);

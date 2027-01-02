@@ -256,7 +256,7 @@ export function formFields(model: ModelLike | null | undefined, type: string | n
 
 /** The form with only the fields its type has, for saving. */
 export function typedForm(form: Form, model: ModelLike | null | undefined): Form {
-  if (!hasTypes(model)) return form;
+  if (!model) return form;
   const keep = new Set(fieldsFor(model, form.type).map((f) => f.name));
   const draft: Draft = {};
   for (const [k, v] of Object.entries(form.draft)) if (keep.has(k)) draft[k] = v;
@@ -823,10 +823,36 @@ function isLong(model: ModelLike | null | undefined): (field: string) => boolean
 }
 
 /**
+ * The form after its content type changed, which changes what an entry says without a new revision: the edits in a
+ * field that has another name now go there, and those in a field that is gone go with it.
+ */
+function movedForm(form: Form, current: SavedLike, model: ModelLike | null | undefined): Form {
+  const now = draftOf(current);
+  const fields = new Set(fieldsOf(model).map((f) => f.name));
+  const gone = Object.keys(form.base).filter((k) => !(k in now) && (current.rev == form.entry?.rev || (model && !fields.has(k))));
+  if (!gone.length) return form;
+  const [draft, base] = [{ ...form.draft }, { ...form.base }];
+  for (const k of gone) {
+    const to = Object.keys(now).find((n) => !(n in base) && same(clean(now[n]), clean(base[k])));
+    if (to) {
+      base[to] = base[k];
+      draft[to] = draft[k];
+    }
+    delete base[k];
+    delete draft[k];
+  }
+  return { ...form, draft, base, conflicts: form.conflicts.filter((c) => !gone.includes(c.name)) };
+}
+
+/** Whether the content type changed since the form was loaded: another content in the same revision. */
+const isMoved = (form: Form, entry: SavedLike): boolean => entry.rev == form.entry?.rev && isDirty(draftOf(entry), form.entry.data);
+
+/**
  * The form after someone else saved `current`: their changes and the edits here together. A long text is merged by
  * its words, any other field is one value. What both changed differently is a clash, for the person to settle.
  */
-export function mergeForm(form: Form, current: SavedLike, model: ModelLike | null | undefined): Form {
+export function mergeForm(before: Form, current: SavedLike, model: ModelLike | null | undefined): Form {
+  const form = movedForm(before, current, model);
   const long = isLong(model);
   const theirs = savedForm(current);
   const draft: Draft = {};
@@ -834,17 +860,17 @@ export function mergeForm(form: Form, current: SavedLike, model: ModelLike | nul
   let added = false;
   const merge = (name: string, base: unknown, mine: unknown, other: unknown): unknown => {
     const [b, own, t] = [clean(base), clean(mine), clean(other)];
-    const before = form.conflicts.find((c) => c.name == name);
+    const open = form.conflicts.find((c) => c.name == name);
     if (same(own, t)) return mine;
     if (same(b, t)) {
-      if (before) conflicts.push(before);
+      if (open) conflicts.push(open);
       return mine;
     }
     added = true;
     if (same(b, own)) return other;
     if (long(name) && [b, own, t].every((v) => v === null || typeof v == 'string')) {
       const { text, conflict } = mergeText(String(b ?? ''), String(own ?? ''), String(t ?? ''));
-      if (conflict || before) conflicts.push({ name, both: true });
+      if (conflict || open) conflicts.push({ name, both: true });
       return text;
     }
     conflicts.push({ name, both: false });
@@ -862,11 +888,12 @@ export function mergeForm(form: Form, current: SavedLike, model: ModelLike | nul
 /**
  * The form after the entry (re)loads: a fresh one, unless the form already holds this entry. Then the edits stay and
  * what someone else saved meanwhile comes in. An answer no newer than the form is passed over: it can be older in
- * what a revision does not count, such as whether it is published.
+ * what a revision does not count, such as whether it is published. Only a change of the content type changes an entry
+ * within its revision.
  */
 export function loadedForm(form: Form, entry: SavedLike, model: ModelLike | null | undefined): Form {
   if (!sameEntry(form.entry, entry)) return savedForm(entry);
-  if (entry.rev <= form.entry!.rev) return form;
+  if (entry.rev <= form.entry!.rev && !isMoved(form, entry)) return form;
   return form.live ? sharedForm(form, entry, model) : mergeForm(form, entry, model);
 }
 
@@ -983,6 +1010,15 @@ export function formDirty(form: Form): boolean {
 
 /** A copy of the form that later edits leave alone. */
 export const copyOf = (form: Form): Form => JSON.parse(JSON.stringify(form)) as Form;
+
+/** Has the browser check a form's dates again. Safari's engine takes one that the page has emptied for invalid, and then sends
+ *  the form no more, without a word. */
+export function checkAnew(form: HTMLFormElement | null): void {
+  for (const el of form?.querySelectorAll('input') ?? []) {
+    el.setCustomValidity('-');
+    el.setCustomValidity('');
+  }
+}
 
 let saves = 0;
 /** Whether a save is out: what the server tells of the entry meanwhile may be this very save. */
@@ -2017,12 +2053,6 @@ export function roleName(role: string | null | undefined): string {
 export function roleLabel(role: string | null | undefined): string {
   if (!role) return m.say.withoutRole();
   return m.say.withRole({ role: getLocale() == 'en' ? (/^[aeiou]/.test(role) ? 'an ' : 'a ') + role : roleName(role) });
-}
-
-/** What a model is: a collection, a tree or a single entry. */
-export function kindName(kind: string): string {
-  const names: { [kind: string]: string } = { collection: m.say.collection(), tree: m.say.tree(), singleton: m.say.singleton() };
-  return names[kind] ?? kind;
 }
 
 /** Whether someone may change anything: a viewer only reads. The server decides; this hides what it would refuse. */

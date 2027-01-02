@@ -847,6 +847,23 @@ async fn what_is_in_the_trash_follows_a_change() {
     assert_eq!(old.body["data"]["place"], "Globe", "{}", old.body);
 }
 
+/// What was deleted from a type does not turn up in a new one of the same name.
+#[tokio::test]
+async fn the_trash_goes_with_its_content_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    put(&app, SHOWS, shows()).await;
+    let e = post(&app, ENTRIES, json!({ "data": { "title": "Hamlet" } })).await;
+    let entry = format!("{ENTRIES}/{}", e.body["id"].as_str().unwrap());
+    send(&app, Method::DELETE, &entry, None, &[]).await;
+    let trash = "/admin/api/collections/shows/trash";
+    assert_eq!(get(&app, trash).await.body["items"].as_array().unwrap().len(), 1);
+    let r = send(&app, Method::DELETE, SHOWS, None, &[]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    put(&app, SHOWS, shows()).await;
+    assert_eq!(get(&app, trash).await.body["items"], json!([]));
+}
+
 #[tokio::test]
 async fn a_model_file_takes_over_a_stored_type_with_its_entries() {
     let dir = tempfile::tempdir().unwrap();

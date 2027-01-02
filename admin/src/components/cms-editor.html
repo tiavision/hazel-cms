@@ -31,6 +31,12 @@
       <sn-event name="reset" resource="cmsSingle" op="refresh"></sn-event>
       <sn-event name="models" resource="cmsModels" op="refresh"></sn-event>
       <sn-event name="models" resource="cmsModel" op="refresh"></sn-event>
+      <!-- A change of the content type can rename or remove what the entry holds, in the same revision: with the same
+           ETag, by which a reload would take it for unchanged, unless something wrote to the resource. -->
+      <sn-event name="models" type="any" resource="cmsEntry" op="merge" value="{}"></sn-event>
+      <sn-event name="models" resource="cmsEntry" op="refresh"></sn-event>
+      <sn-event name="models" type="any" resource="cmsSingle" op="merge" value="{}"></sn-event>
+      <sn-event name="models" resource="cmsSingle" op="refresh"></sn-event>
     </sn-sync>
     <cms-unsaved data-sn-on-leave="(cms.losesEdits(form) || cms.isUploading()) && $event.preventDefault()"></cms-unsaved>
     <template data-sn-if="cms.liveUrl(cmsModel, form, $url.space) && cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
@@ -348,7 +354,7 @@
         <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end" data-tm-wrap="wrap">
           <button type="button" data-tm-variant="ghost" data-sn-on-click="sched = { publishAt: '', unpublishAt: '' }" data-sn-text="m.clearBoth()"></button>
           <button type="button" data-tm-variant="ghost" commandfor="cms-schedule" command="close" data-sn-text="m.cancel()"></button>
-          <button data-sn-text="m.saveSchedule()"></button>
+          <button data-sn-on-click="cms.checkAnew($el.form)" data-sn-text="m.saveSchedule()"></button>
         </div>
       </form>
     </dialog>

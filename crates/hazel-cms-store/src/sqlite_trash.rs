@@ -163,6 +163,21 @@ pub(crate) async fn delete(conn: &mut SqliteConnection, collection: &str, id: &s
     Ok(done.rows_affected() > 0)
 }
 
+/// Deletes all that a collection has here for good.
+pub(crate) async fn clear(conn: &mut SqliteConnection, collection: &str) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM hazel_trash_revisions WHERE trash_id IN (SELECT id FROM hazel_trash WHERE collection = ?)",
+    )
+    .bind(collection)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM hazel_trash WHERE collection = ?")
+        .bind(collection)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn prune(conn: &mut SqliteConnection, before: &str) -> Result<u64> {
     sqlx::query(
         "DELETE FROM hazel_trash_revisions WHERE trash_id IN (SELECT id FROM hazel_trash WHERE deleted_at < ?)",
