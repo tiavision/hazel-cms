@@ -110,3 +110,22 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  starter:
+    name: starter (check, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/starter
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/starter/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build

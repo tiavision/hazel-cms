@@ -1,0 +1,14 @@
+# hazel's settings on your own computer (compose.yaml). All there are:
+# https://github.com/tiavision/hazel-cms/blob/main/hazel-cms.example.toml
+[cms]
+# The site's dev server, which passes hazel's paths on (vite.config.ts): one address for both, as it is online.
+public_url = "http://localhost:5173"
+
+[cms.auth]
+bootstrap_admins = ["http://localhost:8090|you"]
+
+[[cms.auth.providers]]
+id = "local"
+name = "This computer"
+issuer = "http://localhost:8090"
+client_id = "hazel"
