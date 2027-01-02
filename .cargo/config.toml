@@ -1,0 +1,5 @@
+# SQLite looks at the bound values when it plans a query on a table with partial indexes, and so plans cached queries
+# again on every run, which takes several times as long as running them. This builds it to keep its plans. Nothing in the
+# store needs more: its partial indexes ask for `IS NOT NULL` only, and there are no statistics (`ANALYZE`).
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_QPSG"

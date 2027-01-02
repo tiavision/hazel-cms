@@ -251,6 +251,18 @@ async fn a_tree_shows_the_title_field_it_is_asked_for() {
     }
 }
 
+/// `.cargo/config.toml` builds SQLite this way. Without it, everything works, but slower.
+#[tokio::test]
+async fn sqlite_is_built_to_keep_its_plans() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir).await;
+    let on: bool = sqlx::query_scalar("SELECT sqlite_compileoption_used('ENABLE_QPSG')")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert!(on);
+}
+
 /// The way up from a page: root first, and in the copy that is read.
 #[tokio::test]
 async fn ancestors_come_root_first() {

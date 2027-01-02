@@ -1740,7 +1740,6 @@ dependencies = [
  "bytes",
  "futures-util",
  "hazel-cms-core",
- "libsqlite3-sys",
  "object_store",
  "serde",
  "serde_json",
