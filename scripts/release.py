@@ -69,7 +69,7 @@ def main() -> None:
     replace("Cargo.toml", rf'^version = "{was}"', f'version = "{version}"', 1)
     crates = len(re.findall(r"^hazel-cms[a-z-]* = \{ path", cargo, re.M))
     replace("Cargo.toml", rf'(?<=", )version = "{was}"', f'version = "{version}"', crates)
-    replace("README.md", rf"(?<=^User-Agent: hazel-cms/){was}$", version, 1)
+    replace("docs/events.md", rf"(?<=^User-Agent: hazel-cms/){was}$", version, 1)
     replace("admin/specs/admin.json", rf'(?<="version": "){was}(?=")', version, 1)
     replace("admin/live/package.json", rf'(?<=^  "version": "){was}(?=",$)', version, 1)
     for spec in ["admin/specs/admin.json", "examples/site/specs/public.json", "examples/starter/specs/hazel.json"]:

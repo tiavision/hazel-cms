@@ -16,6 +16,19 @@ secrets. A small VPS or a container is enough.
   builds: `pip install ziglang cargo-zigbuild`, then
   `cargo zigbuild --release -p hazel-cms-server --target x86_64-unknown-linux-musl`.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `hazel-cms serve` | Runs the server. |
+| `hazel-cms openapi --public` / `--admin` | Prints a spec without starting the server, for sinter's template type checks. |
+| `hazel-cms openapi --admin-ui` | Prints the generic admin spec the admin UI is checked against (`{collection}` instead of one set of paths per model). |
+| `hazel-cms check-models` | Checks the model files and prints a summary. |
+| `hazel-cms api-key create --name ci --scope write:pages` | Creates an API key and prints it once. |
+| `hazel-cms export --out dir` | Writes published content as Markdown files with YAML front matter (see [Wiki](wiki.md)). |
+| `hazel-cms import --from dir` | Reads such files back in, or a folder of notes with `--collection pages`; `--publish`, `--dry-run` (see [Wiki](wiki.md)). |
+| `hazel-cms reindex` | Rebuilds the search index, the links table and the parsed Markdown from the entries. |
+
 ## Configure
 
 Settings come from an optional TOML file (`hazel-cms serve --config hazel-cms.toml`; every key is in
@@ -31,7 +44,7 @@ The settings a production server needs:
 | `cms.public_url` | The origin people use, e.g. `https://cms.example.com`. Needed for the OIDC login and absolute URLs in the specs. |
 | `cms.data_dir` | Where the database, media and `hazel-cms.key` live (`/data` in the image). |
 | `cms.models_dir` | Your model files (`/models` in the image: mount yours over it). |
-| `[[cms.auth.providers]]` and `cms.auth.bootstrap_admins` | Sign-in for people (see the README). Without a provider, only API keys reach the admin API. Never `local_sign_in`, which lets everyone in. |
+| `[[cms.auth.providers]]` and `cms.auth.bootstrap_admins` | Sign-in for people ([Sign-in, roles and API keys](auth.md)). Without a provider, only API keys reach the admin API. Never `local_sign_in`, which lets everyone in. |
 | `cms.secret_key` | Optional. The webhook secret key as base64, e.g. from a secret store (`HAZEL_CMS__SECRET_KEY`). Otherwise it is the file `hazel-cms.key` in the data directory. |
 | `cms.media.s3` | Optional. Media in S3 or an S3-compatible store instead of `data_dir/media`. |
 

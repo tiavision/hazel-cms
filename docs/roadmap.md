@@ -148,7 +148,7 @@ API with the caller's headers, which is what keeps permissions identical. `get_p
 as `entry:<id>~slug` (an id an agent can pass back to `get_page`) and lists what each points to,
 instead of rewriting them to site paths; drafts are read only when a tool is called with
 `drafts: true`. Resources cover published tree pages only. Later, tools that write drafts were added, off by
-default (`[cms.mcp] write_drafts`, see the README).
+default (`[cms.mcp] write_drafts`, see [MCP for AI agents](mcp.md)).
 
 ## M11: Localization
 
@@ -288,20 +288,19 @@ runs every 30 seconds (`Cms::publish_due()` for hosts without the background tas
 ## Spaces
 
 **Built**, at Tia's request: `spaces: true` keeps a collection in every person's personal space and in any
-number of shared ones, with owners, editors and viewers (README, "Personal collections and shared spaces").
+number of shared ones, with owners, editors and viewers ([Personal collections and shared spaces](spaces.md#personal-collections-and-shared-spaces)).
 Entries of a space are stored under `<collection>~<scope>`, as those of personal collections were before:
 the scope is a person's id, or a random one for a shared space, which no API shows.
 
 Two rules, decided by Tia: reading shows the published copy to everyone, and only editing shows the draft; and what
-is published is for the people of the space or, page by page, for everyone (`x-cms-share-url`, README, "Public
-pages"). An app that does not want to bother people with publishing does it for them.
+is published is for the people of the space or, page by page, for everyone (`x-cms-share-url`, [Public pages](spaces.md#public-pages)). An app that does not want to bother people with publishing does it for them.
 
 Left for later: public spaces, public links that expire or can be replaced, publishing a page with those below it, links between spaces, moving pages to another space (exporting and
 importing copies them), webhooks for spaces, invitation links.
 
 ## Trash
 
-**Built**: a deleted entry goes to the trash with its history and can be restored as a draft (README, "Trash"). Trashed
+**Built**: a deleted entry goes to the trash with its history and can be restored as a draft ([Trash](editing.md#trash)). Trashed
 entries are in tables of their own, so nothing that reads entries has to leave them out.
 
 Left for later: choosing another parent when restoring in the admin (the API takes `parent_id`), deleting a page together with its
@@ -309,15 +308,13 @@ subpages, emptying the trash at once, a trash for files.
 
 ## Old addresses
 
-**Built**, at Tia's request: `by-path` and `by-slug` find an entry at the addresses it was published at before (README, "Old
-addresses"). The CMS keeps the addresses, since only it knows them; the redirect is the site's, which knows its URLs. The API does
+**Built**, at Tia's request: `by-path` and `by-slug` find an entry at the addresses it was published at before ([Old addresses](api.md#old-addresses)). The CMS keeps the addresses, since only it knows them; the redirect is the site's, which knows its URLs. The API does
 not answer with a redirect of its own: hosts call the router in-process, where nothing follows one. Redirects from and to any
 URL are not a job for the CMS.
 
 ## Page templates
 
-**Built**: the pages below the one a model names (`x-cms-templates`) are offered as templates for a new page (README,
-"Wiki"). They are ordinary pages, so history, files, links and changes of the model reach them like any other, and the server
+**Built**: the pages below the one a model names (`x-cms-templates`) are offered as templates for a new page ([Wiki](wiki.md)). They are ordinary pages, so history, files, links and changes of the model reach them like any other, and the server
 needs nothing new. Left for later: a template with the pages below it, templates for collections that are not trees.
 
 ## Live collaboration
@@ -331,7 +328,7 @@ value, so two people who both change it are asked which one to keep.
 
 ## Comments
 
-Asked for by Tia. **Step 1, built**: threads on entries and their fields (README, "Comments").
+Asked for by Tia. **Step 1, built**: threads on entries and their fields ([Comments](editing.md#comments)).
 **Step 2, built**: mentions and notifications, which a host app can show as its own.
 
 Next, each on its own: comments on a passage of a text;
