@@ -14,7 +14,9 @@ Is something missing that you need? [Open an issue](https://github.com/tiavision
 
 ## Later
 
-- **Live editing and comments on a passage inside [content blocks](content-models.md).** Today, two people who both change one are asked which version to keep.
+- **Content blocks as live as the rest.** [Live editing](editing.md#editing-together) and [comments on a passage](editing.md#comments-on-a-passage)
+  work in all other text already, but not yet inside [content blocks](content-models.md): there, two people who both change them are asked
+  which version to keep.
 - **Content blocks and page types on the Content types page** of the admin. Today they are changed through the API or in files.
 - **Spaces:** public spaces, invitation links, public links that expire, links between spaces, webhooks for spaces.
 - **Trash:** deleting a page together with its subpages, emptying the trash at once, a trash for files.
