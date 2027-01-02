@@ -1,0 +1,26 @@
+<!-- What every page shares: the head, the header and the footer. A page's content goes where <slot> is. -->
+<!doctype html>
+<html lang="en" data-sn-props="{ title?: string | null }">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title data-sn-text="title ? title + ' · My site' : 'My site'">My site</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <div data-tm-layout="center" data-tm-gap="xl" data-tm-pad="lg" style="--tm-measure: 41rem">
+    <header data-tm-layout="row" data-tm-justify="between" data-tm-align="center">
+      <a href="/"><strong>My site</strong></a>
+      <nav aria-label="Main" data-tm-layout="row" data-tm-gap="md">
+        <a href="/">Posts</a>
+      </nav>
+    </header>
+    <main data-tm-layout="stack" data-tm-gap="lg">
+      <slot></slot>
+    </main>
+    <footer data-tm-caption>Made with hazel and sinter</footer>
+  </div>
+</body>
+</html>

@@ -24,6 +24,9 @@ For Rust hosts:
 - **Comments on entries and their fields**, in threads that can be resolved, in the admin and the admin API. They are never public.
   [More](https://github.com/tiavision/hazel-cms#comments).
 - A search no longer fails when it finds a single word of more than about 160 characters, such as a long address or encoded data.
+- **A starter for websites with sinter**: [examples/starter](https://github.com/tiavision/hazel-cms/tree/main/examples/starter) is a small
+  site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a
+  content type clicked together in the admin to a page that is checked against its fields.
 
 ## 0.11.0
 

@@ -1,0 +1,24 @@
+<!-- The start page: all posts, newest first. -->
+<site-layout data-sn-path="/">
+  <!-- hazel's list of published posts. Its fields are the ones of the content type "Posts" in the admin. -->
+  <sn-resource name="posts" src="/api/v1/posts?sort=-date&fields=title,date,summary,cover" select="items" key="id"></sn-resource>
+
+  <!-- When someone publishes, changes or removes a post, the list follows. -->
+  <sn-sync src="/api/v1/events?collections=posts" heartbeat="30s">
+    <sn-event name="content" resource="posts" op="refresh"></sn-event>
+    <sn-event name="reset" resource="posts" op="refresh"></sn-event>
+  </sn-sync>
+
+  <h1>Posts</h1>
+  <template data-sn-for="p in posts">
+    <article data-tm-layout="stack" data-tm-gap="sm">
+      <template data-sn-if="p.data.cover"><img class="cover" alt="" data-sn-attr="{ src: media(p.data.cover) }"></template>
+      <h2><a data-tm-stretch data-sn-href="/posts/{p.slug}" data-sn-text="p.data.title"></a></h2>
+      <small data-tm-muted data-sn-text="date(p.data.date)"></small>
+      <template data-sn-if="p.data.summary"><p data-sn-text="p.data.summary"></p></template>
+    </article>
+  </template>
+  <template data-sn-else>
+    <p data-tm-muted>Nothing is published yet. <a href="/admin/">Write the first post</a></p>
+  </template>
+</site-layout>
