@@ -888,6 +888,11 @@ fn view_params(models: &Models, m: &Model, public: bool) -> Vec<Value> {
     params
 }
 
+/// On every route that saves a draft.
+fn publish_param() -> Value {
+    json!({ "name": "publish", "in": "query", "description": "`true` also publishes what is saved, for those who may publish. If that is refused, nothing is saved.", "schema": { "type": "string", "enum": ["true", "false"] } })
+}
+
 fn force_param() -> Value {
     json!({ "name": "force", "in": "query", "description": "`true` deletes even when other entries link here.", "schema": { "type": "string", "enum": ["true", "false"] } })
 }
@@ -1503,7 +1508,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
                 "operationId": format!("put{t}"),
                 "summary": format!("Save the {} draft", m.label),
                 "tags": tags,
-                "parameters": [param_ref("IfMatch")],
+                "parameters": [param_ref("IfMatch"), publish_param()],
                 "requestBody": body(schema_ref(&format!("{t}Put"))),
                 "responses": {
                     "200": ok_json("Saved", entry.clone(), true),
@@ -1557,6 +1562,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             "operationId": format!("create{t}"),
             "summary": format!("Create a draft in {}", m.label),
             "tags": tags,
+            "parameters": [publish_param()],
             "requestBody": body(schema_ref(&format!("{t}Create"))),
             "responses": {
                 "201": created,
@@ -1582,7 +1588,7 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             "summary": format!("Save changes to a draft in {}", m.label),
             "description": "Each field in `data` replaces the stored one; `null` removes it.",
             "tags": tags,
-            "parameters": [param_ref("IfMatch")],
+            "parameters": [param_ref("IfMatch"), publish_param()],
             "requestBody": body(schema_ref(&format!("{t}Patch"))),
             "responses": {
                 "200": ok_json("Saved", entry.clone(), true),
@@ -2411,6 +2417,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         "operationId": "createEntry",
         "summary": "Create a draft",
         "tags": tags,
+        "parameters": [publish_param()],
         "requestBody": body(schema_ref("EntryCreate")),
         "responses": {
             "201": ok_json("Created", entry_ref.clone(), true),
@@ -2429,7 +2436,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
     });
     paths[item]["patch"] = json!({
         "operationId": "updateEntry", "summary": "Save changes to a draft", "tags": tags,
-        "parameters": [param_ref("IfMatch")],
+        "parameters": [param_ref("IfMatch"), publish_param()],
         "requestBody": body(schema_ref("EntryPatch")),
         "responses": write(ok_json("Saved", entry_ref.clone(), true)),
     });
@@ -2511,7 +2518,7 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
     put["201"] = ok_json("Created", entry_ref.clone(), true);
     paths[single]["put"] = json!({
         "operationId": "putSingleton", "summary": "Save a singleton's draft", "tags": tags,
-        "parameters": [param_ref("IfMatch")],
+        "parameters": [param_ref("IfMatch"), publish_param()],
         "requestBody": body(schema_ref("SingletonPut")),
         "responses": put,
     });

@@ -63,6 +63,7 @@ async fn save(store: &SqliteStore, collection: &str, id: &str, locale: &str, dat
             by: "ann".into(),
             at: hazel_cms_core::time::now(),
             revision: RevisionMeta::default(),
+            publish: None,
         })
         .await
         .unwrap();

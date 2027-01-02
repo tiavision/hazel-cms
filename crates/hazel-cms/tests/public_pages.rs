@@ -465,16 +465,15 @@ async fn a_file_is_opened_only_from_its_own_space() {
     // A file of the shared library is not opened by it: publishing a public page says so.
     let internal = f.upload("/admin/api/media", "internal.png", &EVE).await;
     let body = format!("![x](/media/{internal}/internal.png)");
-    let saved = f
-        .act(
-            Method::PATCH,
-            "home",
-            &page,
-            "",
-            Some(json!({ "data": { "body": body } })),
-        )
+    let change = Some(json!({ "data": { "body": body } }));
+    let refused = f
+        .act(Method::PATCH, "home", &page, "?publish=true", change.clone())
         .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+    assert_eq!(refused.body["errors"][0]["path"], "/data/body");
+    let saved = f.act(Method::PATCH, "home", &page, "", change).await;
     assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.body["rev"], 2, "the refused one saved nothing");
     let refused = f.act(Method::POST, "home", &page, "/publish", None).await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(refused.body["errors"][0]["path"], "/data/body");

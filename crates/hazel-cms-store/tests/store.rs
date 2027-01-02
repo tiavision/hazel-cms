@@ -23,6 +23,7 @@ fn new_entry(collection: &str, slug: &str, data: Value, tree: bool, parent: Opti
         at: hazel_cms_core::time::now(),
         revision: RevisionMeta::default(),
         derived: Default::default(),
+        publish: None,
     }
 }
 
@@ -55,6 +56,7 @@ fn update(e: &hazel_cms_core::Entry, data: Value, slug: &str, parent: Option<Opt
         at: hazel_cms_core::time::now(),
         revision: RevisionMeta::default(),
         derived: Default::default(),
+        publish: None,
     }
 }
 
@@ -491,6 +493,7 @@ async fn singletons(store: &dyn Store) {
         at: hazel_cms_core::time::now(),
         revision: RevisionMeta::default(),
         derived: Default::default(),
+        publish: None,
     };
     let (e, created) = store
         .put_singleton(put(json!({"site_title": "A"}), None))

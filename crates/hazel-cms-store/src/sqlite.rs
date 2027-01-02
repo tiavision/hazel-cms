@@ -428,13 +428,14 @@ impl SqliteStore {
         collection: &str,
         row_id: &str,
         revision: &RevisionMeta,
-        derived: &Derived,
+        derived: Derived,
+        publish: Option<PublishWith>,
     ) -> Result<Entry> {
         let entry = fetch_one_entry(&mut tx, collection, row_id)
             .await?
             .ok_or(StoreError::NotFound)?;
         record_revision(&mut tx, &entry, revision).await?;
-        write_derived(&mut tx, &entry, "draft", derived).await?;
+        write_derived(&mut tx, &entry, "draft", &derived).await?;
         let seq = record_event(
             &mut tx,
             NewEvent {
@@ -452,6 +453,7 @@ impl SqliteStore {
             },
         )
         .await?;
+        let (entry, seq) = publish_saved(&mut tx, entry, seq, derived, publish).await?;
         tx.commit().await?;
         self.committed(seq);
         Ok(entry)
@@ -719,6 +721,143 @@ async fn write_shared(
         .await?;
     }
     Ok(())
+}
+
+/// Copies a draft to the published copy. Returns the entry and the last event.
+async fn publish_draft(conn: &mut SqliteConnection, p: &Publish) -> Result<(Entry, i64)> {
+    let (collection, id, expected_rev, by, at) = (
+        p.collection.as_str(),
+        p.id.as_str(),
+        p.expected_rev,
+        p.by.as_str(),
+        p.at.as_str(),
+    );
+    let current = fetch_variant(&mut *conn, collection, id, &p.locale)
+        .await?
+        .ok_or(StoreError::NotFound)?;
+    let row = current.row_id.clone();
+    if current.rev != expected_rev {
+        return Err(StoreError::Conflict(Box::new(current)));
+    }
+    let tree = current.path.is_some();
+    if let (true, Some(parent)) = (tree, &current.parent_id) {
+        crate::sqlite_tree::check_not_published_below(&mut *conn, collection, &current.locale, id, parent).await?;
+    }
+    // A tree page's public path: under its parent's public path (its draft path while the
+    // parent was never published).
+    let published_path = match (&current.path, &current.slug) {
+        (Some(_), Some(slug)) => {
+            let parent = match &current.parent_id {
+                Some(p) => {
+                    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+                        "SELECT published_path, path FROM hazel_entries WHERE +collection = ? AND entry_id = ? \
+                         AND locale = ?",
+                    )
+                    .bind(collection)
+                    .bind(p)
+                    .bind(&current.locale)
+                    .fetch_optional(&mut *conn)
+                    .await?;
+                    match row {
+                        Some((pp, path)) => Some(
+                            pp.or(path)
+                                .ok_or(StoreError::Corrupt(format!("tree entry {p} has no path")))?,
+                        ),
+                        // A parent without this language: the draft path's (other languages' slugs).
+                        None => current
+                            .path
+                            .as_deref()
+                            .and_then(|own| own.rsplit_once('/'))
+                            .map(|(dir, _)| dir.to_owned()),
+                    }
+                }
+                None => None,
+            };
+            Some(join_path(parent.as_deref(), slug))
+        }
+        _ => None,
+    };
+    let moves = if tree {
+        current.published_path != published_path
+    } else {
+        current.published_slug != current.slug
+    };
+    if moves {
+        crate::sqlite_addresses::remember(&mut *conn, &current).await?;
+    }
+    sqlx::query(
+        "UPDATE hazel_entries SET published = data, published_rev = rev, status = 'published', \
+         published_at = ?, updated_by = ?, published_slug = slug, published_parent_id = parent_id, \
+         published_path = ?, published_md = ?, published_page_type = page_type, publish_at = NULL, \
+         schedule_failed = NULL WHERE id = ?",
+    )
+    .bind(at)
+    .bind(by)
+    .bind(&published_path)
+    .bind(&p.md)
+    .bind(&row)
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| map_unique(e, tree))?;
+    if let Some(path) = &published_path {
+        crate::sqlite_tree::lead_published(&mut *conn, collection, &current.locale, id, path, moves).await?;
+    }
+    sqlx::query("UPDATE hazel_revisions SET published = 1 WHERE entry_id = ? AND rev = ?")
+        .bind(&row)
+        .bind(current.rev)
+        .execute(&mut *conn)
+        .await?;
+    let entry = fetch_one_entry(&mut *conn, collection, &row)
+        .await?
+        .ok_or(StoreError::NotFound)?;
+    write_derived(&mut *conn, &entry, "published", &p.derived).await?;
+    let seq = record_event(
+        &mut *conn,
+        NewEvent {
+            op: "publish",
+            collection,
+            entry_id: id,
+            row_id: &row,
+            locale: &entry.locale,
+            rev: Some(current.rev),
+            path: published_path.as_deref(),
+            old_path: current
+                .published_path
+                .as_deref()
+                .filter(|old| Some(*old) != published_path.as_deref()),
+            by,
+            at,
+            public: true,
+        },
+    )
+    .await?;
+    let shared = publish_shared(&mut *conn, &entry, &p.shared, by, at).await?;
+    Ok((entry, shared.unwrap_or(seq)))
+}
+
+/// Publishes what was just saved, when the save asks for it. `seq` is the save's event.
+async fn publish_saved(
+    conn: &mut SqliteConnection,
+    entry: Entry,
+    seq: i64,
+    derived: Derived,
+    with: Option<PublishWith>,
+) -> Result<(Entry, i64)> {
+    let Some(with) = with else {
+        return Ok((entry, seq));
+    };
+    let p = Publish {
+        collection: entry.collection,
+        id: entry.id,
+        locale: entry.locale,
+        expected_rev: entry.rev,
+        by: entry.updated_by,
+        at: entry.updated_at,
+        derived,
+        md: with.md,
+        shared: with.shared,
+    };
+    publish_draft(conn, &p).await
 }
 
 /// Puts shared field values online in the entry's other published language variants, after `e` was
@@ -1422,7 +1561,7 @@ impl Store for SqliteStore {
             &self.default_locale(),
         )
         .await?;
-        self.finish_new(tx, &new.collection, &row_id, &new.revision, &new.derived)
+        self.finish_new(tx, &new.collection, &row_id, &new.revision, new.derived, new.publish)
             .await
     }
 
@@ -1647,6 +1786,7 @@ impl Store for SqliteStore {
             },
         )
         .await?;
+        let (entry, seq) = publish_saved(&mut tx, entry, seq, u.derived, u.publish).await?;
         tx.commit().await?;
         self.committed(seq);
         Ok(entry)
@@ -1737,6 +1877,7 @@ impl Store for SqliteStore {
             },
         )
         .await?;
+        let (entry, seq) = publish_saved(&mut tx, entry, seq, put.derived, put.publish).await?;
         tx.commit().await?;
         self.committed(seq);
         Ok((entry, created))
@@ -1893,7 +2034,7 @@ impl Store for SqliteStore {
         )
         .await?;
         crate::sqlite_trash::take(&mut tx, &item.id, &row_id, &r.collection, &r.at).await?;
-        self.finish_new(tx, &r.collection, &row_id, &r.revision, &r.derived)
+        self.finish_new(tx, &r.collection, &row_id, &r.revision, r.derived, None)
             .await
     }
 
@@ -1917,116 +2058,10 @@ impl Store for SqliteStore {
     }
 
     async fn publish(&self, p: Publish) -> Result<Entry> {
-        let (collection, id, expected_rev, by, at) = (
-            p.collection.as_str(),
-            p.id.as_str(),
-            p.expected_rev,
-            p.by.as_str(),
-            p.at.as_str(),
-        );
         let mut tx = self.begin_write().await?;
-        let current = fetch_variant(&mut tx, collection, id, &p.locale)
-            .await?
-            .ok_or(StoreError::NotFound)?;
-        let row = current.row_id.clone();
-        if current.rev != expected_rev {
-            return Err(StoreError::Conflict(Box::new(current)));
-        }
-        let tree = current.path.is_some();
-        if let (true, Some(parent)) = (tree, &current.parent_id) {
-            crate::sqlite_tree::check_not_published_below(&mut tx, collection, &current.locale, id, parent).await?;
-        }
-        // A tree page's public path: under its parent's public path (its draft path while the
-        // parent was never published).
-        let published_path = match (&current.path, &current.slug) {
-            (Some(_), Some(slug)) => {
-                let parent = match &current.parent_id {
-                    Some(p) => {
-                        let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-                            "SELECT published_path, path FROM hazel_entries WHERE +collection = ? AND entry_id = ? \
-                             AND locale = ?",
-                        )
-                        .bind(collection)
-                        .bind(p)
-                        .bind(&current.locale)
-                        .fetch_optional(&mut *tx)
-                        .await?;
-                        match row {
-                            Some((pp, path)) => Some(
-                                pp.or(path)
-                                    .ok_or(StoreError::Corrupt(format!("tree entry {p} has no path")))?,
-                            ),
-                            // A parent without this language: the draft path's (other languages' slugs).
-                            None => current
-                                .path
-                                .as_deref()
-                                .and_then(|own| own.rsplit_once('/'))
-                                .map(|(dir, _)| dir.to_owned()),
-                        }
-                    }
-                    None => None,
-                };
-                Some(join_path(parent.as_deref(), slug))
-            }
-            _ => None,
-        };
-        let moves = if tree {
-            current.published_path != published_path
-        } else {
-            current.published_slug != current.slug
-        };
-        if moves {
-            crate::sqlite_addresses::remember(&mut tx, &current).await?;
-        }
-        sqlx::query(
-            "UPDATE hazel_entries SET published = data, published_rev = rev, status = 'published', \
-             published_at = ?, updated_by = ?, published_slug = slug, published_parent_id = parent_id, \
-             published_path = ?, published_md = ?, published_page_type = page_type, publish_at = NULL, \
-             schedule_failed = NULL WHERE id = ?",
-        )
-        .bind(at)
-        .bind(by)
-        .bind(&published_path)
-        .bind(&p.md)
-        .bind(&row)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| map_unique(e, tree))?;
-        if let Some(path) = &published_path {
-            crate::sqlite_tree::lead_published(&mut tx, collection, &current.locale, id, path, moves).await?;
-        }
-        sqlx::query("UPDATE hazel_revisions SET published = 1 WHERE entry_id = ? AND rev = ?")
-            .bind(&row)
-            .bind(current.rev)
-            .execute(&mut *tx)
-            .await?;
-        let entry = fetch_one_entry(&mut tx, collection, &row)
-            .await?
-            .ok_or(StoreError::NotFound)?;
-        write_derived(&mut tx, &entry, "published", &p.derived).await?;
-        let seq = record_event(
-            &mut tx,
-            NewEvent {
-                op: "publish",
-                collection,
-                entry_id: id,
-                row_id: &row,
-                locale: &entry.locale,
-                rev: Some(current.rev),
-                path: published_path.as_deref(),
-                old_path: current
-                    .published_path
-                    .as_deref()
-                    .filter(|old| Some(*old) != published_path.as_deref()),
-                by,
-                at,
-                public: true,
-            },
-        )
-        .await?;
-        let shared = publish_shared(&mut tx, &entry, &p.shared, by, at).await?;
+        let (entry, seq) = publish_draft(&mut tx, &p).await?;
         tx.commit().await?;
-        self.committed(shared.unwrap_or(seq));
+        self.committed(seq);
         Ok(entry)
     }
 

@@ -628,12 +628,16 @@ pub async fn create_entry(
     access: Access,
     Path(name): Path<String>,
     lp: LocaleParams,
+    AndPublish(and_publish): AndPublish,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
     let api = collection_api(&state, &access, &name)?;
     let m = &api.model;
     access.require(Action::Create { collection: &m.name })?;
+    if and_publish {
+        access.require(Action::Publish { collection: &m.name })?;
+    }
     let locale = lp.resolve(&state, m)?;
     let mut body = json_body(&headers, &bytes)?;
     let errors = api.create.errors(&body, "");
@@ -652,6 +656,7 @@ pub async fn create_entry(
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
     crate::media::check_media_reach(&state, &access, &data).await?;
+    let publish = publish_with(&state, m, &data, and_publish, false).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &locale, &data);
     let id = hazel_cms_core::entry::new_id();
     let e = state
@@ -669,12 +674,14 @@ pub async fn create_entry(
             at: hazel_cms_core::time::now(),
             revision: state.revision_meta(m, &access, message),
             derived,
+            publish,
         })
         .await
         .map_err(|e| store_error(m, e))?;
     state
         .audit(&access.id, "entry.create", Some(&m.name), Some(&e.id), None)
         .await;
+    audit_published_too(&state, m, &e, and_publish, &access.id).await;
     let location = state.url(&format!("{}/{id}", crate::spaces::entries_path(m)));
     entry_response(&state, StatusCode::CREATED, m, &e, Some(location)).await
 }
@@ -858,6 +865,7 @@ pub async fn translate_entry(
             at: hazel_cms_core::time::now(),
             revision: state.revision_meta(m, &access, Some(format!("Translated from {}", source.locale))),
             derived,
+            publish: None,
         })
         .await
         .map_err(|e| match e {
@@ -888,6 +896,7 @@ pub async fn update_entry(
     access: Access,
     Path((name, id)): Path<(String, String)>,
     lp: LocaleParams,
+    AndPublish(and_publish): AndPublish,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
@@ -906,6 +915,9 @@ pub async fn update_entry(
         collection: &m.name,
         owner: &current.created_by,
     })?;
+    if and_publish {
+        access.require(Action::Publish { collection: &m.name })?;
+    }
     crate::spaces::require_revision(m, expected)?;
     if let Some(rev) = expected
         && rev != current.rev
@@ -929,6 +941,7 @@ pub async fn update_entry(
         page_type,
         message,
         also_by: Vec::new(),
+        publish: and_publish,
     };
     let e = save_draft(&state, &access, m, &current, save).await?;
     entry_response(&state, StatusCode::OK, m, &e, None).await
@@ -945,6 +958,8 @@ pub(crate) struct Save {
     pub message: Option<String>,
     /// Who else typed it (live editing).
     pub also_by: Vec<String>,
+    /// Publishes it, too. The caller has checked that `access` may.
+    pub publish: bool,
 }
 
 /// Checks and saves a draft as a new revision of `current`, which must be as it is stored. The caller has checked that
@@ -962,6 +977,7 @@ pub(crate) async fn save_draft(
         page_type,
         message,
         also_by,
+        publish: and_publish,
     } = save;
     let old_type = m.type_or_default(current.page_type.as_deref());
     let page_type = page_type.or_else(|| old_type.clone());
@@ -983,6 +999,7 @@ pub(crate) async fn save_draft(
     crate::media::check_media_fields(state, m, &data).await?;
     crate::wiki::prepare_save(state, Some(access), m, &current.locale, &mut data).await?;
     crate::media::check_media_reach(state, access, &data).await?;
+    let publish = publish_with(state, m, &data, and_publish, current.is_public).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &current.locale, &data);
     let shared = shared_fields(state, m, &data);
     let moved = parent_id.as_ref().is_some_and(|p| *p != current.parent_id);
@@ -1013,6 +1030,7 @@ pub(crate) async fn save_draft(
                 ..state.revision_meta(m, access, message)
             },
             derived,
+            publish,
         })
         .await
         .map_err(|e| store_error(m, e))?;
@@ -1025,6 +1043,7 @@ pub(crate) async fn save_draft(
             Some(json!({ "rev": e.rev })),
         )
         .await;
+    audit_published_too(state, m, &e, and_publish, &access.id).await;
     Ok(e)
 }
 
@@ -1121,6 +1140,53 @@ pub async fn delete_entry(
             .await;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `?publish=true` on a save: publishes it, too.
+pub struct AndPublish(bool);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for AndPublish {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut http::request::Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let pairs: Vec<(String, String)> = serde_urlencoded::from_str(parts.uri.query().unwrap_or(""))
+            .map_err(|_| ApiError::bad_request("malformed query string"))?;
+        match pairs.iter().find(|(k, _)| k == "publish").map(|(_, v)| v.as_str()) {
+            None | Some("false") => Ok(Self(false)),
+            Some("true") => Ok(Self(true)),
+            Some(_) => Err(ApiError::bad_request("`publish` is `true` or `false`")),
+        }
+    }
+}
+
+/// Checks what [`publish_now`] checks, before anything is saved, and gives the save what it needs to publish.
+/// `None` unless it is asked to.
+async fn publish_with(
+    state: &AppState,
+    m: &Model,
+    data: &Map<String, Value>,
+    and_publish: bool,
+    is_public: bool,
+) -> Result<Option<hazel_cms_store::PublishWith>, ApiError> {
+    if !and_publish {
+        return Ok(None);
+    }
+    check(m, data)?;
+    if is_public {
+        crate::media::check_shared_files_are_public(state, m, data).await?;
+    }
+    Ok(Some(hazel_cms_store::PublishWith {
+        md: crate::wiki::md_trees(m, data),
+        shared: shared_fields(state, m, data),
+    }))
+}
+
+/// Records the publish of a save that published, too.
+async fn audit_published_too(state: &AppState, m: &Model, e: &Entry, and_publish: bool, by: &str) {
+    if and_publish {
+        let details = json!({ "rev": e.rev, "locale": e.locale });
+        audit_published(state, "entry.publish", m, &e.id, e.is_public, by, Some(details)).await;
+    }
 }
 
 async fn publish(state: &AppState, m: &Model, e: Entry, expected: Option<i64>, by: &str) -> Result<Response, ApiError> {
@@ -1360,12 +1426,16 @@ pub async fn put_singleton(
     access: Access,
     Path(name): Path<String>,
     lp: LocaleParams,
+    AndPublish(and_publish): AndPublish,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, ApiError> {
     let api = singleton_api(&state, &name)?;
     let m = &api.model;
     access.require(Action::EditSingleton { collection: &m.name })?;
+    if and_publish {
+        access.require(Action::Publish { collection: &m.name })?;
+    }
     let locale = lp.resolve(&state, m)?;
     let expected = if_match(&headers)?;
     let mut body = json_body(&headers, &bytes)?;
@@ -1379,6 +1449,7 @@ pub async fn put_singleton(
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
     crate::media::check_media_reach(&state, &access, &data).await?;
+    let publish = publish_with(&state, m, &data, and_publish, false).await?;
     let derived = crate::wiki::derive(state.search_mode(), m, &locale, &data);
     let shared = shared_fields(&state, m, &data);
     check_singleton_reach(&state, &access, m, &locale, &shared).await?;
@@ -1394,6 +1465,7 @@ pub async fn put_singleton(
             at: hazel_cms_core::time::now(),
             revision: state.revision_meta(m, &access, message),
             derived,
+            publish,
         })
         .await
         .map_err(|e| store_error(m, e))?;
@@ -1406,6 +1478,7 @@ pub async fn put_singleton(
             Some(json!({ "rev": e.rev })),
         )
         .await;
+    audit_published_too(&state, m, &e, and_publish, &access.id).await;
     entry_response(
         &state,
         if created { StatusCode::CREATED } else { StatusCode::OK },

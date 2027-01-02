@@ -1513,6 +1513,7 @@ async fn write_entry(
                     at: now,
                     revision,
                     derived,
+                    publish: None,
                 })
                 .await
                 .map_err(|err| describe(&crate::admin::store_error(m, err)))?;
@@ -1540,6 +1541,7 @@ async fn write_entry(
                     at: now,
                     revision,
                     derived,
+                    publish: None,
                 })
                 .await
                 .map_err(|err| describe(&crate::admin::store_error(m, err)))?;
@@ -1558,6 +1560,7 @@ async fn write_entry(
                     at: now,
                     revision,
                     derived,
+                    publish: None,
                 })
                 .await
                 .map_err(|err| describe(&crate::admin::store_error(m, err)))?;
@@ -1579,6 +1582,7 @@ async fn write_entry(
                     at: now,
                     revision,
                     derived,
+                    publish: None,
                 })
                 .await
                 .map_err(|err| describe(&crate::admin::store_error(m, err)))?;

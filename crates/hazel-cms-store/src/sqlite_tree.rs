@@ -597,6 +597,7 @@ mod tests {
                         at,
                         revision: Default::default(),
                         derived: Default::default(),
+                        publish: None,
                     };
                     let ok = store.create_entry(new).await.is_ok();
                     if ok {
@@ -622,6 +623,7 @@ mod tests {
                         at,
                         revision: Default::default(),
                         derived: Default::default(),
+                        publish: None,
                     };
                     store.update_entry(update).await.is_ok()
                 }

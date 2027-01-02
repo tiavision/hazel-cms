@@ -75,6 +75,8 @@ pub struct NewEntry {
     pub at: String,
     pub revision: RevisionMeta,
     pub derived: Derived,
+    /// Publishes it in the same transaction, with what `derived` says: both happen, or neither.
+    pub publish: Option<PublishWith>,
 }
 
 /// A save of an existing entry.
@@ -104,6 +106,8 @@ pub struct EntryUpdate {
     pub at: String,
     pub revision: RevisionMeta,
     pub derived: Derived,
+    /// Publishes it in the same transaction, with what `derived` says: both happen, or neither.
+    pub publish: Option<PublishWith>,
 }
 
 /// Another language version's draft after its page changed type.
@@ -172,6 +176,8 @@ pub struct SingletonPut {
     pub at: String,
     pub revision: RevisionMeta,
     pub derived: Derived,
+    /// Publishes it in the same transaction, with what `derived` says: both happen, or neither.
+    pub publish: Option<PublishWith>,
 }
 
 /// How to find one entry.
@@ -978,6 +984,15 @@ pub struct Publish {
     pub md: Option<String>,
     /// Localized models: shared fields to put online in the entry's other published language
     /// variants, in the same transaction.
+    pub shared: SharedFields,
+}
+
+/// What publishing needs besides the save that it goes with.
+#[derive(Debug, Clone, Default)]
+pub struct PublishWith {
+    /// See [`Publish::md`].
+    pub md: Option<String>,
+    /// See [`Publish::shared`].
     pub shared: SharedFields,
 }
 

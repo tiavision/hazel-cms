@@ -236,6 +236,7 @@ pub async fn restore_entry_revision(
             at: hazel_cms_core::time::now(),
             revision: state.revision_meta(m, &access, Some(format!("Restored revision {rev}"))),
             derived,
+            publish: None,
         })
         .await
         .map_err(|e| store_error(m, e))?;
@@ -319,6 +320,7 @@ pub async fn restore_singleton_revision(
             at: hazel_cms_core::time::now(),
             revision: state.revision_meta(m, &access, Some(format!("Restored revision {rev}"))),
             derived,
+            publish: None,
         })
         .await
         .map_err(|e| store_error(m, e))?;
