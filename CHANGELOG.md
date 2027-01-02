@@ -21,6 +21,7 @@ For Rust hosts:
 - `AuthConfig` has the new field `local_sign_in`. An app with an `Identity` of its own leaves it off.
 - `this-computer` is no longer free as the id of a provider.
 - `ListQuery` has the new field `content`. `Content::Whole` returns entries as before.
+- `SearchHit` has the new fields `slug`, `path` and `status`.
 
 ### New and fixed
 
@@ -38,6 +39,7 @@ For Rust hosts:
   What is stored stays the same.
 - **Lists are faster**: they read only what they show, not also the draft, the parsed Markdown and fields that `fields` leaves out. A list of 20
   pages with three fields takes about half the time.
+- **Search is a bit faster**: it no longer reads the pages it finds in full, which saves about a sixth of the time.
 
 ## 0.11.0
 

@@ -137,6 +137,9 @@ struct HitRow {
     lead: String,
     body: String,
     rank: f64,
+    slug: Option<String>,
+    path: Option<String>,
+    status: String,
 }
 
 /// The words of a part, in its collections only.
@@ -213,23 +216,32 @@ pub(crate) async fn search(pool: &SqlitePool, q: &SearchQuery) -> Result<Vec<Sea
         .push_bind(i64::from(q.limit))
         .push(" OFFSET ")
         .push_bind(i64::from(q.offset));
-    qb.push(
-        ") SELECT h.entry_id, h.locale, h.collection, s.title, s.lead, s.body, h.rank \
-         FROM hits h CROSS JOIN hazel_search s ON s.rowid = h.id ORDER BY h.rank, h.entry_id",
-    );
+    let (slug, path) = match q.state {
+        "published" => ("published_slug", "published_path"),
+        _ => ("slug", "path"),
+    };
+    qb.push(format!(
+        ") SELECT h.entry_id, h.locale, h.collection, s.title, s.lead, s.body, h.rank, e.{slug} AS slug, e.{path} AS path, \
+         e.status FROM hits h CROSS JOIN hazel_search s ON s.rowid = h.id \
+         CROSS JOIN hazel_entries e ON e.entry_id = h.entry_id AND e.locale = h.locale ORDER BY h.rank, h.entry_id",
+    ));
     let rows: Vec<HitRow> = qb.build_query_as().fetch_all(pool).await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| SearchHit {
-            entry_id: r.entry_id,
-            locale: r.locale,
-            collection: r.collection,
-            title: r.title,
-            lead: r.lead,
-            body: r.body,
-            rank: r.rank,
+    rows.into_iter()
+        .map(|r| {
+            Ok(SearchHit {
+                status: r.status.parse().map_err(StoreError::Corrupt)?,
+                entry_id: r.entry_id,
+                locale: r.locale,
+                collection: r.collection,
+                title: r.title,
+                lead: r.lead,
+                body: r.body,
+                rank: r.rank,
+                slug: r.slug,
+                path: r.path,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Links to `target_id` (an entry id) from other entries; with `locale`, only from variants in

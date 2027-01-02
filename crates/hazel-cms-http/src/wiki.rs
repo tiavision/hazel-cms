@@ -1205,15 +1205,12 @@ fn search_parts(mode: SearchMode, q: &str, locale: &str, models: &[Arc<Model>]) 
     parts
 }
 
-/// The entries of hits, by id and language: with `fallback`, a page of them can mix languages.
-type Found = HashMap<(String, String), Entry>;
-
 async fn run_search(
     state: &AppState,
     p: &SearchParams,
     models: &[Arc<Model>],
     published: bool,
-) -> Result<(Vec<hazel_cms_store::SearchHit>, Option<String>, Found), ApiError> {
+) -> Result<(Vec<hazel_cms_store::SearchHit>, Option<String>), ApiError> {
     let mode = state.search_mode();
     // One language (and entries in no language): the default unless asked.
     let locale = match &p.locale {
@@ -1236,7 +1233,7 @@ async fn run_search(
         }
     });
     if parts.is_empty() && fallback.as_ref().is_none_or(|f| f.parts.is_empty()) {
-        return Ok((vec![], None, Found::new()));
+        return Ok((vec![], None));
     }
     let mut hits = state
         .store()
@@ -1251,17 +1248,7 @@ async fn run_search(
         .await?;
     let next = (hits.len() > p.limit as usize).then(|| (p.offset + p.limit).to_string());
     hits.truncate(p.limit as usize);
-    // Each in the language it was found in: a version in the other one can be there as a draft.
-    let mut ids: HashMap<&str, Vec<String>> = HashMap::new();
-    for h in &hits {
-        ids.entry(&h.locale).or_default().push(h.entry_id.clone());
-    }
-    let mut entries = Found::new();
-    for (locale, ids) in ids {
-        let of = state.store().get_entries(&ids, &[locale.to_owned()]).await?;
-        entries.extend(of.into_iter().map(|e| ((e.id.clone(), e.locale.clone()), e)));
-    }
-    Ok((hits, next, entries))
+    Ok((hits, next))
 }
 
 fn chosen(all: Vec<String>, asked: &[String]) -> Result<Vec<String>, ApiError> {
@@ -1299,22 +1286,16 @@ pub async fn public_search(
         .filter(|m| names.contains(&m.name))
         .cloned()
         .collect();
-    let (hits, next, entries) = run_search(&state, &p, &models, true).await?;
+    let (hits, next) = run_search(&state, &p, &models, true).await?;
     let mode = state.search_mode();
     let items: Vec<SearchResultBody> = hits
         .into_iter()
         .filter_map(|h| {
-            let e = entries.get(&(h.entry_id.clone(), h.locale.clone()))?;
-            let m = state.models().get(&e.collection).cloned()?;
+            let m = state.models().get(&h.collection).cloned()?;
             Some(SearchResultBody {
-                url: m.entry_url(
-                    &e.id,
-                    e.published_slug.as_deref(),
-                    e.published_path.as_deref(),
-                    &e.locale,
-                ),
-                path: e.published_path.clone(),
+                url: m.entry_url(&h.entry_id, h.slug.as_deref(), h.path.as_deref(), &h.locale),
                 snippet: best_snippet(mode, &h, &p.q),
+                path: h.path,
                 locale: Some(h.locale).filter(|l| !l.is_empty()),
                 id: h.entry_id,
                 collection: h.collection,
@@ -1361,21 +1342,16 @@ pub async fn admin_search(
     let names = chosen(readable.iter().map(|m| m.name.clone()).collect(), &p.collections)?;
     let chosen: Vec<Arc<Model>> = readable.iter().filter(|m| names.contains(&m.name)).cloned().collect();
     let published = !access.sees_drafts() || published_param(query.as_deref())?;
-    let (hits, next, entries) = run_search(&state, &p, &chosen, published).await?;
+    let (hits, next) = run_search(&state, &p, &chosen, published).await?;
     let mode = state.search_mode();
     let items = hits
         .into_iter()
         .filter_map(|h| {
-            let e = entries.get(&(h.entry_id.clone(), h.locale.clone()))?;
-            let m = readable.iter().find(|m| m.key() == e.collection)?;
+            let m = readable.iter().find(|m| m.key() == h.collection)?;
             Some(AdminSearchResultBody {
-                path: if published {
-                    e.published_path.clone()
-                } else {
-                    e.path.clone()
-                },
-                status: e.status.as_str().to_owned(),
+                status: h.status.as_str().to_owned(),
                 snippet: best_snippet(mode, &h, &p.q),
+                path: h.path,
                 locale: Some(h.locale).filter(|l| !l.is_empty()),
                 id: h.entry_id,
                 collection: m.name.clone(),
