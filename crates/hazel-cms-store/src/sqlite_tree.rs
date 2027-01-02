@@ -214,21 +214,50 @@ struct PathEntry {
 /// The page tree is one for every language: parent and order belong to the entry. A version's
 /// path is built from the slugs of its ancestors in its language, using an ancestor's
 /// `default_locale` slug (else its first version's) where it has no version in that language.
-/// Recomputes every draft path of the collection and writes the ones that changed.
+/// Recomputes the draft paths that a change to the entry `changed` can touch, its own and those below it, or with `None`
+/// every one of the collection, and writes the ones that changed.
 pub(crate) async fn repath(
     conn: &mut sqlx::SqliteConnection,
     collection: &str,
     default_locale: &str,
+    changed: Option<&str>,
 ) -> Result<Vec<PathChange>> {
     /// Row id, entry id, language, slug, parent, path.
     type PathRow = (String, String, String, Option<String>, Option<String>, Option<String>);
-    let rows: String = sqlx::query_scalar(
-        "SELECT json_group_array(json_array(id, COALESCE(entry_id, id), locale, slug, parent_id, path)) \
-         FROM hazel_entries INDEXED BY hazel_entries_tree WHERE collection = ? AND path IS NOT NULL",
-    )
-    .bind(collection)
-    .fetch_one(&mut *conn)
-    .await?;
+    let rows: String = match changed {
+        None => {
+            sqlx::query_scalar(
+                "SELECT json_group_array(json_array(id, COALESCE(entry_id, id), locale, slug, parent_id, path)) \
+                 FROM hazel_entries INDEXED BY hazel_entries_tree WHERE collection = ? AND path IS NOT NULL",
+            )
+            .bind(collection)
+            .fetch_one(&mut *conn)
+            .await?
+        }
+        // Those above are read, too: paths are made from their slugs.
+        Some(id) => {
+            sqlx::query_scalar(
+                "WITH RECURSIVE down (id) AS (SELECT ?2 UNION SELECT e.entry_id \
+                   FROM down CROSS JOIN hazel_entries e INDEXED BY hazel_entries_parent \
+                   WHERE e.parent_id = down.id AND +e.collection = ?1 AND e.path IS NOT NULL), \
+                 up (id) AS (SELECT ?2 UNION SELECT e.parent_id \
+                   FROM up CROSS JOIN hazel_entries v INDEXED BY hazel_entries_variant \
+                   CROSS JOIN hazel_entries e INDEXED BY hazel_entries_tree \
+                   WHERE v.entry_id = up.id AND e.collection = ?1 AND e.locale = v.locale AND e.entry_id = v.entry_id \
+                     AND e.path IS NOT NULL AND e.parent_id IS NOT NULL) \
+                 SELECT json_group_array(json_array(e.id, e.entry_id, e.locale, e.slug, e.parent_id, e.path)) \
+                 FROM (SELECT id FROM down UNION SELECT id FROM up) s \
+                 CROSS JOIN hazel_entries v INDEXED BY hazel_entries_variant \
+                 CROSS JOIN hazel_entries e INDEXED BY hazel_entries_tree \
+                 WHERE v.entry_id = s.id AND e.collection = ?1 AND e.locale = v.locale AND e.entry_id = v.entry_id \
+                   AND e.path IS NOT NULL",
+            )
+            .bind(collection)
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?
+        }
+    };
     let rows: Vec<PathRow> = read_rows(&rows)?;
     let mut entries: HashMap<String, PathEntry> = HashMap::new();
     for (row, entry_id, locale, slug, parent, _) in &rows {
@@ -496,11 +525,148 @@ pub(crate) async fn last_position(
                 .fetch_one(&mut *conn)
                 .await?
         }
-        None => sqlx::query_scalar(
-            "SELECT MAX(position) FROM hazel_entries INDEXED BY hazel_entries_tree WHERE collection = ? AND parent_id IS NULL AND path IS NOT NULL",
-        )
-        .bind(collection)
-        .fetch_one(&mut *conn)
-        .await?,
+        None => {
+            sqlx::query_scalar(
+                "SELECT MAX(position) FROM hazel_entries INDEXED BY hazel_entries_top \
+             WHERE collection = ? AND parent_id IS NULL AND path IS NOT NULL",
+            )
+            .bind(collection)
+            .fetch_one(&mut *conn)
+            .await?
+        }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::{EntryDelete, EntryMove, EntryUpdate, Lookup, NewEntry, SqliteStore, Store};
+
+    /// The same numbers on every run.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) as usize % n
+        }
+    }
+
+    /// Each change recomputes only the paths it can touch. After any of them, doing it for the whole tree changes nothing.
+    #[tokio::test]
+    async fn no_path_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(&dir.path().join("t.db")).await.unwrap();
+        store.migrate().await.unwrap();
+        store.normalize_locales("pages", true, "en").await.unwrap();
+        let locales = ["de", "en", "fr"];
+        let mut dice = Dice(7);
+        // Entry id and language.
+        let mut versions: Vec<(String, &str)> = Vec::new();
+        let (mut done, mut led) = ([0; 5], 0);
+        for i in 0..600 {
+            let at = hazel_cms_core::time::now();
+            let slug = Some(format!("s{i}"));
+            let data = json!({ "title": "x" }).as_object().unwrap().clone();
+            let op = if versions.len() < 10 { 0 } else { dice.below(5) };
+            let any = (!versions.is_empty()).then(|| versions[dice.below(versions.len())].clone());
+            let other = (!versions.is_empty()).then(|| versions[dice.below(versions.len())].0.clone());
+            let ok = match (op, any) {
+                // A page, or a page in another language.
+                (0 | 1, any) => {
+                    let locale = locales[dice.below(3)];
+                    let id = match any {
+                        Some((id, _)) if op == 1 => id,
+                        _ => hazel_cms_core::entry::new_id(),
+                    };
+                    let new = NewEntry {
+                        id: id.clone(),
+                        locale: locale.into(),
+                        collection: "pages".into(),
+                        slug,
+                        data,
+                        tree: true,
+                        parent_id: other.filter(|o| op == 0 && *o != id),
+                        page_type: None,
+                        by: "ann".into(),
+                        at,
+                        revision: Default::default(),
+                        derived: Default::default(),
+                    };
+                    let ok = store.create_entry(new).await.is_ok();
+                    if ok {
+                        versions.push((id, locale));
+                    }
+                    ok
+                }
+                (2, Some((id, locale))) => {
+                    let parent_id = (dice.below(3) == 0).then(|| other.filter(|o| *o != id));
+                    let update = EntryUpdate {
+                        collection: "pages".into(),
+                        id,
+                        locale: locale.into(),
+                        expected_rev: None,
+                        data,
+                        slug,
+                        tree: true,
+                        parent_id,
+                        page_type: None,
+                        shared: Default::default(),
+                        retyped: vec![],
+                        by: "ann".into(),
+                        at,
+                        revision: Default::default(),
+                        derived: Default::default(),
+                    };
+                    store.update_entry(update).await.is_ok()
+                }
+                (3, Some((id, locale))) => {
+                    let mv = EntryMove {
+                        collection: "pages".into(),
+                        id,
+                        locale: locale.into(),
+                        expected_rev: None,
+                        parent_id: other,
+                        after: None,
+                        by: "ann".into(),
+                        at,
+                        revision: Default::default(),
+                    };
+                    store.move_entry(mv).await.is_ok()
+                }
+                (_, Some((id, locale))) => {
+                    let gone = EntryDelete {
+                        collection: "pages".into(),
+                        id: id.clone(),
+                        locale: locale.into(),
+                        expected_rev: None,
+                        by: "ann".into(),
+                        by_name: None,
+                        at,
+                    };
+                    let ok = store.delete_entry(gone).await.is_ok();
+                    if ok {
+                        versions.retain(|v| *v != (id.clone(), locale));
+                    }
+                    ok
+                }
+                _ => unreachable!("there are pages from the first step on"),
+            };
+            done[op] += usize::from(ok);
+            let mut conn = store.pool().acquire().await.unwrap();
+            let missed = repath(&mut conn, "pages", "en", None).await.unwrap();
+            assert!(missed.is_empty(), "step {i}, operation {op}: {missed:?}");
+        }
+        for (id, locale) in &versions {
+            let e = store.get_entry("pages", locale, Lookup::Id(id)).await.unwrap().unwrap();
+            led += usize::from(e.path.unwrap().matches('/').count() > 1);
+        }
+        assert!(done.iter().all(|n| *n > 20), "{done:?}");
+        assert!(led > 20, "the tree is deep: {led}");
+    }
 }

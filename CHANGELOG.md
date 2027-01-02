@@ -5,7 +5,7 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
-The first start adds one migration (the event log takes changed content types); the config and the model files need no change.
+The first start adds two migrations (the event log takes changed content types, and an index for page trees); the config and the model files need no change.
 
 - **A webhook without any op ticked hears every op, so it now hears changed content types, too** (`"op": "model"`, with an empty `id`).
   Other webhooks there are do not; tick "Content type" to let a site rebuild when a type changes.
@@ -56,6 +56,8 @@ For Rust hosts:
 - **Pages are read about three times as fast**, and lists a little faster. SQLite planned every query again each time it
   ran, and the breadcrumbs took a query for each page above. A host that passes its own pool (`SqliteStore::from_pool`) does not get the
   first part.
+- **Creating a page no longer takes longer the more pages there are.** Each new or moved page, and each changed address, read the addresses of
+  all pages of the collection; now only those above and below it. In a wiki of 11,000 pages, creating and publishing one takes a fifth of the time.
 - **A field can have an index.** With `x-cms-index: true`, lists sorted, compared or filtered by the field take a few milliseconds
   however many entries there are: event archives, catalogues, imported data. Worth it from roughly 10,000 entries in a collection.
   [More](https://github.com/tiavision/hazel-cms#long-lists).

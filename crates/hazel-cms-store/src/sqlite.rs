@@ -1171,7 +1171,7 @@ async fn insert_draft(conn: &mut SqliteConnection, new: Draft<'_>, default_local
     .await
     .map_err(|e| map_unique(e, new.tree))?;
     if new.tree {
-        crate::sqlite_tree::repath(conn, new.collection, default_locale).await?;
+        crate::sqlite_tree::repath(conn, new.collection, default_locale, Some(new.id)).await?;
     }
     Ok(row_id)
 }
@@ -1619,7 +1619,7 @@ impl Store for SqliteStore {
         }
         // Only these change where pages are.
         if u.tree && (moved || u.slug != current.slug) {
-            crate::sqlite_tree::repath(&mut tx, &u.collection, &self.default_locale()).await?;
+            crate::sqlite_tree::repath(&mut tx, &u.collection, &self.default_locale(), Some(&u.id)).await?;
         }
         let entry = fetch_one_entry(&mut tx, &u.collection, &current.row_id)
             .await?
@@ -1801,7 +1801,7 @@ impl Store for SqliteStore {
         close_unpublished(&mut tx, collection, id).await?;
         if current.path.is_some() {
             // Subpages in this language fall back to another language's slug for this page.
-            crate::sqlite_tree::repath(&mut tx, collection, &self.default_locale()).await?;
+            crate::sqlite_tree::repath(&mut tx, collection, &self.default_locale(), Some(id)).await?;
         }
         let published = current.published.is_some();
         let seq = record_event(
@@ -2278,7 +2278,7 @@ impl Store for SqliteStore {
         }
         // Paths follow the shared tree (and the default language's slugs where a version is
         // missing); this also brings older databases in line.
-        crate::sqlite_tree::repath(&mut tx, collection, default_locale).await?;
+        crate::sqlite_tree::repath(&mut tx, collection, default_locale, None).await?;
         tx.commit().await?;
         Ok(done)
     }
@@ -2392,7 +2392,7 @@ impl Store for SqliteStore {
         }
         move_versions(&mut tx, &current, mv.parent_id.as_deref(), Some(&position)).await?;
         if reparent {
-            crate::sqlite_tree::repath(&mut tx, &mv.collection, &self.default_locale()).await?;
+            crate::sqlite_tree::repath(&mut tx, &mv.collection, &self.default_locale(), Some(&mv.id)).await?;
         }
         let entry = fetch_one_entry(&mut tx, &mv.collection, &row)
             .await?
