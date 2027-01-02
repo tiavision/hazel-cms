@@ -10,7 +10,7 @@ use axum::response::Response;
 use hazel_cms_core::markdown::{self, EntryRef};
 use hazel_cms_core::search::{SearchMode, Snippet, field_text};
 use hazel_cms_core::{Entry, Model};
-use hazel_cms_store::{Derived, LinkRow, Lookup, SearchDoc, SearchPart, SearchQuery, Source};
+use hazel_cms_store::{Derived, LinkRow, Lookup, SearchDoc, SearchFallback, SearchPart, SearchQuery, Source};
 use http::HeaderMap;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -1012,6 +1012,9 @@ impl From<Snippet> for SnippetBody {
 pub struct SearchResultBody {
     pub id: String,
     pub collection: String,
+    /// The language it is in. Left out where the model has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
     pub title: String,
     #[schema(nullable)]
     pub path: Option<String>,
@@ -1034,6 +1037,9 @@ pub struct SearchResults {
 pub struct AdminSearchResultBody {
     pub id: String,
     pub collection: String,
+    /// The language it is in. Left out where the model has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
     pub title: String,
     #[schema(nullable)]
     pub path: Option<String>,
@@ -1054,6 +1060,7 @@ struct SearchParams {
     limit: u32,
     offset: u32,
     locale: Option<String>,
+    fallback: bool,
 }
 
 fn search_params(raw: Option<&str>) -> Result<SearchParams, ApiError> {
@@ -1065,11 +1072,19 @@ fn search_params(raw: Option<&str>) -> Result<SearchParams, ApiError> {
         limit: 20,
         offset: 0,
         locale: None,
+        fallback: false,
     };
     for (k, v) in pairs {
         match k.as_str() {
             "q" => p.q = v,
             "locale" if !v.is_empty() => p.locale = Some(v),
+            "fallback" => {
+                p.fallback = match v.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(ApiError::bad_request("`fallback` is `true` or `false`")),
+                }
+            }
             "collections" => {
                 p.collections = v
                     .split(',')
@@ -1137,28 +1152,12 @@ fn best_snippet(mode: SearchMode, hit: &hazel_cms_store::SearchHit, q: &str) -> 
     }
 }
 
-async fn run_search(
-    state: &AppState,
-    p: &SearchParams,
-    models: &[Arc<Model>],
-    published: bool,
-) -> Result<(Vec<hazel_cms_store::SearchHit>, Option<String>, HashMap<String, Entry>), ApiError> {
-    let mode = state.search_mode();
-    // One language at a time (and entries in no language): the default unless asked.
-    let locale = match &p.locale {
-        Some(l) if state.locales().contains(l) => l.clone(),
-        Some(l) => {
-            return Err(ApiError::bad_request(format!(
-                "`locale`: `{l}` is not one of the languages: {}",
-                state.locales().join(", ")
-            )));
-        }
-        None => state.default_locale(),
-    };
-    // Entries with a language are looked up by its rules, those without by the rules of every language there is.
+/// What to look for in `models`. Entries with a language are looked up by its rules, those without by the rules of every
+/// language there is.
+fn search_parts(mode: SearchMode, q: &str, locale: &str, models: &[Arc<Model>]) -> Vec<SearchPart> {
     let mut parts: Vec<SearchPart> = Vec::new();
     for m in models {
-        let Some(expr) = mode.for_locale(if m.localized { &locale } else { "" }).match_expr(&p.q) else {
+        let Some(expr) = mode.for_locale(if m.localized { locale } else { "" }).match_expr(q) else {
             continue;
         };
         match parts.iter_mut().find(|x| x.expr == expr) {
@@ -1169,8 +1168,41 @@ async fn run_search(
             }),
         }
     }
-    if parts.is_empty() {
-        return Ok((vec![], None, HashMap::new()));
+    parts
+}
+
+/// The entries of hits, by id and language: with `fallback`, a page of them can mix languages.
+type Found = HashMap<(String, String), Entry>;
+
+async fn run_search(
+    state: &AppState,
+    p: &SearchParams,
+    models: &[Arc<Model>],
+    published: bool,
+) -> Result<(Vec<hazel_cms_store::SearchHit>, Option<String>, Found), ApiError> {
+    let mode = state.search_mode();
+    // One language (and entries in no language): the default unless asked.
+    let locale = match &p.locale {
+        Some(l) if state.locales().contains(l) => l.clone(),
+        Some(l) => {
+            return Err(ApiError::bad_request(format!(
+                "`locale`: `{l}` is not one of the languages: {}",
+                state.locales().join(", ")
+            )));
+        }
+        None => state.default_locale(),
+    };
+    let parts = search_parts(mode, &p.q, &locale, models);
+    let default = state.default_locale();
+    let fallback = (p.fallback && default != locale).then(|| {
+        let localized: Vec<Arc<Model>> = models.iter().filter(|m| m.localized).cloned().collect();
+        SearchFallback {
+            parts: search_parts(mode, &p.q, &default, &localized),
+            locale: default,
+        }
+    });
+    if parts.is_empty() && fallback.as_ref().is_none_or(|f| f.parts.is_empty()) {
+        return Ok((vec![], None, Found::new()));
     }
     let mut hits = state
         .store()
@@ -1178,20 +1210,23 @@ async fn run_search(
             parts,
             state: if published { "published" } else { "draft" },
             locale: Some(locale.clone()),
+            fallback,
             limit: p.limit + 1,
             offset: p.offset,
         })
         .await?;
     let next = (hits.len() > p.limit as usize).then(|| (p.offset + p.limit).to_string());
     hits.truncate(p.limit as usize);
-    let ids: Vec<String> = hits.iter().map(|h| h.entry_id.clone()).collect();
-    let entries = state
-        .store()
-        .get_entries(&ids, std::slice::from_ref(&locale))
-        .await?
-        .into_iter()
-        .map(|e| (e.id.clone(), e))
-        .collect();
+    // Each in the language it was found in: a version in the other one can be there as a draft.
+    let mut ids: HashMap<&str, Vec<String>> = HashMap::new();
+    for h in &hits {
+        ids.entry(&h.locale).or_default().push(h.entry_id.clone());
+    }
+    let mut entries = Found::new();
+    for (locale, ids) in ids {
+        let of = state.store().get_entries(&ids, &[locale.to_owned()]).await?;
+        entries.extend(of.into_iter().map(|e| ((e.id.clone(), e.locale.clone()), e)));
+    }
     Ok((hits, next, entries))
 }
 
@@ -1235,7 +1270,7 @@ pub async fn public_search(
     let items: Vec<SearchResultBody> = hits
         .into_iter()
         .filter_map(|h| {
-            let e = entries.get(&h.entry_id)?;
+            let e = entries.get(&(h.entry_id.clone(), h.locale.clone()))?;
             let m = state.models().get(&e.collection).cloned()?;
             Some(SearchResultBody {
                 url: m.entry_url(
@@ -1246,6 +1281,7 @@ pub async fn public_search(
                 ),
                 path: e.published_path.clone(),
                 snippet: best_snippet(mode, &h, &p.q),
+                locale: Some(h.locale).filter(|l| !l.is_empty()),
                 id: h.entry_id,
                 collection: h.collection,
                 title: h.title,
@@ -1265,6 +1301,7 @@ pub async fn public_search(
         ("q" = String, Query, description = "Words to find; each matches as a prefix (or a stem, or a substring, as configured)."),
         ("collections" = Option<String>, Query, description = "Comma-separated collections; all readable ones when left out."),
         ("locale" = Option<String>, Query, description = "The language to search (localized models); the default language when left out."),
+        ("fallback" = Option<bool>, Query, description = "`true` also finds entries that have no version in `locale`, in the default language."),
         ("published" = Option<bool>, Query, description = "`true` searches what is published instead of the drafts, as for a site. Always so for who only reads in a shared space."),
         ("space" = Option<String>, Query, description = "Search this space only. Without it: the shared collections and the caller's personal space."),
         ("limit" = Option<u32>, Query, minimum = 1, maximum = 50),
@@ -1295,7 +1332,7 @@ pub async fn admin_search(
     let items = hits
         .into_iter()
         .filter_map(|h| {
-            let e = entries.get(&h.entry_id)?;
+            let e = entries.get(&(h.entry_id.clone(), h.locale.clone()))?;
             let m = readable.iter().find(|m| m.key() == e.collection)?;
             Some(AdminSearchResultBody {
                 path: if published {
@@ -1305,6 +1342,7 @@ pub async fn admin_search(
                 },
                 status: e.status.as_str().to_owned(),
                 snippet: best_snippet(mode, &h, &p.q),
+                locale: Some(h.locale).filter(|l| !l.is_empty()),
                 id: h.entry_id,
                 collection: m.name.clone(),
                 title: h.title,

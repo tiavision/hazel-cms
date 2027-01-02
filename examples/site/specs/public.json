@@ -1416,6 +1416,13 @@
           "collection": {
             "type": "string"
           },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language it is in. Left out where the model has none."
+          },
           "title": {
             "type": "string"
           },

@@ -518,7 +518,7 @@ without a server.
 | `GET /api/v1/{tree}/tree?root=&depth=` | Ids, titles, paths and positions of published pages, for navigation. |
 | `GET /api/v1/{tree}/{id}/children` | A page's published children, in order. |
 | `GET /api/v1/{collection}/{id}/backlinks` | Published entries that link here. |
-| `GET /api/v1/search?q=&collections=&limit=&cursor=` | Full-text search over published entries, best first, with a highlighted snippet. |
+| `GET /api/v1/search?q=&collections=&limit=&cursor=` | Full-text search over published entries, best first, with a highlighted snippet. With [languages](#languages): `locale`, `fallback`. |
 | `GET /api/v1/media/{id}` | A published file's details (alt text, size, type, `url`). |
 | `GET /media/{id}/{filename}` | The file itself (also `/media/{id}`). See [Media](#media). |
 | `GET /img?url=…&w=…` | A resized image (`&h=…&fit=cover` to crop). See [Image sizes](#image-sizes). |
@@ -784,7 +784,7 @@ rest of the other languages' drafts stays where it is; one with nothing else to 
   `POST …/entries/{id}/translations` with `{ "locale": "de", "from": "en" }` starts it as a copy.
   New entries are created in the `?locale=` language.
 - The public API serves the published version in `?locale=`; `fallback=true` serves the default
-  language where that one is not published, on single entries and lists. Responses carry
+  language where that one is not published, on single entries, lists and search. Responses carry
   `locale` and `locales` (the admin API: every language with its status).
 - The tree is shared: parent and order belong to the entry, so moving a page in any language
   moves every language. Each language's path is built from its own slugs; an ancestor without a
@@ -795,7 +795,8 @@ rest of the other languages' drafts stays where it is; one with nothing else to 
   language drops the fields the new type lacks and gets the new type's fields it is missing
   copied from the save (as a new revision, "Type changed in the `de` version").
 - `entry:` links resolve to the same language, then to the default one. Search looks in one
-  language at a time (`?locale=`), by its own rules with a list of languages as `search.mode`. Events and webhook payloads carry `locale`.
+  language (`?locale=`), by its own rules with a list of languages as `search.mode`. With `fallback=true` it also finds entries
+  that are missing in that language, in the default one; each result says its `locale`. Events and webhook payloads carry `locale`.
 - Export writes `<locale>/<model>/…` with `locale` in the front matter; `hazel-cms import` reads
   that layout back, and `--locale de` sets the language of a folder without one. MCP tools take
   an optional `locale`.

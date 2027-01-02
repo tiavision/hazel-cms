@@ -902,8 +902,14 @@ async fn search(ctx: &Ctx, args: &Map<String, Value>) -> ToolOut {
     for (i, h) in items.iter().enumerate() {
         let place = h["path"].as_str().map(|p| format!(" — {p}")).unwrap_or_default();
         let status = h["status"].as_str().map(|s| format!(", {s}")).unwrap_or_default();
+        // Found in the default language, for want of a version in the one that was asked for.
+        let language = h["locale"]
+            .as_str()
+            .filter(|l| ctx.locale.as_deref().is_some_and(|asked| asked != *l))
+            .map(|l| format!(", in {l}"))
+            .unwrap_or_default();
         text.push_str(&format!(
-            "{}. {}{place} ({}, id {}{status})\n   {}\n",
+            "{}. {}{place} ({}, id {}{status}{language})\n   {}\n",
             i + 1,
             h["title"].as_str().unwrap_or(""),
             h["collection"].as_str().unwrap_or(""),
