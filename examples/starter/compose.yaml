@@ -5,22 +5,12 @@ services:
     image: ghcr.io/tiavision/hazel-cms:0.12.0
     command: serve --config /etc/hazel-cms.toml
     ports:
-      - 127.0.0.1:8080:8080 # hazel
-      - 127.0.0.1:8090:8090 # the sign-in below, which shares this container's network
+      # Only for this computer (127.0.0.1): whoever reaches hazel here can sign in.
+      - 127.0.0.1:8080:8080
     volumes:
       - data:/data
       - ./models:/models:ro
       - ./dev/hazel-cms.toml:/etc/hazel-cms.toml:ro
-
-  # Signs in whoever asks, as "You", without a password. hazel and your browser have to reach it at the same
-  # address, http://localhost:8090, so it runs in hazel's network.
-  sign-in:
-    image: node:22-alpine
-    init: true
-    command: node /sign-in.mjs
-    network_mode: service:cms
-    volumes:
-      - ./dev/sign-in.mjs:/sign-in.mjs:ro
 
 volumes:
   data:

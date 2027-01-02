@@ -5,10 +5,5 @@
 public_url = "http://localhost:5173"
 
 [cms.auth]
-bootstrap_admins = ["http://localhost:8090|you"]
-
-[[cms.auth.providers]]
-id = "local"
-name = "This computer"
-issuer = "http://localhost:8090"
-client_id = "hazel"
+# The button "This computer", which signs you in as an admin without a password. hazel allows it only at localhost.
+local_sign_in = true

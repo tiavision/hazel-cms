@@ -109,8 +109,8 @@ example.com {
 `dist/_redirects` lists the pages that need a line like `@post`, which are those with a `:name` in their `data-sn-path`.
 
 1. **Run hazel** as its [deployment guide](https://github.com/tiavision/hazel-cms/blob/main/docs/deploy.md) says, with
-   `public_url = "https://example.com"` and a real sign-in provider. Do not take `compose.yaml` and `dev/` along: they let
-   everybody in.
+   `public_url = "https://example.com"` and a real sign-in provider. Do not take `compose.yaml` and `dev/` along: their
+   sign-in asks nobody who they are.
 2. **Bring your content types.** Choose "Download as model file" for each in the admin, and put the files into the models folder
    of the server.
 
@@ -120,11 +120,11 @@ runs no JavaScript, such as the preview of a link in a chat, sees the page witho
 
 ## When something does not work
 
-- **"port is already allocated"**: something else uses port 8080 or 8090. Stop it. Another port for hazel also works: change the first
-  8080 in `compose.yaml` and the address in `dev/setup.mjs` and `vite.config.ts`. The ports 5173 and 8090 are part of the sign-in and
-  stand in `dev/` as well.
+- **"port is already allocated"**: something else uses port 8080. Stop it. Another port for hazel also works: change the first
+  8080 in `compose.yaml` and the address in `dev/setup.mjs` and `vite.config.ts`. The port of the site, 5173, stands in
+  `vite.config.ts` and `dev/hazel-cms.toml`.
 - **"no answer from hazel"**: start it with `npm run setup`. `docker compose logs cms` shows what it says.
-- **The admin signs you in at the wrong address**: open it at `http://localhost:5173/admin/`, not at `127.0.0.1` or port 8080.
+- **"This sign-in only works on the computer hazel runs on"**: open the admin at `http://localhost:5173/admin/`.
 
 ## Read on
 
