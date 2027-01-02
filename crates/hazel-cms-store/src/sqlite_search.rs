@@ -65,36 +65,37 @@ fn scope_word(collection: &str, state: &str) -> String {
         .collect()
 }
 
-/// Adds one copy of an entry to the index. The caller has removed the one before.
-pub(crate) async fn add(
+/// Puts an entry's copies in `states`, which say the same, into the index, in place of those before.
+///
+/// Both copies go in with one statement, and best after all others that write: a statement after it makes FTS5 write out
+/// what it has collected, as a piece of the index that has to be merged with others later.
+pub(crate) async fn put(
     conn: &mut SqliteConnection,
     entry_id: &str,
     collection: &str,
-    state: &str,
+    states: &[&str],
     locale: &str,
     d: &SearchDoc,
 ) -> Result<()> {
-    let id: i64 = sqlx::query_scalar(
+    sqlx::query(
         "INSERT INTO hazel_search_docs (entry_id, locale, state, collection, title, title_field) \
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+         SELECT ?1, ?2, value, ?4, ?5, ?6 FROM json_each(?3) WHERE true \
+         ON CONFLICT (entry_id, locale, state) DO UPDATE \
+         SET collection = excluded.collection, title = excluded.title, title_field = excluded.title_field; \
+         REPLACE INTO hazel_search (rowid, title, lead, body, scope_idx, title_idx, lead_idx, body_idx) \
+         SELECT id, ?5, ?7, ?8, CASE state WHEN 'draft' THEN ?9 ELSE ?10 END, ?11, ?12, ?13 FROM hazel_search_docs \
+         WHERE entry_id = ?1 AND locale = ?2 AND state IN (SELECT value FROM json_each(?3)) ORDER BY id",
     )
     .bind(entry_id)
     .bind(locale)
-    .bind(state)
+    .bind(serde_json::to_string(states).expect("strings serialize"))
     .bind(collection)
     .bind(&d.title)
     .bind(&d.title_field)
-    .fetch_one(&mut *conn)
-    .await?;
-    sqlx::query(
-        "INSERT INTO hazel_search (rowid, title, lead, body, scope_idx, title_idx, lead_idx, body_idx) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(id)
-    .bind(&d.title)
     .bind(&d.lead)
     .bind(&d.body)
-    .bind(scope_word(collection, state))
+    .bind(scope_word(collection, "draft"))
+    .bind(scope_word(collection, "published"))
     .bind(&d.title_idx)
     .bind(&d.lead_idx)
     .bind(&d.body_idx)

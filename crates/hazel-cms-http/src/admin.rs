@@ -656,8 +656,7 @@ pub async fn create_entry(
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
     crate::media::check_media_reach(&state, &access, &data).await?;
-    let publish = publish_with(&state, m, &data, and_publish, false).await?;
-    let derived = crate::wiki::derive(state.search_mode(), m, &locale, &data);
+    let (derived, publish) = derive_to_save(&state, m, &locale, &data, and_publish, false).await?;
     let id = hazel_cms_core::entry::new_id();
     let e = state
         .store()
@@ -999,8 +998,7 @@ pub(crate) async fn save_draft(
     crate::media::check_media_fields(state, m, &data).await?;
     crate::wiki::prepare_save(state, Some(access), m, &current.locale, &mut data).await?;
     crate::media::check_media_reach(state, access, &data).await?;
-    let publish = publish_with(state, m, &data, and_publish, current.is_public).await?;
-    let derived = crate::wiki::derive(state.search_mode(), m, &current.locale, &data);
+    let (derived, publish) = derive_to_save(state, m, &current.locale, &data, and_publish, current.is_public).await?;
     let shared = shared_fields(state, m, &data);
     let moved = parent_id.as_ref().is_some_and(|p| *p != current.parent_id);
     check_reach(state, access, m, current, &shared, moved || page_type != old_type).await?;
@@ -1159,26 +1157,26 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for AndPublish {
     }
 }
 
-/// Checks what [`publish_now`] checks, before anything is saved, and gives the save what it needs to publish.
-/// `None` unless it is asked to.
-async fn publish_with(
+/// What the data of a save derives. For one that publishes, too, this checks what [`publish_now`] checks, before
+/// anything is saved, and gives the save what it needs for it.
+async fn derive_to_save(
     state: &AppState,
     m: &Model,
+    locale: &str,
     data: &Map<String, Value>,
     and_publish: bool,
     is_public: bool,
-) -> Result<Option<hazel_cms_store::PublishWith>, ApiError> {
+) -> Result<(hazel_cms_store::Derived, Option<hazel_cms_store::PublishWith>), ApiError> {
     if !and_publish {
-        return Ok(None);
+        return Ok((crate::wiki::derive(state.search_mode(), m, locale, data), None));
     }
     check(m, data)?;
     if is_public {
         crate::media::check_shared_files_are_public(state, m, data).await?;
     }
-    Ok(Some(hazel_cms_store::PublishWith {
-        md: crate::wiki::md_trees(m, data),
-        shared: shared_fields(state, m, data),
-    }))
+    let (derived, md) = crate::wiki::derive_and_md(state.search_mode(), m, locale, data);
+    let shared = shared_fields(state, m, data);
+    Ok((derived, Some(hazel_cms_store::PublishWith { md, shared })))
 }
 
 /// Records the publish of a save that published, too.
@@ -1213,6 +1211,7 @@ pub(crate) async fn publish_now(
     if e.is_public {
         crate::media::check_shared_files_are_public(state, m, &e.data).await?;
     }
+    let (derived, md) = crate::wiki::derive_and_md(state.search_mode(), m, &e.locale, &e.data);
     let e = state
         .store()
         .publish(hazel_cms_store::Publish {
@@ -1222,8 +1221,8 @@ pub(crate) async fn publish_now(
             expected_rev: e.rev,
             by: by.to_owned(),
             at: hazel_cms_core::time::now(),
-            derived: crate::wiki::derive(state.search_mode(), m, &e.locale, &e.data),
-            md: crate::wiki::md_trees(m, &e.data),
+            derived,
+            md,
             shared: shared_fields(state, m, &e.data),
         })
         .await
@@ -1449,8 +1448,7 @@ pub async fn put_singleton(
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
     crate::media::check_media_reach(&state, &access, &data).await?;
-    let publish = publish_with(&state, m, &data, and_publish, false).await?;
-    let derived = crate::wiki::derive(state.search_mode(), m, &locale, &data);
+    let (derived, publish) = derive_to_save(&state, m, &locale, &data, and_publish, false).await?;
     let shared = shared_fields(&state, m, &data);
     check_singleton_reach(&state, &access, m, &locale, &shared).await?;
     let (e, created) = state

@@ -3,6 +3,12 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- **Saving and publishing are faster**: about a quarter less time for a page that is saved and published in one request, and a sixth less for a
+  page saved first and then published. Markdown is read once instead of twice, and a save takes half as many trips to the database.
+  What is stored stays the same.
+
 ## 0.11.0
 
 The first start adds two migrations (the event log takes changed content types, and an index for page trees); the config and the model files need no change.

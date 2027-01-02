@@ -31,7 +31,7 @@ use crate::auth::{Access, Action};
 use crate::body::{json_body, only_new};
 use crate::error::ApiError;
 use crate::state::AppState;
-use crate::wiki::{derive, md_trees};
+use crate::wiki::{derive, derive_and_md};
 
 /// What a change to a content type does, or would do with `dry_run`.
 #[derive(Debug, Serialize, ToSchema)]
@@ -509,8 +509,7 @@ fn migration(state: &AppState, new: &Model, migrate: &Migrate, model: StoredMode
             migrate.apply(new, e.page_type.as_deref(), &mut data, true);
             let published = e.published.clone().map(|mut p| {
                 migrate.apply(new, e.published_page_type.as_deref(), &mut p, true);
-                let derived = derive(mode, new, locale, &p);
-                let md = md_trees(new, &p);
+                let (derived, md) = derive_and_md(mode, new, locale, &p);
                 (p, derived, md)
             });
             RewrittenEntry {
