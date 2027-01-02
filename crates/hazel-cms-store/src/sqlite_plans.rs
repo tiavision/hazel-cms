@@ -8,7 +8,8 @@ use sqlx::SqliteConnection;
 /// With partial indexes on a table, SQLite looks at the bound values when it plans a query, and so throws the plan away as
 /// soon as others are bound: each run of a cached statement is planned anew, which takes several times as long as the run.
 /// The "query planner stability guarantee" turns this off, for a plan that fits any value. Nothing here needs more:
-/// the partial indexes ask for `IS NOT NULL` only, no `LIKE` can use an index, and there are no statistics (`ANALYZE`).
+/// the partial indexes only ask for `NULL` or `NOT NULL`, no `LIKE` can use an index, and there are no statistics
+/// (`ANALYZE`).
 ///
 /// SQLite has neither a pragma nor an option in the connection string for it. Building SQLite with `SQLITE_ENABLE_QPSG`
 /// would do without `unsafe`, but would change the queries of a host app in the same binary, too.
