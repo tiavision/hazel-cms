@@ -807,7 +807,7 @@ rest of the other languages' drafts stays where it is; one with nothing else to 
   language drops the fields the new type lacks and gets the new type's fields it is missing
   copied from the save (as a new revision, "Type changed in the `de` version").
 - `entry:` links resolve to the same language, then to the default one. Search looks in one
-  language at a time (`?locale=`). Events and webhook payloads carry `locale`.
+  language at a time (`?locale=`), by its own rules with a list of languages as `search.mode`. Events and webhook payloads carry `locale`.
 - Export writes `<locale>/<model>/…` with `locale` in the front matter; `hazel-cms import` reads
   that layout back, and `--locale de` sets the language of a folder without one. MCP tools take
   an optional `locale`.
@@ -854,6 +854,13 @@ The `pages` model is a wiki: a tree with Markdown bodies that link to each other
   mode = "german"   # "default" (prefix match, accents folded), "trigram" (substrings), or a
                     # Snowball stemmer: arabic, danish, dutch, english, finnish, french, german, …
   ```
+
+  For content in several languages, list them: `mode = ["german", "english"]` (in an environment variable
+  `german, english`). A version of an entry in one of the [languages](#languages) of the content is then searched by
+  the rules of its own language: `de` or `de-AT` by those for German. That also goes for a language that is not in the
+  list, and where there are no rules for one, as for Polish, words match as with `default`. Entries without a language,
+  as in a wiki where people write German and English side by side, are found by the rules of every language in the list:
+  "Haus" finds "Häuser", and "city" finds "cities".
 
 - **Events.** A page that moves sends `move` with `path` and `old_path`. Events also carry
   `affected`: other entries whose rendered output changed (the pages below a moved page, and the

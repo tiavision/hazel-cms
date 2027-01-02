@@ -731,3 +731,9 @@ test('files uploaded from a page go where the page is', () => {
   expect(cms.uploadSpace({ ...pages, personal: true }, null)).toBe('home');
   expect(cms.uploadSpace({ ...pages, personal: true }, 'team')).toBe('team');
 });
+
+test('a model that comes again leaves what is typed into a new entry', () => {
+  const typed = { ...cms.newForm('p1'), draft: { title: 'Secret plan' } };
+  expect(cms.typedNew(typed, pages)).toBe(typed);
+  expect(cms.typedNew(cms.newForm('p1'), pages)).toEqual(cms.newForm('p1', cms.newType(pages)));
+});

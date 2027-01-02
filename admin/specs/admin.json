@@ -9858,7 +9858,7 @@
   },
   "servers": [
     {
-      "url": "/"
+      "url": "/__hazel__"
     }
   ],
   "security": [

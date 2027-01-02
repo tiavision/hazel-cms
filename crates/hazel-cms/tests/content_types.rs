@@ -885,7 +885,7 @@ async fn a_model_file_takes_over_a_stored_type_with_its_entries() {
 
     // A file that says something else does not take over.
     std::fs::write(models.join("shows.yaml"), text.replace("Venue", "Place")).unwrap();
-    let e = start().await.err().expect("two definitions").to_string();
+    let e = start().await.expect_err("two definitions").to_string();
     assert!(
         e.contains("`shows` is defined in a model file and, differently, in the admin"),
         "{e}"

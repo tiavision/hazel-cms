@@ -418,7 +418,9 @@ pub async fn put_model(
     // A type that has a version per language from now on: its entries are the default language's.
     let localizes = new.localized && old.as_ref().is_some_and(|m| !m.localized);
     let public = new.public || old.as_ref().is_some_and(|m| m.public);
-    let migration = (!migrate.is_empty()).then(|| ModelMigration {
+    // Searched by several languages' rules, an entry that gets a language is indexed anew by those of that one.
+    let rewrites = !migrate.is_empty() || (localizes && state.search_mode().goes_by_language());
+    let migration = rewrites.then(|| ModelMigration {
         commit: !params.dry_run,
         public,
         ..migration(&state, &new, &migrate, model.clone())
@@ -486,21 +488,28 @@ pub async fn put_model(
 /// unless the caller says so.
 fn migration(state: &AppState, new: &Model, migrate: &Migrate, model: StoredModel) -> ModelMigration {
     let mode = state.search_mode();
+    let default_locale = state.default_locale();
     let shared = Arc::new((new.clone(), migrate.clone()));
     let entry: RewriteEntryFn = {
         let shared = shared.clone();
         Arc::new(move |e: &Entry| {
             let (new, migrate) = &*shared;
+            // Entries of a type that has a version per language from now on are in the default one.
+            let locale = if new.localized && e.locale.is_empty() {
+                &default_locale
+            } else {
+                &e.locale
+            };
             let mut data = e.data.clone();
             migrate.apply(new, e.page_type.as_deref(), &mut data, true);
             let published = e.published.clone().map(|mut p| {
                 migrate.apply(new, e.published_page_type.as_deref(), &mut p, true);
-                let derived = derive(mode, new, &p);
+                let derived = derive(mode, new, locale, &p);
                 let md = md_trees(new, &p);
                 (p, derived, md)
             });
             RewrittenEntry {
-                draft: derive(mode, new, &data),
+                draft: derive(mode, new, locale, &data),
                 data,
                 published,
             }

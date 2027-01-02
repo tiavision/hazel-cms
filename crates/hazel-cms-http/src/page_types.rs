@@ -154,7 +154,7 @@ pub(crate) async fn retype_others(
         out.push(Retyped {
             row_id: v.row_id.clone(),
             rev: v.rev,
-            derived: crate::wiki::derive(state.search_mode(), m, &d),
+            derived: crate::wiki::derive(state.search_mode(), m, &v.locale, &d),
             data: d,
         });
     }

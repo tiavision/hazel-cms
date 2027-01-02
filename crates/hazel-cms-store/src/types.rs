@@ -130,7 +130,8 @@ pub struct SharedFields {
     pub md: Option<MdFn>,
 }
 
-pub type DeriveFn = std::sync::Arc<dyn Fn(&Map<String, Value>) -> Derived + Send + Sync>;
+/// What a copy with this data derives, in the language it is in (empty: none).
+pub type DeriveFn = std::sync::Arc<dyn Fn(&str, &Map<String, Value>) -> Derived + Send + Sync>;
 pub type MdFn = std::sync::Arc<dyn Fn(&Map<String, Value>) -> Option<String> + Send + Sync>;
 
 impl std::fmt::Debug for SharedFields {
@@ -983,10 +984,8 @@ pub struct Publish {
 /// A search request.
 #[derive(Debug, Clone)]
 pub struct SearchQuery {
-    /// The FTS5 `MATCH` expression (quoted words only).
-    pub expr: String,
-    /// Only these collections; empty for all.
-    pub collections: Vec<String>,
+    /// Where to look for what. Collections in several languages and those in none can need different words.
+    pub parts: Vec<SearchPart>,
     /// `published` or `draft`.
     pub state: &'static str,
     /// Only variants in this language (and entries of models that are not localized).
@@ -994,6 +993,15 @@ pub struct SearchQuery {
     pub limit: u32,
     /// Skip this many results (the cursor).
     pub offset: u32,
+}
+
+/// The words to look for in some collections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchPart {
+    /// The FTS5 `MATCH` expression (quoted words only).
+    pub expr: String,
+    /// Only these collections; empty for all.
+    pub collections: Vec<String>,
 }
 
 /// One search result, best first.

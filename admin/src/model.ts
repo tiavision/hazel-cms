@@ -787,6 +787,12 @@ export function newForm(parent?: string | null, type?: string | null): Form {
   return { entry: null, draft: {}, base: {}, parent: p, baseParent: p, type: t, baseType: t, conflicts: [], arrived: '' };
 }
 
+/** The form of a new entry once its model is there, with the type it starts as. The model may come again while someone
+ *  types: what is filled in stays. */
+export function typedNew(form: Form, model: ModelLike | null | undefined, type?: string | null): Form {
+  return form.entry || form.type || formDirty(form) ? form : newForm(form.parent, newType(model, type));
+}
+
 /** Where the templates for new pages are: the path of the page they are below (`x-cms-templates`); '' without any. */
 export function templatesPath(model: ModelLike | null | undefined): string {
   return model?.kind == 'tree' ? (str(model.schema['x-cms-templates']) ?? '').replace(/^\/+|\/+$/g, '') : '';
