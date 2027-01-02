@@ -1,9 +1,9 @@
 <!-- An entry's values to read, for someone who may not change them: each field's label and value, and a blocks
      field as its items, each with the label of its kind and its own fields. -->
-<template data-sn-props="{ fields: CmsField[]; data: { [name: string]: unknown }; titles?: CmsTitles; media?: CmsMedia[] }">
+<template data-sn-props="{ fields: CmsField[]; data: { [name: string]: unknown }; titles?: CmsTitles; media?: CmsMedia[]; about: CmsAbout | null; model: CmsModelLike | null }">
   <dl data-tm-layout="stack" data-tm-gap="md">
     <template data-sn-for="f in fields" data-sn-key="f.name">
-      <div data-tm-layout="stack" data-tm-gap="xs">
+      <div class="cms-talked" data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + f.name }">
         <dt data-tm-muted data-sn-text="f.label"></dt>
         <dd>
           <template data-sn-if="f.widget == 'blocks' && cms.blockCount(data[f.name])">
@@ -26,6 +26,7 @@
           <template data-sn-else>
             <sn-component use="{ markdown: 'cms-view-markdown', media: 'cms-view-media', text: 'cms-view-text' }[cms.viewOf(f, data[f.name])]" data-sn-with="{ field: f, value: data[f.name], titles: titles ?? {}, media: media ?? [] }"></sn-component>
           </template>
+          <cms-field-comments data-sn-with="{ about, field: f.name, label: f.label, model }"></cms-field-comments>
         </dd>
       </div>
     </template>

@@ -51,6 +51,9 @@ struct Fixture {
     /// In the trash: a page of the admin's and one of the author's.
     admin_trashed: String,
     author_trashed: String,
+    /// Comments of the admin: on their page, and on the settings.
+    page_comment: String,
+    settings_comment: String,
     victim_user: String,
     victim_key: String,
     media: String,
@@ -118,6 +121,15 @@ async fn fixture() -> Fixture {
         Some(json!({ "data": { "site_title": "S" } })),
     )
     .await;
+
+    let mut comments = vec![];
+    for of in [&format!("{pages}/{admin_page}"), "/admin/api/singletons/settings"] {
+        let body = json!({ "body": "Is this right?" });
+        let r = as_admin(&app, Method::POST, &format!("{of}/comments"), Some(body)).await;
+        comments.push(r.body["id"].as_str().unwrap().to_owned());
+    }
+    let settings_comment = comments.pop().unwrap();
+    let page_comment = comments.pop().unwrap();
 
     // Principals whose role comes from the role table.
     for user in ["nobody", "victim", "limited"] {
@@ -214,6 +226,8 @@ async fn fixture() -> Fixture {
         author_page,
         admin_trashed,
         author_trashed,
+        page_comment,
+        settings_comment,
         victim_user,
         victim_key,
         media,
@@ -656,6 +670,75 @@ fn cases() -> Vec<Case> {
             None,
             settings_drafters,
         ),
+        // Comments: whoever reads the page with a role, and keys that may save it.
+        c(
+            Method::GET,
+            "/admin/api/collections/pages/entries/{admin_page}/comments",
+            None,
+            readers,
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{admin_page}/comments",
+            Some(json!({ "body": "Me too" })),
+            &[Admin, Editor, Author, Viewer, KeyWritePages, KeyDrafts],
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/collections/pages/entries/{admin_page}/comments/{page_comment}",
+            Some(json!({ "resolved": true })),
+            &[Admin, Editor, KeyWritePages],
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/collections/pages/entries/{admin_page}/comments/{page_comment}",
+            Some(json!({ "body": "Another text" })),
+            &[Admin],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/collections/pages/entries/{admin_page}/comments/{page_comment}",
+            None,
+            &[Admin, Editor, KeyWritePages],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/collections/pages/entries/{admin_page}/comments/{page_comment}?thread=true",
+            None,
+            &[Admin, Editor, KeyWritePages],
+        ),
+        c(
+            Method::GET,
+            "/admin/api/singletons/settings/comments",
+            None,
+            &[
+                Admin,
+                Editor,
+                EditorSettingsOnly,
+                Author,
+                Viewer,
+                KeyReadDrafts,
+                KeyDrafts,
+            ],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/singletons/settings/comments",
+            Some(json!({ "body": "Me too" })),
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyDrafts],
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/singletons/settings/comments/{settings_comment}",
+            Some(json!({ "resolved": true })),
+            &[Admin, Editor, EditorSettingsOnly],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/singletons/settings/comments/{settings_comment}",
+            None,
+            &[Admin, Editor, EditorSettingsOnly],
+        ),
         c(Method::GET, "/admin/api/users", None, &[Admin]),
         c(
             Method::PATCH,
@@ -729,6 +812,8 @@ async fn check(case: Case) -> Vec<String> {
             .replace("{author_page}", &f.author_page)
             .replace("{admin_trashed}", &f.admin_trashed)
             .replace("{author_trashed}", &f.author_trashed)
+            .replace("{page_comment}", &f.page_comment)
+            .replace("{settings_comment}", &f.settings_comment)
             .replace("{user}", &f.victim_user)
             .replace("{key}", &f.victim_key)
             .replace("{media}", &f.media)
@@ -783,6 +868,8 @@ async fn matrix_covers_every_admin_operation() {
                 .replace("{author_page}", "{id}")
                 .replace("{admin_trashed}", "{id}")
                 .replace("{author_trashed}", "{id}")
+                .replace("{page_comment}", "{comment}")
+                .replace("{settings_comment}", "{comment}")
                 .replace("{user}", "{id}")
                 .replace("{key}", "{id}")
                 .replace("{media}", "{id}")

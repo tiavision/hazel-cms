@@ -100,7 +100,9 @@ test('a viewer reads everything and is offered no change', async () => {
   expect(await main.getByText('Open the door').isVisible()).toBe(true);
   await main.getByRole('button', { name: 'Changes in revision 2' }).waitFor();
   expect(await main.getByRole('button', { name: /Save|Publish|Schedule|Delete|Preview|Restore/ }).count()).toBe(0);
-  expect(await main.getByRole('textbox').count()).toBe(0);
+  // The one thing to write in is a comment.
+  await main.getByRole('textbox', { name: 'Write a comment' }).waitFor();
+  expect(await main.getByRole('textbox').count()).toBe(1);
 
   await page.goto(`${ORIGIN}/cms/admin/media`);
   await main.getByText('No files yet.').waitFor();

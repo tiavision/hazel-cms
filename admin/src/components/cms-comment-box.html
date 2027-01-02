@@ -1,0 +1,12 @@
+<!-- The box to answer a comment or to change one. It comes when asked for, and then has the focus. -->
+<template data-sn-props="{ label: string; value: string }" data-sn-emits="{ typed: string }">
+  <textarea rows="2" maxlength="10000" data-sn-attr="{ 'aria-label': label, value }" data-sn-on-input="emit('typed', $el.value)"></textarea>
+</template>
+
+<script lang="ts">
+  import { CmsCommentBoxComponent } from './cms-comment-box.html';
+
+  export class CmsCommentBox extends CmsCommentBoxComponent {
+    connected() { requestAnimationFrame(() => this.root?.focus()); }
+  }
+</script>

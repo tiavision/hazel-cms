@@ -255,8 +255,10 @@ impl SearchMode {
             end = next_boundary(text, end);
             n += 1;
         }
+        // A single word can be longer than the window, which then ends inside it.
         if end < text.len()
-            && let Some(i) = text[first.end.max(start)..end].rfind(char::is_whitespace)
+            && let Some(rest) = text.get(first.end.max(start)..end)
+            && let Some(i) = rest.rfind(char::is_whitespace)
         {
             end = first.end.max(start) + i;
         }
@@ -274,7 +276,7 @@ impl SearchMode {
         }
         let ranges: Vec<(usize, usize)> = hits
             .iter()
-            .filter(|h| h.start >= start && h.end <= end)
+            .filter(|h| h.start >= start && h.start < end)
             .map(|h| (base + h.start - start, (base + h.end - start).min(body_end)))
             .filter(|(a, b)| a < b)
             .collect();
@@ -562,6 +564,19 @@ mod tests {
         assert_eq!(both.for_locale(""), both);
         let german: SearchMode = "german".parse().unwrap();
         assert_eq!(german.for_locale("en"), german);
+    }
+
+    #[test]
+    fn a_word_longer_than_the_snippet_is_cut() {
+        let word = "ä".repeat(500);
+        for mode in ["default", "german", "trigram"] {
+            let mode: SearchMode = mode.parse().unwrap();
+            for text in [word.clone(), format!("Siehe {word} und mehr")] {
+                let s = mode.snippet(&text, &word, 160).unwrap();
+                assert!(s.parts.iter().any(|p| p.hit && p.text.chars().count() > 100), "{s:?}");
+                assert!(s.text.ends_with('…') && s.text.chars().count() <= 162, "{s:?}");
+            }
+        }
     }
 
     #[test]

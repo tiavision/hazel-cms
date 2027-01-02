@@ -127,6 +127,10 @@ pub enum Action<'a> {
     Preview {
         collection: &'a str,
     },
+    /// Write a comment on an entry, and change or delete one's own. Whoever has a role may.
+    Comment {
+        collection: &'a str,
+    },
     /// See the media library and files of unpublished media. Which files a caller limited to some
     /// collections sees is up to [`Access::sees_all_media`].
     ReadMedia,
@@ -167,6 +171,7 @@ impl Action<'_> {
         use Action::*;
         match self {
             Read { collection }
+            | Comment { collection }
             | Create { collection }
             | Update { collection, .. }
             | Delete { collection, .. }
@@ -243,7 +248,7 @@ impl Access {
                 let reach = self.role == Some(Role::Admin) || self.in_scope(collection);
                 // Without a space it is the personal one.
                 let role = space_role.unwrap_or(SpaceRole::Owner);
-                Some(reach && (matches!(other, Read { .. }) || role >= SpaceRole::Editor))
+                Some(reach && (matches!(other, Read { .. } | Comment { .. }) || role >= SpaceRole::Editor))
             }
         }
     }
@@ -272,9 +277,10 @@ impl Access {
                 Read { collection } | Preview { collection } => {
                     self.has_scope("read:drafts") || self.can_draft_with_key(collection)
                 }
-                Create { collection } | Update { collection, .. } | EditSingleton { collection } => {
-                    self.can_draft_with_key(collection)
-                }
+                Create { collection }
+                | Update { collection, .. }
+                | EditSingleton { collection }
+                | Comment { collection } => self.can_draft_with_key(collection),
                 Delete { collection, .. } | Publish { collection } => self.can_write_with_key(collection),
                 ManageUsers | ManageKeys | ReadAudit | ManageWebhooks => false,
                 ManageModels => self.has_scope("manage:models"),
@@ -303,7 +309,7 @@ impl Access {
             ReadModels => true,
             ManageUsers | ManageKeys | ReadAudit | ManageWebhooks | ManageModels => false,
             ReadMedia => true,
-            Read { collection } => self.in_scope(collection),
+            Read { collection } | Comment { collection } => self.in_scope(collection),
             // A viewer only reads.
             _ if role == Role::Viewer => false,
             Preview { collection } => self.in_scope(collection),

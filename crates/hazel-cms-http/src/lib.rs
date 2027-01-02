@@ -9,6 +9,7 @@ pub mod admin_ui;
 pub mod auth;
 mod body;
 mod changes;
+mod comments;
 mod compression;
 mod content_types;
 mod entry_json;
@@ -234,6 +235,14 @@ pub fn router(state: AppState) -> Router {
             post(revisions::restore_singleton_revision),
         )
         .route(
+            "/admin/api/singletons/{name}/comments",
+            get(comments::list_singleton_comments).post(comments::add_singleton_comment),
+        )
+        .route(
+            "/admin/api/singletons/{name}/comments/{comment}",
+            axum::routing::patch(comments::update_singleton_comment).delete(comments::delete_singleton_comment),
+        )
+        .route(
             "/admin/api/singletons/{name}",
             get(admin::get_singleton).put(admin::put_singleton),
         )
@@ -370,6 +379,14 @@ fn collection_routes() -> Router<AppState> {
         .route(
             "/admin/api/collections/{collection}/entries/{id}/revisions/{rev}/restore",
             post(revisions::restore_entry_revision),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/comments",
+            get(comments::list_entry_comments).post(comments::add_entry_comment),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/comments/{comment}",
+            axum::routing::patch(comments::update_entry_comment).delete(comments::delete_entry_comment),
         )
 }
 

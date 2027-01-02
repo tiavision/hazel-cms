@@ -20,11 +20,12 @@ use hazel_cms_core::Model;
 use hazel_cms_store::{ContentEvent, Store, StoreError};
 use serde::Serialize;
 use serde_json::json;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 use utoipa::ToSchema;
 
 use crate::auth::{Access, Action, PublicAccess};
+use crate::comments::{CommentChange, CommentEventBody};
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -225,7 +226,8 @@ pub async fn public_events(
 /// Changes to content, drafts included, as server-sent events.
 ///
 /// Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made
-/// each change, for the collections the caller may read. When a content type was created, changed
+/// each change, for the collections the caller may read. Comments come as events named `comment` whose data is a
+/// `CommentEvent` and which have no id: they are not kept, so read the comments you show again after a reconnect. When a content type was created, changed
 /// or deleted, it sends an event named `models` (`{"seq", "at"}`) and ends: read
 /// `/admin/api/models` again, and reconnect.
 #[utoipa::path(
@@ -240,7 +242,7 @@ pub async fn public_events(
         ("Last-Event-ID" = Option<String>, Header, description = "Resume after this `seq`; browsers send it when they reconnect."),
     ),
     responses(
-        (status = 200, description = "A stream of `content`, `models`, `heartbeat` and `reset` events", content_type = "text/event-stream", body = ContentEventBody),
+        (status = 200, description = "A stream of `content`, `comment`, `models`, `heartbeat` and `reset` events", content_type = "text/event-stream", body = ContentEventBody),
         (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "A named collection is not readable for the caller", body = crate::error::ErrorBody),
@@ -379,6 +381,7 @@ async fn stream(
         allowed,
         admin,
         drafts,
+        comments: admin.then(|| state.comment_changes()),
         cursor,
         changes,
         queue,
@@ -403,6 +406,7 @@ struct Feed {
     admin: bool,
     /// Also what happens to drafts, not only what those notice who read the published copies.
     drafts: bool,
+    comments: Option<broadcast::Receiver<CommentChange>>,
     cursor: i64,
     changes: watch::Receiver<i64>,
     queue: VecDeque<Event>,
@@ -464,6 +468,17 @@ impl Feed {
                         self.close();
                     }
                 }
+                comment = next_comment(&mut self.comments) => match comment {
+                    Ok(c) => {
+                        let name = self.allowed.get(&c.place.collection).filter(|_| self.drafts || !c.on_draft);
+                        if let Some(name) = name {
+                            let data = CommentEventBody::of(&c, name).to_string();
+                            self.queue.push_back(Event::default().event("comment").data(data));
+                        }
+                    }
+                    // Some were missed: whoever comes back reads the comments again.
+                    Err(_) => self.close(),
+                },
                 // Also reads the log again: picks up changes another process wrote.
                 _ = self.heartbeat.tick() => {
                     self.look = true;
@@ -486,6 +501,16 @@ impl Feed {
         self.queue
             .push_back(Event::default().retry(RETRY_ON_SHUTDOWN).comment("closing"));
         self.done = true;
+    }
+}
+
+/// Waits for ever on a stream that says nothing about comments.
+async fn next_comment(
+    comments: &mut Option<broadcast::Receiver<CommentChange>>,
+) -> Result<CommentChange, broadcast::error::RecvError> {
+    match comments {
+        Some(c) => c.recv().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -524,6 +549,7 @@ mod tests {
             allowed: HashMap::new(),
             admin: true,
             drafts: true,
+            comments: None,
             cursor: 0,
             queue: VecDeque::new(),
             heartbeat: tokio::time::interval(HEARTBEAT),
