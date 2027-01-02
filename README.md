@@ -25,7 +25,8 @@ admin is inside the binary.
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 -v hazel-cms-data:/data \
-  -e HAZEL_CMS__PUBLIC_URL=http://localhost:8080 -e HAZEL_CMS__AUTH__LOCAL_SIGN_IN=true \
+  -e HAZEL_CMS__PUBLIC_URL=http://localhost:8080 \
+  -e HAZEL_CMS__AUTH__LOCAL_SIGN_IN=true \
   ghcr.io/tiavision/hazel-cms
 ```
 
@@ -38,7 +39,8 @@ Write a page, publish it, and it is in the API:
 curl 'http://localhost:8080/api/v1/pages'
 ```
 
-No Docker? Each [release](https://github.com/tiavision/hazel-cms/releases) has static Linux binaries for x86_64 and ARM64.
+No Docker? Each [release](https://github.com/tiavision/hazel-cms/releases) has static Linux binaries for x86_64 and ARM64: unpack one, set the same two
+variables and run `./hazel-cms serve`.
 Ready for a server? [docs/deploy.md](docs/deploy.md) has the reverse proxy, backups and upgrades. Building a website? Copy the
 [starter](examples/starter).
 
