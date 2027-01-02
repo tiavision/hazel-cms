@@ -1,10 +1,11 @@
 <!-- The comments on an entry (the page's resource `cmsComments`), with a box to start a thread. `field` limits both to one
      field; null is the whole entry, and then lists the threads about its fields too, each with the field's name.
-     `asked` are words in the field that a new thread is about, whose field is saved as `saved`; `ask` with null lets go of them. -->
+     `asked` are words in the field that a new thread is about, whose field is saved as `saved`; `ask` with null lets go of them. Other words
+     can be suggested for them (`instead`). -->
 <template data-sn-props="{ about: CmsAbout | null; field: string | null; model: CmsModelLike | null; asked?: CmsAsked | null; saved?: unknown }" data-sn-emits="{ ask: CmsAsked | null }">
-  <div data-tm-layout="stack" data-tm-gap="sm" data-sn-state="{ body: talk.nothing(), on: '', error: '', all: '' }"
+  <div data-tm-layout="stack" data-tm-gap="sm" data-sn-state="{ body: talk.nothing(), on: '', error: '', all: '', instead: talk.noInstead() }"
        data-sn-let="{ open: talk.threadsOf(cmsComments, field, false), done: talk.threadsOf(cmsComments, field, true), shown: all ? all == 'yes' : field == null && talk.threadsOf(cmsComments, null, true).some((t) => t.id == $url.thread) }">
-    <cms-unsaved data-sn-on-leave="talk.isText(body) && $event.preventDefault()"></cms-unsaved>
+    <cms-unsaved data-sn-on-leave="(talk.isText(body) || talk.suggests(instead, asked, saved)) && $event.preventDefault()"></cms-unsaved>
     <template data-sn-if="about"><div data-tm-layout="stack" data-tm-gap="sm">
     <template data-sn-if="$meta.cmsComments.error">
       <p data-tm-muted data-sn-text="m.talk.couldNotLoad({ message: cms.saidError($meta.cmsComments.error) })"></p>
@@ -34,14 +35,23 @@
                   data-sn-on-click="emit('ask', null)"></button>
         </div>
         <div role="alert"><template data-sn-if="!talk.askedIn(asked, saved)"><small data-tm-tone="danger" data-sn-text="m.talk.notSaved()"></small></template></div>
+        <template data-sn-if="talk.insteadOf(instead, asked, saved) != null">
+          <cms-instead data-sn-with="{ text: talk.insteadOf(instead, asked, saved) ?? '' }"
+                       data-sn-on-typed="instead = talk.suggestFor(talk.askedWords(asked, saved), $event.detail)"></cms-instead>
+        </template>
+        <template data-sn-else data-sn-if="talk.askedIn(asked, saved)">
+          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="pencil" data-tm-self="start"
+                  data-sn-on-click="instead = talk.suggestFor(talk.askedWords(asked, saved), talk.askedWords(asked, saved))" data-sn-text="m.talk.suggest()"></button>
+        </template>
       </template>
       <cms-comment-box data-sn-with="{ label: field == null ? m.talk.placeholder() : m.talk.commentOn({ label: talk.fieldLabel(model, field) }), value: body, about, on: on || about.on, hint: m.talk.placeholder() }"
                        data-sn-on-typed="body = $event.detail"></cms-comment-box>
       <div role="alert"><template data-sn-if="error"><small data-tm-tone="danger" data-sn-text="error"></small></template></div>
       <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
-        <button type="button" data-tm-size="sm" data-sn-attr="{ disabled: !talk.isText(body) || (!!asked && !talk.askedIn(asked, saved)) }"
-                data-sn-call="cmsApi.startThread(about, field, on, body, asked ?? null, saved)"
-                data-sn-then="body = talk.nothing(); error = ''; emit('ask', null); refresh(cmsComments)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.talk.send()"></button>
+        <button type="button" data-tm-size="sm" data-sn-attr="{ disabled: (!talk.isText(body) && !talk.suggests(instead, asked, saved)) || (!!asked && !talk.askedIn(asked, saved)) }"
+                data-sn-on-click="error = ''"
+                data-sn-call="cmsApi.startThread(about, field, on, body, asked ?? null, saved, instead)"
+                data-sn-then="body = talk.nothing(); instead = null; emit('ask', null); refresh(cmsComments)" data-sn-catch="error = cms.saidError($error)" data-sn-text="talk.suggests(instead, asked, saved) ? m.talk.sendSuggestion() : m.talk.send()"></button>
         <template data-sn-if="about.readers">
           <label data-tm-layout="row" data-tm-gap="xs" data-tm-align="center">
             <small data-sn-text="m.talk.whoSees()"></small>

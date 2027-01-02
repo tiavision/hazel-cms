@@ -8,7 +8,7 @@ import { sessionOf } from './live';
 import { compareFields, type DiffField } from './diff';
 import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, isUploading, liveUrl, mediaIdsOf, mediaMarkdown, mergeForm, patchBody, putData, refTargets, saidError, typedForm, whileSaving, whileUploading, type Failure, type Form, type Links, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
 import { noReview, putBody, reviewOf, settledForm, typeProblem, type Review, type TypeForm } from './content-types';
-import { mentionedIn, passageFor, placed, type About, type Asked, type Thread, type Typed } from './comments';
+import { insteadOf, mentionedIn, passageFor, placed, suggests, typedWith, type About, type Asked, type Instead, type Thread, type Typed } from './comments';
 import { scopesOf, type KeyForm, type KeyLike } from './api-keys';
 export type { Ref, Titles };
 
@@ -156,9 +156,9 @@ export async function revisions(
 }
 
 /** Where the comments of an entry are; `of` is one of them. */
-const commentsUrl = (a: About, of = '', params: { [name: string]: string } = {}) =>
+const commentsUrl = (a: About, of = '', params: { [name: string]: string } = {}, act = '') =>
   (a.singleton ? `${API}/singletons/${enc(a.model)}` : `${API}/collections/${enc(a.model)}/entries/${enc(a.id)}`) +
-  `/comments${of && `/${enc(of)}`}${query({ ...params, locale: a.locale, space: a.space })}`;
+  `/comments${of && `/${enc(of)}`}${act}${query({ ...params, locale: a.locale, space: a.space })}`;
 
 /** Every thread on an entry, resolved ones too, the oldest first. `data` is what the page shows as saved. */
 export async function comments(about: About | null, data: { [name: string]: unknown }, ctx: Ctx): Promise<Thread[]> {
@@ -175,10 +175,13 @@ export async function comments(about: About | null, data: { [name: string]: unkn
 /** A comment as it is sent: whom it mentions goes as ids, as names say nothing for sure. */
 const sent = ({ body, people }: Typed) => ({ body: body.trim(), mentions: mentionedIn(body, people) });
 
-/** Starts a thread about `field` or the words `asked` for in it, which is saved as `saved`; about the whole entry for null. */
-export async function startThread(about: About, field: string | null, on: string, typed: Typed, asked: Asked | null, saved: unknown, ctx: Ctx): Promise<Thread> {
+/** Starts a thread about `field` or the words `asked` for in it, which is saved as `saved`; about the whole entry for null.
+ *  `instead` is what it suggests to write there. */
+export async function startThread(about: About, field: string | null, on: string, typed: Typed, asked: Asked | null, saved: unknown, instead: Instead | null, ctx: Ctx): Promise<Thread> {
   const passage = passageFor(asked, saved, about, on || about.on);
-  return (await ctx.request(commentsUrl(about), { method: 'POST', body: { ...sent(typed), field, passage, on: on || null }, headers: csrf })) as Thread;
+  const suggestion = passage && suggests(instead, asked, saved) ? insteadOf(instead, asked, saved) : null;
+  const body = { ...sent(typedWith(typed, suggestion != null)), field, passage, suggestion, on: on || null };
+  return (await ctx.request(commentsUrl(about), { method: 'POST', body, headers: csrf })) as Thread;
 }
 
 export async function answerThread(about: About, thread: string, typed: Typed, ctx: Ctx): Promise<Thread> {
@@ -188,6 +191,11 @@ export async function answerThread(about: About, thread: string, typed: Typed, c
 /** Changes the text of a comment and whom it mentions, or resolves its thread and opens it again (`{ resolved }`). */
 export async function changeComment(about: About, comment: string, change: Typed | { resolved: boolean }, ctx: Ctx): Promise<Thread> {
   return (await ctx.request(commentsUrl(about, comment), { method: 'PATCH', body: 'body' in change ? sent(change) : change, headers: csrf })) as Thread;
+}
+
+/** Puts what a thread suggests into the draft, and resolves it. */
+export async function applySuggestion(about: About, thread: string, ctx: Ctx): Promise<Thread> {
+  return (await ctx.request(commentsUrl(about, thread, {}, '/apply'), { method: 'POST', headers: csrf })) as Thread;
 }
 
 /** Marks a thread as read, or everything up to the notification `until`. */

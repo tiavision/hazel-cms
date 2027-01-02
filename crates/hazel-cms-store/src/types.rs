@@ -904,6 +904,10 @@ pub struct Comment {
     /// The words of that field that the thread is about; `None` for all of it, and in answers.
     #[sqlx(json(nullable))]
     pub passage: Option<Passage>,
+    /// What it suggests to put in the place of the passage; empty to take that out. `None` in answers.
+    pub suggestion: Option<String>,
+    /// When that was done.
+    pub applied_at: Option<String>,
     /// Whether the thread is about the draft, so only those who see drafts see it. `false` in answers.
     pub on_draft: bool,
     /// The revision that the thread was started on. `None` in answers.

@@ -254,3 +254,66 @@ test('a comment on a passage: asked by a viewer, highlighted for the editor, and
   eli.done();
   vi.done();
 });
+
+test('a suggestion: written by a viewer, applied by the editor beside their own edits, for everyone at once', async () => {
+  const [eli, vi] = [await signedIn('eli'), await signedIn('vi')];
+  const url = await create(eli.page, 'Hours', { body: '# Hours\n\nWe open on Monday at nine.\n\nBring tea.\n', summary: 'When we open' });
+  await vi.page.goto(url);
+  await vi.page.locator('#cms-body h1').waitFor();
+  const threads = (page: Page) => page.locator('.cms-field-threads');
+  const instead = threads(vi.page).getByRole('textbox', { name: 'Text instead' });
+  const ask = async (words: string) => {
+    await select(vi.page, '#cms-body', words);
+    await vi.page.getByRole('button', { name: 'Comment on the selected words' }).click();
+    await threads(vi.page).getByRole('button', { name: 'Suggest a change' }).click();
+    // Filled in, and focused.
+    await expect.poll(() => instead.inputValue().catch(() => '')).toBe(words);
+    await expect.poll(() => instead.evaluate((el) => el === document.activeElement)).toBe(true);
+  };
+  await ask('Monday at nine');
+  const send = threads(vi.page).locator('.cms-new').getByRole('button', { name: /^(Comment|Suggest)$/ });
+  expect(await send.isDisabled()).toBe(true);
+  await instead.fill('Tuesday at nine');
+  expect(await send.innerText()).toBe('Suggest');
+  await send.click();
+  const asked = threads(vi.page).getByRole('article').first();
+  await expect.poll(() => asked.locator('del').innerText()).toContain('Monday');
+  expect(await asked.locator('ins').innerText()).toContain('Tuesday');
+  expect(await asked.getByRole('button', { name: 'Apply' }).count()).toBe(0);
+  expect(await instead.count()).toBe(0);
+
+  // A second one takes words out, and says why.
+  await ask('Bring tea.');
+  await instead.fill('');
+  await threads(vi.page).getByRole('textbox', { name: 'Comment on Body' }).fill('We have some');
+  await send.click();
+  await expect.poll(() => threads(vi.page).getByRole('article').count()).toBe(2);
+
+  // The editor is in the middle of something else, in the same field.
+  await eli.page.goto(url);
+  const text = eli.page.locator('#cms-body .ProseMirror');
+  await text.locator('h1').click();
+  await eli.page.keyboard.press('End');
+  await eli.page.keyboard.type(' of work');
+  await text.locator('.rt-mark', { hasText: 'Monday' }).click();
+  const first = threads(eli.page).getByRole('article').filter({ hasText: 'Tuesday' });
+  await first.getByRole('button', { name: 'Apply' }).click();
+  await expect.poll(() => text.innerText()).toMatch(/Hours of work\s+We open on Tuesday at nine\.\s+Bring tea\./);
+  await expect.poll(() => first.count()).toBe(0);
+  await expect.poll(() => vi.page.locator('#cms-body').innerText()).toContain('We open on Tuesday at nine.');
+
+  // The other one no longer fits once its words have changed.
+  const second = threads(eli.page).getByRole('article').filter({ hasText: 'We have some' });
+  await second.getByRole('button', { name: 'Apply' }).waitFor();
+  await text.locator('p', { hasText: 'Bring tea' }).click();
+  await eli.page.keyboard.press('End');
+  await eli.page.keyboard.press('ArrowLeft');
+  await eli.page.keyboard.type('s');
+  await eli.page.getByRole('button', { name: 'Save draft' }).click();
+  await second.getByText('the suggestion cannot be applied any more').waitFor();
+  expect(await second.getByRole('button', { name: 'Apply' }).count()).toBe(0);
+  await threads(eli.page).getByRole('button', { name: 'Show resolved (1)' }).click();
+  await threads(eli.page).getByText(/^Applied by Eli Editor/).waitFor();
+  eli.done();
+  vi.done();
+});

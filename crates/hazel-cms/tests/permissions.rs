@@ -734,6 +734,13 @@ fn cases() -> Vec<Case> {
             Some(json!({ "body": "Me too" })),
             &[Admin, Editor, Author, Viewer, KeyWritePages, KeyDrafts, KeyComment],
         ),
+        // (allowed, and then a 409: it suggests nothing)
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{admin_page}/comments/{page_comment}/apply",
+            None,
+            &[Admin, Editor, KeyWritePages, KeyDrafts],
+        ),
         c(
             Method::PATCH,
             "/admin/api/collections/pages/entries/{admin_page}/comments/{page_comment}",
@@ -784,6 +791,13 @@ fn cases() -> Vec<Case> {
             "/admin/api/singletons/settings/comments",
             Some(json!({ "body": "Me too" })),
             &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyDrafts, KeyComment],
+        ),
+        // (allowed, and then a 409: it suggests nothing)
+        c(
+            Method::POST,
+            "/admin/api/singletons/settings/comments/{settings_comment}/apply",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, KeyDrafts],
         ),
         c(
             Method::PATCH,

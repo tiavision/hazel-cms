@@ -161,7 +161,8 @@ async fn fixture() -> Fixture {
     let trash = format!("/admin/api/spaces/{space}/collections/wiki/trash");
     let trash = send(&app, Method::GET, &trash, None, &owner).await.body;
     let comments = format!("{entries}/{}/comments", id(&page));
-    let comment = send(&app, Method::POST, &comments, Some(json!({ "body": "When?" })), &owner).await;
+    let body = json!({ "body": "When?", "field": "body", "passage": { "quote": "dot" }, "suggestion": "Dot" });
+    let comment = send(&app, Method::POST, &comments, Some(body), &owner).await;
     assert_eq!(comment.status, StatusCode::CREATED, "{}", comment.body);
     Fixture {
         page: id(&page),
@@ -380,6 +381,12 @@ fn cases() -> Vec<Case> {
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/comments/{comment}",
             None,
             &[Owner, Editor],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/comments/{comment}/apply",
+            None,
+            DRAFT,
         ),
         // Nobody who may not edit gets as far as being told that this is a WebSocket.
         c(

@@ -41,6 +41,8 @@ export interface Thread {
   passage: { quote: string; draft: Span | null; published: Span | null } | null;
   /** Where that is in the text that this page had when it read the comments. */
   place?: { text: string; span: Span | null };
+  /** What to put there instead (the spec's `CommentSuggestion`). */
+  suggestion?: { text: string; applied_at: string | null; fits: boolean; can_apply: boolean } | null;
   on: 'draft' | 'published';
   rev: number | null;
   resolved_at: string | null;
@@ -136,7 +138,7 @@ export function whenOf(c: Comment): string {
 export function resolvedText(t: Thread): string {
   if (!t.resolved_at) return '';
   const by = t.resolved_by?.startsWith('key:') ? m.say.apiKey() : t.resolved_by;
-  return m.talk.resolvedBy({ name: t.resolved_by_name ?? by ?? m.talk.deletedPerson(), date: shortDate(t.resolved_at) });
+  return (t.suggestion?.applied_at ? m.talk.appliedBy : m.talk.resolvedBy)({ name: t.resolved_by_name ?? by ?? m.talk.deletedPerson(), date: shortDate(t.resolved_at) });
 }
 
 /** What is asked before a comment goes. */
@@ -204,6 +206,55 @@ export const spanIn = (threads: readonly Thread[] | null | undefined, marked: Ma
 export function passageFor(asked: Asked | null, saved: unknown, about: About, on: string): { quote: string; from: number | null } | null {
   const found = asked && askedIn(asked, saved);
   return found && { quote: found.quote, from: on == about.reads || about.on == 'published' ? found.from : null };
+}
+
+// --- Suggestions ---
+
+/** What someone suggests to put in the place of the words `of`. */
+export interface Instead {
+  of: string;
+  text: string;
+}
+
+export const noInstead = (): Instead | null => null;
+export const suggestFor = (of: string, text: string): Instead => ({ of, text });
+
+/** The words that were asked about, with their Markdown; `''` while they are not saved. */
+export const askedWords = (asked: Asked | null | undefined, saved: unknown): string => (asked && askedIn(asked, saved)?.quote) || '';
+
+/** What is suggested for the words that are asked about now; null for nothing. */
+export const insteadOf = (instead: Instead | null, asked: Asked | null | undefined, saved: unknown): string | null =>
+  asked && instead && instead.of == askedWords(asked, saved) ? instead.text : null;
+
+/** Whether the suggestion changes anything. */
+export const suggests = (instead: Instead | null, asked: Asked | null | undefined, saved: unknown): boolean =>
+  (insteadOf(instead, asked, saved) ?? instead?.of) !== instead?.of;
+
+/** What a thread says: a suggestion needs no words of its own. */
+export const typedWith = (typed: Typed, suggests: boolean): Typed => (suggests && !isText(typed) ? { ...typed, body: m.talk.suggested() } : typed);
+
+/** A suggestion in one text, the words that go and those that come marked. What is the same at both ends is shown once. */
+export function suggestedParts(before: string, after: string): { kind: 'same' | 'del' | 'add'; text: string }[] {
+  const words = (s: string) => s.match(/\s+|[\p{L}\p{N}\p{M}_]+|[^]/gu) ?? [];
+  const [a, b] = [words(before), words(after)];
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] == b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a.at(-1 - tail) == b.at(-1 - tail)) tail++;
+  const part = (kind: 'same' | 'del' | 'add', from: string[]) => (from.length ? [{ kind, text: from.join('') }] : []);
+  return [
+    ...part('same', a.slice(0, head)),
+    ...part('del', a.slice(head, a.length - tail)),
+    ...part('add', b.slice(head, b.length - tail)),
+    ...part('same', a.slice(a.length - tail)),
+  ];
+}
+
+/** What stands in the way of a thread's words: `''` while they are in the text, or when its suggestion was applied. */
+export function awayText(t: Thread, reads: About['reads']): string {
+  if (!t.passage || t.suggestion?.applied_at) return '';
+  if (t.suggestion && !t.suggestion.fits && !t.resolved_at && reads == 'draft') return m.talk.noLongerFits();
+  return t.place?.span ? '' : m.talk.passageChanged();
 }
 
 /** Words from the Markdown, without its marks: one line of 200 characters at most. */

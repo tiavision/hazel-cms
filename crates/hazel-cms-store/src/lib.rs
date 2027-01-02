@@ -212,6 +212,9 @@ pub trait Store: Send + Sync + 'static {
     /// Those named with a comment hear about it, and its writer has read the thread, unless an agent wrote it for them.
     async fn add_comments(&self, comments: &[(Comment, Vec<Notify>)], limit: u32) -> Result<()>;
 
+    /// Notes that the draft says now what the thread suggested, and resolves it.
+    async fn comment_applied(&self, thread: &str, by: &CommentWriter, at: &str) -> Result<()>;
+
     /// Who had heard about the comment and does not any more.
     async fn edit_comment(&self, id: &str, edit: &CommentEdit<'_>) -> Result<Vec<String>>;
 

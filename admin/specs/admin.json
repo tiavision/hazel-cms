@@ -5917,6 +5917,97 @@
         }
       }
     },
+    "/admin/api/collections/{collection}/entries/{id}/comments/{comment}/apply": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "comment",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "applyEntryComment",
+        "summary": "Apply what a comment suggests",
+        "description": "For who may save the entry. Puts the `suggestion` of the thread in the place of its passage in the saved draft, as a new version, and resolves the thread. What is published stays as it is. Answers with the thread.",
+        "tags": [
+          "Entries"
+        ],
+        "responses": {
+          "200": {
+            "description": "The thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentThread"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`passage_changed`: the words that it replaces are not in the draft as they were. `no_suggestion`: it suggests nothing. `resolved`: the thread is resolved. `conflict`: someone saved the entry at the same moment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/admin/api/collections/{collection}/entries/{id}/live": {
       "get": {
         "operationId": "liveEntry",
@@ -7283,6 +7374,81 @@
         }
       }
     },
+    "/admin/api/singletons/{name}/comments/{comment}/apply": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "comment",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "applySingletonComment",
+        "summary": "Apply what a comment suggests",
+        "description": "For who may save the entry. Puts the `suggestion` of the thread in the place of its passage in the saved draft, as a new version, and resolves the thread. What is published stays as it is. Answers with the thread.",
+        "tags": [
+          "Entries"
+        ],
+        "responses": {
+          "200": {
+            "description": "The thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentThread"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`passage_changed`: the words that it replaces are not in the draft as they were. `no_suggestion`: it suggests nothing. `resolved`: the thread is resolved. `conflict`: someone saved the entry at the same moment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/admin/api/collections/{collection}/trash": {
       "parameters": [
         {
@@ -8355,6 +8521,36 @@
           }
         }
       },
+      "CommentSuggestion": {
+        "type": "object",
+        "description": "What a thread suggests to put in the place of its passage.",
+        "required": [
+          "text",
+          "fits",
+          "can_apply"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "With its Markdown. Empty: take the words out."
+          },
+          "applied_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When someone applied it; null when nobody has."
+          },
+          "fits": {
+            "type": "boolean",
+            "description": "Whether the words it replaces are in the draft as they were quoted, so that it can be applied. `false` for those who\nsee no drafts."
+          },
+          "can_apply": {
+            "type": "boolean",
+            "description": "Whether the caller can apply it: it fits, the thread is open, and they may save the entry."
+          }
+        }
+      },
       "CommentThread": {
         "type": "object",
         "required": [
@@ -8381,6 +8577,17 @@
               {
                 "$ref": "#/components/schemas/CommentPassage",
                 "description": "The words of that field it is about; null for all of it. They stay as they were when the thread was started."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suggestion": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentSuggestion",
+                "description": "What to put there instead, when its first comment suggests something."
               },
               {
                 "type": "null"
@@ -9614,6 +9821,14 @@
                 "type": "null"
               }
             ]
+          },
+          "suggestion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With a `passage`: the text to put in its place, with its Markdown. Empty suggests to take the words out. Who may\nsave the entry applies it with `POST …/comments/{comment}/apply`.",
+            "maxLength": 10000
           },
           "on": {
             "oneOf": [

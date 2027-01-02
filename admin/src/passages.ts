@@ -99,14 +99,19 @@ export function shownAt(words: readonly Word[], span: Span): { start: Spot; end:
   };
 }
 
-/** What is selected from `start` to `end` on the screen, in the source; null when there is no word in it. */
-export function sourceOf(words: readonly Word[], start: Spot, end: Spot): Span | null {
+/** What is selected from `start` to `end` on the screen (`pieces`), in the `source`; null when there is no word in it. Signs
+ *  next to the words, such as a full stop, come along where the source has the same. */
+export function sourceOf(words: readonly Word[], start: Spot, end: Spot, source: string, pieces: readonly string[]): Span | null {
   const before = (a: Spot, b: Spot) => a.piece < b.piece || (a.piece == b.piece && a.at < b.at);
   const inside = words.filter((w) => before({ piece: w.piece, at: w.at }, end) && before(start, { piece: w.piece, at: w.at + w.length }));
   const [first, final] = [inside[0], inside.at(-1)];
   if (!first || !final) return null;
-  return {
-    from: first.source + (start.piece == first.piece ? Math.max(0, start.at - first.at) : 0),
-    to: final.source + (end.piece == final.piece ? Math.min(final.length, end.at - final.at) : final.length),
-  };
+  const from = start.piece == first.piece ? start.at - first.at : -first.at;
+  const text = pieces[final.piece] ?? '';
+  const to = (end.piece == final.piece ? end.at : text.length) - final.at;
+  const span = { from: first.source + Math.max(0, from), to: final.source + Math.min(final.length, to) };
+  // Not half of `\(`.
+  for (let i = 1; i <= -from && source[first.source - i] == pieces[first.piece]?.[first.at - i] && source[first.source - i - 1] != '\\'; i++) span.from--;
+  for (let i = final.length; i < to && source[final.source + i] == text[final.at + i]; i++) span.to++;
+  return span;
 }

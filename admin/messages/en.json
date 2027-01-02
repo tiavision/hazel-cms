@@ -392,7 +392,17 @@
     "showPassage": "Show these words in the text: {quote}",
     "notSaved": "These words are not saved yet. Save the draft first to comment on them.",
     "wholeField": "Comment on the whole field instead",
-    "commentOnSelected": "Comment on the selected words"
+    "commentOnSelected": "Comment on the selected words",
+    "suggest": "Suggest a change",
+    "instead": "Text instead",
+    "insteadHelp": "Who can edit applies it with one click. Leave it empty to suggest taking the words out.",
+    "sendSuggestion": "Suggest",
+    "suggested": "Suggested change",
+    "apply": "Apply",
+    "appliedBy": "Applied by {name}, {date}",
+    "noLongerFits": "This text has changed, so the suggestion cannot be applied any more.",
+    "goes": "Taken out: ",
+    "comes": "Put in: "
   },
   "say": {
     "sameInEveryLanguage": "The same in every language: a change here changes all of them.",
@@ -496,6 +506,7 @@
   },
   "error": {
     "commentsOff": "This content type takes no comments.",
+    "threadResolved": "This thread is resolved. Reopen it first.",
     "tooManyComments": "This entry has as many comments as it can have. Delete some first.",
     "alreadyMember": "This person is in the space already.",
     "badRequest": "The server could not read the request.",

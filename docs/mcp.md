@@ -18,7 +18,8 @@ CMSs get it too: `Cms::builder().mcp(true)`). Point an agent at it to let it rea
   with a `read:public` key) it reads published content; a signed-in role or a `read:drafts`
   key may pass `drafts: true`. `public_api_key_required` applies here too.
 - **Comments**: `list_comments` reads the [comments](editing.md#comments) on an entry, for callers who see drafts. `add_review` leaves a review, like one of code:
-  several comments at once, each about a quoted passage, a field or the whole entry. If a quote is not in the text, or there more than once, the
+  several comments at once, each about a quoted passage, a field or the whole entry. About a passage it can [suggest what to write there](editing.md#suggested-changes),
+  which a person applies with one click. If a quote is not in the text, or there more than once, the
   agent is told which, and nothing is saved. `reply_comment` answers, and `resolve_comment` resolves a thread the agent started; people resolve the others. With a
   `write:` key, or a role that may save the entry, it resolves all.
   - Give a reviewer a key with `comment:pages` (or `comment:*`). An agent that may save drafts comments, too, so that it can work on a review.
