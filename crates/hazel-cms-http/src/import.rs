@@ -1591,6 +1591,7 @@ async fn write_entry(
     };
     let mut published = false;
     if wants_publish(&entry) {
+        let (derived, md) = crate::wiki::derive_and_md(state.search_mode(), m, &entry.locale, &entry.data);
         state
             .store()
             .publish(hazel_cms_store::Publish {
@@ -1600,8 +1601,8 @@ async fn write_entry(
                 expected_rev: entry.rev,
                 by: who.by.to_owned(),
                 at: hazel_cms_core::time::now(),
-                derived: crate::wiki::derive(state.search_mode(), m, &entry.locale, &entry.data),
-                md: crate::wiki::md_trees(m, &entry.data),
+                derived,
+                md,
                 shared: crate::admin::shared_fields(state, m, &entry.data),
             })
             .await

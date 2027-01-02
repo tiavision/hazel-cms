@@ -34,6 +34,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use async_trait::async_trait;
 use hazel_cms_core::Entry;
+use serde::Deserializer as _;
+use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde_json::{Map, Value};
 
 #[derive(Debug, thiserror::Error)]
@@ -548,9 +550,31 @@ pub trait Store: Send + Sync + 'static {
 }
 
 pub(crate) fn json_object(text: &str) -> Result<Map<String, Value>> {
-    match serde_json::from_str(text) {
-        Ok(Value::Object(m)) => Ok(m),
-        Ok(_) => Err(StoreError::Corrupt("entry data is not a JSON object".into())),
-        Err(e) => Err(StoreError::Corrupt(e.to_string())),
+    json_fields(text, None)
+}
+
+/// A JSON object, with only its `fields` if given. Those left out are skipped without being built.
+pub(crate) fn json_fields(text: &str, fields: Option<&[&str]>) -> Result<Map<String, Value>> {
+    struct Fields<'a>(Option<&'a [&'a str]>);
+    impl<'de> Visitor<'de> for Fields<'_> {
+        type Value = Map<String, Value>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut from: A) -> std::result::Result<Self::Value, A::Error> {
+            let mut map = Map::new();
+            while let Some(key) = from.next_key::<String>()? {
+                if self.0.is_none_or(|f| f.contains(&key.as_str())) {
+                    map.insert(key, from.next_value()?);
+                } else {
+                    from.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(map)
+        }
     }
+    let mut json = serde_json::Deserializer::from_str(text);
+    json.deserialize_map(Fields(fields))
+        .and_then(|map| json.end().map(|()| map))
+        .map_err(|e| StoreError::Corrupt(format!("entry data: {e}")))
 }

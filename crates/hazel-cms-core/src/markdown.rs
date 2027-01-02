@@ -126,6 +126,12 @@ fn text_node(v: &str) -> Value {
     json!({ "type": "text", "value": v })
 }
 
+/// A node with its children. They are moved into it: `json!` would copy all that is below them, once on each level.
+fn parent(mut node: Value, children: Vec<Value>) -> Value {
+    node["children"] = Value::Array(children);
+    node
+}
+
 impl<'s> Builder<'s> {
     fn top_is_blocks(&self) -> bool {
         matches!(self.stack.last(), Some(Frame::Blocks { .. }))
@@ -416,7 +422,7 @@ impl<'s> Builder<'s> {
             Frame::Blocks {
                 kind: BlockKind::Blockquote,
                 out,
-            } => self.add_block(json!({ "type": "blockquote", "children": out })),
+            } => self.add_block(parent(json!({ "type": "blockquote" }), out)),
             Frame::Blocks {
                 kind: BlockKind::Item { mut checked, marker },
                 mut out,
@@ -429,7 +435,7 @@ impl<'s> Builder<'s> {
                     out.push(json!({ "type": "paragraph", "children": [text_node(&m)] }));
                 }
                 if let Some(Frame::List { items, .. }) = self.stack.last_mut() {
-                    items.push(json!({ "type": "listItem", "checked": checked, "children": out }));
+                    items.push(parent(json!({ "type": "listItem", "checked": checked }), out));
                 }
             }
             Frame::List {
@@ -437,9 +443,10 @@ impl<'s> Builder<'s> {
                 start,
                 spread,
                 items,
-            } => self.add_block(json!({
-                "type": "list", "ordered": ordered, "start": start, "spread": spread, "children": items,
-            })),
+            } => self.add_block(parent(
+                json!({ "type": "list", "ordered": ordered, "start": start, "spread": spread }),
+                items,
+            )),
             Frame::Inline { kind, mut out } => {
                 if !self.in_link() && !matches!(kind, InlineKind::Link { .. }) {
                     out = linkify(out);
@@ -447,23 +454,23 @@ impl<'s> Builder<'s> {
                 match kind {
                     InlineKind::Paragraph { .. } => {
                         if !out.is_empty() {
-                            self.add_block(json!({ "type": "paragraph", "children": out }));
+                            self.add_block(parent(json!({ "type": "paragraph" }), out));
                         }
                     }
                     InlineKind::Heading(depth) => {
                         let slug = numbered_slug(&inline_text(&out), &mut self.ids, &mut self.repeats);
-                        self.add_block(json!({ "type": "heading", "depth": depth, "slug": slug, "children": out }));
+                        self.add_block(parent(json!({ "type": "heading", "depth": depth, "slug": slug }), out));
                     }
                     InlineKind::Cell => {
                         if let Some(Frame::Row(cells)) = self.stack.last_mut() {
-                            cells.push(json!({ "type": "tableCell", "children": out }));
+                            cells.push(parent(json!({ "type": "tableCell" }), out));
                         }
                     }
-                    InlineKind::Emphasis => self.inline_node(json!({ "type": "emphasis", "children": out })),
-                    InlineKind::Strong => self.inline_node(json!({ "type": "strong", "children": out })),
-                    InlineKind::Delete => self.inline_node(json!({ "type": "delete", "children": out })),
+                    InlineKind::Emphasis => self.inline_node(parent(json!({ "type": "emphasis" }), out)),
+                    InlineKind::Strong => self.inline_node(parent(json!({ "type": "strong" }), out)),
+                    InlineKind::Delete => self.inline_node(parent(json!({ "type": "delete" }), out)),
                     InlineKind::Link { url, title } => {
-                        self.inline_node(json!({ "type": "link", "url": url, "title": title, "children": out }))
+                        self.inline_node(parent(json!({ "type": "link", "url": url, "title": title }), out))
                     }
                 }
             }
@@ -487,11 +494,11 @@ impl<'s> Builder<'s> {
                 self.add_block(json!({ "type": "paragraph", "children": [text_node(value)] }));
             }
             Frame::Table { align, rows } => {
-                self.add_block(json!({ "type": "table", "align": align, "children": rows }));
+                self.add_block(parent(json!({ "type": "table", "align": align }), rows));
             }
             Frame::Row(cells) => {
                 if let Some(Frame::Table { rows, .. }) = self.stack.last_mut() {
-                    rows.push(json!({ "type": "tableRow", "children": cells }));
+                    rows.push(parent(json!({ "type": "tableRow" }), cells));
                 }
             }
         }
@@ -853,7 +860,7 @@ pub fn tree(source: &str) -> Value {
     let Some(Frame::Blocks { out, .. }) = b.stack.pop() else {
         unreachable!("the root frame stays")
     };
-    json!({ "type": "root", "children": out })
+    parent(json!({ "type": "root" }), out)
 }
 
 /// The anchor of a heading, as sinter-markdown's `slug` makes it: lower case, punctuation

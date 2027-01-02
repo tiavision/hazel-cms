@@ -345,6 +345,7 @@ mod tests {
             locale: Some(locale.into()),
             fallback: None,
             source: Source::Published,
+            content: Content::Whole,
             status: None,
             scheduled: false,
             filters: vec![],
