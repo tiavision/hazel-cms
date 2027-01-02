@@ -157,6 +157,21 @@ impl SharedText {
         })
     }
 
+    /// Removes what is no field of the model, and says whether there was any.
+    pub fn drop_removed_fields(&self, m: &Model) -> bool {
+        let mut txn = self.doc.transact_mut();
+        let gone: Vec<String> = self
+            .data
+            .keys(&txn)
+            .filter(|k| m.field(k).is_none())
+            .map(str::to_owned)
+            .collect();
+        for k in &gone {
+            self.data.remove(&mut txn, k);
+        }
+        !gone.is_empty()
+    }
+
     pub fn content(&self, m: &Model) -> Content {
         let txn = self.doc.transact();
         let mut found: Map<String, Value> = self

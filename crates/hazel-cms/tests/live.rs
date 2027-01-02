@@ -27,6 +27,7 @@ fields:
   title: { type: string, required: true }
   slug: { type: string }
   body: { type: string, x-cms-widget: markdown }
+  x: { type: array, items: {} }
 ";
 
 type Who = [(&'static str, &'static str); 2];
@@ -214,10 +215,14 @@ impl Editor {
     }
 
     fn body(&self) -> String {
+        self.text_of("body")
+    }
+
+    fn text_of(&self, field: &str) -> String {
         let txn = self.doc.transact();
-        match self.data.get(&txn, "body") {
+        match self.data.get(&txn, field) {
             Some(Out::YText(t)) => t.get_string(&txn),
-            other => panic!("no body: {other:?}"),
+            other => panic!("no {field}: {other:?}"),
         }
     }
 
@@ -974,4 +979,107 @@ async fn what_is_typed_stays_while_the_page_changes_around_it() {
     }
     let en = ok(Method::GET, format!("{page}?locale=en"), json!(null)).await;
     assert_eq!(en["path"], "guide/start", "{en}");
+}
+
+/// A content type made in the admin, with the field `body`, and a page of it that Ann has typed into.
+async fn stored_type(f: &Fixture, localized: bool) -> (Value, String, Editor) {
+    let def = json!({
+        "label": "Stored", "kind": "collection", "title_field": "title", "localized": localized,
+        "fields": {
+            "title": { "type": "string", "required": true },
+            "body": { "type": "string", "x-cms-widget": "markdown" },
+            "note": { "type": "string", "x-cms-widget": "textarea" },
+        },
+    });
+    let r = f.call(Method::PUT, STORED, Some(def.clone()), &ADMIN).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let page = f.page("/admin/api/collections/stored/entries", &EDITOR).await;
+    let mut ed = f.join(&page, &EDITOR).await;
+    ed.type_in(14, " Four.").await;
+    ed.is_heard().await;
+    (def, page, ed)
+}
+
+const STORED: &str = "/admin/api/models/stored";
+
+impl Fixture {
+    async fn change_type(&self, def: &Value) {
+        let r = self.call(Method::PUT, STORED, Some(def.clone()), &ADMIN).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+
+    /// Saves what is typed into `page`, as someone who just came.
+    async fn save_typed(&self, page: &str) -> Value {
+        let r = self
+            .call(Method::POST, &format!("{page}/live"), Some(json!({})), &EDITOR)
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        r.body["data"].clone()
+    }
+}
+
+/// `body` becomes `text`, in a definition and its `migrate`.
+fn body_to_text(mut def: Value) -> Value {
+    let fields = def["fields"].as_object_mut().unwrap();
+    let body = fields.remove("body").unwrap();
+    fields.insert("text".into(), body);
+    def["migrate"] = json!({ "rename": { "body": "text" } });
+    def
+}
+
+/// What is typed follows a field that gets another name, with the page open, closed, or in the trash.
+#[tokio::test]
+async fn what_is_typed_follows_a_renamed_field() {
+    for state in ["open", "closed", "deleted"] {
+        let f = fixture().await;
+        let (def, page, mut ed) = stored_type(&f, false).await;
+        if state == "open" {
+            f.change_type(&body_to_text(def)).await;
+            assert_eq!(ed.end().await, 4009);
+        } else {
+            drop(ed);
+            if state == "deleted" {
+                let r = f.call(Method::DELETE, &page, None, &EDITOR).await;
+                assert!(r.status.is_success(), "{}", r.body);
+            }
+            f.change_type(&body_to_text(def)).await;
+        }
+        if state == "deleted" {
+            let trash = "/admin/api/collections/stored/trash";
+            let list = f.call(Method::GET, trash, None, &EDITOR).await.body;
+            let item = list["items"][0]["id"].as_str().unwrap();
+            let restore = format!("{trash}/{item}/restore");
+            let r = f.call(Method::POST, &restore, None, &EDITOR).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        }
+        let typed = "One two three. Four.";
+        let back = f.join(&page, &EDITOR).await;
+        assert_eq!(back.text_of("text"), typed, "{state}");
+        let saved = f.save_typed(&page).await;
+        assert_eq!(saved, json!({ "title": "Plan", "text": typed }), "{state}");
+    }
+}
+
+/// What was typed into a field that is gone keeps nobody from saving the rest.
+#[tokio::test]
+async fn what_is_typed_into_a_removed_field_goes_with_it() {
+    let f = fixture().await;
+    let (mut def, page, mut ed) = stored_type(&f, false).await;
+    def["fields"].as_object_mut().unwrap().remove("body");
+    def["migrate"] = json!({ "remove": ["body"] });
+    f.change_type(&def).await;
+    assert_eq!(ed.end().await, 4009);
+    assert_eq!(f.save_typed(&page).await, json!({ "title": "Plan" }));
+}
+
+/// The entries of a type that gets languages are the default one's from then on, and so is what is typed.
+#[tokio::test]
+async fn what_is_typed_stays_when_a_type_gets_languages() {
+    let f = fixture().await;
+    let (mut def, page, mut ed) = stored_type(&f, false).await;
+    def["localized"] = json!(true);
+    f.change_type(&def).await;
+    assert_eq!(ed.end().await, 4009);
+    assert_eq!(f.join(&page, &EDITOR).await.body(), "One two three. Four.");
+    assert_eq!(f.save_typed(&page).await["body"], "One two three. Four.");
 }

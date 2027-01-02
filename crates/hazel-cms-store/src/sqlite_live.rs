@@ -2,7 +2,7 @@
 
 use sqlx::SqlitePool;
 
-use crate::types::LiveDraft;
+use crate::types::{LiveDraft, RewriteTypedFn, TypedText};
 use crate::{Result, StoreError};
 
 #[derive(sqlx::FromRow)]
@@ -78,5 +78,45 @@ pub(crate) async fn delete(conn: &mut sqlx::SqliteConnection, row_id: &str, loca
         .bind(row_id)
         .execute(conn)
         .await?;
+    Ok(())
+}
+
+/// Rewrites what is typed into the entries of a content type whose definition changes, those in the trash included.
+pub(crate) async fn migrate(conn: &mut sqlx::SqliteConnection, collection: &str, rewrite: &RewriteTypedFn) -> Result<()> {
+    type Kept = (String, String, Vec<u8>, Vec<u8>, String);
+    for (select, update) in [
+        (
+            "SELECT entry_id, doc, state, base, content FROM hazel_live_drafts \
+             WHERE entry_id IN (SELECT id FROM hazel_entries WHERE collection = ?)",
+            "UPDATE hazel_live_drafts SET doc = ?, state = ?, base = ?, content = ? WHERE entry_id = ?",
+        ),
+        (
+            "SELECT id, live_doc, live_state, live_base, live_content FROM hazel_trash \
+             WHERE collection = ? AND live_doc IS NOT NULL",
+            "UPDATE hazel_trash SET live_doc = ?, live_state = ?, live_base = ?, live_content = ? WHERE id = ?",
+        ),
+    ] {
+        let kept: Vec<Kept> = sqlx::query_as(select).bind(collection).fetch_all(&mut *conn).await?;
+        for (id, doc, state, base, content) in kept {
+            // One that cannot be read is passed over when the entry is opened, too.
+            let Ok(content) = serde_json::from_str(&content) else {
+                continue;
+            };
+            let new = rewrite(TypedText {
+                doc,
+                state,
+                base,
+                content,
+            });
+            sqlx::query(update)
+                .bind(&new.doc)
+                .bind(&new.state)
+                .bind(&new.base)
+                .bind(new.content.to_string())
+                .bind(&id)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
     Ok(())
 }

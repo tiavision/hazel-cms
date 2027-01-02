@@ -18,6 +18,10 @@
   <main data-tm-layout="center" data-tm-pad="xl" style="--tm-measure: 24rem">
     <article data-tm-layout="stack" data-tm-gap="md" data-tm-pad="lg">
       <h1 data-sn-text="m.signInToHazelCms()"></h1>
+      <template data-sn-if="$url.problem && !cmsMe">
+        <div data-tm-callout role="alert" data-sn-attr="{ 'data-tm-tone': $url.problem == 'cancelled' ? null : 'danger' }"
+             data-sn-text="$url.problem == 'cancelled' ? m.signInCancelled() : m.signInFailed()"></div>
+      </template>
       <template data-sn-if="cmsMe">
         <p><template data-sn-text="m.youAreSignedIn()"></template><template data-sn-text="cmsMe.name ? m.asName({ name: cmsMe.name }) : ''"></template>.</p>
         <a data-sn-href="/__hazel__/admin/" role="button" data-tm-variant="secondary" data-sn-text="m.goOn()"></a>

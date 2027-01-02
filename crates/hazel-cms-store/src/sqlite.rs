@@ -2878,6 +2878,7 @@ impl Store for SqliteStore {
             model,
             entry: rewrite_entry,
             revision: rewrite_revision,
+            typed: rewrite_typed,
             commit,
             public,
         } = migration;
@@ -2939,6 +2940,9 @@ impl Store for SqliteStore {
             }
         }
         crate::sqlite_trash::migrate(&mut tx, &model.name, &rewrite_revision).await?;
+        if let Some(rewrite) = rewrite_typed {
+            crate::sqlite_live::migrate(&mut tx, &model.name, &rewrite).await?;
+        }
         let saved = crate::sqlite_models::put(&mut tx, model).await?;
         if commit {
             let (by, at) = (&saved.updated_by, &saved.updated_at);
@@ -2954,6 +2958,9 @@ impl Store for SqliteStore {
     async fn delete_model(&self, name: &str, by: &str, public: bool) -> Result<()> {
         let mut tx = self.begin_write().await?;
         crate::sqlite_models::delete(&mut tx, name).await?;
+        // Nobody can look into it any more, and another type of the same name is not where it came from.
+        crate::sqlite_trash::clear(&mut tx, name).await?;
+        crate::sqlite_addresses::forget_deleted(&mut tx).await?;
         let seq = crate::sqlite_models::log(&mut tx, name, by, &hazel_cms_core::time::now(), public).await?;
         tx.commit().await?;
         self.committed(seq);

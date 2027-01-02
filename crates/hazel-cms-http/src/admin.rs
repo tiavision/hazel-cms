@@ -507,7 +507,7 @@ async fn free_slug(
         None => String::new(),
     };
     for n in 1..=MAX_NUMBERED {
-        let slug = if n == 1 { base.clone() } else { format!("{base}-{n}") };
+        let slug = numbered(m, base, n);
         let path = format!("{above}{slug}");
         let at = if m.is_tree() {
             Lookup::Path(&path)
@@ -520,6 +520,25 @@ async fn free_slug(
         }
     }
     Ok(slug)
+}
+
+/// `slug` with the number `n`, from 2 on. It is cut where the slug field would not take it with the number.
+pub(crate) fn numbered(m: &Model, slug: &str, n: u32) -> String {
+    if n == 1 {
+        return slug.to_owned();
+    }
+    let number = format!("-{n}");
+    let max = m
+        .slug_field
+        .as_ref()
+        .and_then(|f| m.field(f)?.schema.get("maxLength")?.as_u64())
+        .map_or(usize::MAX, |max| usize::try_from(max).unwrap_or(usize::MAX));
+    let cut: String = slug.chars().take(max.saturating_sub(number.len())).collect();
+    match cut.trim_end_matches('-') {
+        // No room for a number: the check of the entry, or the next save, says so.
+        "" => format!("{slug}{number}"),
+        cut => format!("{cut}{number}"),
+    }
 }
 
 /// How many entries with the same spelled-out slug get a number.

@@ -79,6 +79,30 @@ test('pages fade into each other without an error when the stylesheet is slow', 
   await page.close();
 });
 
+test('a page shows no text before its words are there', async () => {
+  const { page, done } = await signedIn('ana');
+  const { id, rev } = await (await page.request.post(`${ORIGIN}/cms/admin/api/collections/pages/entries`, { data: { data: { title: 'Lunch' } }, headers: { 'x-cms-request': '1' } })).json();
+  await page.request.delete(`${ORIGIN}/cms/admin/api/collections/pages/entries/${id}`, { headers: { 'x-cms-request': '1', 'if-match': `"${rev}"` } });
+  await page.request.post(`${ORIGIN}/cms/admin/api/webhooks`, { data: { name: 'Site', url: 'https://example.com/hook' }, headers: { 'x-cms-request': '1' } });
+  // The texts that the helpers use are in a file of their own, here a slow one.
+  await page.route(/\/en-m-/, async (r) => {
+    await new Promise((go) => setTimeout(go, 400));
+    await r.continue();
+  });
+  await page.addInitScript(() => {
+    const names = ((window as unknown as { names: string[] }).names = []) as string[];
+    const look = () => names.push(...(document.body?.innerText.match(/\b(say|types|error|field)\.[a-z]\w+/g) ?? []));
+    new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  for (const [to, shows] of [['', 'tree'], ['changes', 'Ana Admin deleted this'], ['trash/pages', 'Lunch'], ['webhooks', 'Site']]) {
+    await page.goto(`${ORIGIN}/cms/admin/${to}`);
+    await page.getByRole('main').getByText(shows!).first().waitFor();
+    expect(await page.evaluate(() => (window as unknown as { names: string[] }).names)).toEqual([]);
+  }
+  done();
+  await page.close();
+});
+
 test('an editor creates, edits and saves a page, with validation errors and a conflict', async () => {
   const { page, done } = await signedIn('eli', false);
   await page.getByRole('navigation').getByRole('link', { name: 'Pages' }).click();

@@ -299,7 +299,7 @@ pub async fn restore(
     let e = loop {
         let slug = slug
             .as_ref()
-            .map(|s| if n == 1 { s.clone() } else { format!("{s}-{n}") });
+            .map(|s| crate::admin::numbered(m, s, n));
         if let (Some(f), Some(s)) = (&m.slug_field, &slug) {
             data.insert(f.clone(), json!(s));
         }

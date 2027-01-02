@@ -223,12 +223,22 @@ pub struct S3BlobStore {
 #[cfg(feature = "s3")]
 impl S3BlobStore {
     pub fn new(config: &S3Config) -> Result<Self> {
-        let mut b = object_store::aws::AmazonS3Builder::from_env().with_bucket_name(&config.bucket);
+        use object_store::ClientConfigKey::{ReadTimeout, Timeout};
+        use object_store::aws::AmazonS3ConfigKey::Client;
+        let mut b = object_store::aws::AmazonS3Builder::from_env()
+            .with_bucket_name(&config.bucket)
+            // A large file takes as long as its reader does: 30 seconds are for an answer, or the next piece of one.
+            .with_config(Client(ReadTimeout), "30 seconds")
+            .with_config(Client(Timeout), "7 days");
         if let Some(r) = &config.region {
             b = b.with_region(r);
         }
         if let Some(e) = &config.endpoint {
-            b = b.with_endpoint(e).with_allow_http(e.starts_with("http://"));
+            let e = match config.path_style {
+                true => e.clone(),
+                false => with_bucket(e, &config.bucket),
+            };
+            b = b.with_allow_http(e.starts_with("http://")).with_endpoint(e);
         }
         if let Some(k) = &config.access_key_id {
             b = b.with_access_key_id(k);
@@ -250,6 +260,15 @@ impl S3BlobStore {
 
     fn path(&self, hash: &str) -> object_store::path::Path {
         object_store::path::Path::from(format!("{}{}", self.prefix, blob_key(hash)))
+    }
+}
+
+/// The endpoint with the bucket in its host name, where the store looks for it without `path_style`.
+#[cfg(feature = "s3")]
+fn with_bucket(endpoint: &str, bucket: &str) -> String {
+    match endpoint.split_once("://") {
+        Some((scheme, host)) if !host.starts_with(&format!("{bucket}.")) => format!("{scheme}://{bucket}.{host}"),
+        _ => endpoint.to_owned(),
     }
 }
 
@@ -344,6 +363,27 @@ impl BlobStore for S3BlobStore {
         match self.store.delete(&self.path(hash)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
             Err(e) => Err(s3(e)),
+        }
+    }
+}
+
+#[cfg(all(test, feature = "s3"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bucket_is_in_the_host_name_once() {
+        let host = "https://media.s3.example.com";
+        assert_eq!(with_bucket("https://s3.example.com", "media"), host);
+        assert_eq!(with_bucket(host, "media"), host);
+        for path_style in [true, false] {
+            let config = S3Config {
+                bucket: "media".into(),
+                endpoint: Some("http://localhost:9000".into()),
+                path_style,
+                ..S3Config::default()
+            };
+            assert!(S3BlobStore::new(&config).is_ok());
         }
     }
 }

@@ -152,13 +152,23 @@ pub(crate) async fn find_published<'a>(
         let found = state.store().get_entry(m.key(), locale, lookup).await?;
         Ok::<_, ApiError>(found.filter(|e| e.published.is_some()))
     };
-    for locale in lp.chain(state, m)? {
-        if let Some(e) = find(&locale, lookup).await? {
+    let chain = lp.chain(state, m)?;
+    for (i, locale) in chain.iter().enumerate() {
+        if let Some(e) = find(locale, lookup).await? {
             return Ok(Some((e, None)));
         }
         if let Some(a) = address
-            && let Some(e) = find(&locale, Lookup::OldAddress(a)).await?
+            && let Some(e) = find(locale, Lookup::OldAddress(a)).await?
         {
+            // Another page that is there now, for want of a version in this language, comes before one that was.
+            for next in &chain[i + 1..] {
+                if let Some(now) = find(next, lookup).await?
+                    && now.id != e.id
+                    && find(locale, Lookup::Id(&now.id)).await?.is_none()
+                {
+                    return Ok(Some((now, None)));
+                }
+            }
             return Ok(Some((e, Some(a))));
         }
     }

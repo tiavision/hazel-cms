@@ -22,7 +22,8 @@
         </template>
         <template data-sn-else><span class="cms-tree-leaf" aria-hidden="true"></span></template>
         <span class="cms-tree-title" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{ 'data-al-drag': n.id }">
-          <a data-sn-href="/__hazel__/admin/c/{collection}/{n.id}?locale={locale || null}&space={space || null}" data-sn-text="label"></a>
+          <!-- not draggable: else Firefox drags the link, not the page -->
+          <a draggable="false" data-sn-href="/__hazel__/admin/c/{collection}/{n.id}?locale={locale || null}&space={space || null}" data-sn-text="label"></a>
           <small data-tm-muted data-tm-truncate data-sn-text="(n.type && types?.length ? cms.typeLabel(types, n.type) + ' · ' : '') + '/' + n.path"></small>
         </span>
         <template data-sn-if="locale && n.locale && n.locale != locale">

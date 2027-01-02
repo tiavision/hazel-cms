@@ -51,6 +51,14 @@ fields:
   cover: { type: string, x-cms-media: 'image/*' }
 ";
 
+const SHORT: &str = "
+title_field: title
+slug_field: slug
+fields:
+  title: { type: string, required: true }
+  slug: { type: string, maxLength: 7 }
+";
+
 struct Site {
     cms: Cms,
     app: Router,
@@ -59,7 +67,7 @@ struct Site {
 
 async fn site(set: impl FnOnce(CmsBuilder) -> CmsBuilder) -> Site {
     let dir = tempfile::tempdir().unwrap();
-    let models = [("pages", PAGES), ("typed", TYPED), ("local", LOCAL), ("posts", POSTS)];
+    let models = [("pages", PAGES), ("typed", TYPED), ("local", LOCAL), ("posts", POSTS), ("short", SHORT)];
     let builder = Cms::builder()
         .models(models.map(|(n, y)| Model::from_yaml(n, y).unwrap()).to_vec())
         .locales(["en", "de"])
@@ -222,6 +230,18 @@ async fn a_slug_that_was_taken_meanwhile_gets_a_number() {
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
         assert_eq!(r.body["id"], json!(old));
         assert_eq!(r.body["data"]["slug"], "hello-2", "{}", r.body);
+    }
+    // Within the length the content type allows.
+    for (title, slug) in [("Opening", "openi-2"), ("Open ag", "open-2")] {
+        let body = json!({ "data": { "title": title } });
+        let old = s.create("short", body.clone()).await;
+        let item = s.delete("short", &old).await;
+        s.create("short", body).await;
+        let r = s.restore("short", &item, None).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        assert_eq!(r.body["data"]["slug"], slug);
+        let uri = at("short", &format!("entries/{old}"));
+        s.ok(Method::PATCH, &uri, Some(json!({ "data": { "title": "Again" } }))).await;
     }
 }
 

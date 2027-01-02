@@ -19,12 +19,19 @@ export function showText(el: HTMLInputElement | HTMLTextAreaElement, value: stri
 /** Keeps a text field at what its form says. A word that is being composed is finished first. */
 export class ShownText {
   #composing = false;
+  #ending = 0;
   #end = () => {
-    this.#composing = false;
-    // after the field's own `input`, which hands the word on
-    queueMicrotask(() => this.show());
+    // Once the field has handed the word on, by its own `input`. Firefox sends that one after the end, and microtasks
+    // run before it.
+    this.#ending = window.setTimeout(() => {
+      this.#composing = false;
+      this.show();
+    });
   };
-  #start = () => (this.#composing = true);
+  #start = () => {
+    clearTimeout(this.#ending);
+    this.#composing = true;
+  };
 
   constructor(private el: HTMLInputElement | HTMLTextAreaElement, private value: () => string) {
     el.addEventListener('compositionstart', this.#start);
