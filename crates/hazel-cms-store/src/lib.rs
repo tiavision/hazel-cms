@@ -268,6 +268,11 @@ pub trait Store: Send + Sync + 'static {
     /// leaves no pages out.
     async fn search_rebuilt(&self, mode: &str) -> Result<()>;
 
+    /// Tidies up the search index after many saves, so that searches stay fast. Called every 15 minutes.
+    async fn tidy_search(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Full-text search, best first. SQLite: FTS5 with bm25.
     async fn search(&self, q: &SearchQuery) -> Result<Vec<SearchHit>>;
 

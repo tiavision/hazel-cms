@@ -1125,6 +1125,10 @@ pub struct SearchHit {
     pub lead: String,
     pub body: String,
     pub rank: f64,
+    /// Where the copy that was searched is.
+    pub slug: Option<String>,
+    pub path: Option<String>,
+    pub status: EntryStatus,
 }
 
 /// One language variant of an entry, as lists show it.

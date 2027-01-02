@@ -104,6 +104,28 @@ pub(crate) async fn put(
     Ok(())
 }
 
+/// Merges some of the pieces of the index, which takes a few milliseconds. Returns whether there may be more to merge.
+///
+/// Each save adds a piece, and a search looks into all of them. By itself, FTS5 leaves up to about 20, and searches take
+/// twice as long. Pieces are merged with others of about their size, so a large index is rarely written anew.
+pub(crate) async fn merge_some(conn: &mut SqliteConnection) -> Result<bool> {
+    let changes = "SELECT total_changes()";
+    let before: i64 = sqlx::query_scalar(changes).fetch_one(&mut *conn).await?;
+    // (Otherwise 4 of a size are needed. The setting stays with the index, so it is written once.)
+    sqlx::query(
+        "INSERT INTO hazel_search (hazel_search, rank) SELECT 'usermerge', 2 \
+         WHERE NOT EXISTS (SELECT 1 FROM hazel_search_config WHERE k = 'usermerge' AND v = 2)",
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("INSERT INTO hazel_search (hazel_search, rank) VALUES ('merge', 100)")
+        .execute(&mut *conn)
+        .await?;
+    let after: i64 = sqlx::query_scalar(changes).fetch_one(&mut *conn).await?;
+    // The statement itself counts as one.
+    Ok(after - before > 1)
+}
+
 /// Takes an entry's copy in `state` (every copy without one) out of the index.
 pub(crate) async fn remove(
     conn: &mut SqliteConnection,
@@ -137,6 +159,9 @@ struct HitRow {
     lead: String,
     body: String,
     rank: f64,
+    slug: Option<String>,
+    path: Option<String>,
+    status: String,
 }
 
 /// The words of a part, in its collections only.
@@ -213,23 +238,32 @@ pub(crate) async fn search(pool: &SqlitePool, q: &SearchQuery) -> Result<Vec<Sea
         .push_bind(i64::from(q.limit))
         .push(" OFFSET ")
         .push_bind(i64::from(q.offset));
-    qb.push(
-        ") SELECT h.entry_id, h.locale, h.collection, s.title, s.lead, s.body, h.rank \
-         FROM hits h CROSS JOIN hazel_search s ON s.rowid = h.id ORDER BY h.rank, h.entry_id",
-    );
+    let (slug, path) = match q.state {
+        "published" => ("published_slug", "published_path"),
+        _ => ("slug", "path"),
+    };
+    qb.push(format!(
+        ") SELECT h.entry_id, h.locale, h.collection, s.title, s.lead, s.body, h.rank, e.{slug} AS slug, e.{path} AS path, \
+         e.status FROM hits h CROSS JOIN hazel_search s ON s.rowid = h.id \
+         CROSS JOIN hazel_entries e ON e.entry_id = h.entry_id AND e.locale = h.locale ORDER BY h.rank, h.entry_id",
+    ));
     let rows: Vec<HitRow> = qb.build_query_as().fetch_all(pool).await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| SearchHit {
-            entry_id: r.entry_id,
-            locale: r.locale,
-            collection: r.collection,
-            title: r.title,
-            lead: r.lead,
-            body: r.body,
-            rank: r.rank,
+    rows.into_iter()
+        .map(|r| {
+            Ok(SearchHit {
+                status: r.status.parse().map_err(StoreError::Corrupt)?,
+                entry_id: r.entry_id,
+                locale: r.locale,
+                collection: r.collection,
+                title: r.title,
+                lead: r.lead,
+                body: r.body,
+                rank: r.rank,
+                slug: r.slug,
+                path: r.path,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Links to `target_id` (an entry id) from other entries; with `locale`, only from variants in

@@ -2298,6 +2298,18 @@ impl Store for SqliteStore {
         crate::sqlite_search::rebuilt(&self.pool, mode).await
     }
 
+    async fn tidy_search(&self) -> Result<()> {
+        // Other writes can go between the steps.
+        loop {
+            let mut tx = self.begin_write().await?;
+            let more = crate::sqlite_search::merge_some(&mut tx).await?;
+            tx.commit().await?;
+            if !more {
+                return Ok(());
+            }
+        }
+    }
+
     async fn search(&self, q: &SearchQuery) -> Result<Vec<SearchHit>> {
         crate::sqlite_search::search(&self.pool, q).await
     }
