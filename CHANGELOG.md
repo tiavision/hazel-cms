@@ -49,6 +49,9 @@ For Rust hosts:
   was missing from `upcoming=`, `past=`, `filter[field][after]=` and `[before]=`.
 - **Long lists are faster**: those sorted by a date about three times, and every page after the first where a list is sorted by text or
   a date. It shows from some thousand entries in a collection.
+- **Pages are read about three times as fast**, and most other requests are faster, too. SQLite planned every query again each time it
+  ran, and the breadcrumbs took a query for each page above. A host that passes its own pool (`SqliteStore::from_pool`) does not get the
+  first part.
 - **A field can have an index.** With `x-cms-index: true`, lists sorted, compared or filtered by the field take a few milliseconds
   however many entries there are: event archives, catalogues, imported data. Worth it from roughly 10,000 entries in a collection.
   [More](https://github.com/tiavision/hazel-cms#long-lists).

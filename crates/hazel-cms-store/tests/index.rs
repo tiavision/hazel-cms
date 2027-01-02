@@ -251,6 +251,49 @@ async fn a_tree_shows_the_title_field_it_is_asked_for() {
     }
 }
 
+/// The way up from a page: root first, and in the copy that is read.
+#[tokio::test]
+async fn ancestors_come_root_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir).await;
+    let a = page(&store, "pages", "a", "", None).await;
+    let b = page(&store, "pages", "b", "", Some(&a)).await;
+    let c = page(&store, "pages", "c", "", Some(&b)).await;
+    page(&store, "pages", "other", "", Some(&a)).await;
+    let above = async |id: &str, source| -> Vec<String> {
+        let up = store.ancestors("pages", id, &[], source, Some("title")).await.unwrap();
+        up.into_iter().map(|n| n.slug).collect()
+    };
+    assert_eq!(above(&c, Source::Draft).await, ["a", "b"]);
+    assert_eq!(above(&a, Source::Draft).await, [""; 0]);
+    assert_eq!(above("unknown", Source::Draft).await, [""; 0]);
+
+    for id in [&a, &b, &c] {
+        publish(&store, "pages", id).await;
+    }
+    for (id, parent_id) in [(&b, None), (&a, Some(b.clone()))] {
+        let e = store.get_entry("pages", "", Lookup::Id(id)).await.unwrap().unwrap();
+        store
+            .move_entry(EntryMove {
+                collection: "pages".into(),
+                id: id.clone(),
+                locale: String::new(),
+                expected_rev: Some(e.rev),
+                parent_id,
+                after: None,
+                by: "ann".into(),
+                at: hazel_cms_core::time::now(),
+                revision: RevisionMeta::default(),
+            })
+            .await
+            .unwrap();
+    }
+    assert_eq!(above(&c, Source::Draft).await, ["b"]);
+    assert_eq!(above(&c, Source::Published).await, ["a", "b"]);
+    publish(&store, "pages", &b).await;
+    assert_eq!(above(&c, Source::Published).await, ["b"]);
+}
+
 /// Many more people save than there are connections, and others read meanwhile.
 #[tokio::test(flavor = "multi_thread")]
 async fn saves_take_turns_and_reads_go_on() {
