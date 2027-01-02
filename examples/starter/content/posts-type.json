@@ -1,0 +1,16 @@
+{
+  "label": "Posts",
+  "kind": "collection",
+  "title_field": "title",
+  "slug_field": "slug",
+  "x-cms-url": "/posts/{slug}",
+  "list": { "columns": ["title", "date", "updated_at"], "sort": "-date" },
+  "fields": {
+    "title": { "type": "string", "required": true, "minLength": 1, "x-cms-label": "Title", "x-cms-search": true },
+    "slug": { "type": "string", "x-cms-label": "Web address", "x-cms-help": "Filled in from the title when left empty." },
+    "date": { "type": "string", "format": "date", "required": true, "x-cms-label": "Date" },
+    "summary": { "type": "string", "x-cms-widget": "textarea", "x-cms-label": "Summary", "x-cms-help": "One or two sentences for the list of posts." },
+    "cover": { "type": "string", "x-cms-media": "image/*", "x-cms-label": "Cover" },
+    "body": { "type": "string", "x-cms-widget": "markdown", "x-cms-label": "Text", "x-cms-search": true }
+  }
+}

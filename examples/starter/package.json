@@ -1,0 +1,24 @@
+{
+  "name": "hazel-sinter-starter",
+  "private": true,
+  "type": "module",
+  "description": "A website with sinter that reads its content from hazel-cms",
+  "scripts": {
+    "setup": "node dev/setup.mjs",
+    "dev": "vite",
+    "check": "tsc --noEmit && sinter check --strict && temper check .",
+    "build": "vite build",
+    "cms:stop": "docker compose stop",
+    "cms:delete": "docker compose down --volumes"
+  },
+  "dependencies": {
+    "@tiaforge-ui/sinter": "0.27.1",
+    "@tiaforge-ui/sinter-markdown": "0.27.1",
+    "@tiaforge-ui/temper": "0.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.6"
+  }
+}

@@ -3,6 +3,12 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+- **A starter for websites with sinter**: [examples/starter](https://github.com/tiavision/hazel-cms/tree/main/examples/starter) is a small
+  site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a
+  content type clicked together in the admin to a page that is checked against its fields.
+
 ## 0.11.0
 
 The first start adds two migrations (the event log takes changed content types, and an index for page trees); the config and the model files need no change.

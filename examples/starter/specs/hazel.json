@@ -1,0 +1,1904 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "hazel-cms public API",
+    "description": "Published content. Lists use cursor pagination; responses carry an ETag.",
+    "version": "45de33d392b903f5",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "x-hazel-version": "0.11.0"
+  },
+  "paths": {
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Changes to published content, as server-sent events.",
+        "description": "Each change is an event named `content` whose `id` is its `seq` and whose data is a\n`ContentEvent`. An idle stream sends a `heartbeat` event every 25 seconds. On reconnect,\n`Last-Event-ID` (or `?after=`) replays every change after that id, then the stream continues\nlive. When that id is older than the kept log (or unknown), the stream starts with a `reset`\nevent: reload what you show, then carry on.",
+        "operationId": "streamPublicEvents",
+        "parameters": [
+          {
+            "name": "collections",
+            "in": "query",
+            "description": "Comma-separated collection names. Default: every public collection.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Resume after this `seq`, like `Last-Event-ID`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,18}$"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Resume after this `seq`; browsers send it when they reconnect.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A stream of `content`, `heartbeat` and `reset` events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentEventBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such public collection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media/{id}": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "A published media item's details. Media that no published entry refers to are not found.",
+        "operationId": "getPublicMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The media item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such media, or none that is published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "Spec"
+        ],
+        "summary": "The public OpenAPI spec.",
+        "operationId": "getPublicOpenApi",
+        "responses": {
+          "200": {
+            "description": "This OpenAPI document",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/v1/posts": {
+      "get": {
+        "operationId": "listPosts",
+        "summary": "List published Posts",
+        "tags": [
+          "Posts"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key; prefix `-` for descending. Lists are paginated by this key.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "published_at",
+                "-published_at",
+                "slug",
+                "-slug",
+                "title",
+                "-title",
+                "date",
+                "-date",
+                "summary",
+                "-summary",
+                "cover",
+                "-cover",
+                "body",
+                "-body"
+              ]
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "Comma-separated fields to include in `data`.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(title|slug|date|summary|cover|body)(,(title|slug|date|summary|cover|body))*$"
+            }
+          },
+          {
+            "name": "filter[title]",
+            "in": "query",
+            "description": "Only entries whose `title` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[slug]",
+            "in": "query",
+            "description": "Only entries whose `slug` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[date]",
+            "in": "query",
+            "description": "Only entries whose `date` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[summary]",
+            "in": "query",
+            "description": "Only entries whose `summary` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[cover]",
+            "in": "query",
+            "description": "Only entries whose `cover` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[body]",
+            "in": "query",
+            "description": "Only entries whose `body` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[date][after]",
+            "in": "query",
+            "description": "Only entries whose `date` is later than this value; entries without one are left out. A date (`2026-12-24`), or `today` (in the CMS's time zone).",
+            "schema": {
+              "type": "string",
+              "pattern": "^(today|now|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+            }
+          },
+          {
+            "name": "filter[date][before]",
+            "in": "query",
+            "description": "Only entries whose `date` is earlier than this value; entries without one are left out. A date (`2026-12-24`), or `today` (in the CMS's time zone).",
+            "schema": {
+              "type": "string",
+              "pattern": "^(today|now|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+            }
+          },
+          {
+            "name": "upcoming",
+            "in": "query",
+            "description": "Only entries still to come, soonest first unless `sort` says otherwise. Name the start field, and optionally the end field (`starts_at,ends_at`). An entry is upcoming until its end, when it has one, and otherwise until the end of the day it starts, in the CMS's time zone; `now` is the time of the request. Use `upcoming` or `past`, not both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "date"
+              ]
+            }
+          },
+          {
+            "name": "past",
+            "in": "query",
+            "description": "Only entries that are over, latest first unless `sort` says otherwise. Name the start field, and optionally the end field (`starts_at,ends_at`). An entry is upcoming until its end, when it has one, and otherwise until the end of the day it starts, in the CMS's time zone; `now` is the time of the request. Use `upcoming` or `past`, not both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "date"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "description": "`raw` keeps `entry:` links in Markdown as stored.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "raw"
+              ]
+            }
+          },
+          {
+            "name": "md",
+            "in": "query",
+            "description": "`tree` adds `md`: the Markdown fields as parsed trees.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tree"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published Posts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostsList"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/{id}": {
+      "get": {
+        "operationId": "getPosts",
+        "summary": "Get one of Posts by id",
+        "tags": [
+          "Posts"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "description": "`raw` keeps `entry:` links in Markdown as stored.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "raw"
+              ]
+            }
+          },
+          {
+            "name": "md",
+            "in": "query",
+            "description": "`tree` adds `md`: the Markdown fields as parsed trees.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tree"
+              ]
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "A preview token from the admin API: serves this entry's draft instead (never cached).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Posts"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "description": "The preview token is unknown or has expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/by-slug/{slug}": {
+      "get": {
+        "operationId": "getPostsBySlug",
+        "summary": "Get one of Posts by slug",
+        "tags": [
+          "Posts"
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "description": "`raw` keeps `entry:` links in Markdown as stored.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "raw"
+              ]
+            }
+          },
+          {
+            "name": "md",
+            "in": "query",
+            "description": "`tree` adds `md`: the Markdown fields as parsed trees.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tree"
+              ]
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "A preview token from the admin API: serves this entry's draft instead (never cached).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Posts"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "description": "The preview token is unknown or has expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/backlinks": {
+      "get": {
+        "operationId": "listPostsBacklinks",
+        "summary": "Published entries that link to one of Posts",
+        "tags": [
+          "Posts"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entries linking here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacklinkList"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "search",
+        "summary": "Full-text search over published entries",
+        "tags": [
+          "Search"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "Words to find; all must match.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "collections",
+            "in": "query",
+            "description": "Comma-separated, from: posts. All when left out.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published entries that match, best first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResults"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BacklinkBody": {
+        "type": "object",
+        "description": "An entry that links to another.",
+        "required": [
+          "id",
+          "collection",
+          "fields"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page's path."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The site URL (`x-cms-url` of its model), if it has one."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fields the links are in."
+          }
+        }
+      },
+      "BacklinkList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BacklinkBody"
+            }
+          }
+        }
+      },
+      "Breadcrumb": {
+        "type": "object",
+        "description": "An ancestor of a page, for breadcrumbs.",
+        "required": [
+          "id",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "ContentEventBody": {
+        "type": "object",
+        "description": "One `content` event of a stream. Events carry no content: fetch the entry to see it.",
+        "required": [
+          "seq",
+          "at",
+          "op",
+          "collection",
+          "id"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Increases with every change. Also the SSE `id`, so a reconnect resumes after it."
+          },
+          "at": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string",
+            "description": "`create`, `update`, `move` (a tree page's path changed), `publish`, `unpublish` or\n`delete`. The public stream sends only `publish`, `unpublish` and `delete`.",
+            "pattern": "^(create|update|move|publish|unpublish|delete)$"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "The entry's id."
+          },
+          "rev": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The draft's revision after the change; for `publish`, the revision now published."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page's path after the change. In the public stream, its public path."
+          },
+          "old_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the path before the change, when the change moved the page."
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who made the change (admin stream only)."
+          },
+          "affected": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees with page types: the page's type (for `publish`, `unpublish` and `delete`, its\npublished type). Left out otherwise."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Localized models: the language of the changed version. Left out otherwise."
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "The body of every error response except 401, 409 and 422.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A stable machine-readable code, e.g. `not_found`."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "LinkInfo": {
+        "type": "object",
+        "description": "Where a link points, as public responses describe it.",
+        "required": [
+          "exists"
+        ],
+        "properties": {
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The site URL (from the target model's `x-cms-url`), or for a missing or unpublished\ntarget the source model's `x-cms-missing-url`; null when the model sets none."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The published title; null when the target is missing or unpublished."
+          },
+          "exists": {
+            "type": "boolean",
+            "description": "Whether the target is published."
+          }
+        }
+      },
+      "MediaBody": {
+        "type": "object",
+        "description": "A media item, as both APIs show it.",
+        "required": [
+          "id",
+          "filename",
+          "mime_type",
+          "size",
+          "alt",
+          "url",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "mime_type": {
+            "type": "string",
+            "description": "Read from the bytes when uploaded; `application/octet-stream` for a file stored without being looked into."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In bytes."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Images only."
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "alt": {
+            "type": "string"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Images: `photo` or `graphic`, how resized variants (`/img`) are encoded. Null for other\nfiles, and for images uploaded before image sizes until their first resize.",
+            "pattern": "^(photo|graphic)$"
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Images: the dominant colour (`#rrggbb`), a placeholder while the image loads. Null for\nimages with see-through pixels.",
+            "pattern": "^#[0-9a-f]{6}$"
+          },
+          "url": {
+            "type": "string",
+            "description": "The file, root-relative: `<base_path>/media/<id>/<filename>`."
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 of the bytes (admin API only)."
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "personal": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only the uploader sees it: it is in their personal space (admin API only)."
+          },
+          "space": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The space it belongs to, `home` for the caller's personal one. Left out for the shared\nlibrary."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "SearchResultBody": {
+        "type": "object",
+        "description": "One search result.",
+        "required": [
+          "id",
+          "collection",
+          "title",
+          "snippet"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language it is in. Left out where the model has none."
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The site URL (`x-cms-url`), if the model has one."
+          },
+          "snippet": {
+            "$ref": "#/components/schemas/SnippetBody"
+          }
+        }
+      },
+      "SearchResults": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResultBody"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for more results; null on the last page."
+          }
+        }
+      },
+      "SnippetBody": {
+        "type": "object",
+        "required": [
+          "text",
+          "highlights",
+          "parts"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Plain text, never HTML."
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            },
+            "description": "`[start, end]` of each match in `text`, in UTF-16 code units (JavaScript string\nindices)."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnippetPartBody"
+            },
+            "description": "`text` cut at the matches, for templates."
+          }
+        }
+      },
+      "SnippetPartBody": {
+        "type": "object",
+        "required": [
+          "text",
+          "hit"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "hit": {
+            "type": "boolean",
+            "description": "Whether this part matched the query."
+          }
+        }
+      },
+      "TreeBody": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TreeNodeBody"
+            },
+            "description": "Pages in tree order (a parent before its children, siblings by position)."
+          }
+        }
+      },
+      "TreeNodeBody": {
+        "type": "object",
+        "description": "One page in a navigation tree.",
+        "required": [
+          "id",
+          "slug",
+          "path",
+          "position",
+          "depth",
+          "children"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent shown in this tree: the nearest published ancestor in the public API."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Slugs from the root joined by `/`."
+          },
+          "position": {
+            "type": "string",
+            "description": "Sort key among siblings."
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 for the pages right below the root of the request.",
+            "minimum": 0
+          },
+          "children": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many child pages it has, also below the requested depth.",
+            "minimum": 0
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page type, for trees with page types."
+          }
+        }
+      },
+      "PostsData": {
+        "x-cms-name": "posts",
+        "title": "Posts",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "x-cms-search": true,
+            "minLength": 1,
+            "x-cms-label": "Title",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Web address",
+            "x-cms-help": "Filled in from the title when left empty.",
+            "x-cms-widget": "text",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 120
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "x-cms-label": "Date",
+            "x-cms-widget": "date"
+          },
+          "summary": {
+            "type": "string",
+            "x-cms-widget": "textarea",
+            "x-cms-label": "Summary",
+            "x-cms-help": "One or two sentences for the list of posts."
+          },
+          "cover": {
+            "type": "string",
+            "x-cms-media": "image/*",
+            "x-cms-label": "Cover",
+            "x-cms-widget": "media"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-widget": "markdown",
+            "x-cms-label": "Text",
+            "x-cms-search": true
+          }
+        },
+        "required": [
+          "title",
+          "date"
+        ],
+        "additionalProperties": false,
+        "x-cms-kind": "collection",
+        "x-cms-title-field": "title",
+        "x-cms-slug-field": "slug",
+        "x-cms-list": {
+          "columns": [
+            "title",
+            "date",
+            "updated_at"
+          ],
+          "sort": "-date"
+        },
+        "x-cms-url": "/posts/{slug}"
+      },
+      "Posts": {
+        "type": "object",
+        "required": [
+          "id",
+          "collection",
+          "slug",
+          "rev",
+          "published_at",
+          "data",
+          "links"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string",
+            "const": "posts"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rev": {
+            "type": "integer",
+            "description": "The revision that was published."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostsData"
+          },
+          "moved_from": {
+            "type": "string",
+            "description": "Only when the entry was asked for by an address it was published at before: that address. A site redirects to the current one."
+          },
+          "links": {
+            "type": "object",
+            "description": "Every entry its Markdown fields link to, by id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LinkInfo"
+            }
+          },
+          "md": {
+            "type": "object",
+            "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+            "properties": {
+              "body": {
+                "$ref": "#/components/schemas/MdRoot"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "PostsFields": {
+        "x-cms-name": "posts",
+        "title": "Posts",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "x-cms-search": true,
+            "minLength": 1,
+            "x-cms-label": "Title",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Web address",
+            "x-cms-help": "Filled in from the title when left empty.",
+            "x-cms-widget": "text",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 120
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "x-cms-label": "Date",
+            "x-cms-widget": "date"
+          },
+          "summary": {
+            "type": "string",
+            "x-cms-widget": "textarea",
+            "x-cms-label": "Summary",
+            "x-cms-help": "One or two sentences for the list of posts."
+          },
+          "cover": {
+            "type": "string",
+            "x-cms-media": "image/*",
+            "x-cms-label": "Cover",
+            "x-cms-widget": "media"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-widget": "markdown",
+            "x-cms-label": "Text",
+            "x-cms-search": true
+          }
+        },
+        "x-cms-url": "/posts/{slug}",
+        "additionalProperties": false,
+        "x-cms-kind": "collection",
+        "x-cms-title-field": "title",
+        "x-cms-slug-field": "slug",
+        "x-cms-list": {
+          "columns": [
+            "title",
+            "date",
+            "updated_at"
+          ],
+          "sort": "-date"
+        },
+        "description": "The entry data. With `fields`, only the named fields."
+      },
+      "PostsListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "collection",
+          "slug",
+          "rev",
+          "published_at",
+          "data",
+          "links"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string",
+            "const": "posts"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rev": {
+            "type": "integer",
+            "description": "The revision that was published."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostsFields"
+          },
+          "links": {
+            "type": "object",
+            "description": "Every entry its Markdown fields link to, by id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LinkInfo"
+            }
+          },
+          "md": {
+            "type": "object",
+            "description": "With `md=tree`: the Markdown fields as parsed trees (sinter-markdown's `Root`), links rewritten like the Markdown.",
+            "properties": {
+              "body": {
+                "$ref": "#/components/schemas/MdRoot"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "PostsList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostsListItem"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; null on the last page."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MdRoot": {
+        "type": "object",
+        "required": [
+          "type",
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdBlock"
+            }
+          },
+          "type": {
+            "const": "root"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MdBlock": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "paragraph"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "depth",
+              "slug",
+              "children"
+            ],
+            "properties": {
+              "depth": {
+                "type": "integer",
+                "enum": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6
+                ]
+              },
+              "slug": {
+                "type": "string"
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "heading"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "thematicBreak"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdBlock"
+                }
+              },
+              "type": {
+                "const": "blockquote"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "ordered",
+              "start",
+              "spread",
+              "children"
+            ],
+            "properties": {
+              "ordered": {
+                "type": "boolean"
+              },
+              "start": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "spread": {
+                "type": "boolean"
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdListItem"
+                }
+              },
+              "type": {
+                "const": "list"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "lang",
+              "meta",
+              "value"
+            ],
+            "properties": {
+              "lang": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "meta": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "value": {
+                "type": "string"
+              },
+              "type": {
+                "const": "code"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "align",
+              "children"
+            ],
+            "properties": {
+              "align": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "left",
+                    "right",
+                    "center",
+                    null
+                  ]
+                }
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdTableRow"
+                }
+              },
+              "type": {
+                "const": "table"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "MdListItem": {
+        "type": "object",
+        "required": [
+          "type",
+          "checked",
+          "children"
+        ],
+        "properties": {
+          "checked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdBlock"
+            }
+          },
+          "type": {
+            "const": "listItem"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MdTableRow": {
+        "type": "object",
+        "required": [
+          "type",
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdTableCell"
+            }
+          },
+          "type": {
+            "const": "tableRow"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MdTableCell": {
+        "type": "object",
+        "required": [
+          "type",
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdInline"
+            }
+          },
+          "type": {
+            "const": "tableCell"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MdInline": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "type": {
+                "const": "text"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "emphasis"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "strong"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "delete"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "type": {
+                "const": "inlineCode"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "break"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "url",
+              "title",
+              "children"
+            ],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MdInline"
+                }
+              },
+              "type": {
+                "const": "link"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "url",
+              "title",
+              "alt"
+            ],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "alt": {
+                "type": "string"
+              },
+              "type": {
+                "const": "image"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Entity tag of the response. Send it back as `If-None-Match` to get 304 when nothing changed.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "parameters": {
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "description": "Page size.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "The `next` value of the previous page.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "A query parameter or header is not valid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorBody"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such entry, or the collection does not exist.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorBody"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Not modified since the ETag in `If-None-Match`."
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5173"
+    }
+  ]
+}

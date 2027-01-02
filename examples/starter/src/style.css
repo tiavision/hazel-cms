@@ -1,0 +1,12 @@
+/* temper styles the HTML itself; here are the brand and the few things that are this site's own. */
+@import '@tiaforge-ui/temper/all.css';
+
+:root {
+  --tm-hue: 130;
+  --tm-chroma: 0.1;
+}
+
+.cover {
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}

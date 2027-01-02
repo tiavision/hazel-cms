@@ -22,6 +22,10 @@ To embed it in a Rust app, `cargo add hazel-cms` (see [Embedding](#embedding-in-
 
 [docs/deploy.md](docs/deploy.md) covers configuration, a reverse proxy, backups and upgrades.
 
+**To build a website on it, start with [examples/starter](examples/starter)**: a small site to copy, with
+[sinter](https://github.com/tiaforge/sinter). You click a content type together in the admin, and the pages are checked
+against its real fields.
+
 [examples/site](examples/site) is a small wiki built with sinter against the exported public
 spec: pages by path, breadcrumbs, Markdown, and live reload on publish.
 
