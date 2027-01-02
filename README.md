@@ -136,7 +136,8 @@ Look elsewhere if you need:
 | [Live updates and webhooks](docs/events.md)<a id="live-updates"></a><a id="webhooks"></a> | Event streams, signed webhooks |
 | [Embedding in a Rust app](docs/embedding.md)<a id="embedding-in-a-host-app"></a> | The library, your own sign-in, features |
 | [Working on hazel-cms](docs/development.md)<a id="crates"></a><a id="development"></a><a id="releasing"></a> | Crates, tests, releasing |
-| [Roadmap](docs/roadmap.md)<a id="roadmap"></a> | Design notes, and what was left out on purpose |
+| [Roadmap](docs/roadmap.md)<a id="roadmap"></a> | What may come next, and what is not planned |
+| [Design notes](docs/design-notes.md) | How the larger features were planned, and why |
 
 Examples: [starter](examples/starter), a small website to copy, and [site](examples/site), a wiki. Both use
 [sinter](https://github.com/tiaforge/sinter), the web framework that hazel's own admin is built with. The API works with any other, too.
