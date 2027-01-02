@@ -245,9 +245,15 @@ let revealed = '';
 
 /** Scrolls to a thread and focuses it, when someone comes from a notification. Only once: its comments are read again and again. */
 export async function revealThread(thread: string, _ctx: Ctx): Promise<null> {
-  const el = revealed == thread ? null : document.getElementById(`cms-thread-${thread}`);
-  if (!el) return null;
+  if (revealed == thread) return null;
   revealed = thread;
+  // The comments are here, but drawn a moment later.
+  let el = document.getElementById(`cms-thread-${thread}`);
+  for (let frames = 0; !el && frames < 60; frames++) {
+    await new Promise(requestAnimationFrame);
+    el = document.getElementById(`cms-thread-${thread}`);
+  }
+  if (!el) return null;
   el.scrollIntoView({ block: 'center' });
   el.focus({ preventScroll: true });
   return null;
