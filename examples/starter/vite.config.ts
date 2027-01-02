@@ -26,7 +26,7 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
-    strictPort: true, // hazel's sign-in comes back to this address (dev/hazel-cms.toml)
+    strictPort: true, // the address hazel knows the site by (dev/hazel-cms.toml)
     // The site and hazel share one address, here and online. `ws`: people who edit together see each other type.
     proxy: Object.fromEntries(['/api', '/media', '/img', '/admin', '/auth'].map((path) => [path, { target: HAZEL, ws: path == '/admin' }])),
   },
