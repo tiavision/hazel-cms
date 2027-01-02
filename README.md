@@ -141,7 +141,7 @@ Look elsewhere if you need:
 Examples: [starter](examples/starter), a small website to copy, and [site](examples/site), a wiki. Both use
 [sinter](https://github.com/tiaforge/sinter), the web framework that hazel's own admin is built with. The API works with any other, too.
 
-hazel-cms is developed with Claude, an AI: it writes most of the code, and Tia decides what goes in.
+I build hazel-cms with Claude, an AI. It writes most of the code, and I decide what gets built and how it should work.
 
 Found a bug, or missing something? [Open an issue](https://github.com/tiavision/hazel-cms/issues).
 
