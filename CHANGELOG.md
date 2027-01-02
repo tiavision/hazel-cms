@@ -30,14 +30,14 @@ For Rust hosts:
 ### New and fixed
 
 - **Comments on entries and their fields**, in threads that can be resolved, in the admin and the admin API. They are never public.
-  [More](https://github.com/tiavision/hazel-cms#comments).
+  [More](https://github.com/tiavision/hazel-cms/blob/main/docs/editing.md#comments).
 - **Comments on a passage**: select words in a text and comment on them. They are highlighted, and the highlight follows them while the text is
-  edited. [More](https://github.com/tiavision/hazel-cms#comments-on-a-passage).
+  edited. [More](https://github.com/tiavision/hazel-cms/blob/main/docs/editing.md#comments-on-a-passage).
 - **Mentions and notifications**: `@` in a comment mentions someone who can read it, and a list in the admin shows mentions, answers and comments on
   one's own entries. Webhooks can hear of new comments with the new op `comment`, when they name it.
-  [More](https://github.com/tiavision/hazel-cms#mentions-and-notifications).
+  [More](https://github.com/tiavision/hazel-cms/blob/main/docs/editing.md#mentions-and-notifications).
 - **AI agents read comments and review pages** over MCP, with the new tools `list_comments`, `add_review`, `reply_comment` and `resolve_comment`. They are there
-  as soon as MCP is on, for callers who may comment. [More](https://github.com/tiavision/hazel-cms#mcp-for-ai-agents).
+  as soon as MCP is on, for callers who may comment. [More](https://github.com/tiavision/hazel-cms/blob/main/docs/mcp.md).
 - **API keys that may only comment**: the new scopes `comment:<collection>` and `comment:*` read content with its drafts and comment on it, and change nothing.
   "Read and comment" on the API keys page. `POST …/review` takes several comments at once.
 - A search no longer fails when it finds a single word of more than about 160 characters, such as a long address or encoded data.
@@ -46,7 +46,7 @@ For Rust hosts:
   content type clicked together in the admin to a page that is checked against its fields.
 - **Sign in on your own computer without a provider**: with `local_sign_in = true` under `[cms.auth]`, the sign-in page has a button "This
   computer" that signs you in as an admin. It is off by default, hazel-cms starts with it only if `public_url` is at `localhost`, and it
-  works only for requests sent there. [More](https://github.com/tiavision/hazel-cms#on-your-own-computer).
+  works only for requests sent there. [More](https://github.com/tiavision/hazel-cms/blob/main/docs/auth.md#on-your-own-computer).
 - **Saving and publishing are faster**: about a quarter less time for a page that is saved and published in one request, and a sixth less for a
   page saved first and then published. Markdown is read once instead of twice, and a save takes half as many trips to the database.
   What is stored stays the same.

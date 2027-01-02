@@ -128,6 +128,6 @@ runs no JavaScript, such as the preview of a link in a chat, sees the page witho
 
 ## Read on
 
-- [hazel's README](https://github.com/tiavision/hazel-cms#readme): content types, languages, pictures, search, webhooks
+- [hazel's documentation](https://github.com/tiavision/hazel-cms#documentation): content types, languages, pictures, search, webhooks
 - `npx sinter docs`: sinter's own reference, in the version you have installed
 - [A wiki with both](https://github.com/tiavision/hazel-cms/tree/main/examples/site): nested pages, search and private pages
