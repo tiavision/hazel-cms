@@ -15,6 +15,8 @@ For Rust hosts:
 - `Cms::subscribe` also sends events with the op `model`: a content type was changed, `collection` is its name, and the entry's id is empty.
 - `Store::put_model`, `Store::delete_model` and `ModelMigration` take whether the public API serves the model, for the event. `Store` has the
   new methods `release_model` and `count_entries`, and `FieldError` has the new field `entries`.
+- `ModelMigration` has the new field `typed`, which rewrites what is typed and not saved yet (`TypedText`), and `Store::delete_model` also
+  deletes what the trash holds of the type.
 - `SortKey::Field` has the new field `by`: whether the values are in order as text, as they are, or as points in time.
 - `Store` has the new method `index_fields`. A store of your own need not implement it.
 - `Store::delete_live_draft` answers `NotFound` when the row does not hold that language (any more), as `put_live_draft` does.
@@ -61,6 +63,22 @@ For Rust hosts:
   were lost. Text discarded or taken back at such a moment came back at the next edit, and an editor opened then lacked what was typed
   before.
 - **The admin's previews of images are small copies.** The media library, the picker and media fields loaded every image at its full size.
+- **Changing a content type while someone edits an entry of it loses nothing.** What they have typed and not saved follows a renamed
+  field, in live editing and in forms without it. Before, the form showed the field empty, or could not be saved.
+- **In Firefox, words typed with an accent key, or in Japanese, Chinese and the like, stay in text fields.** They vanished from every field of
+  an entry but the Markdown editor. A page can also be dragged onto another by its title there.
+- In browsers with the engine of Safari, a schedule can be set again after one was cancelled. "Save schedule" did nothing then, until the page was loaded again.
+- **On a slow connection, the admin no longer shows names such as `say.today`** on the start page, in Recent changes, in the trash and under
+  Webhooks until its texts have loaded.
+- **Large files in S3 can be downloaded slowly.** A download that took longer than about three minutes was cut off. Media in an
+  S3-compatible store also works without `path_style` now; the bucket was missing from the address.
+- **The first sign-in after the OIDC provider changed its keys works.** It failed, and the second one worked. Who cancels at the provider,
+  or whose sign-in fails, comes back to the sign-in page, which says so, instead of a page of JSON.
+- An old address of one page no longer wins over another page that has the address now but is not translated into the language asked for:
+  with `fallback=true`, that page comes in the default language.
+- The trash of a deleted content type goes with it. It came back when a type with the same name was made.
+- Restoring a page whose address is taken by now gives it an address that is not too long for its field, and so does saving a page with a
+  long title that another page has.
 
 ## 0.10.0
 

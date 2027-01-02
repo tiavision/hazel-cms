@@ -188,6 +188,39 @@ test('someone else changing it meanwhile is not overwritten', async () => {
   await page.close();
 });
 
+test('a field renamed while its form is open keeps what is typed', async () => {
+  const { page, done } = await signedIn('ana');
+  const fields = { title: { type: 'string' }, hours: { type: 'string' }, note: { type: 'string' } };
+  const renamed = { title: fields.title, opening_hours: fields.hours };
+  const migrate = { rename: { hours: 'opening_hours' }, remove: ['note'] };
+  const data = { title: 'Museum', hours: '9 to 5', note: 'x' };
+  // One by one, and shared with everyone who has it open.
+  for (const kind of ['singleton', 'collection']) {
+    const model = `house-${kind}`;
+    const definition = { label: 'House', kind, title_field: 'title' };
+    expect((await page.request.put(`${API}/models/${model}`, { data: { ...definition, fields }, headers: { ...headers, 'if-none-match': '*' } })).ok()).toBe(true);
+    const entry = kind == 'singleton'
+      ? await page.request.put(`${API}/singletons/${model}`, { data: { data }, headers })
+      : await page.request.post(`${API}/collections/${model}/entries`, { data: { data }, headers });
+    const { id } = await entry.json();
+    await page.goto(`${ORIGIN}/cms/admin/${kind == 'singleton' ? `s/${model}` : `c/${model}/${id}`}`);
+    await expect.poll(() => page.locator('#cms-hours').inputValue()).toBe('9 to 5');
+    if (kind == 'collection') await page.getByText('What you type is kept, and shown to others who edit this.').waitFor();
+    await page.locator('#cms-hours').fill('9 to 6');
+    await page.locator('#cms-note').fill('y');
+    // What is typed has to reach the server first.
+    if (kind == 'collection') await page.waitForTimeout(1000);
+    expect((await page.request.put(`${API}/models/${model}`, { data: { ...definition, fields: renamed, migrate }, headers })).status()).toBe(200);
+    await expect.poll(() => page.locator('#cms-opening_hours').inputValue().catch(() => '')).toBe('9 to 6');
+    expect(await page.locator('#cms-note').count()).toBe(0);
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    const url = kind == 'singleton' ? `singletons/${model}` : `collections/${model}/entries/${id}`;
+    await expect.poll(async () => (await (await page.request.get(`${API}/${url}`)).json()).data).toMatchObject({ title: 'Museum', opening_hours: '9 to 6' });
+  }
+  done();
+  await page.close();
+});
+
 test('a type from a model file is shown, and an empty one is deleted', async () => {
   const { page, done } = await signedIn('ana');
   await page.goto(`${ORIGIN}/cms/admin/types/pages`);

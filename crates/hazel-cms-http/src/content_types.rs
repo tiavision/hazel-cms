@@ -18,8 +18,8 @@ use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use hazel_cms_core::{Entry, FieldError, Model, Models};
 use hazel_cms_store::{
-    ListQuery, MigrationReport, ModelMigration, RevisionToRewrite, RewriteEntryFn, RewriteRevisionFn, RewrittenEntry,
-    RewrittenRevision, Sort, SortKey, Source, StoreError, StoredModel,
+    ListQuery, MigrationReport, ModelMigration, RevisionToRewrite, RewriteEntryFn, RewriteRevisionFn, RewriteTypedFn,
+    RewrittenEntry, RewrittenRevision, Sort, SortKey, Source, StoreError, StoredModel, TypedText,
 };
 use http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -423,6 +423,10 @@ pub async fn put_model(
     let migration = rewrites.then(|| ModelMigration {
         commit: !params.dry_run,
         public,
+        typed: old
+            .as_ref()
+            .filter(|_| !migrate.is_empty())
+            .map(|old| retype(old, &new, &migrate)),
         ..migration(&state, &new, &migrate, model.clone())
     });
     if params.dry_run {
@@ -439,6 +443,7 @@ pub async fn put_model(
         let (state, name) = (state.clone(), name.clone());
         async move {
             let _guard = guard;
+            let _paused = crate::live::pause(&state, &name).await?;
             let report = match migration {
                 Some(m) => state.store().migrate_model(m).await?,
                 None => {
@@ -533,9 +538,20 @@ fn migration(state: &AppState, new: &Model, migrate: &Migrate, model: StoredMode
         model,
         entry,
         revision,
+        typed: None,
         commit: false,
         public: false,
     }
+}
+
+/// What [`migration`] does to what people typed since the last version.
+fn retype(old: &Arc<Model>, new: &Model, migrate: &Migrate) -> RewriteTypedFn {
+    let (old, new, migrate) = (old.clone(), new.clone(), migrate.clone());
+    Arc::new(move |kept: TypedText| {
+        crate::live::retyped(&old, &new, kept, |page_type, data| {
+            migrate.apply(&new, page_type, data, true);
+        })
+    })
 }
 
 fn dropped(r: MigrationReport) -> Option<Change> {
@@ -556,7 +572,7 @@ fn count(n: u64, one: &str, many: &str) -> String {
 /// Delete a content type that has no entries.
 ///
 /// Only content types created through this API, and only while no entry of them exists and no
-/// other content type relates to them.
+/// other content type relates to them. What the trash holds of them is deleted for good.
 #[utoipa::path(
     delete,
     path = "/admin/api/models/{name}",

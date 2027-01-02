@@ -10,7 +10,7 @@
       <li data-tm-layout="row" data-tm-justify="between">
         <template data-sn-if="model.kind == 'singleton'"><a data-sn-href="/__hazel__/admin/s/{model.name}" data-sn-text="model.label"></a></template>
         <template data-sn-else><a data-sn-href="/__hazel__/admin/c/{model.name}" data-sn-text="model.label"></a></template>
-        <span data-tm-badge data-sn-text="cms.kindName(model.kind)"></span>
+        <span data-tm-badge data-sn-text="model.kind == 'singleton' ? m.say.singleton() : model.kind == 'tree' ? m.say.tree() : m.say.collection()"></span>
       </li>
     </template>
   </ul>

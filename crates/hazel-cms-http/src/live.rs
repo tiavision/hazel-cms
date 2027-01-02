@@ -19,11 +19,11 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequestParts, Path, State};
 use axum::response::Response;
 use hazel_cms_core::{Entry, Model, blocks};
-use hazel_cms_store::{LiveDraft, Lookup, StoreError};
+use hazel_cms_store::{LiveDraft, Lookup, StoreError, TypedText};
 use http::request::Parts;
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, MutexGuard, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -130,7 +130,10 @@ impl Drop for Counted {
     }
 }
 
-struct Held {
+/// The open texts, held so that nobody opens or leaves one.
+pub(crate) type Rooms<'a> = MutexGuard<'a, HashMap<RoomKey, Held>>;
+
+pub(crate) struct Held {
     room: Arc<Room>,
     users: usize,
 }
@@ -451,7 +454,13 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
         Some(d) => {
             let typed = d.people.into_iter().collect();
             match (SharedText::load(&d.state), SharedText::load(&d.base)) {
-                (Ok(text), Ok(base)) => Now::new(d.doc, text, base, typed),
+                (Ok(text), Ok(base)) => {
+                    // The content type may have lost a field since.
+                    let lost = text.drop_removed_fields(m);
+                    let mut now = Now::new(d.doc, text, base, typed);
+                    now.unkept = lost;
+                    now
+                }
                 // Not readable any more: what it said is kept beside it.
                 _ => {
                     let saved = Content::of(m, e);
@@ -579,6 +588,56 @@ pub(crate) async fn keep_one(state: &AppState, e: &Entry) -> Result<(), StoreErr
     let Some(room) = room else { return Ok(()) };
     let mut now = room.now.lock().await;
     room.keep(state, &mut now).await
+}
+
+/// Keeps what is typed into the entries of `model` and ends their texts: the content type is about to change. People come
+/// back to them on their own, which has to wait until the returned guard is dropped.
+pub(crate) async fn pause<'a>(state: &'a AppState, model: &str) -> Result<Rooms<'a>, StoreError> {
+    let rooms = state.live().rooms.lock().await;
+    for room in rooms.values().map(|h| &h.room).filter(|r| r.model == model) {
+        let mut now = room.now.lock().await;
+        room.keep(state, &mut now).await?;
+        if !now.ended {
+            room.end(&mut now, close::RESTARTED);
+        }
+    }
+    Ok(rooms)
+}
+
+/// What was typed into an entry of `old`, kept, as an entry of `new` has it. `change` is what the change does to an
+/// entry's data. It is a text of its own, since a copy of the one before has the earlier fields.
+pub(crate) fn retyped(
+    old: &Model,
+    new: &Model,
+    kept: TypedText,
+    change: impl Fn(Option<&str>, &mut Map<String, Value>),
+) -> TypedText {
+    let changed = |mut c: Content| {
+        change(c.page_type.as_deref(), &mut c.data);
+        c.data.retain(|k, _| new.field(k).is_some());
+        c
+    };
+    let content = changed(Content::from_json(&kept.content));
+    let texts = SharedText::load(&kept.base).and_then(|base| {
+        let saved = changed(base.content(old));
+        let base = SharedText::new(new, &saved);
+        let text = SharedText::load(&base.encode())?;
+        text.write(&saved, &content);
+        Ok((text.encode(), base.encode()))
+    });
+    match texts {
+        Ok((state, base)) => TypedText {
+            doc: new_name(),
+            state,
+            base,
+            content: content.json(),
+        },
+        // Not readable: whoever opens it starts from what it says.
+        Err(_) => TypedText {
+            content: content.json(),
+            ..kept
+        },
+    }
 }
 
 /// Keeps every open text now, before the server stops.
@@ -741,7 +800,13 @@ pub async fn connect(
     let ws = ws.max_message_size(MAX_MESSAGE).max_frame_size(MAX_MESSAGE);
     Ok(ws.on_upgrade(async move |mut socket| {
         let _counted = counted;
-        let why = match open(&state, &m, &e).await {
+        let opened = async {
+            // Read again, as the content type may have changed since, and not while it does.
+            let _reading = state.lock_content().await;
+            let (m, e) = editable(&state, &caller.access, &name, &id, lp.locale.as_deref()).await?;
+            open(&state, &m, &e).await
+        };
+        let why = match opened.await {
             Ok(room) => serve(&state, &room, caller, &mut socket).await,
             Err(_) => close::RENEW,
         };

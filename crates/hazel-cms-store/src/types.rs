@@ -1130,6 +1130,8 @@ pub struct ModelMigration {
     pub entry: RewriteEntryFn,
     /// The new form of one of its revisions.
     pub revision: RewriteRevisionFn,
+    /// The new form of what people typed since the last version. `None`: it stays as it is.
+    pub typed: Option<RewriteTypedFn>,
     /// `false` rolls everything back at the end: only the report is wanted.
     pub commit: bool,
     /// Whether the public API served the model before or serves it now.
@@ -1138,6 +1140,17 @@ pub struct ModelMigration {
 
 pub type RewriteEntryFn = std::sync::Arc<dyn Fn(&Entry) -> RewrittenEntry + Send + Sync>;
 pub type RewriteRevisionFn = std::sync::Arc<dyn Fn(&RevisionToRewrite) -> RewrittenRevision + Send + Sync>;
+
+pub type RewriteTypedFn = std::sync::Arc<dyn Fn(TypedText) -> TypedText + Send + Sync>;
+
+/// The shared text of a [`LiveDraft`], which means the same here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypedText {
+    pub doc: String,
+    pub state: Vec<u8>,
+    pub base: Vec<u8>,
+    pub content: Value,
+}
 
 pub struct RewrittenEntry {
     pub data: Map<String, Value>,

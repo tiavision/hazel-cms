@@ -62,6 +62,12 @@ test('a shared form takes a save as the new base and keeps its draft', () => {
   expect([now.draft, now.base, now.entry?.rev, now.live, now.conflicts]).toEqual([form.draft, { title: 'Saved', body: '1 two.' }, 2, 'here', []]);
 });
 
+test('a shared form takes the entry as it is after a change of its content type', () => {
+  const form = { ...savedForm({ ...entry, data: { title: 'T', text: 'One.' } }), live: 'here' as const };
+  const now = loadedForm(form, { ...entry, rev: form.entry!.rev, data: { title: 'T', body: 'One.' } }, model);
+  expect(now.base).toEqual({ title: 'T', body: 'One.' });
+});
+
 test('a cursor stays at its words, also when the text is a letter ahead of it', () => {
   const marks = { body: { text: 'One two.', cursors: [{ id: '1', name: 'Ana', color: '#000', from: 4, to: 7 }] } };
   expect(cursorsIn(marks, 'body', 'One two.')).toBe(marks.body.cursors);

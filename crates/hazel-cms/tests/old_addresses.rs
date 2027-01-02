@@ -398,3 +398,33 @@ async fn slugs_with_umlauts_and_underscores() {
         Some((below_other, json!("acb/x"), Value::Null))
     );
 }
+
+/// Where a translation is missing, a page that is at an address now comes before one that was there in the language asked for.
+#[tokio::test]
+async fn a_page_that_is_not_translated_comes_before_one_that_was_there() {
+    let (app, _dir) = site().await;
+    let moved = add(&app, "docs", "start", None).await;
+    let uri = format!("{}/{moved}/translations", entries("docs"));
+    ok(&app, Method::POST, &uri, json!({ "locale": "de", "from": "en" })).await;
+    publish(&app, "docs", &moved, "?locale=de").await;
+    rename(&app, "docs", &moved, "anfang", "?locale=de").await;
+    rename(&app, "docs", &moved, "begin", "").await;
+    let doc = |q: &str| format!("/api/v1/docs/by-path?path={q}");
+    let old = Some((moved.clone(), json!("anfang"), json!("start")));
+    assert_eq!(at(&app, &doc("start&locale=de&fallback=true")).await, old);
+
+    let now = add(&app, "docs", "start", None).await;
+    assert_eq!(
+        at(&app, &doc("start&locale=de&fallback=true")).await,
+        Some((now.clone(), json!("start"), Value::Null))
+    );
+    // Only those who take the other language see it.
+    assert_eq!(at(&app, &doc("start&locale=de")).await, old);
+    // Translated, it is elsewhere in this language.
+    let uri = format!("{}/{now}/translations", entries("docs"));
+    ok(&app, Method::POST, &uri, json!({ "locale": "de", "from": "en" })).await;
+    let uri = format!("{}/{now}?locale=de", entries("docs"));
+    ok(&app, Method::PATCH, &uri, json!({ "data": { "slug": "neu" } })).await;
+    publish(&app, "docs", &now, "?locale=de").await;
+    assert_eq!(at(&app, &doc("start&locale=de&fallback=true")).await, old);
+}

@@ -86,7 +86,7 @@ in Pocket ID) for `bootstrap_admins`.
 |---|---|
 | `GET /auth/providers` | The configured providers with their login URLs. |
 | `GET /auth/login?provider=<id>&return_to=/path` | Starts a login (authorization code with PKCE and a nonce). |
-| `GET /auth/callback` | Verifies the ID token, signs the user in with an `HttpOnly` `SameSite=Lax` cookie. |
+| `GET /auth/callback` | Verifies the ID token, signs the user in with an `HttpOnly` `SameSite=Lax` cookie. A person who cancels at the provider, or whose sign-in fails, comes back to the admin's sign-in page, which says so; a client that does not ask for HTML gets the error as JSON. |
 | `POST /auth/logout` | Ends the session; returns `{ "redirect": "<provider end-session URL>" \| null }`. |
 
 Sessions are stored in SQLite (idle timeout `session_idle_minutes`, default 12 hours; absolute
@@ -261,7 +261,7 @@ model is changed in that file. A CMS may start with an empty models directory an
 - `GET /admin/api/models/{name}/file` is a stored type as a model file (YAML). Put it into the models directory and restart,
   and the file takes the type over.
 - `DELETE /admin/api/models/{name}` deletes a stored type that has no entries and that no other
-  type relates to (409 `has_entries`, `in_use`).
+  type relates to (409 `has_entries`, `in_use`). What its [trash](#trash) holds is deleted for good.
 
 A change is checked against every entry first (drafts and published copies, every language). It
 is made only if all of them still fit, so a new optional field, labels and help, a looser limit,
@@ -915,10 +915,15 @@ allowed_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/av
 [cms.media.s3]          # leave out to use media_dir
 bucket = "my-cms"
 region = "eu-central-1"
-# endpoint = "http://localhost:9000"   # S3-compatible stores; path_style = true for most
+# endpoint = "http://localhost:9000"   # S3-compatible stores, without the bucket; path_style = true for most
 # prefix = "cms/media"
 # Credentials: access_key_id / secret_access_key here, or the usual AWS_* variables.
 ```
+
+With `path_style = true` the bucket is part of the path (`endpoint/my-cms/…`), without it part of the host
+(`my-cms.endpoint/…`). The credentials need `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and
+`s3:AbortMultipartUpload` on the objects, and `s3:ListBucket` on the bucket: without that one, S3 answers "forbidden" for a
+file that is not there yet, and every upload fails.
 
 - **Types.** An upload's type is read from its bytes, never from the client's header or
   filename, and must be on `allowed_types` (`image/*` allows a family). SVG and HTML can be

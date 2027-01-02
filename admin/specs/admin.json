@@ -2111,7 +2111,7 @@
           "Models"
         ],
         "summary": "Delete a content type that has no entries.",
-        "description": "Only content types created through this API, and only while no entry of them exists and no\nother content type relates to them.",
+        "description": "Only content types created through this API, and only while no entry of them exists and no\nother content type relates to them. What the trash holds of them is deleted for good.",
         "operationId": "deleteModel",
         "parameters": [
           {

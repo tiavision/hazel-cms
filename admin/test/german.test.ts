@@ -51,7 +51,6 @@ describe('in German', () => {
     expect(cms.localeName('en')).toBe('Englisch (en)');
     expect(cms.roleName('editor')).toBe('Redakteur');
     expect(cms.roleLabel('viewer')).toBe('die Rolle Leser');
-    expect(cms.kindName('tree')).not.toBe('tree');
   });
 
   test('what the libraries say', () => {
