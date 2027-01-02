@@ -10,7 +10,7 @@ use axum::response::Response;
 use hazel_cms_core::markdown::{self, EntryRef};
 use hazel_cms_core::search::{SearchMode, Snippet, field_text};
 use hazel_cms_core::{Entry, Model};
-use hazel_cms_store::{Derived, LinkRow, Lookup, SearchDoc, SearchQuery, Source};
+use hazel_cms_store::{Derived, LinkRow, Lookup, SearchDoc, SearchPart, SearchQuery, Source};
 use http::HeaderMap;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -220,8 +220,9 @@ fn unique(ids: impl Iterator<Item = String>) -> Vec<String> {
     v
 }
 
-/// What a copy of the data derives: its outgoing links and its search document.
-pub(crate) fn derive(mode: SearchMode, m: &Model, data: &Map<String, Value>) -> Derived {
+/// What a copy of the data derives: its outgoing links and its search document. `locale` is the language of the entry's
+/// version, empty for a model that is not localized.
+pub(crate) fn derive(mode: SearchMode, m: &Model, locale: &str, data: &Map<String, Value>) -> Derived {
     let mut links = Vec::new();
     for v in m.markdown_values(data) {
         if let Value::String(s) = v.value {
@@ -284,6 +285,7 @@ pub(crate) fn derive(mode: SearchMode, m: &Model, data: &Map<String, Value>) -> 
             }
         }
         let (lead, body) = (lead.join("\n\n"), body.join("\n\n"));
+        let mode = mode.for_locale(locale);
         SearchDoc {
             title_idx: mode.index_text(&title),
             lead_idx: mode.index_text(&lead),
@@ -1107,6 +1109,7 @@ fn search_params(raw: Option<&str>) -> Result<SearchParams, ApiError> {
 /// A snippet of the best text of a hit; the start of the text when nothing in it matches
 /// (the match was in the title).
 fn best_snippet(mode: SearchMode, hit: &hazel_cms_store::SearchHit, q: &str) -> SnippetBody {
+    let mode = mode.for_locale(&hit.locale);
     for text in [&hit.body, &hit.lead] {
         if let Some(s) = mode.snippet(text, q, SNIPPET_CHARS) {
             return s.into();
@@ -1137,7 +1140,7 @@ fn best_snippet(mode: SearchMode, hit: &hazel_cms_store::SearchHit, q: &str) -> 
 async fn run_search(
     state: &AppState,
     p: &SearchParams,
-    collections: Vec<String>,
+    models: &[Arc<Model>],
     published: bool,
 ) -> Result<(Vec<hazel_cms_store::SearchHit>, Option<String>, HashMap<String, Entry>), ApiError> {
     let mode = state.search_mode();
@@ -1152,17 +1155,27 @@ async fn run_search(
         }
         None => state.default_locale(),
     };
-    let Some(expr) = mode.match_expr(&p.q) else {
-        return Ok((vec![], None, HashMap::new()));
-    };
-    if collections.is_empty() {
+    // Entries with a language are looked up by its rules, those without by the rules of every language there is.
+    let mut parts: Vec<SearchPart> = Vec::new();
+    for m in models {
+        let Some(expr) = mode.for_locale(if m.localized { &locale } else { "" }).match_expr(&p.q) else {
+            continue;
+        };
+        match parts.iter_mut().find(|x| x.expr == expr) {
+            Some(x) => x.collections.push(m.key().to_owned()),
+            None => parts.push(SearchPart {
+                expr,
+                collections: vec![m.key().to_owned()],
+            }),
+        }
+    }
+    if parts.is_empty() {
         return Ok((vec![], None, HashMap::new()));
     }
     let mut hits = state
         .store()
         .search(&SearchQuery {
-            expr,
-            collections,
+            parts,
             state: if published { "published" } else { "draft" },
             locale: Some(locale.clone()),
             limit: p.limit + 1,
@@ -1210,8 +1223,14 @@ pub async fn public_search(
         .filter(|m| m.public && !m.is_singleton())
         .map(|m| m.name.clone())
         .collect();
-    let collections = chosen(all, &p.collections)?;
-    let (hits, next, entries) = run_search(&state, &p, collections, true).await?;
+    let names = chosen(all, &p.collections)?;
+    let models: Vec<Arc<Model>> = state
+        .models()
+        .iter()
+        .filter(|m| names.contains(&m.name))
+        .cloned()
+        .collect();
+    let (hits, next, entries) = run_search(&state, &p, &models, true).await?;
     let mode = state.search_mode();
     let items: Vec<SearchResultBody> = hits
         .into_iter()
@@ -1269,13 +1288,9 @@ pub async fn admin_search(
     let mut readable = state.readable_models(&access);
     readable.retain(|m| !m.is_singleton());
     let names = chosen(readable.iter().map(|m| m.name.clone()).collect(), &p.collections)?;
-    let collections = readable
-        .iter()
-        .filter(|m| names.contains(&m.name))
-        .map(|m| m.key().to_owned())
-        .collect();
+    let chosen: Vec<Arc<Model>> = readable.iter().filter(|m| names.contains(&m.name)).cloned().collect();
     let published = !access.sees_drafts() || published_param(query.as_deref())?;
-    let (hits, next, entries) = run_search(&state, &p, collections, published).await?;
+    let (hits, next, entries) = run_search(&state, &p, &chosen, published).await?;
     let mode = state.search_mode();
     let items = hits
         .into_iter()
@@ -1324,55 +1339,64 @@ pub async fn stored_models(state: &AppState) -> Result<Vec<Arc<Model>>, hazel_cm
 /// Rebuilds what every entry derives (links, search rows, parsed Markdown) from its data.
 /// Returns the number of entries.
 pub async fn reindex(state: &AppState) -> Result<usize, hazel_cms_store::StoreError> {
-    let mode = state.search_mode();
     let mut n = 0;
     for m in stored_models(state).await? {
-        let m = m.as_ref();
-        let mut after = None;
-        loop {
-            let page = state
+        n += reindex_model(state, &m).await?;
+    }
+    Ok(n)
+}
+
+/// As [`reindex`], for the entries of one model as it is stored.
+pub async fn reindex_model(state: &AppState, m: &Model) -> Result<usize, hazel_cms_store::StoreError> {
+    let mode = state.search_mode();
+    let mut n = 0;
+    let mut after = None;
+    loop {
+        let page = state
+            .store()
+            .list_entries(&hazel_cms_store::ListQuery {
+                collection: m.key().to_owned(),
+                locale: None,
+                fallback: None,
+                source: Source::Draft,
+                status: None,
+                scheduled: false,
+                filters: vec![],
+                compares: vec![],
+                timeline: None,
+                search: None,
+                links: None,
+                page_types: None,
+                parent: None,
+                sort: hazel_cms_store::Sort {
+                    key: hazel_cms_store::SortKey::Column("created_at".into()),
+                    desc: false,
+                },
+                limit: 100,
+                after: after.clone(),
+            })
+            .await?;
+        for e in &page.items {
+            let draft = derive(mode, m, &e.locale, &e.data);
+            let published = e
+                .published
+                .as_ref()
+                .map(|p| (derive(mode, m, &e.locale, p), md_trees(m, p)));
+            state
                 .store()
-                .list_entries(&hazel_cms_store::ListQuery {
-                    collection: m.key().to_owned(),
-                    locale: None,
-                    fallback: None,
-                    source: Source::Draft,
-                    status: None,
-                    scheduled: false,
-                    filters: vec![],
-                    compares: vec![],
-                    timeline: None,
-                    search: None,
-                    links: None,
-                    page_types: None,
-                    parent: None,
-                    sort: hazel_cms_store::Sort {
-                        key: hazel_cms_store::SortKey::Column("created_at".into()),
-                        desc: false,
-                    },
-                    limit: 100,
-                    after: after.clone(),
-                })
+                .set_derived(
+                    m.key(),
+                    &e.id,
+                    &e.locale,
+                    &draft,
+                    published.as_ref().map(|(d, md)| (d, md.as_deref())),
+                )
                 .await?;
-            for e in &page.items {
-                let draft = derive(mode, m, &e.data);
-                let published = e.published.as_ref().map(|p| (derive(mode, m, p), md_trees(m, p)));
-                state
-                    .store()
-                    .set_derived(
-                        m.key(),
-                        &e.id,
-                        &e.locale,
-                        &draft,
-                        published.as_ref().map(|(d, md)| (d, md.as_deref())),
-                    )
-                    .await?;
-                n += 1;
-            }
-            match page.next {
-                Some(p) => after = Some(p),
-                None => break,
-            }
+            n += 1;
+        }
+        match page.next {
+            Some(p) => after = Some(p),
+            None => break,
         }
     }
     Ok(n)

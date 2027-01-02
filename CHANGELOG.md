@@ -9,10 +9,20 @@ For Rust hosts:
 
 - `SortKey::Field` has the new field `by`: whether the values are in order as text, as they are, or as points in time.
 - `Store` has the new method `index_fields`. A store of your own need not implement it.
+<<<<<<< Updated upstream
 - `Store::delete_live_draft` answers `NotFound` when the row does not hold that language (any more), as `put_live_draft` does.
+=======
+- `SearchMode` has the new case `Languages`, `name()` returns a `String`, and `query_terms()` a list of stems for each word.
+- With a `Store` of your own: `SearchQuery` has `parts`, each with an `expr` and its `collections`, instead of one of both, and a
+  `DeriveFn` takes the language of the version first.
+>>>>>>> Stashed changes
 
 ### New and fixed
 
+- **Search works in several languages at once**: `search.mode = ["german", "english"]`. Pages with a version per language are searched
+  by the rules of each version's own language, all others by the rules of every language in the list, so in a mixed wiki "Haus" finds
+  "Häuser" and "city" finds "cities". Changing the mode makes the search index anew at the next start, which takes a few minutes with
+  many entries. Nothing changes for who keeps one mode. [More](https://github.com/tiavision/hazel-cms#wiki).
 - **An upload can have sizes of an image made ahead.** `POST /admin/api/media?prepare=480,1440x810` makes them in the background, so that
   the first visitor of a page with new images does not wait for them. [More](https://github.com/tiavision/hazel-cms#image-sizes).
 - A size of an image that was deleted while the size was being made no longer stays in the media storage.

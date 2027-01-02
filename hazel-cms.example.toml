@@ -85,7 +85,8 @@ models_dir = "models"
 [cms.search]
 # How full-text search matches words: "default" (prefix match, accents folded), "trigram"
 # (any substring of 3+ characters), or a Snowball stemmer for your language ("german",
-# "english", "french", ...). Changing it rebuilds the index at the next start.
+# "english", "french", ...). For content in several languages, list them: ["german", "english"].
+# Changing it rebuilds the index at the next start.
 # mode = "default"
 
 [cms.webhooks]

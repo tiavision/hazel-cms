@@ -77,8 +77,10 @@ async fn publish(store: &SqliteStore, collection: &str, id: &str) {
 async fn found(store: &SqliteStore, collections: &[&str], state: &'static str, expr: &str) -> Vec<String> {
     let hits = store
         .search(&SearchQuery {
-            expr: expr.into(),
-            collections: collections.iter().map(|c| c.to_string()).collect(),
+            parts: vec![SearchPart {
+                expr: expr.into(),
+                collections: collections.iter().map(|c| c.to_string()).collect(),
+            }],
             state,
             locale: Some(String::new()),
             limit: 50,
