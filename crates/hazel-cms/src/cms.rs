@@ -745,7 +745,7 @@ impl Cms {
     /// It sends webhook deliveries (retrying failed ones), runs scheduled publishes and unpublishes
     /// (checked every 30 seconds), deletes unused files every hour if
     /// [asked to](CmsBuilder::delete_unused_media_after), prunes expired sessions, abandoned logins, old events, what has
-    /// been in the trash for [long enough](CmsBuilder::trash_days), old webhook deliveries and expired preview links every 15 minutes, feeds
+    /// been in the trash for [long enough](CmsBuilder::trash_days), old webhook deliveries and expired preview links and tidies up the search index every 15 minutes, feeds
     /// [`Cms::subscribe`], and on shutdown ends the open event streams (with a hint to reconnect)
     /// so that graceful shutdown does not wait for them.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), Error> {
@@ -842,6 +842,9 @@ impl Cms {
         }
         if let Err(e) = store.prune_previews(&now).await {
             tracing::warn!(error = %e, "could not prune preview links");
+        }
+        if let Err(e) = store.tidy_search().await {
+            tracing::warn!(error = %e, "could not tidy up the search index");
         }
     }
 

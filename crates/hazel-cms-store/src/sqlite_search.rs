@@ -104,6 +104,28 @@ pub(crate) async fn put(
     Ok(())
 }
 
+/// Merges some of the pieces of the index, which takes a few milliseconds. Returns whether there may be more to merge.
+///
+/// Each save adds a piece, and a search looks into all of them. By itself, FTS5 leaves up to about 20, and searches take
+/// twice as long. Pieces are merged with others of about their size, so a large index is rarely written anew.
+pub(crate) async fn merge_some(conn: &mut SqliteConnection) -> Result<bool> {
+    let changes = "SELECT total_changes()";
+    let before: i64 = sqlx::query_scalar(changes).fetch_one(&mut *conn).await?;
+    // (Otherwise 4 of a size are needed. The setting stays with the index, so it is written once.)
+    sqlx::query(
+        "INSERT INTO hazel_search (hazel_search, rank) SELECT 'usermerge', 2 \
+         WHERE NOT EXISTS (SELECT 1 FROM hazel_search_config WHERE k = 'usermerge' AND v = 2)",
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("INSERT INTO hazel_search (hazel_search, rank) VALUES ('merge', 100)")
+        .execute(&mut *conn)
+        .await?;
+    let after: i64 = sqlx::query_scalar(changes).fetch_one(&mut *conn).await?;
+    // The statement itself counts as one.
+    Ok(after - before > 1)
+}
+
 /// Takes an entry's copy in `state` (every copy without one) out of the index.
 pub(crate) async fn remove(
     conn: &mut SqliteConnection,

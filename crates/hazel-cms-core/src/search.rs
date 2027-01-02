@@ -231,7 +231,7 @@ impl SearchMode {
         if terms.is_empty() {
             return None;
         }
-        let hits = self.hits(text, &terms);
+        let hits = self.hits(text, &terms, max);
         let first = hits.first()?.clone();
         // The window: from a little before the first hit, ending at a word boundary.
         let before = max / 4;
@@ -283,8 +283,9 @@ impl SearchMode {
         Some(Snippet::new(s, &ranges))
     }
 
-    /// The byte ranges in `text` that the query terms match.
-    fn hits(&self, text: &str, terms: &[String]) -> Vec<std::ops::Range<usize>> {
+    /// The byte ranges in `text` that the query terms match. Those more than `max` characters after the first can be
+    /// left out.
+    fn hits(&self, text: &str, terms: &[String], max: usize) -> Vec<std::ops::Range<usize>> {
         match self {
             SearchMode::Trigram => {
                 let folded = fold_lower(text);
@@ -303,24 +304,20 @@ impl SearchMode {
             }
             SearchMode::Stemmed(_) | SearchMode::Languages(_) => {
                 let stemmers = self.stemmers();
-                words(text)
-                    .filter(|(_, w)| {
-                        stems(&stemmers, w)
-                            .iter()
-                            .any(|s| terms.iter().any(|t| s.starts_with(t.as_str())))
-                    })
-                    .map(|(i, w)| i..i + w.len())
-                    .collect()
+                word_hits(text, max, |w| {
+                    stems(&stemmers, w)
+                        .iter()
+                        .any(|s| terms.iter().any(|t| s.starts_with(t.as_str())))
+                })
             }
             SearchMode::Default => {
                 let terms: Vec<String> = terms.iter().map(|t| fold_lower(t).text).collect();
-                words(text)
-                    .filter(|(_, w)| {
-                        let f = fold_lower(w).text;
-                        terms.iter().any(|t| f.starts_with(t.as_str()))
+                word_hits(text, max, |w| {
+                    terms.iter().any(|t| {
+                        let mut folded = w.chars().flat_map(char::to_lowercase).map(fold_char);
+                        t.chars().all(|c| folded.next() == Some(c))
                     })
-                    .map(|(i, w)| i..i + w.len())
-                    .collect()
+                })
             }
         }
     }
@@ -359,19 +356,33 @@ impl std::str::FromStr for SearchMode {
 
 /// The words of `text` (runs of letters and digits) with their byte offsets.
 fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let start = at + text[at..].find(char::is_alphanumeric)?;
+        let rest = &text[start..];
+        let word = &rest[..rest.find(|c: char| !c.is_alphanumeric()).unwrap_or(rest.len())];
+        at = start + word.len();
+        Some((start, word))
+    })
+}
+
+/// The ranges of the words that match, up to `max` characters after the first.
+fn word_hits(text: &str, max: usize, matches: impl Fn(&str) -> bool) -> Vec<std::ops::Range<usize>> {
     let mut out = Vec::new();
-    let mut start = None;
-    for (i, c) in text.char_indices() {
-        if c.is_alphanumeric() {
-            start.get_or_insert(i);
-        } else if let Some(s) = start.take() {
-            out.push((s, &text[s..i]));
+    let mut end = text.len();
+    for (i, w) in words(text) {
+        if i >= end {
+            break;
+        }
+        if matches(w) {
+            if out.is_empty() {
+                // (No character has more than 4 bytes.)
+                end = i + 4 * max;
+            }
+            out.push(i..i + w.len());
         }
     }
-    if let Some(s) = start {
-        out.push((s, &text[s..]));
-    }
-    out.into_iter()
+    out
 }
 
 fn prev_boundary(s: &str, i: usize) -> usize {

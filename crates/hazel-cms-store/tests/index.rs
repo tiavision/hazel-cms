@@ -447,3 +447,48 @@ async fn saving_and_publishing_at_once_stores_the_same_as_one_after_the_other() 
     assert_eq!(all.len(), 2 + 3 + 6 + 4, "{all:#?}");
     assert_eq!(all, stored(&in_turn).await);
 }
+
+#[tokio::test]
+async fn tidying_up_the_index_leaves_few_pieces_and_finds_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir).await;
+    for i in 0..60 {
+        let data = json!({ "title": format!("Page {i}"), "body": format!("common words and number{i}") });
+        let data = data.as_object().unwrap().clone();
+        let new = NewEntry {
+            locale: String::new(),
+            id: format!("p{i:02}"),
+            collection: "wiki".into(),
+            slug: Some(format!("p{i}")),
+            derived: doc(&data, "title"),
+            data,
+            tree: true,
+            parent_id: None,
+            page_type: None,
+            by: "ann".into(),
+            at: "2027-01-01T00:00:00.000Z".into(),
+            revision: RevisionMeta::default(),
+            publish: None,
+        };
+        store.create_entry(new).await.unwrap();
+    }
+    let pieces = async || -> i64 {
+        sqlx::query_scalar("SELECT count(DISTINCT segid) FROM hazel_search_idx")
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+    };
+    let (before, all) = (pieces().await, found(&store, &["wiki"], "draft", "common").await);
+    assert!(before > 5, "{before}");
+    store.tidy_search().await.unwrap();
+    let after = pieces().await;
+    assert!(after < 5, "{after}");
+    assert_eq!(found(&store, &["wiki"], "draft", "common").await, all);
+    assert_eq!(found(&store, &["wiki"], "draft", "number7").await, ["p07"]);
+    // With nothing left to do, it does nothing.
+    let config = "SELECT count(*) FROM hazel_search_config WHERE k = 'usermerge' AND v = 2";
+    let once: i64 = sqlx::query_scalar(config).fetch_one(store.pool()).await.unwrap();
+    assert_eq!(once, 1);
+    store.tidy_search().await.unwrap();
+    assert_eq!(pieces().await, after);
+}
