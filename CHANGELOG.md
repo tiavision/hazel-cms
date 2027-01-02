@@ -5,11 +5,34 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
+The first start adds a migration (comments).
+
+- **Everyone with a role can comment, viewers included, on every collection.** To leave one out, set `x-cms-comments: false` in its model file,
+  or turn off "People can comment" on the Content types page.
+- **If your app stores a collection encrypted**, turn comments off there, or set `x-cms-comments: { pattern: … }` so that only encrypted
+  ones are taken. Otherwise comments on it are stored as readable text.
+
+For Rust hosts:
+
+- `Store` has new methods for comments (`comments`, `comment_thread`, `add_comment`, `edit_comment`, `resolve_comments`, `delete_comment`,
+  `delete_comment_thread`), and `StoreError` the new case `TooManyComments`.
+- `ModelMigration` has the new field `renamed`, the renamed fields, so that comments follow them. A `Store` of your own also has to move
+  comments to the trash and back with their entry.
+- `ListQuery` has the new field `content`. `Content::Whole` returns entries as before.
+
+### New and fixed
+
+- **Comments on entries and their fields**, in threads that can be resolved, in the admin and the admin API. They are never public.
+  [More](https://github.com/tiavision/hazel-cms#comments).
+- A search no longer fails when it finds a single word of more than about 160 characters, such as a long address or encoded data.
+- **A starter for websites with sinter**: [examples/starter](https://github.com/tiavision/hazel-cms/tree/main/examples/starter) is a small
+  site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a
+  content type clicked together in the admin to a page that is checked against its fields.
 - **Saving and publishing are faster**: about a quarter less time for a page that is saved and published in one request, and a sixth less for a
   page saved first and then published. Markdown is read once instead of twice, and a save takes half as many trips to the database.
   What is stored stays the same.
 - **Lists are faster**: they read only what they show, not also the draft, the parsed Markdown and fields that `fields` leaves out. A list of 20
-  pages with three fields takes about half the time. In Rust, `ListQuery` has a new field `content` (`Content::Whole` is what it was).
+  pages with three fields takes about half the time.
 
 ## 0.11.0
 

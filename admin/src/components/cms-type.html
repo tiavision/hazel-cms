@@ -113,6 +113,11 @@
                 <template data-sn-text="m.types.websitesRead()"></template></label>
               <small id="cms-type-public" data-tm-muted data-sn-text="m.types.websitesReadHelp()"></small>
             </div>
+            <div data-tm-layout="stack" data-tm-gap="xs">
+              <label><input type="checkbox" aria-describedby="cms-type-comments" data-sn-attr="{ checked: form.comments }" data-sn-on-change="form.comments = $el.checked">
+                <template data-sn-text="m.types.comments()"></template></label>
+              <small id="cms-type-comments" data-tm-muted data-sn-text="m.types.commentsHelp()"></small>
+            </div>
             <template data-sn-if="cmsTypes?.locales.length || form.localized">
               <div data-tm-layout="stack" data-tm-gap="xs">
                 <label><input type="checkbox" aria-describedby="cms-type-localized" data-sn-attr="{ checked: form.localized, disabled: form.wasLocalized }" data-sn-on-change="form.localized = $el.checked">

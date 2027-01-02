@@ -195,3 +195,29 @@ fn example_site_spec_is_current() {
          `cargo run -p hazel-cms-server -- openapi --public > examples/site/specs/public.json`"
     );
 }
+
+/// `examples/starter/specs/hazel.json` is the public spec of a CMS that has only the starter's content type, at the
+/// address of its dev server. `npm run setup` there writes it from a running CMS; while the starter's image is older than
+/// this source, set `HAZEL_WRITE_SPECS=1` for this test to write it instead.
+#[test]
+fn starter_spec_is_current() {
+    let starter = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/starter");
+    let read = |file: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(starter.join(file)).unwrap()).unwrap()
+    };
+    let posts = hazel_cms::Model::from_definition("posts", read("content/posts-type.json")).unwrap();
+    let config = hazel_cms::Config {
+        public_url: Some("http://localhost:5173".into()),
+        ..Default::default()
+    };
+    let generated = hazel_cms::openapi::public(&hazel_cms::Models::new(vec![posts]).unwrap(), &config);
+    if std::env::var_os("HAZEL_WRITE_SPECS").is_some() {
+        let text = serde_json::to_string_pretty(&generated).unwrap() + "\n";
+        std::fs::write(starter.join("specs/hazel.json"), text).unwrap();
+    }
+    assert!(
+        read("specs/hazel.json") == generated,
+        "examples/starter/specs/hazel.json is out of date; regenerate it with \
+         `HAZEL_WRITE_SPECS=1 cargo test -p hazel-cms --test admin_ui starter_spec`"
+    );
+}

@@ -10,6 +10,7 @@ mod sqlite;
 mod sqlite_addresses;
 mod sqlite_auth;
 mod sqlite_changes;
+mod sqlite_comments;
 mod sqlite_fields;
 mod sqlite_live;
 mod sqlite_media;
@@ -67,6 +68,8 @@ pub enum StoreError {
     /// A shared space needs an owner while it has members.
     #[error("the space would have no owner left; make someone else an owner first")]
     LastOwner,
+    #[error("the entry has as many comments as it can have; delete some first")]
+    TooManyComments,
     #[error("media storage: {0}")]
     Blob(String),
     #[error("stored data is corrupt: {0}")]
@@ -191,6 +194,30 @@ pub trait Store: Send + Sync + 'static {
 
     /// Deletes for good what was deleted before `before`; returns how many variants.
     async fn prune_trash(&self, before: &str) -> Result<u64>;
+
+    // --- Comments ---
+    //
+    // They go into the trash and come back with the version of the entry that they are on, and are not part of its
+    // history.
+
+    async fn comments(&self, query: &CommentQuery) -> Result<CommentPage>;
+
+    /// The whole thread that the comment `id` is in, from the one that starts it.
+    async fn comment_thread(&self, place: &CommentPlace, id: &str) -> Result<Option<Vec<Comment>>>;
+
+    /// An answer opens its thread again when that was resolved. `NotFound` when the version or the thread does not exist
+    /// (any more), `TooManyComments` when the version has `limit` of them.
+    async fn add_comment(&self, comment: &Comment, limit: u32) -> Result<()>;
+
+    async fn edit_comment(&self, id: &str, body: &str, at: &str) -> Result<()>;
+
+    /// `by` resolves a thread, `None` opens it again.
+    async fn resolve_comments(&self, thread: &str, by: Option<&CommentWriter>, at: &str) -> Result<()>;
+
+    /// A comment that others answered stays without its text and who wrote it, until these are gone too.
+    async fn delete_comment(&self, id: &str, at: &str) -> Result<()>;
+
+    async fn delete_comment_thread(&self, thread: &str) -> Result<()>;
 
     /// Copies the draft to the published copy, if the draft is still at `expected_rev`, and
     /// with it the slug, parent and path the public API serves. In a tree, published

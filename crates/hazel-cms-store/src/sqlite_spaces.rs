@@ -308,6 +308,7 @@ async fn delete_scopes(tx: &mut SqliteConnection, scopes: &[String]) -> Result<S
                 "DELETE FROM hazel_trash_revisions WHERE trash_id IN (SELECT id FROM hazel_trash WHERE {IN_SCOPE})"
             ),
             format!("DELETE FROM hazel_trash WHERE {IN_SCOPE}"),
+            format!("DELETE FROM hazel_comments WHERE {IN_SCOPE}"),
             format!("DELETE FROM hazel_old_addresses WHERE {IN_SCOPE}"),
             "DELETE FROM hazel_space_members WHERE space_id IN (SELECT id FROM hazel_spaces WHERE scope = ?1)".into(),
             "DELETE FROM hazel_spaces WHERE scope = ?1".into(),
@@ -389,6 +390,7 @@ pub(crate) async fn delete_person(pool: &SqlitePool, user: &str) -> Result<Space
     // Their personal space.
     scopes.push(user.to_owned());
     let gone = delete_scopes(&mut tx, &scopes).await?;
+    crate::sqlite_comments::forget_person(&mut tx, user).await?;
     sqlx::query("DELETE FROM hazel_space_members WHERE user_id = ?")
         .bind(user)
         .execute(&mut *tx)

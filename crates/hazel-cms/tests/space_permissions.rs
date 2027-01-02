@@ -53,6 +53,7 @@ struct Fixture {
     page: String,
     media: String,
     trashed: String,
+    comment: String,
     key: String,
     editors_key: String,
     _dir: tempfile::TempDir,
@@ -159,8 +160,12 @@ async fn fixture() -> Fixture {
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
     let trash = format!("/admin/api/spaces/{space}/collections/wiki/trash");
     let trash = send(&app, Method::GET, &trash, None, &owner).await.body;
+    let comments = format!("{entries}/{}/comments", id(&page));
+    let comment = send(&app, Method::POST, &comments, Some(json!({ "body": "When?" })), &owner).await;
+    assert_eq!(comment.status, StatusCode::CREATED, "{}", comment.body);
     Fixture {
         page: id(&page),
+        comment: id(&comment),
         media: id(&media),
         trashed: trash["items"][0]["id"].as_str().unwrap().to_owned(),
         app,
@@ -339,6 +344,31 @@ fn cases() -> Vec<Case> {
             None,
             DRAFT,
         ),
+        c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/comments",
+            None,
+            READ,
+        ),
+        // Every member has a say.
+        c(
+            Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/comments",
+            Some(json!({ "body": "On Monday" })),
+            READ,
+        ),
+        c(
+            Method::PATCH,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/comments/{comment}",
+            Some(json!({ "resolved": true })),
+            &[Owner, Editor],
+        ),
+        c(
+            Method::DELETE,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/comments/{comment}",
+            None,
+            &[Owner, Editor],
+        ),
         // Nobody who may not edit gets as far as being told that this is a WebSocket.
         c(
             Method::GET,
@@ -484,7 +514,8 @@ async fn check(case: Case) -> Vec<String> {
             .replace("{space}", &f.space)
             .replace("{page}", &f.page)
             .replace("{media}", &f.media)
-            .replace("{trashed}", &f.trashed);
+            .replace("{trashed}", &f.trashed)
+            .replace("{comment}", &f.comment);
         let r = call(&f, who, case.method.clone(), &uri, case.body.clone()).await;
         let by_id = case.path.contains("/media/") && !case.path.contains("/media/uploads");
         let member = matches!(who, Owner | Editor | Viewer | EditorsKey);

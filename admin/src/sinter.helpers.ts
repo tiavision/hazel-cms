@@ -6,3 +6,4 @@ export * as ct from './content-types';
 export * as keys from './api-keys';
 export * as words from './words';
 export * as alloy from '@tiavision/sinter-alloy';
+export * as talk from './comments';

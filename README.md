@@ -22,6 +22,10 @@ To embed it in a Rust app, `cargo add hazel-cms` (see [Embedding](#embedding-in-
 
 [docs/deploy.md](docs/deploy.md) covers configuration, a reverse proxy, backups and upgrades.
 
+**To build a website on it, start with [examples/starter](examples/starter)**: a small site to copy, with
+[sinter](https://github.com/tiaforge/sinter). You click a content type together in the admin, and the pages are checked
+against its real fields.
+
 [examples/site](examples/site) is a small wiki built with sinter against the exported public
 spec: pages by path, breadcrumbs, Markdown, and live reload on publish.
 
@@ -102,7 +106,7 @@ the claim no longer gives one; a role an admin gave stays.
 | `admin` | Everything, including users, API keys and the audit log. |
 | `editor` | Create, edit, publish and delete any entry, edit singletons. Optionally limited to some collections. |
 | `author` | Create entries, edit their own, delete their own unpublished ones. No publishing, no singletons. Cannot change an entry while it is scheduled to be published, nor what other people's language versions share with theirs (shared fields, type, place in the tree). |
-| `viewer` | Read what an author may read, drafts included, and change nothing: no uploads, no restoring, no preview links. |
+| `viewer` | Read what an author may read, drafts included, and [comment](#comments) on it, but change nothing: no uploads, no restoring, no preview links. |
 
 A role can be limited to some collections (`collections` on the user, or on a host's principal). Such a
 person sees nothing of the others, and only the [files](#media) theirs use.
@@ -237,7 +241,7 @@ Fields are JSON Schema plus one shorthand, `required: true`. Keywords starting w
 (`x-cms-widget`, `x-cms-relation`, `x-cms-label`, `x-cms-help`, ...) pass through to the specs.
 `list` names the columns of the admin's list and its order. Without columns it shows the title, the first
 date field of the model (such as `starts_at` of an event) and the last update.
-`x-cms-index: true` on a field keeps [long lists](#long-lists) fast.
+`x-cms-index: true` on a field keeps [long lists](#long-lists) fast. `x-cms-comments: false` turns [comments](#comments) off.
 `public: false` keeps a model out of the public API. Changing a model file means editing it
 and restarting; entries that no longer match are reported at startup.
 
@@ -739,6 +743,38 @@ For other clients: `GET …/entries/{id}/live` is a WebSocket with [Yjs](https:/
 the fields (long texts as `Y.Text`), `POST` on the same address saves it as a version, and `DELETE` discards what was not saved.
 `/admin/api/openapi.json` describes the messages.
 
+## Comments
+
+Everyone with a role that reads an entry can comment on it, viewers included: on the whole entry, or on one field, with the button beside
+its label. Others answer in a thread, and an open page shows new comments at once. Comments are for the people behind the site: the public API
+never has them, and they change neither the entry nor its history.
+
+- **Resolving** a thread keeps it, under "Show resolved". Who started it and who may save the entry can resolve it. An answer opens it again.
+- **Deleting** removes the text for good. People delete and change what they wrote themselves; who may publish the entry can delete
+  any comment and whole threads, which the audit log notes. A deleted comment with answers stays as "Comment deleted".
+- **Who sees it.** In a shared space whose viewers see only published pages, a thread is about the draft or about the published page, and
+  viewers see only the latter.
+- Each language of an entry has its own. They go to the trash and come back with the entry, and stay when a field is renamed.
+  Those of a deleted person stay without their name.
+
+Comments are on for every model. `x-cms-comments: false` in a model file, or "People can comment" on the Content types page, turns them off; what was
+written is kept until they are on again. An app that stores its content encrypted can take only comments that are encrypted, too:
+
+```yaml
+# The text has to match, or it is a 422. hazel's own admin, which cannot read them, shows no comments here.
+x-cms-comments: { pattern: "^enc1:[A-Za-z0-9+/=]+$", maxLength: 20000 }   # default 10000, at most 100000
+```
+
+| Admin route | |
+|---|---|
+| `GET …/entries/{id}/comments` | The threads, the oldest first. `state=open`, `resolved` or `all` (the default); `limit`, and `after` with the `next` of the page before. |
+| `POST …/entries/{id}/comments` | `{"body": "…"}` starts a thread, with `"field"` about a field; with `"thread"` it answers one. |
+| `PATCH …/comments/{comment}` | `{"body": "…"}` changes the text, `{"resolved": true}` resolves the thread. |
+| `DELETE …/comments/{comment}` | Deletes a comment, with `?thread=true` the whole thread. |
+
+Singletons have them at `/admin/api/singletons/{name}/comments`, spaces below their own address. The text is plain text. An API key that reads drafts
+reads comments, and one that may write entries or drafts writes them; they are marked as an agent's. An entry can have 2,000 comments in each language.
+
 ## Preview and scheduling
 
 **Preview.** A public model can name the page that shows a draft:
@@ -1099,6 +1135,8 @@ data: {"seq":42,"at":"2026-01-21T10:00:00Z","op":"move","collection":"pages","id
 - **Reset.** The log keeps `event_retention_days` (default 30; 0 keeps all). A client resuming
   from an id older than that, or from an unknown id, first gets an `event: reset`: it should
   reload what it shows.
+- **Comments.** The admin stream also sends `event: comment` with the `collection`, the entry's `id` and the `thread` when something
+  about its [comments](#comments) changed. These have no id and are not repeated, so read the comments you show again after a reconnect.
 - **Idle streams.** An idle stream sends `event: heartbeat` every 25 seconds.
 - **Shutdown.** Streams end with a `retry:` hint when the server shuts down.
 - **Slow clients.** A slow client only delays its own reads from the log.

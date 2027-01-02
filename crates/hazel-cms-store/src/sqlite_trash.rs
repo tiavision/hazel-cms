@@ -3,7 +3,7 @@
 use hazel_cms_core::Entry;
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::types::{RevisionToRewrite, RewriteRevisionFn, TrashQuery, Trashed};
+use crate::types::{CommentPlace, RevisionToRewrite, RewriteRevisionFn, TrashQuery, Trashed};
 use crate::{Result, StoreError, json_object};
 
 const COLUMNS: &str = "id, entry_id, locale, collection, title, slug, rev, was_published, parent_id, position, path, page_type, \
@@ -76,14 +76,20 @@ pub(crate) async fn put(conn: &mut SqliteConnection, e: &Entry, deleted: Deleted
     .bind(&e.page_type)
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    let place = CommentPlace {
+        collection: e.collection.clone(),
+        entry_id: e.id.clone(),
+        locale: e.locale.clone(),
+    };
+    crate::sqlite_comments::put_in_trash(conn, &place, &id).await
 }
 
-/// Gives the history and what was typed to the restored version in the row `row_id`, and takes the item out.
+/// Gives the history, the comments and what was typed to the restored version in the row `row_id`, and takes the item out.
 pub(crate) async fn take(
     conn: &mut SqliteConnection,
     id: &str,
     row_id: &str,
+    locale: &str,
     collection: &str,
     at: &str,
 ) -> Result<()> {
@@ -104,6 +110,7 @@ pub(crate) async fn take(
     .bind(id)
     .execute(&mut *conn)
     .await?;
+    crate::sqlite_comments::take_from_trash(conn, id, locale).await?;
     delete(conn, collection, id).await?;
     Ok(())
 }
@@ -160,6 +167,7 @@ pub(crate) async fn delete(conn: &mut SqliteConnection, collection: &str, id: &s
         .bind(collection)
         .execute(&mut *conn)
         .await?;
+    crate::sqlite_comments::forget_trashed(conn).await?;
     Ok(done.rows_affected() > 0)
 }
 
@@ -175,7 +183,7 @@ pub(crate) async fn clear(conn: &mut SqliteConnection, collection: &str) -> Resu
         .bind(collection)
         .execute(&mut *conn)
         .await?;
-    Ok(())
+    crate::sqlite_comments::forget_trashed(conn).await
 }
 
 pub(crate) async fn prune(conn: &mut SqliteConnection, before: &str) -> Result<u64> {
@@ -189,6 +197,7 @@ pub(crate) async fn prune(conn: &mut SqliteConnection, before: &str) -> Result<u
         .bind(before)
         .execute(&mut *conn)
         .await?;
+    crate::sqlite_comments::forget_trashed(conn).await?;
     Ok(done.rows_affected())
 }
 

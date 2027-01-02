@@ -44,6 +44,7 @@ child=$(curl "${json[@]}" -X POST "$base/admin/api/collections/pages/entries" \
   -d "{\"data\":{\"title\":\"Setup\"},\"parent_id\":\"$id\"}")
 child_id=$(printf '%s' "$child" | sed -E 's/^\{"id":"([^"]+)".*/\1/')
 curl "${json[@]}" -X POST "$base/admin/api/collections/pages/entries/$child_id/publish" >/dev/null
+curl "${json[@]}" -X POST "$base/admin/api/collections/pages/entries/$id/comments" -d '{"body":"Which ones?","field":"title"}' >/dev/null
 curl "${json[@]}" -X PUT "$base/admin/api/singletons/settings" -d '{"data":{"site_title":"Docs"}}' >/dev/null
 curl "${json[@]}" -X POST "$base/admin/api/singletons/settings/publish" >/dev/null
 

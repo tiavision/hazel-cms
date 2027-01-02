@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use hazel_cms_core::model::pascal_case;
-use hazel_cms_core::{Model, ModelKind, Models, PageType, blocks};
+use hazel_cms_core::{CommentRules, Model, ModelKind, Models, PageType, blocks};
 use serde_json::{Map, Value, json};
 use utoipa::OpenApi;
 
@@ -159,6 +159,13 @@ struct PublicFixed;
         crate::trash::TrashItem,
         crate::trash::TrashList,
         crate::trash::RestoreBody,
+        crate::comments::CommentsOn,
+        crate::comments::CommentItem,
+        crate::comments::CommentThread,
+        crate::comments::CommentList,
+        crate::comments::NewCommentBody,
+        crate::comments::EditCommentBody,
+        crate::comments::CommentEventBody,
         crate::spaces::SpaceBody,
         crate::spaces::SpaceSize,
         crate::spaces::SpaceList,
@@ -1524,6 +1531,10 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             publish_ops(paths, &base, &t, &m.label, &entry, &tags, false, m.public);
             schemas[format!("{t}Revision")] = revision_schema(m.is_singleton(), m.is_tree(), data_ref.clone());
             revision_ops(paths, &base, &t, &m.label, vec![], &entry, &tags);
+            if let Some(rules) = m.comments() {
+                let bodies = comment_bodies(schemas, &t, &rules);
+                comment_ops(paths, &base, &t, &m.label, vec![], bodies, &tags);
+            }
             continue;
         }
 
@@ -1688,6 +1699,10 @@ pub fn admin_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[S
             }
         }
         revision_ops(paths, &item, &t, &m.label, vec![id_param()], &entry, &tags);
+        if let Some(rules) = m.comments() {
+            let bodies = comment_bodies(schemas, &t, &rules);
+            comment_ops(paths, &item, &t, &m.label, vec![id_param()], bodies, &tags);
+        }
         if crate::live::any_live(m) {
             live_ops(paths, &item, &t, &m.label, vec![id_param()], &entry, &tags);
         }
@@ -2044,6 +2059,112 @@ fn revision_ops(paths: &mut Value, base: &str, t: &str, label: &str, params: Vec
             "404": resp_ref("NotFound"),
             "409": resp_ref("Conflict"),
             "422": resp_ref("ValidationFailed"),
+        },
+    });
+}
+
+/// The bodies to add and to change a comment: their own for a model that says how comments look.
+fn comment_bodies(schemas: &mut Value, t: &str, rules: &CommentRules) -> (Value, Value) {
+    if *rules == CommentRules::default() {
+        return (schema_ref("NewCommentBody"), schema_ref("EditCommentBody"));
+    }
+    let own = |schemas: &mut Value, of: &str, name: String| {
+        let mut schema = schemas[of].clone();
+        schema["properties"]["body"] = rules.schema();
+        schemas[&name] = schema;
+        schema_ref(&name)
+    };
+    (
+        own(schemas, "NewCommentBody", format!("{t}NewComment")),
+        own(schemas, "EditCommentBody", format!("{t}EditComment")),
+    )
+}
+
+/// `…/comments` under `base`; `(new, edit)` are the schemas of the bodies.
+fn comment_ops(
+    paths: &mut Value,
+    base: &str,
+    t: &str,
+    label: &str,
+    params: Vec<Value>,
+    (new, edit): (Value, Value),
+    tags: &Value,
+) {
+    let list = format!("{base}/comments");
+    if !params.is_empty() {
+        paths[&list]["parameters"] = json!(params);
+    }
+    paths[&list]["get"] = json!({
+        "operationId": format!("list{t}Comments"),
+        "summary": format!("The comments on {label}, by thread"),
+        "description": "The oldest thread first, each with all of its comments. Who sees no drafts does not get the threads on them. 404 `comments_off` when the content type takes none.",
+        "tags": tags,
+        "parameters": [
+            { "name": "state", "in": "query", "description": "Only open or only resolved threads.", "schema": { "type": "string", "enum": ["open", "resolved", "all"], "default": "all" } },
+            { "name": "limit", "in": "query", "description": "How many threads.", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+            { "name": "after", "in": "query", "description": "Only threads started after this one (the `next` of the previous page).", "schema": { "type": "string" } },
+        ],
+        "responses": {
+            "200": ok_json("The threads", schema_ref("CommentList"), false),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+        },
+    });
+    paths[&list]["post"] = json!({
+        "operationId": format!("add{t}Comment"),
+        "summary": format!("Comment on {label}, or answer a comment"),
+        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. Answers with the thread. Neither the entry nor its history changes.",
+        "tags": tags,
+        "requestBody": { "required": true, "content": json_content(new) },
+        "responses": {
+            "201": {
+                "description": "The thread with the comment",
+                "headers": { "Location": { "description": "The comment", "schema": { "type": "string" } } },
+                "content": json_content(schema_ref("CommentThread")),
+            },
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+            "409": { "description": "`too_many_comments`: the entry has as many as it can have", "content": json_content(schema_ref("ErrorBody")) },
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
+    let mut params = params;
+    params.push(json!({ "name": "comment", "in": "path", "required": true, "schema": { "type": "string" } }));
+    let item = format!("{list}/{{comment}}");
+    paths[&item]["parameters"] = json!(params);
+    paths[&item]["patch"] = json!({
+        "operationId": format!("update{t}Comment"),
+        "summary": "Change a comment, or resolve its thread",
+        "description": "Who wrote a comment changes its text. Who started the thread and who may save the entry resolves it and opens it again. Answers with the thread.",
+        "tags": tags,
+        "requestBody": { "required": true, "content": json_content(edit) },
+        "responses": {
+            "200": ok_json("The thread", schema_ref("CommentThread"), false),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "403": resp_ref("Forbidden"),
+            "404": resp_ref("NotFound"),
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+        },
+    });
+    paths[&item]["delete"] = json!({
+        "operationId": format!("delete{t}Comment"),
+        "summary": "Delete a comment",
+        "description": "For who wrote it, and who may publish the entry. This cannot be undone. While there are answers to it, its place in the thread stays, without the text and who wrote it.",
+        "tags": tags,
+        "parameters": [
+            { "name": "thread", "in": "query", "description": "Delete the whole thread that it is in: for who may publish the entry.", "schema": { "type": "string", "enum": ["true", "false"], "default": "false" } },
+        ],
+        "responses": {
+            "204": { "description": "Deleted" },
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "403": resp_ref("Forbidden"),
+            "404": resp_ref("NotFound"),
         },
     });
 }
@@ -2490,6 +2611,16 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         &entry_ref,
         &tags,
     );
+    let bodies = || (schema_ref("NewCommentBody"), schema_ref("EditCommentBody"));
+    comment_ops(
+        paths,
+        item,
+        "Entry",
+        "an entry",
+        vec![coll.clone(), id_param()],
+        bodies(),
+        &tags,
+    );
     live_ops(
         paths,
         item,
@@ -2541,6 +2672,15 @@ pub fn admin_ui_spec(server: &str, auth: &AuthConfig) -> Value {
         "a singleton",
         vec![name.clone()],
         &entry_ref,
+        &tags,
+    );
+    comment_ops(
+        paths,
+        single,
+        "Singleton",
+        "a singleton",
+        vec![name.clone()],
+        bodies(),
         &tags,
     );
     trash_ops(

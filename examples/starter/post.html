@@ -1,0 +1,27 @@
+<!-- One post, by its web address. -->
+<site-layout data-sn-path="/posts/:slug" data-sn-with="{ title: post?.data.title }">
+  <!-- `md=tree`: hazel sends the text already parsed. A post that got a new web address is found at its old one, too;
+       then the address in the browser changes to the new one. -->
+  <sn-resource name="post" src="/api/v1/posts/by-slug/{$url.slug}?md=tree"
+    then="$result.moved_from && navigate('/posts/' + $result.slug, { replace: true })"></sn-resource>
+  <!-- The cover's description, for people who do not see it. -->
+  <sn-resource name="cover" src="/api/v1/media/{post?.data.cover}" when="post?.data.cover"></sn-resource>
+
+  <sn-sync src="/api/v1/events?collections=posts" heartbeat="30s">
+    <sn-event name="content" resource="post" op="refresh"></sn-event>
+    <sn-event name="reset" resource="post" op="refresh"></sn-event>
+  </sn-sync>
+
+  <template data-sn-if="$meta.post.error">
+    <h1>Not found</h1>
+    <p>There is no post at this address. <a href="/">All posts</a></p>
+  </template>
+  <template data-sn-else data-sn-if="post">
+    <article data-tm-prose>
+      <h1 data-sn-text="post.data.title"></h1>
+      <p data-tm-muted data-sn-text="date(post.data.date)"></p>
+      <template data-sn-if="post.data.cover"><img class="cover" data-sn-attr="{ src: media(post.data.cover), alt: cover?.alt ?? '' }"></template>
+      <md-doc data-sn-with="{ doc: post.md?.body ?? null }"></md-doc>
+    </article>
+  </template>
+</site-layout>

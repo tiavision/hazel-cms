@@ -538,6 +538,7 @@ fn migration(state: &AppState, new: &Model, migrate: &Migrate, model: StoredMode
         entry,
         revision,
         typed: None,
+        renamed: migrate.rename.clone(),
         commit: false,
         public: false,
     }

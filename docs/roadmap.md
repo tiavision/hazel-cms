@@ -329,6 +329,13 @@ possible, what others save is merged into the open form.
 Left for later, at Tia's request: live editing inside content blocks. A field of content blocks is merged as one
 value, so two people who both change it are asked which one to keep.
 
+## Comments
+
+Asked for by Tia. **Step 1, built**: threads on entries and their fields (README, "Comments").
+
+Next, each on its own: mentions and notifications, which a host app can show as its own; comments on a passage of a text;
+tools for AI agents over MCP that read comments and leave a review; suggested changes that a person accepts; comments in exports when asked for.
+
 ## Left out on purpose
 
 Trimmed by Tia as not core CMS features:

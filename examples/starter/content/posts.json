@@ -1,0 +1,22 @@
+[
+  {
+    "title": "Welcome to your new site",
+    "date": "2027-01-03",
+    "summary": "This post lives in hazel, and sinter shows it here. Change it, and watch this page.",
+    "cover": { "file": "hazel.jpg", "alt": "A hazel branch with two nuts in front of green hills" },
+    "body": "You are reading a post from **hazel**, shown by a page that **sinter** built from `post.html`.\n\n## Try it\n\n1. Open [the admin](/admin/) in a second window and choose *Posts*, then this post.\n2. Change something and press *Publish*.\n3. Look here: the page has changed, without a reload.\n\nNobody sees what you only save. That is a draft until you publish it."
+  },
+  {
+    "title": "Where things are",
+    "date": "2027-01-02",
+    "summary": "A short tour of the folder this site is in.",
+    "body": "| File | What it is |\n|---|---|\n| `index.html` | The list of posts |\n| `post.html` | One post |\n| `src/layouts/site-layout.html` | The header and footer of every page |\n| `src/style.css` | The colours |\n| `specs/hazel.json` | What hazel says about your content types |\n\nWrite `p.data.titel` instead of `p.data.title` in `index.html` and run `npm run check`. It tells you where the mistake is, as it knows your fields from hazel."
+  },
+  {
+    "title": "Pictures in the right size",
+    "date": "2027-01-01",
+    "summary": "Upload one large picture. Each visitor gets the size that fits their screen.",
+    "cover": { "file": "mountains.jpg", "alt": "Blue mountains at night under a full moon" },
+    "body": "The picture above is 1,600 pixels wide. A phone gets a smaller copy of it, which hazel makes when it is first needed. In the page it is a plain `<img>`: sinter asks for the right size by itself."
+  }
+]
