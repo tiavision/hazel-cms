@@ -45,9 +45,9 @@ const EVENTS_PER_DELIVERY: u32 = 100;
 /// Deliveries sent at the same time.
 const PARALLEL: usize = 4;
 /// The ops a webhook can hear.
-pub const OPS: [&str; 6] = ["create", "update", "move", "publish", "unpublish", "delete"];
+pub const OPS: [&str; 7] = ["create", "update", "move", "publish", "unpublish", "delete", "model"];
 /// What a new webhook hears when the request does not say: what a static site rebuilds on.
-const DEFAULT_OPS: [&str; 3] = ["publish", "unpublish", "delete"];
+const DEFAULT_OPS: [&str; 4] = ["publish", "unpublish", "delete", "model"];
 
 // --- The signing secret, encrypted at rest ---
 
@@ -146,7 +146,8 @@ pub struct WebhookBody {
     /// Ops it hears; empty for all.
     pub ops: Vec<String>,
     /// Whether it also hears changes the public site does not see (drafts). When false, only
-    /// `publish`, `unpublish` and the deletion of published entries reach it.
+    /// `publish`, `unpublish`, the deletion of published entries and changes to public content
+    /// types reach it.
     pub drafts: bool,
     /// A paused webhook queues nothing; deliveries already queued wait until it is active.
     pub active: bool,
@@ -160,7 +161,7 @@ pub struct WebhookList {
     pub items: Vec<WebhookBody>,
 }
 
-/// A new webhook. Left out: all collections, ops `publish`, `unpublish` and `delete`, no
+/// A new webhook. Left out: all collections, ops `publish`, `unpublish`, `delete` and `model`, no
 /// drafts, active.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -255,10 +256,12 @@ pub struct WebhookPayload {
 pub struct WebhookEvent {
     pub seq: i64,
     pub at: String,
-    #[schema(pattern = "^(create|update|move|publish|unpublish|delete)$")]
+    /// `model` says that the content type `collection` itself was created, changed or deleted: what
+    /// is read from it may look different, and both OpenAPI specs are new.
+    #[schema(pattern = "^(create|update|move|publish|unpublish|delete|model)$")]
     pub op: String,
     pub collection: String,
-    /// The entry's id.
+    /// The entry's id; empty for `model`.
     pub id: String,
     pub rev: Option<i64>,
     /// Trees: the path after the change.

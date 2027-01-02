@@ -26,9 +26,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::admin::{ModelInfo, model_info};
+use crate::admin::{ModelInfo, definition_version, model_info};
 use crate::auth::{Access, Action};
-use crate::body::json_body;
+use crate::body::{json_body, only_new};
 use crate::error::ApiError;
 use crate::state::AppState;
 use crate::wiki::{derive, md_trees};
@@ -42,10 +42,86 @@ pub struct ModelChange {
     pub created: bool,
     /// What changes, one sentence each. Empty when the definition is the same.
     pub changes: Vec<String>,
+    /// The same changes in the same order, for a program that says them in its own words.
+    pub details: Vec<ModelChangeDetail>,
     /// How many entries the content type has (every language and state).
     pub entries: u64,
     /// The content type as it is (or would be) after the change.
     pub model: ModelInfo,
+}
+
+/// One change of [`ModelChange::changes`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
+pub struct ModelChangeDetail {
+    /// The content type: `created`, `label` (another label, `from` the old one), `public`, `not_public`, `shareable`,
+    /// `not_shareable`, `localized`. A field: `field_added`, `field_label` (another label, `from` the old one),
+    /// `field_renamed` (`name` is new, `from` the old one), `field_changed`, `field_required`, `field_optional`,
+    /// `field_filled` (in `entries` entries), `field_removed` (with what `entries` entries hold in it). A page type:
+    /// `type_added`, `type_removed`. Else `order` (only the order of the fields), `settings`, or `history_dropped`
+    /// (`entries` older versions lose content of an earlier field).
+    pub code: String,
+    /// The field or page type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// What people call the content type, the field or the page type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entries: Option<u64>,
+}
+
+/// 422: the definition is not valid, or the change is not possible with the content there is. `changes` and `details`
+/// are there when only the content stands in the way.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ModelRefused {
+    /// Always `validation_failed`.
+    pub code: String,
+    pub message: String,
+    /// `code` is `no_value` when `entries` entries have nothing in a field that is required (`migrate.fill`),
+    /// `holds_content` when they have something in a field that is gone (`migrate.remove`), `fixed` for what cannot
+    /// change, or a keyword of JSON Schema (`maxLength`) that what `entries` entries hold does not meet.
+    pub errors: Vec<crate::error::FieldErrorBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Vec<ModelChangeDetail>>,
+}
+
+/// A change in a sentence, and for programs.
+struct Change {
+    sentence: String,
+    detail: ModelChangeDetail,
+}
+
+impl Change {
+    fn new(code: &str, sentence: impl Into<String>) -> Self {
+        Self {
+            sentence: sentence.into(),
+            detail: ModelChangeDetail {
+                code: code.to_owned(),
+                ..ModelChangeDetail::default()
+            },
+        }
+    }
+    fn of(mut self, name: &str, label: &str) -> Self {
+        self.detail.name = Some(name.to_owned());
+        self.detail.label = Some(label.to_owned());
+        self
+    }
+    fn was(mut self, from: &str) -> Self {
+        self.detail.from = Some(from.to_owned());
+        self
+    }
+    fn entries(mut self, n: u64) -> Self {
+        self.detail.entries = Some(n);
+        self
+    }
+}
+
+fn told(changes: Vec<Change>) -> (Vec<String>, Vec<ModelChangeDetail>) {
+    changes.into_iter().map(|c| (c.sentence, c.detail)).unzip()
 }
 
 /// What a change does to the content there is. Applied to drafts, published copies and the
@@ -178,8 +254,12 @@ pub struct ChangeParams {
 /// every entry (draft and published copy) must fit the new definition, or the change is refused,
 /// naming the fields. For now a change must not touch
 /// what is built from stored content: a field's relation, media types, Markdown or search
-/// settings, the kind, the title and slug fields, or the page type rules of a tree with
-/// pages. Anything else is refused with 422.
+/// settings, the title and slug fields, or the page type rules of a tree. While the type has no
+/// entries, and none in the trash, all of these can change. The kind never can. Anything else is
+/// refused with 422.
+///
+/// `If-None-Match: *` only creates (409 `exists`). `If-Match` with the `version` you read only
+/// changes that one (409 `changed`).
 ///
 /// `localized` can be turned on: the entries there are become the default language's versions.
 /// Mark fields that every language shares (`x-cms-localized: false`) in the same change; later,
@@ -197,9 +277,9 @@ pub struct ChangeParams {
         (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "Admins and keys with `manage:models` only", body = crate::error::ErrorBody),
-        (status = 409, description = "The model is defined in a file", body = crate::error::ErrorBody),
+        (status = 409, description = "The model is defined in a file, exists already (`If-None-Match: *`), or is not the version of `If-Match` any more", body = crate::error::ErrorBody),
         (status = 415, description = "Not JSON", body = crate::error::ErrorBody),
-        (status = 422, description = "Invalid definition, or a change that is not possible yet", body = crate::error::ValidationErrorBody),
+        (status = 422, description = "Invalid definition, or a change that is not possible yet", body = ModelRefused),
     )
 )]
 pub async fn put_model(
@@ -247,6 +327,18 @@ pub async fn put_model(
     if old.is_some() && !current.is_stored(&name) {
         return Err(defined_in_file(&name));
     }
+    if only_new(&headers)? && old.is_some() {
+        return Err(refused("exists", format!("there is a content type `{name}` already")));
+    }
+    if let Some(wanted) = headers.get(http::header::IF_MATCH) {
+        let now = current.definition(&name).map(definition_version);
+        if now.is_none_or(|v| wanted.as_bytes().trim_ascii() != format!("\"{v}\"").as_bytes()) {
+            return Err(refused(
+                "changed",
+                format!("`{name}` was changed by someone else meanwhile; read it again"),
+            ));
+        }
+    }
     let new = Model::from_definition(&name, definition.clone()).map_err(model_error)?;
     if new.name != name {
         return Err(ApiError::field(
@@ -276,14 +368,21 @@ pub async fn put_model(
         return Err(ApiError::validation(problems));
     }
     let (mut changes, entries) = match &old {
-        None => (created_sentences(&new), 0),
+        None => (vec![creation(&new)], 0),
         Some(old) => {
-            problems.extend(structural_problems(old, &new, &migrate));
+            let held = state.store().count_entries(&[old.key()]).await?;
+            let empty = held.values().all(|c| c.entries == 0 && c.trashed == 0);
+            problems.extend(structural_problems(old, &new, &migrate, empty));
             let content = check_content(&state, old, &new, &migrate, &mut problems).await?;
+            let changes = list_changes(old, &new, &migrate, &content);
             if !problems.is_empty() {
-                return Err(ApiError::validation(problems));
+                let mut refused = ApiError::validation(problems);
+                let (changes, details) = told(changes);
+                refused.body["changes"] = json!(changes);
+                refused.body["details"] = json!(details);
+                return Err(refused);
             }
-            (change_sentences(old, &new, &migrate, &content), content.variants)
+            (changes, content.variants)
         }
     };
 
@@ -292,12 +391,16 @@ pub async fn put_model(
     let prepared = state
         .prepare_models(models, stored)
         .map_err(|e| ApiError::field("", e))?;
-    let answer = |changes, dry_run| ModelChange {
-        dry_run,
-        created: old.is_none(),
-        changes,
-        entries,
-        model: info,
+    let answer = |changes, dry_run| {
+        let (changes, details) = told(changes);
+        ModelChange {
+            dry_run,
+            created: old.is_none(),
+            changes,
+            details,
+            entries,
+            model: info,
+        }
     };
     if old.is_some() && changes.is_empty() {
         return Ok(Json(answer(changes, params.dry_run)).into_response());
@@ -314,13 +417,18 @@ pub async fn put_model(
     };
     // A type that has a version per language from now on: its entries are the default language's.
     let localizes = new.localized && old.as_ref().is_some_and(|m| !m.localized);
+    let public = new.public || old.as_ref().is_some_and(|m| m.public);
     // Searched by several languages' rules, an entry that gets a language is indexed anew by those of that one.
     let rewrites = !migrate.is_empty() || (localizes && state.search_mode().goes_by_language());
-    let migration = rewrites.then(|| migration(&state, &new, &migrate, model.clone(), !params.dry_run));
+    let migration = rewrites.then(|| ModelMigration {
+        commit: !params.dry_run,
+        public,
+        ..migration(&state, &new, &migrate, model.clone())
+    });
     if params.dry_run {
         if let Some(migration) = migration {
             let report = state.store().migrate_model(migration).await?;
-            changes.extend(dropped_sentence(report));
+            changes.extend(dropped(report));
         }
         return Ok(Json(answer(changes, true)).into_response());
     }
@@ -334,7 +442,7 @@ pub async fn put_model(
             let report = match migration {
                 Some(m) => state.store().migrate_model(m).await?,
                 None => {
-                    state.store().put_model(model).await?;
+                    state.store().put_model(model, public).await?;
                     MigrationReport::default()
                 }
             };
@@ -351,11 +459,12 @@ pub async fn put_model(
         }
     });
     let report = task.await.map_err(|e| ApiError::internal(e.to_string()))??;
-    changes.extend(dropped_sentence(report));
+    changes.extend(dropped(report));
+    let sentences: Vec<&str> = changes.iter().map(|c| c.sentence.as_str()).collect();
     let detail = if migrate.is_empty() {
-        json!({ "changes": changes })
+        json!({ "changes": sentences })
     } else {
-        json!({ "changes": changes, "migrate": migrate })
+        json!({ "changes": sentences, "migrate": migrate })
     };
     state
         .audit(
@@ -375,8 +484,9 @@ pub async fn put_model(
     Ok((status, Json(answer(changes, false))).into_response())
 }
 
-/// The change as the store carries it out: the same rewrite the check went through.
-fn migration(state: &AppState, new: &Model, migrate: &Migrate, model: StoredModel, commit: bool) -> ModelMigration {
+/// The change as the store carries it out: the same rewrite the check went through. Not committed
+/// unless the caller says so.
+fn migration(state: &AppState, new: &Model, migrate: &Migrate, model: StoredModel) -> ModelMigration {
     let mode = state.search_mode();
     let default_locale = state.default_locale();
     let shared = Arc::new((new.clone(), migrate.clone()));
@@ -423,17 +533,19 @@ fn migration(state: &AppState, new: &Model, migrate: &Migrate, model: StoredMode
         model,
         entry,
         revision,
-        commit,
+        commit: false,
+        public: false,
     }
 }
 
-fn dropped_sentence(r: MigrationReport) -> Option<String> {
+fn dropped(r: MigrationReport) -> Option<Change> {
     (r.dropped > 0).then(|| {
-        format!(
+        let sentence = format!(
             "{} in the history {} content of an earlier field with the new name; it is dropped there",
             count(r.dropped, "older version", "older versions"),
             if r.dropped == 1 { "holds" } else { "hold" }
-        )
+        );
+        Change::new("history_dropped", sentence).entries(r.dropped)
     })
 }
 
@@ -496,10 +608,10 @@ pub async fn delete_model(
     stored.remove(&name);
     let prepared = state.prepare_models(models, stored).map_err(ApiError::internal)?;
     let task = tokio::spawn({
-        let (state, name) = (state.clone(), name.clone());
+        let (state, name, by, public) = (state.clone(), name.clone(), access.id.clone(), old.public);
         async move {
             let _guard = guard;
-            state.store().delete_model(&name).await?;
+            state.store().delete_model(&name, &by, public).await?;
             state.install_models(prepared);
             crate::index_fields(&state).await;
             Ok::<_, StoreError>(())
@@ -580,21 +692,14 @@ fn field_schemas(m: &Model) -> HashMap<String, Value> {
 }
 
 /// What may not change yet, whatever the content: the parts the store, the search index and
-/// links are built from.
-fn structural_problems(old: &Model, new: &Model, migrate: &Migrate) -> Vec<FieldError> {
+/// links are built from. While the type is `empty`, nothing is built from its fields yet.
+fn structural_problems(old: &Model, new: &Model, migrate: &Migrate, empty: bool) -> Vec<FieldError> {
     let mut p = Vec::new();
     let mut not_yet = |path: &str, what: &str| {
-        p.push(FieldError::new(path, format!("{what} cannot be changed yet")));
+        p.push(FieldError::new(path, format!("{what} cannot be changed yet")).with_code("fixed"));
     };
     if old.kind != new.kind {
         not_yet("/kind", "the kind");
-    }
-    let named = |f: &Option<String>| f.as_deref().map(|f| migrate.renamed(f).to_owned());
-    if named(&old.title_field) != new.title_field {
-        not_yet("/title_field", "the title field");
-    }
-    if named(&old.slug_field) != new.slug_field {
-        not_yet("/slug_field", "the slug field");
     }
     if old.localized && !new.localized {
         not_yet("/localized", "that entries have a version per language");
@@ -604,6 +709,16 @@ fn structural_problems(old: &Model, new: &Model, migrate: &Migrate) -> Vec<Field
     }
     if old.spaces != new.spaces {
         not_yet("/spaces", "whether the content type is kept in spaces");
+    }
+    if empty {
+        return p;
+    }
+    let named = |f: &Option<String>| f.as_deref().map(|f| migrate.renamed(f).to_owned());
+    if named(&old.title_field) != new.title_field {
+        not_yet("/title_field", "the title field");
+    }
+    if named(&old.slug_field) != new.slug_field {
+        not_yet("/slug_field", "the slug field");
     }
     if old.default_type() != new.default_type() && old.has_types() {
         not_yet("/default_type", "the default page type");
@@ -635,19 +750,27 @@ fn structural_problems(old: &Model, new: &Model, migrate: &Migrate) -> Vec<Field
         }
         let Some(schema) = after.get(name) else { continue };
         if signature(&before[old_name]) != signature(schema) {
-            p.push(FieldError::new(
-                format!("/fields/{name}"),
-                format!("`{name}`: what it links to, the files it takes, Markdown and search cannot be changed yet"),
-            ));
+            p.push(
+                FieldError::new(
+                    format!("/fields/{name}"),
+                    format!(
+                        "`{name}`: what it links to, the files it takes, Markdown and search cannot be changed yet"
+                    ),
+                )
+                .with_code("fixed"),
+            );
         }
         // From shared to one per language is fine: every version has the value already. The other
         // way, versions could differ, unless there is only one of each entry yet.
         let shared = |s: &Value| s.get("x-cms-localized") == Some(&Value::Bool(false));
         if old.localized && shared(schema) && !shared(&before[old_name]) {
-            p.push(FieldError::new(
-                format!("/fields/{name}"),
-                format!("`{name}` can differ between languages already, so it cannot be shared by them any more"),
-            ));
+            p.push(
+                FieldError::new(
+                    format!("/fields/{name}"),
+                    format!("`{name}` can differ between languages already, so it cannot be shared by them any more"),
+                )
+                .with_code("fixed"),
+            );
         }
     }
     p
@@ -674,7 +797,8 @@ async fn check_content(
     problems: &mut Vec<FieldError>,
 ) -> Result<Content, ApiError> {
     let mut variants = 0u64;
-    let mut misfits: BTreeMap<String, (String, HashSet<String>)> = BTreeMap::new();
+    // By field and whether it has no value: the code and message of the first, and the entries.
+    let mut misfits: BTreeMap<(String, bool), (String, String, HashSet<String>)> = BTreeMap::new();
     let mut removed: BTreeMap<String, HashSet<String>> = BTreeMap::new();
     let mut filled: BTreeMap<String, HashSet<String>> = BTreeMap::new();
     let has = |data: &Map<String, Value>, field: &str| data.get(field).is_some_and(|v| !v.is_null());
@@ -726,21 +850,22 @@ async fn check_content(
                 let ty = new.type_or_default(ty);
                 let fields = new.fields_for(ty.as_deref());
                 let mut explained = false;
-                let mut misfit = |field: &str, message: String| {
+                let mut misfit = |field: &str, code: &str, message: String| {
                     let slot = misfits
-                        .entry(field.to_owned())
-                        .or_insert_with(|| (message, HashSet::new()));
-                    slot.1.insert(e.id.clone());
+                        .entry((field.to_owned(), code == "no_value"))
+                        .or_insert_with(|| (code.to_owned(), message, HashSet::new()));
+                    slot.2.insert(e.id.clone());
                 };
                 for (k, v) in &data {
                     if !v.is_null() && !fields.iter().any(|f| f.name == *k) {
-                        misfit(k, format!("`{k}` is not a field any more"));
+                        misfit(k, "holds_content", format!("`{k}` is not a field any more"));
                         explained = true;
                     }
                 }
                 for f in fields.iter().filter(|f| f.required && !has(&data, &f.name)) {
                     misfit(
                         &f.name,
+                        "no_value",
                         "it has no value, and the field is required (`migrate.fill` can fill one in)".into(),
                     );
                     explained = true;
@@ -750,7 +875,7 @@ async fn check_content(
                     if field.is_empty() && explained {
                         continue;
                     }
-                    misfit(field, err.message.clone());
+                    misfit(field, err.code.as_deref().unwrap_or("misfit"), err.message.clone());
                 }
             }
         }
@@ -761,8 +886,9 @@ async fn check_content(
     }
     let after = field_schemas(new);
     let before = field_schemas(old);
-    for (field, (message, ids)) in misfits {
-        let entries = count(ids.len() as u64, "entry", "entries");
+    for ((field, _), (code, message, ids)) in misfits {
+        let n = ids.len() as u64;
+        let entries = count(n, "entry", "entries");
         let (path, message) = if field.is_empty() {
             (String::new(), format!("{entries} would no longer fit: {message}"))
         } else if before.contains_key(&field) && !after.contains_key(&field) {
@@ -779,7 +905,7 @@ async fn check_content(
                 format!("{entries} would no longer fit `{field}`: {message}"),
             )
         };
-        problems.push(FieldError::new(path, message));
+        problems.push(FieldError::new(path, message).with_code(code).with_entries(n));
     }
     let sizes = |m: BTreeMap<String, HashSet<String>>| m.into_iter().map(|(k, v)| (k, v.len() as u64)).collect();
     Ok(Content {
@@ -789,51 +915,71 @@ async fn check_content(
     })
 }
 
-fn field_label(schema: &Value, name: &str) -> String {
+/// What people call a field, when its schema says.
+fn label_of(schema: &Value) -> Option<&str> {
     schema
         .get("x-cms-label")
         .or_else(|| schema.get("title"))
         .and_then(Value::as_str)
-        .map(|l| format!("“{l}” ({name})"))
-        .unwrap_or_else(|| format!("`{name}`"))
 }
 
-fn created_sentences(new: &Model) -> Vec<String> {
+fn field_label(schema: &Value, name: &str) -> String {
+    label_of(schema).map_or_else(|| format!("`{name}`"), |l| format!("“{l}” ({name})"))
+}
+
+fn creation(new: &Model) -> Change {
     let n = new.fields.len();
-    vec![format!(
+    let sentence = format!(
         "New content type “{}” ({}), a {}, with {n} field{}",
         new.label,
         new.name,
         new.kind.as_str(),
         if n == 1 { "" } else { "s" }
-    )]
+    );
+    Change::new("created", sentence).of(&new.name, &new.label)
 }
 
-fn change_sentences(old: &Model, new: &Model, migrate: &Migrate, content: &Content) -> Vec<String> {
+/// The fields of a model in their order, those of the page types after the shared ones.
+fn field_order(m: &Model) -> Vec<String> {
+    let mut v: Vec<String> = m.fields.iter().map(|f| f.name.clone()).collect();
+    for f in m.types.iter().flat_map(|t| &t.fields) {
+        if !v.contains(f) {
+            v.push(f.clone());
+        }
+    }
+    v
+}
+
+fn list_changes(old: &Model, new: &Model, migrate: &Migrate, content: &Content) -> Vec<Change> {
     let mut out = Vec::new();
     if old.label != new.label {
-        out.push(format!("Renamed from “{}” to “{}”", old.label, new.label));
+        let sentence = format!("Renamed from “{}” to “{}”", old.label, new.label);
+        out.push(Change::new("label", sentence).of(&new.name, &new.label).was(&old.label));
     }
     if old.public != new.public {
         out.push(if new.public {
-            "The public API now serves it".to_owned()
+            Change::new("public", "The public API now serves it")
         } else {
-            "The public API no longer serves it".to_owned()
+            Change::new("not_public", "The public API no longer serves it")
         });
     }
     if old.is_shareable() != new.is_shareable() {
         out.push(if new.is_shareable() {
-            "People can make single entries readable by everyone".to_owned()
+            Change::new("shareable", "People can make single entries readable by everyone")
         } else {
-            "Entries that people made readable by everyone no longer are".to_owned()
+            Change::new(
+                "not_shareable",
+                "Entries that people made readable by everyone no longer are",
+            )
         });
     }
     if new.localized && !old.localized {
-        out.push(if content.variants == 0 {
-            "Entries have a version per language".to_owned()
+        let sentence = if content.variants == 0 {
+            "Entries have a version per language"
         } else {
-            "Entries have a version per language; those there are become the default language’s".to_owned()
-        });
+            "Entries have a version per language; those there are become the default language’s"
+        };
+        out.push(Change::new("localized", sentence).entries(content.variants));
     }
     let before = field_schemas(old);
     let after = field_schemas(new);
@@ -842,73 +988,132 @@ fn change_sentences(old: &Model, new: &Model, migrate: &Migrate, content: &Conte
         .iter()
         .map(|(k, v)| (migrate.renamed(k), (k.as_str(), v)))
         .collect();
-    let order = |m: &Model| -> Vec<String> {
-        let mut v: Vec<String> = m.fields.iter().map(|f| f.name.clone()).collect();
-        for t in &m.types {
-            for f in &t.fields {
-                if !v.contains(f) {
-                    v.push(f.clone());
-                }
-            }
-        }
-        v
-    };
-    for name in order(new) {
-        let label = field_label(&after[&name], &name);
-        match was.get(name.as_str()) {
-            None => out.push(format!("New field {label}")),
-            Some((b, schema)) if *b != name => out.push(format!(
-                "Field {} is now {label}, with its content",
-                field_label(schema, b)
-            )),
-            Some((_, schema)) if **schema != after[&name] => out.push(format!("Field {label} changed")),
-            _ => {}
-        }
-        let required = |m: &Model, f: &str| m.field(f).is_some_and(|f| f.required);
-        if let Some((b, _)) = was.get(name.as_str())
-            && required(old, b) != required(new, &name)
-        {
-            out.push(if required(new, &name) {
-                format!("{label} is now required")
-            } else {
-                format!("{label} is no longer required")
-            });
-        }
-        if let Some(n) = content.filled.get(&name) {
-            out.push(format!(
+    for name in field_order(new) {
+        let schema = &after[&name];
+        let label = field_label(schema, &name);
+        let plain = label_of(schema).unwrap_or(&name);
+        let of = |code: &str, sentence: String| Change::new(code, sentence).of(&name, plain);
+        let filled = content.filled.get(&name).map(|n| {
+            let sentence = format!(
                 "{label} is filled in for {} without a value",
                 count(*n, "entry", "entries")
-            ));
+            );
+            of("field_filled", sentence).entries(*n)
+        });
+        let Some((old_name, old_schema)) = was.get(name.as_str()) else {
+            out.push(of("field_added", format!("New field {label}")));
+            out.extend(filled);
+            continue;
+        };
+        if *old_name != name {
+            let sentence = format!(
+                "Field {} is now {label}, with its content",
+                field_label(old_schema, old_name)
+            );
+            out.push(of("field_renamed", sentence).was(old_name));
         }
+        let old_plain = label_of(old_schema).unwrap_or(old_name);
+        let relabelled = old_plain != plain && label_of(schema).is_some();
+        if relabelled && *old_name == name {
+            let sentence = format!("Field {} is now called “{plain}”", field_label(old_schema, old_name));
+            out.push(of("field_label", sentence).was(old_plain));
+        }
+        let rest = |s: &Value| {
+            let mut s = s.clone();
+            if let Some(o) = s.as_object_mut().filter(|_| relabelled) {
+                o.remove("x-cms-label");
+                o.remove("title");
+            }
+            s
+        };
+        if *old_name == name && rest(old_schema) != rest(schema) {
+            out.push(of("field_changed", format!("Field {label} changed")));
+        }
+        let required = |m: &Model, f: &str| m.field(f).is_some_and(|f| f.required);
+        if required(old, old_name) != required(new, &name) {
+            out.push(if required(new, &name) {
+                of("field_required", format!("{label} is now required"))
+            } else {
+                of("field_optional", format!("{label} is no longer required"))
+            });
+        }
+        out.extend(filled);
     }
-    for name in order(old) {
+    for name in field_order(old) {
         if migrate.rename.contains_key(&name) || after.contains_key(&name) {
             continue;
         }
         let label = field_label(&before[&name], &name);
-        out.push(match content.removed.get(&name) {
-            Some(n) => format!(
+        let held = content.removed.get(&name).copied().unwrap_or(0);
+        let sentence = if held > 0 {
+            format!(
                 "Field {label} removed, with its content in {} (older versions in the history keep it)",
-                count(*n, "entry", "entries")
-            ),
-            None => format!("Field {label} removed (no entry used it)"),
-        });
+                count(held, "entry", "entries")
+            )
+        } else {
+            format!("Field {label} removed (no entry used it)")
+        };
+        let plain = label_of(&before[&name]).unwrap_or(&name);
+        out.push(Change::new("field_removed", sentence).of(&name, plain).entries(held));
     }
     for t in &new.types {
         if old.page_type(&t.name).is_none() {
-            out.push(format!("New page type “{}” ({})", t.label, t.name));
+            let sentence = format!("New page type “{}” ({})", t.label, t.name);
+            out.push(Change::new("type_added", sentence).of(&t.name, &t.label));
         }
     }
     for t in &old.types {
         if new.page_type(&t.name).is_none() {
-            out.push(format!("Page type “{}” ({}) removed (no page had it)", t.label, t.name));
+            let sentence = format!("Page type “{}” ({}) removed (no page had it)", t.label, t.name);
+            out.push(Change::new("type_removed", sentence).of(&t.name, &t.label));
         }
     }
-    if order(old) != order(new) && out.is_empty() {
-        out.push("Fields in a new order".to_owned());
+    if out.is_empty() && field_order(old) != field_order(new) {
+        out.push(Change::new("order", "Fields in a new order"));
     }
     if out.is_empty() && old.schema != new.schema {
-        out.push("Settings changed".to_owned());
+        out.push(Change::new("settings", "Settings changed"));
     }
     out
+}
+
+/// A stored content type as a model file (YAML), to keep in a models directory.
+///
+/// Put into a models directory, the file takes the place of the stored type at the next start, as
+/// long as the two say the same. Its entries stay.
+#[utoipa::path(
+    get,
+    path = "/admin/api/models/{name}/file",
+    operation_id = "getModelFile",
+    tags = ["Models"],
+    params(("name" = String, Path, description = "Model name")),
+    responses(
+        (status = 200, description = "The model file", content_type = "application/yaml", body = String),
+        (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
+        (status = 403, description = "Admins and keys with `manage:models` only", body = crate::error::ErrorBody),
+        (status = 404, description = "No such model", body = crate::error::ErrorBody),
+        (status = 409, description = "The model is defined in a file", body = crate::error::ErrorBody),
+    )
+)]
+pub async fn model_file(
+    State(state): State<AppState>,
+    access: Access,
+    Path(name): Path<String>,
+) -> Result<Response, ApiError> {
+    access.require(Action::ManageModels)?;
+    let current = state.models();
+    if current.get(&name).is_none() {
+        return Err(ApiError::not_found(format!("no model `{name}`")));
+    }
+    let definition = current.definition(&name).ok_or_else(|| defined_in_file(&name))?;
+    let yaml = serde_norway::to_string(definition).map_err(|e| ApiError::internal(e.to_string()))?;
+    let headers = [
+        (http::header::CONTENT_TYPE, "application/yaml; charset=utf-8".to_owned()),
+        // Model names are a-z, 0-9, `_` and `-`.
+        (
+            http::header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{name}.yaml\""),
+        ),
+    ];
+    Ok((headers, yaml).into_response())
 }

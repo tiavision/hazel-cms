@@ -225,7 +225,9 @@ pub async fn public_events(
 /// Changes to content, drafts included, as server-sent events.
 ///
 /// Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made
-/// each change, for the collections the caller may read.
+/// each change, for the collections the caller may read. When a content type was created, changed
+/// or deleted, it sends an event named `models` (`{"seq", "at"}`) and ends: read
+/// `/admin/api/models` again, and reconnect.
 #[utoipa::path(
     get,
     path = "/admin/api/events",
@@ -238,7 +240,7 @@ pub async fn public_events(
         ("Last-Event-ID" = Option<String>, Header, description = "Resume after this `seq`; browsers send it when they reconnect."),
     ),
     responses(
-        (status = 200, description = "A stream of `content`, `heartbeat` and `reset` events", content_type = "text/event-stream", body = ContentEventBody),
+        (status = 200, description = "A stream of `content`, `models`, `heartbeat` and `reset` events", content_type = "text/event-stream", body = ContentEventBody),
         (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "A named collection is not readable for the caller", body = crate::error::ErrorBody),
@@ -432,6 +434,13 @@ impl Feed {
                     let full = batch.len() == BATCH as usize;
                     for e in &batch {
                         self.cursor = e.seq;
+                        if self.admin && e.op == MODEL {
+                            self.queue.push_back(models_event(e));
+                            // What the caller may see follows the models: it is worked out again when the client is
+                            // back, which goes on after this event.
+                            self.close();
+                            break;
+                        }
                         if let Some(name) = self.wanted(e) {
                             let event = content_event(e, name, self.admin);
                             self.queue.push_back(event);
@@ -468,7 +477,7 @@ impl Feed {
     fn wanted(&self, e: &ContentEvent) -> Option<&str> {
         self.allowed
             .get(&e.collection)
-            .filter(|_| self.drafts || e.public)
+            .filter(|_| e.op != MODEL && (self.drafts || e.public))
             .map(String::as_str)
     }
 
@@ -478,6 +487,17 @@ impl Feed {
             .push_back(Event::default().retry(RETRY_ON_SHUTDOWN).comment("closing"));
         self.done = true;
     }
+}
+
+/// The op in the log of a change to a content type.
+const MODEL: &str = "model";
+
+/// Names no content type, as the caller may not be allowed to see it.
+fn models_event(e: &ContentEvent) -> Event {
+    Event::default()
+        .event("models")
+        .id(e.seq.to_string())
+        .data(json!({ "seq": e.seq, "at": e.at }).to_string())
 }
 
 fn content_event(e: &ContentEvent, collection: &str, admin: bool) -> Event {

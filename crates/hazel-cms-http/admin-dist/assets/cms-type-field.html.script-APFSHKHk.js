@@ -1,0 +1,1 @@
+import{_ as e}from"./vendor-TSP-q9GA.js";var t=class extends e{},n=class extends t{connected(){requestAnimationFrame(()=>this.refs.name?.focus())}};export{n as t};

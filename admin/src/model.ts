@@ -787,6 +787,12 @@ export function newForm(parent?: string | null, type?: string | null): Form {
   return { entry: null, draft: {}, base: {}, parent: p, baseParent: p, type: t, baseType: t, conflicts: [], arrived: '' };
 }
 
+/** The form of a new entry once its model is there, with the type it starts as. The model may come again while someone
+ *  types: what is filled in stays. */
+export function typedNew(form: Form, model: ModelLike | null | undefined, type?: string | null): Form {
+  return form.entry || form.type || formDirty(form) ? form : newForm(form.parent, newType(model, type));
+}
+
 /** Where the templates for new pages are: the path of the page they are below (`x-cms-templates`); '' without any. */
 export function templatesPath(model: ModelLike | null | undefined): string {
   return model?.kind == 'tree' ? (str(model.schema['x-cms-templates']) ?? '').replace(/^\/+|\/+$/g, '') : '';
@@ -1308,6 +1314,7 @@ export const WEBHOOK_OPS: { op: string; label: string }[] = [
   { op: 'publish', get label() { return m.say.opPublish(); } },
   { op: 'unpublish', get label() { return m.say.opUnpublish(); } },
   { op: 'delete', get label() { return m.say.opDelete(); } },
+  { op: 'model', get label() { return m.say.opModel(); } },
   { op: 'create', get label() { return m.say.opCreate(); } },
   { op: 'update', get label() { return m.say.opUpdate(); } },
   { op: 'move', get label() { return m.say.opMove(); } },
@@ -1325,7 +1332,7 @@ export interface WebhookLike {
   active: boolean;
 }
 
-/** The webhook form. A new webhook hears publish, unpublish and delete of every collection. */
+/** The webhook form. A new webhook hears publish, unpublish and delete of every collection, and changed content types. */
 export interface WebhookForm extends WebhookLike {
   saved: boolean;
 }
@@ -1333,7 +1340,7 @@ export interface WebhookForm extends WebhookLike {
 export function webhookForm(w: WebhookLike | null): WebhookForm {
   return w
     ? { name: w.name, url: w.url, collections: [...w.collections], ops: [...w.ops], drafts: w.drafts, active: w.active, saved: false }
-    : { name: '', url: '', collections: [], ops: ['publish', 'unpublish', 'delete'], drafts: false, active: true, saved: false };
+    : { name: '', url: '', collections: [], ops: ['publish', 'unpublish', 'delete', 'model'], drafts: false, active: true, saved: false };
 }
 
 /** The body of a create or update: the form without its own flags. */

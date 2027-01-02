@@ -442,3 +442,35 @@ async fn subscribe_gets_every_change_in_order() {
     token.cancel();
     task.await.unwrap().unwrap();
 }
+
+/// Streams of the admin API say that the content types changed, and end: the next one follows the new ones too.
+#[tokio::test]
+async fn a_changed_content_type_is_told_to_open_admins_only() {
+    let (_cms, app, _dir) = cms().await;
+    let mut admin = open(&app, "/admin/api/events?collections=pages", &[]).await;
+    let mut public = open(&app, "/api/v1/events", &[]).await;
+    let def = json!({ "label": "Shows", "title_field": "title", "fields": { "title": { "type": "string" } } });
+    let r = send(&app, Method::PUT, "/admin/api/models/shows", Some(def), &[]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let told = admin.next().await.unwrap();
+    assert_eq!(told.event, "models");
+    assert!(!told.data.to_string().contains("shows"), "names nothing: {}", told.data);
+    let last = admin.next().await.unwrap();
+    assert!(last.retry.is_some(), "{last:?}");
+    assert!(admin.next().await.is_none());
+
+    let from = [("last-event-id", told.id.as_deref().unwrap())];
+    let mut again = open(&app, "/admin/api/events", &from).await;
+    let r = post(
+        &app,
+        "/admin/api/collections/shows/entries",
+        json!({ "data": { "title": "Gala" } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(again.content().await["collection"], "shows");
+    public.quiet().await;
+    // Recent changes are changes to entries.
+    let changes = get(&app, "/admin/api/changes").await.body;
+    assert_eq!(changes["items"].as_array().unwrap().len(), 1, "{changes}");
+}

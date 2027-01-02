@@ -10,7 +10,7 @@
   <div data-tm-layout="stack" data-tm-gap="lg"
        data-sn-state="{ form: cms.newForm($url.parent, $url.type), errors: cms.NO_ERRORS, pick: cms.noPick(), chosen: cms.noMedia(), message: '', linked: cms.noLinked(), linkField: cms.noLinkPick(), linkTo: cms.noRef(), sched: cms.scheduleForm(null), copied: '', failure: '', here: cms.nobody(), place: cms.noPlace(), marks: cms.noMarks() }">
     <sn-resource name="cmsModel" src="/admin/api/models/{model}"
-                 then="form = form.entry || form.type ? form : cms.newForm(form.parent, cms.newType($result, $url.type))"></sn-resource>
+                 then="form = cms.typedNew(form, $result, $url.type)"></sn-resource>
     <sn-resource name="cmsEntry" src="/admin/api/collections/{model}/entries/{id}?locale={$url.locale || null}&space={$url.space || null}" when="!singleton && id && id != 'new'"
                  then="form = cms.loadedForm(form, $result, cmsModel); failure = cms.scheduleFailure($result)"></sn-resource>
     <sn-resource name="cmsSingle" src="/admin/api/singletons/{model}?locale={$url.locale || null}" when="singleton"
@@ -29,6 +29,8 @@
       <sn-event name="reset" resource="cmsEntry" op="refresh"></sn-event>
       <sn-event name="content" type="{ id: string }" resource="cmsSingle" op="refresh" when="$event.id == form.entry?.id && !cms.isSaving()"></sn-event>
       <sn-event name="reset" resource="cmsSingle" op="refresh"></sn-event>
+      <sn-event name="models" resource="cmsModels" op="refresh"></sn-event>
+      <sn-event name="models" resource="cmsModel" op="refresh"></sn-event>
     </sn-sync>
     <cms-unsaved data-sn-on-leave="(cms.losesEdits(form) || cms.isUploading()) && $event.preventDefault()"></cms-unsaved>
     <template data-sn-if="cms.liveUrl(cmsModel, form, $url.space) && cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">

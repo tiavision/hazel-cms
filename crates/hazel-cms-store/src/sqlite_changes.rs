@@ -49,7 +49,7 @@ ORDER BY e.seq DESC LIMIT ?3";
 /// The latest events of one collection.
 const LATEST: &str = "\
 SELECT seq FROM hazel_events INDEXED BY hazel_events_collection \
-WHERE collection = ?1 AND seq < ?2 AND (public OR NOT ?4) ORDER BY seq DESC LIMIT ?3";
+WHERE collection = ?1 AND seq < ?2 AND (public OR NOT ?4) AND op <> 'model' ORDER BY seq DESC LIMIT ?3";
 
 pub(crate) async fn recent(
     pool: &SqlitePool,

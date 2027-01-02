@@ -7,6 +7,7 @@ import { discardLive as discard, LiveError, type LiveSession } from '../live/src
 import { sessionOf } from './live';
 import { compareFields, type DiffField } from './diff';
 import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, isUploading, liveUrl, mediaIdsOf, mediaMarkdown, mergeForm, patchBody, putData, refTargets, saidError, typedForm, whileSaving, whileUploading, type Failure, type Form, type Links, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
+import { noReview, putBody, reviewOf, settledForm, typeProblem, type Review, type TypeForm } from './content-types';
 export type { Ref, Titles };
 
 import type { CallContext as Ctx } from '@tiaforge-ui/sinter';
@@ -475,4 +476,38 @@ export async function preview(collection: string | null, id: string, locale: str
 export async function copy(text: string): Promise<void> {
   if (!navigator.clipboard) throw new Error(m.say.noCopy());
   await navigator.clipboard.writeText(text);
+}
+
+const typeUrl = (form: TypeForm, dryRun: boolean) => `${API}/models/${enc(form.name)}${dryRun ? '?dry_run=true' : ''}`;
+
+/** What saving a changed content type would do: nothing is saved yet. */
+export async function reviewType(form: TypeForm, ctx: Ctx): Promise<Review> {
+  return putType(form, noReview(), true, ctx);
+}
+
+/** Saves a changed content type, or (`saved` false) says in the review what is wrong, where the content stands in the way. */
+export async function saveType(form: TypeForm, review: Review, ctx: Ctx): Promise<Review> {
+  return putType(form, review, false, ctx);
+}
+
+async function putType(form: TypeForm, review: Review, dryRun: boolean, ctx: Ctx): Promise<Review> {
+  const problem = typeProblem(form, []);
+  if (problem) throw new Error(problem);
+  const headers = { ...csrf, ...(form.version ? { 'If-Match': `"${form.version}"` } : {}) };
+  try {
+    const done = await ctx.request(typeUrl(form, dryRun), { method: 'PUT', body: putBody(form, review.asks), headers });
+    return { ...(reviewOf(form, done) ?? review), saved: !dryRun };
+  } catch (e) {
+    const again = (e as Failure).status == 422 ? reviewOf(form, (e as Failure).body, review) : null;
+    if (!again) throw e;
+    return again;
+  }
+}
+
+/** Creates a content type; returns the form as it is now saved. `types` are those there are. */
+export async function createType(form: TypeForm, types: readonly { name: string }[], ctx: Ctx): Promise<TypeForm> {
+  const problem = typeProblem(form, types);
+  if (problem) throw new Error(problem);
+  await ctx.request(typeUrl(form, false), { method: 'PUT', body: putBody(form, []), headers: { ...csrf, 'If-None-Match': '*' } });
+  return settledForm(form);
 }

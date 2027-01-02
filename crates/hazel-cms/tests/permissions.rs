@@ -312,6 +312,7 @@ fn cases() -> Vec<Case> {
             &[Admin],
         ),
         c(Method::DELETE, "/admin/api/models/{name}", None, &[Admin]),
+        c(Method::GET, "/admin/api/models/{name}/file", None, &[Admin]),
         // Not a language, so nothing changes: an admin gets 422.
         c(
             Method::PUT,

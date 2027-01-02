@@ -21,6 +21,15 @@ pub fn json_body(headers: &HeaderMap, bytes: &Bytes) -> Result<Value, ApiError> 
     serde_json::from_slice(bytes).map_err(|e| ApiError::bad_request(format!("the body is not valid JSON: {e}")))
 }
 
+/// Whether the request is to make something new only (`If-None-Match: *`).
+pub fn only_new(headers: &HeaderMap) -> Result<bool, ApiError> {
+    match headers.get(http::header::IF_NONE_MATCH) {
+        None => Ok(false),
+        Some(v) if v.as_bytes().trim_ascii() == b"*" => Ok(true),
+        Some(_) => Err(ApiError::bad_request("If-None-Match can only be `*`")),
+    }
+}
+
 /// Reads `If-Match` as an entry revision. Accepts `7` and `"7"` (the ETag form).
 pub fn if_match(headers: &HeaderMap) -> Result<Option<i64>, ApiError> {
     let Some(v) = headers.get(http::header::IF_MATCH) else {

@@ -7,14 +7,15 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::response::{IntoResponse, Response};
 use hazel_cms_core::{Entry, FieldError, Model, merge_data, slug_is_spelled_out, slugify};
 use hazel_cms_store::{
     DeriveFn, EntryDelete, EntryUpdate, Lookup, MdFn, NewEntry, SharedFields, SingletonPut, StoreError,
 };
 use http::{HeaderMap, HeaderValue, StatusCode, header};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use utoipa::ToSchema;
 
@@ -64,6 +65,44 @@ pub struct ModelInfo {
     /// files.
     #[schema(value_type = Object, nullable)]
     pub definition: Option<Value>,
+    /// Changes with the definition of a stored model: send it as `If-Match` to change the one you
+    /// read. `null` for models from files.
+    #[schema(nullable)]
+    pub version: Option<String>,
+    /// With `?counts=true`: how many entries the model has, each counted once however many
+    /// languages it has. Left out for models kept in people's spaces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entries: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ModelParams {
+    /// Also say how many entries each model has.
+    #[serde(default)]
+    pub counts: bool,
+}
+
+/// What [`ModelInfo::version`] says for a definition.
+pub(crate) fn definition_version(definition: &Value) -> String {
+    use sha2::Digest;
+    let hash = sha2::Sha256::digest(definition.to_string());
+    hash[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Fills in [`ModelInfo::entries`].
+async fn count_entries(state: &AppState, items: &mut [ModelInfo]) -> Result<(), ApiError> {
+    let names: Vec<String> = items
+        .iter()
+        .filter(|m| !m.personal && !m.spaces)
+        .map(|m| m.name.clone())
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let counts = state.store().count_entries(&names).await?;
+    for m in items {
+        m.entries = counts.get(&m.name).map(|c| c.entries);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -91,6 +130,8 @@ pub(crate) fn model_info(state: &AppState, m: &Model, definition: Option<&Value>
         schema: m.schema.clone(),
         stored: definition.is_some(),
         definition: definition.cloned(),
+        version: definition.map(definition_version),
+        entries: None,
     }
 }
 
@@ -119,20 +160,30 @@ pub async fn openapi(State(state): State<AppState>, access: Access, headers: Hea
     path = "/admin/api/models",
     operation_id = "listModels",
     tags = ["Models"],
+    params(ModelParams),
     responses(
         (status = 200, description = "Every model the caller may read", body = ModelList),
+        (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "Not allowed for this role or key", body = crate::error::ErrorBody),
     )
 )]
-pub async fn list_models(State(state): State<AppState>, access: Access) -> Result<Json<ModelList>, ApiError> {
+pub async fn list_models(
+    State(state): State<AppState>,
+    access: Access,
+    params: Result<Query<ModelParams>, QueryRejection>,
+) -> Result<Json<ModelList>, ApiError> {
     access.require(Action::ReadModels)?;
+    let Query(params) = params.map_err(|e| ApiError::bad_request(e.body_text()))?;
     let current = state.models();
-    let items = state
+    let mut items: Vec<ModelInfo> = state
         .readable_models(&access)
         .iter()
         .map(|m| model_info(&state, m, current.definition(&m.name)))
         .collect();
+    if params.counts {
+        count_entries(&state, &mut items).await?;
+    }
     Ok(Json(ModelList {
         items,
         locales: state.locales().to_vec(),
@@ -145,9 +196,10 @@ pub async fn list_models(State(state): State<AppState>, access: Access) -> Resul
     path = "/admin/api/models/{name}",
     operation_id = "getModel",
     tags = ["Models"],
-    params(("name" = String, Path, description = "Model name")),
+    params(("name" = String, Path, description = "Model name"), ModelParams),
     responses(
         (status = 200, description = "The model", body = ModelInfo),
+        (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "Not allowed for this role or key", body = crate::error::ErrorBody),
         (status = 404, description = "No such model", body = crate::error::ErrorBody),
@@ -157,8 +209,10 @@ pub async fn get_model(
     State(state): State<AppState>,
     access: Access,
     Path(name): Path<String>,
+    params: Result<Query<ModelParams>, QueryRejection>,
 ) -> Result<Json<ModelInfo>, ApiError> {
     access.require(Action::ReadModels)?;
+    let Query(params) = params.map_err(|e| ApiError::bad_request(e.body_text()))?;
     let m = state
         .models()
         .get(&name)
@@ -166,7 +220,12 @@ pub async fn get_model(
         .ok_or_else(|| ApiError::not_found(format!("no model `{name}`")))?;
     access.require(Action::Read { collection: &m.name })?;
     let m = &state.bind(&m, &access).ok_or_else(|| personal_needs_person(&name))?;
-    Ok(Json(model_info(&state, m, state.models().definition(&m.name))))
+    let mut info = [model_info(&state, m, state.models().definition(&m.name))];
+    if params.counts {
+        count_entries(&state, &mut info).await?;
+    }
+    let [info] = info;
+    Ok(Json(info))
 }
 
 fn personal_needs_person(name: &str) -> ApiError {

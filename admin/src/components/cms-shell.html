@@ -66,6 +66,8 @@
       </template>
       <template data-sn-if="cmsMe?.role == 'admin'">
         <span data-tm-caption data-tm-rail-label data-sn-text="m.admin()"></span>
+        <a href="/__hazel__/admin/types" data-tm-icon="settings"
+           data-sn-attr="{ 'aria-current': current == '$types' ? 'page' : null }"><span data-sn-text="m.types.contentTypes()"></span></a>
         <a href="/__hazel__/admin/users" data-tm-icon="users"
            data-sn-attr="{ 'aria-current': current == '$users' ? 'page' : null }"><span data-sn-text="m.users()"></span></a>
         <a href="/__hazel__/admin/webhooks" data-tm-icon="send"
