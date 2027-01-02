@@ -64,6 +64,7 @@ For Rust hosts:
   field, in live editing and in forms without it. Before, the form showed the field empty, or could not be saved.
 - **In Firefox, words typed with an accent key, or in Japanese, Chinese and the like, stay in text fields.** They vanished from every field of
   an entry but the Markdown editor. A page can also be dragged onto another by its title there.
+- In browsers with the engine of Safari, a schedule can be set again after one was cancelled. "Save schedule" did nothing then, until the page was loaded again.
 - **On a slow connection, the admin no longer shows names such as `say.today`** on the start page, in Recent changes, in the trash and under
   Webhooks until its texts have loaded.
 - **Large files in S3 can be downloaded slowly.** A download that took longer than about three minutes was cut off. Media in an

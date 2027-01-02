@@ -354,7 +354,7 @@
         <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end" data-tm-wrap="wrap">
           <button type="button" data-tm-variant="ghost" data-sn-on-click="sched = { publishAt: '', unpublishAt: '' }" data-sn-text="m.clearBoth()"></button>
           <button type="button" data-tm-variant="ghost" commandfor="cms-schedule" command="close" data-sn-text="m.cancel()"></button>
-          <button data-sn-text="m.saveSchedule()"></button>
+          <button data-sn-on-click="cms.checkAnew($el.form)" data-sn-text="m.saveSchedule()"></button>
         </div>
       </form>
     </dialog>

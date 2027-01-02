@@ -1011,6 +1011,15 @@ export function formDirty(form: Form): boolean {
 /** A copy of the form that later edits leave alone. */
 export const copyOf = (form: Form): Form => JSON.parse(JSON.stringify(form)) as Form;
 
+/** Has the browser check a form's dates again. Safari's engine takes one that the page has emptied for invalid, and then sends
+ *  the form no more, without a word. */
+export function checkAnew(form: HTMLFormElement | null): void {
+  for (const el of form?.querySelectorAll('input') ?? []) {
+    el.setCustomValidity('-');
+    el.setCustomValidity('');
+  }
+}
+
 let saves = 0;
 /** Whether a save is out: what the server tells of the entry meanwhile may be this very save. */
 export const isSaving = () => saves > 0;
