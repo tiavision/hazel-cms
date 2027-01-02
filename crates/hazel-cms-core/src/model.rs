@@ -599,7 +599,7 @@ impl Model {
             Some(Value::Number(n)) if n.as_u64().is_some_and(|n| n > 0) => {}
             Some(_) => return Err(err("`x-cms-revisions` must be `all` or a number of revisions".into())),
         }
-        CommentRules::read(schema.get("x-cms-comments")).map_err(&err)?;
+        CommentRules::read(schema.get("x-cms-comments")).map_err(err)?;
         for key in ["x-cms-url", "x-cms-missing-url", "x-cms-preview-url", "x-cms-share-url"] {
             if let Some(v) = schema.get(key)
                 && !v.is_string()
