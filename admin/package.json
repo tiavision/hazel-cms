@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node build.mjs",
-    "check": "sinter check --strict && temper check .",
+    "check": "sinter check --strict && temper check --icons src/icons .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "test": "vitest run",
     "e2e": "vitest run --config e2e/vitest.config.ts"
