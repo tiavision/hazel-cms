@@ -240,6 +240,67 @@ pub struct PageType {
     validator: Arc<SchemaValidator>,
 }
 
+/// How comments on a model's entries look (`x-cms-comments`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentRules {
+    /// The longest one, in characters.
+    pub max_length: u64,
+    /// The regular expression that each has to match: for apps that encrypt them.
+    pub pattern: Option<String>,
+}
+
+impl Default for CommentRules {
+    fn default() -> Self {
+        Self {
+            max_length: 10_000,
+            pattern: None,
+        }
+    }
+}
+
+impl CommentRules {
+    /// The longest that a model can ask for: encrypted text is longer than what it says.
+    const LONGEST: u64 = 100_000;
+
+    fn read(setting: Option<&Value>) -> Result<Option<Self>, String> {
+        let object = match setting {
+            None | Some(Value::Bool(true)) => return Ok(Some(Self::default())),
+            Some(Value::Bool(false)) => return Ok(None),
+            Some(Value::Object(o)) => o,
+            Some(_) => {
+                return Err("`x-cms-comments` must be true, false, or a mapping of `pattern` and `maxLength`".into());
+            }
+        };
+        let mut rules = Self::default();
+        for (key, v) in object {
+            match (key.as_str(), v) {
+                ("pattern", Value::String(p)) => rules.pattern = Some(p.clone()),
+                ("maxLength", Value::Number(n)) if n.as_u64().is_some_and(|n| (1..=Self::LONGEST).contains(&n)) => {
+                    rules.max_length = n.as_u64().unwrap_or(rules.max_length);
+                }
+                ("pattern", _) => return Err("`x-cms-comments`: `pattern` must be a regular expression".into()),
+                ("maxLength", _) => {
+                    return Err(format!(
+                        "`x-cms-comments`: `maxLength` must be a number from 1 to {}",
+                        Self::LONGEST
+                    ));
+                }
+                _ => return Err(format!("`x-cms-comments`: unknown key `{key}`")),
+            }
+        }
+        SchemaValidator::new(&rules.schema()).map_err(|e| format!("`x-cms-comments`: {e}"))?;
+        Ok(Some(rules))
+    }
+
+    /// The JSON Schema of a comment's text.
+    pub fn schema(&self) -> Value {
+        let mut schema = json!({ "type": "string", "minLength": 1, "maxLength": self.max_length });
+        // Something has to be there besides white space.
+        schema["pattern"] = json!(self.pattern.as_deref().unwrap_or("\\S"));
+        schema
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
     #[error("{path}: {message}")]
@@ -538,6 +599,7 @@ impl Model {
             Some(Value::Number(n)) if n.as_u64().is_some_and(|n| n > 0) => {}
             Some(_) => return Err(err("`x-cms-revisions` must be `all` or a number of revisions".into())),
         }
+        CommentRules::read(schema.get("x-cms-comments")).map_err(&err)?;
         for key in ["x-cms-url", "x-cms-missing-url", "x-cms-preview-url", "x-cms-share-url"] {
             if let Some(v) = schema.get(key)
                 && !v.is_string()
@@ -1096,6 +1158,11 @@ impl Model {
             Value::Number(n) => n.as_u64().map(|n| Some(n.clamp(1, u32::MAX as u64) as u32)),
             _ => None,
         }
+    }
+
+    /// What `x-cms-comments` says about comments on entries; `None` when there are none.
+    pub fn comments(&self) -> Option<CommentRules> {
+        CommentRules::read(self.schema.get("x-cms-comments")).unwrap_or_default()
     }
 
     /// Media fields: the field, the types it accepts (`x-cms-media`, e.g. `image/*`) and whether it

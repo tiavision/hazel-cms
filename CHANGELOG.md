@@ -3,6 +3,28 @@
 Until 1.0, a minor version (0.2, 0.3, …) may change the APIs, the config or the Rust library; its
 section here says what to do. Patch versions do not.
 
+## Unreleased
+
+The first start adds a migration (comments).
+
+- **Everyone with a role can comment, viewers included, on every collection.** To leave one out, set `x-cms-comments: false` in its model file,
+  or turn off "People can comment" on the Content types page.
+- **If your app stores a collection encrypted**, turn comments off there, or set `x-cms-comments: { pattern: … }` so that only encrypted
+  ones are taken. Otherwise comments on it are stored as readable text.
+
+For Rust hosts:
+
+- `Store` has new methods for comments (`comments`, `comment_thread`, `add_comment`, `edit_comment`, `resolve_comments`, `delete_comment`,
+  `delete_comment_thread`), and `StoreError` the new case `TooManyComments`.
+- `ModelMigration` has the new field `renamed`, the renamed fields, so that comments follow them. A `Store` of your own also has to move
+  comments to the trash and back with their entry.
+
+### New and fixed
+
+- **Comments on entries and their fields**, in threads that can be resolved, in the admin and the admin API. They are never public.
+  [More](https://github.com/tiavision/hazel-cms#comments).
+- A search no longer fails when it finds a single word of more than about 160 characters, such as a long address or encoded data.
+
 ## 0.11.0
 
 The first start adds two migrations (the event log takes changed content types, and an index for page trees); the config and the model files need no change.

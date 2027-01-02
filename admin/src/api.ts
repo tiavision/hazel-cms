@@ -8,6 +8,7 @@ import { sessionOf } from './live';
 import { compareFields, type DiffField } from './diff';
 import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, isUploading, liveUrl, mediaIdsOf, mediaMarkdown, mergeForm, patchBody, putData, refTargets, saidError, typedForm, whileSaving, whileUploading, type Failure, type Form, type Links, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
 import { noReview, putBody, reviewOf, settledForm, typeProblem, type Review, type TypeForm } from './content-types';
+import type { About, Thread } from './comments';
 import { scopesOf, type KeyForm, type KeyLike } from './api-keys';
 export type { Ref, Titles };
 
@@ -152,6 +153,43 @@ export async function revisions(
   void publishedAt;
   const body = (await ctx.request(`${historyUrl(model, id, singleton)}${query({ limit: '100', locale, space })}`)) as { items: RevisionInfo[] };
   return body.items;
+}
+
+/** Where the comments of an entry are; `of` is one of them. */
+const commentsUrl = (a: About, of = '', params: { [name: string]: string } = {}) =>
+  (a.singleton ? `${API}/singletons/${enc(a.model)}` : `${API}/collections/${enc(a.model)}/entries/${enc(a.id)}`) +
+  `/comments${of && `/${enc(of)}`}${query({ ...params, locale: a.locale, space: a.space })}`;
+
+/** Every thread on an entry, resolved ones too, the oldest first. */
+export async function comments(about: About | null, ctx: Ctx): Promise<Thread[]> {
+  const all: Thread[] = [];
+  for (let after = ''; about; ) {
+    const page = (await ctx.request(commentsUrl(about, '', { limit: '100', after }))) as { items: Thread[]; next: string | null };
+    all.push(...page.items);
+    if (!page.next) break;
+    after = page.next;
+  }
+  return all;
+}
+
+/** Starts a thread about `field`, or about the whole entry for null. */
+export async function startThread(about: About, field: string | null, on: string, body: string, ctx: Ctx): Promise<Thread> {
+  return (await ctx.request(commentsUrl(about), { method: 'POST', body: { body: body.trim(), field, on: on || null }, headers: csrf })) as Thread;
+}
+
+export async function answerThread(about: About, thread: string, body: string, ctx: Ctx): Promise<Thread> {
+  return (await ctx.request(commentsUrl(about), { method: 'POST', body: { body: body.trim(), thread }, headers: csrf })) as Thread;
+}
+
+/** Changes the text of a comment (`{ body }`), or resolves its thread and opens it again (`{ resolved }`). */
+export async function changeComment(about: About, comment: string, change: { body: string } | { resolved: boolean }, ctx: Ctx): Promise<Thread> {
+  return (await ctx.request(commentsUrl(about, comment), { method: 'PATCH', body: change, headers: csrf })) as Thread;
+}
+
+/** Deletes a comment, or (`whole`) the thread that it is in. */
+export async function deleteComment(about: About, comment: string, whole: boolean, ctx: Ctx): Promise<null> {
+  await ctx.request(commentsUrl(about, comment, { thread: whole ? 'true' : '' }), { method: 'DELETE', headers: csrf });
+  return null;
 }
 
 /** One revision, with its data. */

@@ -474,3 +474,27 @@ async fn a_changed_content_type_is_told_to_open_admins_only() {
     let changes = get(&app, "/admin/api/changes").await.body;
     assert_eq!(changes["items"].as_array().unwrap().len(), 1, "{changes}");
 }
+
+#[tokio::test]
+async fn comments_reach_only_who_may_read_them() {
+    let (_cms, app, _dir) = cms().await;
+    let page = post(&app, PAGES, json!({ "data": { "title": "A" } })).await.body;
+    let comments = format!("{PAGES}/{}/comments", page["id"].as_str().unwrap());
+    let mut admin = open(&app, "/admin/api/events", &[]).await;
+    let mut notes_only = open(&app, "/admin/api/events?collections=notes", &[]).await;
+    let mut public = open(&app, "/api/v1/events", &[]).await;
+    let thread = post(&app, &comments, json!({ "body": "Why?" })).await.body;
+    let m = admin.next().await.unwrap();
+    assert_eq!((m.event.as_str(), m.id), ("comment", None));
+    assert_eq!(
+        m.data,
+        json!({ "collection": "pages", "id": page["id"], "thread": thread["id"] })
+    );
+    let one = format!("{comments}/{}", thread["id"].as_str().unwrap());
+    send(&app, Method::PATCH, &one, Some(json!({ "resolved": true })), &[]).await;
+    assert_eq!(admin.next().await.unwrap().event, "comment");
+    send(&app, Method::DELETE, &one, None, &[]).await;
+    assert_eq!(admin.next().await.unwrap().event, "comment");
+    notes_only.quiet().await;
+    public.quiet().await;
+}

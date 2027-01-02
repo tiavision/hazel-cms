@@ -158,6 +158,24 @@ rt-visual textarea {
   opacity: 0.7;
   background: color-mix(in oklab, currentColor 5%, transparent);
 }
+/* A field and its comments: their button at the end of the label's line, the threads below the field. */
+.cms-talked {
+  position: relative;
+}
+.cms-field-talk {
+  position: absolute;
+  inset-block-start: -0.4rem;
+  inset-inline-end: 0;
+}
+/* The Markdown editor has buttons of its own on that line. */
+.cms-talked:has(:not([hidden]) > .cms-field-talk) .cms-markdown > [data-tm-layout="row"] {
+  padding-inline-end: 3.5rem;
+}
+.cms-field-threads {
+  margin-block-start: var(--tm-space-sm);
+  padding-inline-start: var(--tm-space-md);
+  border-inline-start: 2px solid var(--tm-accent);
+}
 /* Focused from a link to it, for screen readers; nothing to act on. */
 #cms-compare-title:focus {
   outline: none;
