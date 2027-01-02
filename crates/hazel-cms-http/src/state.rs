@@ -103,6 +103,7 @@ struct Inner {
     uploads: crate::uploads::Uploads,
     mcp_uploads: crate::mcp::upload::Tickets,
     recent_events: Arc<crate::events::Recent>,
+    comments: tokio::sync::broadcast::Sender<crate::comments::CommentChange>,
 }
 
 /// The models a CMS serves at one moment, with their request validators and both specs.
@@ -254,6 +255,7 @@ impl AppState {
             uploads: Default::default(),
             mcp_uploads: Default::default(),
             recent_events: Default::default(),
+            comments: tokio::sync::broadcast::channel(256).0,
         })))
     }
 
@@ -344,6 +346,16 @@ impl AppState {
 
     pub(crate) fn recent_events(&self) -> &Arc<crate::events::Recent> {
         &self.0.recent_events
+    }
+
+    /// Tells the admin's event streams.
+    pub(crate) fn comment_changed(&self, change: crate::comments::CommentChange) {
+        // An error says that nobody listens.
+        let _ = self.0.comments.send(change);
+    }
+
+    pub(crate) fn comment_changes(&self) -> tokio::sync::broadcast::Receiver<crate::comments::CommentChange> {
+        self.0.comments.subscribe()
     }
 
     pub(crate) fn live(&self) -> &crate::live::Live {

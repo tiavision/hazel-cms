@@ -865,6 +865,75 @@ pub struct EntryDelete {
     pub at: String,
 }
 
+/// The version of an entry that comments are on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentPlace {
+    pub collection: String,
+    pub entry_id: String,
+    /// Empty for models that are not localized.
+    pub locale: String,
+}
+
+/// A comment on an entry: one that starts a thread, or an answer in one.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Comment {
+    /// Later ones have greater ids.
+    pub id: String,
+    /// The [`Comment::id`] of the one that starts the thread: its own, when that is this one.
+    pub thread_id: String,
+    pub collection: String,
+    pub entry_id: String,
+    pub locale: String,
+    /// The field that the thread is about; `None` for the whole entry, and in answers.
+    pub field: Option<String>,
+    /// Whether the thread is about the draft, so only those who see drafts see it. `false` in answers.
+    pub on_draft: bool,
+    /// The revision that the thread was started on. `None` in answers.
+    pub rev: Option<i64>,
+    pub resolved_at: Option<String>,
+    pub resolved_by: Option<String>,
+    pub resolved_by_name: Option<String>,
+    /// Empty when it was deleted.
+    pub body: String,
+    /// Empty when the comment or the person was deleted.
+    pub created_by: String,
+    pub by_name: Option<String>,
+    /// Whether it was written with an API key.
+    pub agent: bool,
+    pub created_at: String,
+    pub edited_at: Option<String>,
+    /// Set when it was deleted and stays only because there are answers to it.
+    pub deleted_at: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommentWriter {
+    pub id: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommentQuery {
+    pub place: CommentPlace,
+    /// Also the threads about the draft.
+    pub drafts: bool,
+    /// Only the threads that are resolved, or only those that are not.
+    pub resolved: Option<bool>,
+    /// Only threads that were started after this one.
+    pub after: Option<String>,
+    /// How many threads; each comes with all of its comments.
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CommentPage {
+    /// The oldest first, and so are the comments of each.
+    pub threads: Vec<Vec<Comment>>,
+    /// How many threads there are in all that are not resolved.
+    pub open: u64,
+    pub resolved: u64,
+}
+
 /// A deleted variant of an entry.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct Trashed {
@@ -1147,6 +1216,8 @@ pub struct ModelMigration {
     pub revision: RewriteRevisionFn,
     /// The new form of what people typed since the last version. `None`: it stays as it is.
     pub typed: Option<RewriteTypedFn>,
+    /// The fields that get another name, by the one they had: the comments on them follow.
+    pub renamed: std::collections::BTreeMap<String, String>,
     /// `false` rolls everything back at the end: only the report is wanted.
     pub commit: bool,
     /// Whether the public API served the model before or serves it now.

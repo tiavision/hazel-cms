@@ -40,6 +40,7 @@ export type {
 } from './model';
 export type { TypeForm as CmsTypeForm, TypeField as CmsTypeField, TypeInfo as CmsTypeInfo, TypeList as CmsTypeList, Review as CmsReview } from './content-types';
 export type { KeyForm as CmsKeyForm } from './api-keys';
+export type { About as CmsAbout, Thread as CmsThread } from './comments';
 export type { Saved as CmsSaved } from './api';
 export type { RtCursor as CmsCursor } from '@tiavision/sinter-richtext';
 export type { Move, DropMove } from '@tiavision/sinter-alloy';

@@ -1,0 +1,11 @@
+<!-- Beside a field's label: how many threads are open about it. The button opens them below the field, with a box for a new one. -->
+<template data-sn-props="{ about: CmsAbout | null; field: string; label: string; model: CmsModelLike | null }">
+  <div data-sn-state="{ shown: false }" data-sn-attr="{ hidden: !about }">
+    <button type="button" class="cms-field-talk" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="message-square"
+            data-sn-attr="{ 'aria-expanded': shown ? 'true' : 'false' }"
+            data-sn-on-click="shown = !shown"><span aria-hidden="true" data-sn-text="talk.openOn(cmsComments, field)"></span><span data-tm-sr-only data-sn-text="talk.buttonName(cmsComments, field, label)"></span></button>
+    <template data-sn-if="shown && about">
+      <div class="cms-field-threads"><cms-comments data-sn-with="{ about, field, model }"></cms-comments></div>
+    </template>
+  </div>
+</template>

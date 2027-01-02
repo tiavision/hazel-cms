@@ -479,7 +479,7 @@
           "Events"
         ],
         "summary": "Changes to content, drafts included, as server-sent events.",
-        "description": "Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made\neach change, for the collections the caller may read. When a content type was created, changed\nor deleted, it sends an event named `models` (`{\"seq\", \"at\"}`) and ends: read\n`/admin/api/models` again, and reconnect.",
+        "description": "Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made\neach change, for the collections the caller may read. Comments come as events named `comment` whose data is a\n`CommentEvent` and which have no id: they are not kept, so read the comments you show again after a reconnect. When a content type was created, changed\nor deleted, it sends an event named `models` (`{\"seq\", \"at\"}`) and ends: read\n`/admin/api/models` again, and reconnect.",
         "operationId": "streamEvents",
         "parameters": [
           {
@@ -525,7 +525,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A stream of `content`, `models`, `heartbeat` and `reset` events",
+            "description": "A stream of `content`, `comment`, `models`, `heartbeat` and `reset` events",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -5204,6 +5204,327 @@
         }
       ]
     },
+    "/admin/api/collections/{collection}/entries/{id}/comments": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listEntryComments",
+        "summary": "The comments on an entry, by thread",
+        "description": "The oldest thread first, each with all of its comments. Who sees no drafts does not get the threads on them. 404 `comments_off` when the content type takes none.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only open or only resolved threads.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "resolved",
+                "all"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many threads.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only threads started after this one (the `next` of the previous page).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The threads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addEntryComment",
+        "summary": "Comment on an entry, or answer a comment",
+        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. Answers with the thread. Neither the entry nor its history changes.",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCommentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The thread with the comment",
+            "headers": {
+              "Location": {
+                "description": "The comment",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentThread"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`too_many_comments`: the entry has as many as it can have",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/api/collections/{collection}/entries/{id}/comments/{comment}": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "comment",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "updateEntryComment",
+        "summary": "Change a comment, or resolve its thread",
+        "description": "Who wrote a comment changes its text. Who started the thread and who may save the entry resolves it and opens it again. Answers with the thread.",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditCommentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentThread"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteEntryComment",
+        "summary": "Delete a comment",
+        "description": "For who wrote it, and who may publish the entry. This cannot be undone. While there are answers to it, its place in the thread stays, without the text and who wrote it.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "thread",
+            "in": "query",
+            "description": "Delete the whole thread that it is in: for who may publish the entry.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "default": "false"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/admin/api/collections/{collection}/entries/{id}/live": {
       "get": {
         "operationId": "liveEntry",
@@ -6093,6 +6414,295 @@
         }
       }
     },
+    "/admin/api/singletons/{name}/comments": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listSingletonComments",
+        "summary": "The comments on a singleton, by thread",
+        "description": "The oldest thread first, each with all of its comments. Who sees no drafts does not get the threads on them. 404 `comments_off` when the content type takes none.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only open or only resolved threads.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "resolved",
+                "all"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many threads.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only threads started after this one (the `next` of the previous page).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The threads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addSingletonComment",
+        "summary": "Comment on a singleton, or answer a comment",
+        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. Answers with the thread. Neither the entry nor its history changes.",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCommentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The thread with the comment",
+            "headers": {
+              "Location": {
+                "description": "The comment",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentThread"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`too_many_comments`: the entry has as many as it can have",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/api/singletons/{name}/comments/{comment}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "comment",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "updateSingletonComment",
+        "summary": "Change a comment, or resolve its thread",
+        "description": "Who wrote a comment changes its text. Who started the thread and who may save the entry resolves it and opens it again. Answers with the thread.",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditCommentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentThread"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteSingletonComment",
+        "summary": "Delete a comment",
+        "description": "For who wrote it, and who may publish the entry. This cannot be undone. While there are answers to it, its place in the thread stays, without the text and who wrote it.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "thread",
+            "in": "query",
+            "description": "Delete the whole thread that it is in: for who may publish the entry.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "default": "false"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/admin/api/collections/{collection}/trash": {
       "parameters": [
         {
@@ -6975,6 +7585,210 @@
           }
         }
       },
+      "CommentEvent": {
+        "type": "object",
+        "description": "What the admin event stream says about it.",
+        "required": [
+          "collection",
+          "id",
+          "thread"
+        ],
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "The entry."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Localized models: the language. Left out otherwise."
+          },
+          "thread": {
+            "type": "string",
+            "description": "The thread, which may be gone."
+          }
+        }
+      },
+      "CommentItem": {
+        "type": "object",
+        "description": "A comment: the one that starts a thread, or an answer.",
+        "required": [
+          "id",
+          "agent",
+          "created_at",
+          "deleted",
+          "can_edit",
+          "can_delete"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text. Null when it was deleted."
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when it was deleted, or the person was."
+          },
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their display name then, when it was known."
+          },
+          "agent": {
+            "type": "boolean",
+            "description": "Whether it was written with an API key, such as by an AI agent."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "edited_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "Whether it was deleted, and is here only because there are answers to it."
+          },
+          "can_edit": {
+            "type": "boolean",
+            "description": "Whether the caller may change its text."
+          },
+          "can_delete": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CommentList": {
+        "type": "object",
+        "required": [
+          "items",
+          "open",
+          "resolved"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommentThread"
+            },
+            "description": "The oldest first."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `after` for the next page; null when there is none."
+          },
+          "open": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many threads are open, of all that the caller sees.",
+            "minimum": 0
+          },
+          "resolved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many threads are resolved, of all that the caller sees.",
+            "minimum": 0
+          }
+        }
+      },
+      "CommentThread": {
+        "type": "object",
+        "required": [
+          "id",
+          "on",
+          "can_resolve",
+          "can_delete",
+          "comments"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "That of its first comment."
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The field it is about; null for the whole entry. The content type may not have that field any more."
+          },
+          "on": {
+            "$ref": "#/components/schemas/CommentsOn",
+            "description": "Those who see no drafts do not see threads on them."
+          },
+          "rev": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The revision it was started on."
+          },
+          "resolved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was resolved; null while it is open."
+          },
+          "resolved_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolved_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "can_resolve": {
+            "type": "boolean",
+            "description": "Whether the caller may resolve it and open it again."
+          },
+          "can_delete": {
+            "type": "boolean",
+            "description": "Whether the caller may delete it with all the answers."
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommentItem"
+            },
+            "description": "The oldest first."
+          }
+        }
+      },
+      "CommentsOn": {
+        "type": "string",
+        "description": "What a thread is about: what readers of the published copy see, or the draft.",
+        "enum": [
+          "draft",
+          "published"
+        ]
+      },
       "ConflictBody": {
         "type": "object",
         "description": "409: the entry changed since the revision given in `If-Match`, or the change is not possible\nin the entry's current state.",
@@ -7179,6 +7993,26 @@
             "description": "Pass as `cursor` for older deliveries; null on the last page."
           }
         }
+      },
+      "EditCommentBody": {
+        "type": "object",
+        "description": "Body of `PATCH …/comments/{comment}`: one of the two.",
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 10000,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "resolved": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Resolves the thread that the comment is in, or opens it again."
+          }
+        },
+        "additionalProperties": false
       },
       "EntryLinkedBody": {
         "type": "object",
@@ -8077,6 +8911,47 @@
             }
           }
         }
+      },
+      "NewCommentBody": {
+        "type": "object",
+        "description": "Body of `POST …/comments`.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 10000,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "thread": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `id` of the thread that this answers. Left out, it starts a thread. Answering a resolved one opens it again."
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a new thread: the field it is about. Left out, it is about the whole entry."
+          },
+          "on": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentsOn",
+                "description": "For a new thread: whether it is about the draft, so that only those who see drafts see it, or about what is\npublished. Default: `published` while the draft is what is published, else `draft`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "RestoreBody": {
         "type": "object",

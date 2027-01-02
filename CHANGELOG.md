@@ -5,18 +5,33 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
-- **A starter for websites with sinter**: [examples/starter](https://github.com/tiavision/hazel-cms/tree/main/examples/starter) is a small
-  site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a
-  content type clicked together in the admin to a page that is checked against its fields.
+The first start adds a migration (comments).
 
-- **Sign in on your own computer without a provider**: with `local_sign_in = true` under `[cms.auth]`, the sign-in page has a button "This
-  computer" that signs you in as an admin. It is off by default, hazel-cms starts with it only if `public_url` is at `localhost`, and it
-  works only for requests sent there. [More](https://github.com/tiavision/hazel-cms#on-your-own-computer).
+- **Everyone with a role can comment, viewers included, on every collection.** To leave one out, set `x-cms-comments: false` in its model file,
+  or turn off "People can comment" on the Content types page.
+- **If your app stores a collection encrypted**, turn comments off there, or set `x-cms-comments: { pattern: … }` so that only encrypted
+  ones are taken. Otherwise comments on it are stored as readable text.
 
 For Rust hosts:
 
+- `Store` has new methods for comments (`comments`, `comment_thread`, `add_comment`, `edit_comment`, `resolve_comments`, `delete_comment`,
+  `delete_comment_thread`), and `StoreError` the new case `TooManyComments`.
+- `ModelMigration` has the new field `renamed`, the renamed fields, so that comments follow them. A `Store` of your own also has to move
+  comments to the trash and back with their entry.
 - `AuthConfig` has the new field `local_sign_in`. An app with an `Identity` of its own leaves it off.
 - `this-computer` is no longer free as the id of a provider.
+
+### New and fixed
+
+- **Comments on entries and their fields**, in threads that can be resolved, in the admin and the admin API. They are never public.
+  [More](https://github.com/tiavision/hazel-cms#comments).
+- A search no longer fails when it finds a single word of more than about 160 characters, such as a long address or encoded data.
+- **A starter for websites with sinter**: [examples/starter](https://github.com/tiavision/hazel-cms/tree/main/examples/starter) is a small
+  site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a
+  content type clicked together in the admin to a page that is checked against its fields.
+- **Sign in on your own computer without a provider**: with `local_sign_in = true` under `[cms.auth]`, the sign-in page has a button "This
+  computer" that signs you in as an admin. It is off by default, hazel-cms starts with it only if `public_url` is at `localhost`, and it
+  works only for requests sent there. [More](https://github.com/tiavision/hazel-cms#on-your-own-computer).
 
 ## 0.11.0
 

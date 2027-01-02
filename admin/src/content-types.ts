@@ -66,6 +66,8 @@ export interface TypeForm {
   savedLabel: string;
   kind: string;
   public: boolean;
+  /** Whether entries take comments. */
+  comments: boolean;
   localized: boolean;
   /** Entries have a version per language already, which stays. */
   wasLocalized: boolean;
@@ -186,7 +188,7 @@ export function typeForm(t: TypeInfo): TypeForm {
   const types = Object.entries(obj(definition['types']));
   const form: TypeForm = {
     ready: true, was: t.name, name: t.name, auto: false, label: t.label, savedLabel: t.label, kind: t.kind,
-    public: t.public !== false, localized: !!t.localized, wasLocalized: !!t.localized, fields, saved: copy(fields),
+    public: t.public !== false, comments: definition['x-cms-comments'] !== false, localized: !!t.localized, wasLocalized: !!t.localized, fields, saved: copy(fields),
     editable: !!t.stored && !t.personal && !t.spaces, entries: t.entries ?? null, version: t.version ?? null, definition, base: '',
     pageTypes: types.map(([name, d]) => text(obj(d)['label']) || name),
     typeFields: types.flatMap(([, d]) => (Array.isArray(obj(d)['fields']) ? [] : Object.keys(obj(obj(d)['fields'])))),
@@ -209,7 +211,7 @@ const slugField = () => newField('slug', { role: 'slug', label: m.types.slug(), 
 /** The form of a new content type: a list whose entries have a title and a web address. */
 export function newTypeForm(): TypeForm {
   const form: TypeForm = {
-    ready: true, was: null, name: '', auto: true, label: '', savedLabel: '', kind: 'collection', public: true, localized: false, wasLocalized: false,
+    ready: true, was: null, name: '', auto: true, label: '', savedLabel: '', kind: 'collection', public: true, comments: true, localized: false, wasLocalized: false,
     fields: [newField('short', { role: 'title', label: m.types.title(), name: 'title', auto: false, required: true, search: false }), slugField()],
     saved: [], editable: true, entries: 0, version: null, definition: {}, base: '', pageTypes: [], typeFields: [],
   };
@@ -430,6 +432,8 @@ export function definitionFrom(form: TypeForm): Schema {
     if (f) out[`${role}_field`] = f.name;
   }
   if (!form.public || 'public' in out) out['public'] = form.public;
+  // What it says besides yes and no (how comments look) stays.
+  if (form.comments != (out['x-cms-comments'] !== false)) set(out, 'x-cms-comments', false, !form.comments);
   if (form.localized || 'localized' in out) out['localized'] = form.localized;
   if (out['list']) {
     const list = listOf(obj(out['list']), migrateOf(form));

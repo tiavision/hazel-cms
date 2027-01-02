@@ -2033,7 +2033,7 @@ impl Store for SqliteStore {
             &self.default_locale(),
         )
         .await?;
-        crate::sqlite_trash::take(&mut tx, &item.id, &row_id, &r.collection, &r.at).await?;
+        crate::sqlite_trash::take(&mut tx, &item.id, &row_id, &r.locale, &r.collection, &r.at).await?;
         self.finish_new(tx, &r.collection, &row_id, &r.revision, r.derived, None)
             .await
     }
@@ -2055,6 +2055,44 @@ impl Store for SqliteStore {
         }
         tx.commit().await?;
         Ok(n)
+    }
+
+    async fn comments(&self, query: &CommentQuery) -> Result<CommentPage> {
+        crate::sqlite_comments::list(&self.pool, query).await
+    }
+
+    async fn comment_thread(&self, place: &CommentPlace, id: &str) -> Result<Option<Vec<Comment>>> {
+        crate::sqlite_comments::thread(&self.pool, place, id).await
+    }
+
+    async fn add_comment(&self, comment: &Comment, limit: u32) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        crate::sqlite_comments::add(&mut tx, comment, limit).await?;
+        tx.commit().await
+    }
+
+    async fn edit_comment(&self, id: &str, body: &str, at: &str) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        crate::sqlite_comments::edit(&mut tx, id, body, at).await?;
+        tx.commit().await
+    }
+
+    async fn resolve_comments(&self, thread: &str, by: Option<&CommentWriter>, at: &str) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        crate::sqlite_comments::resolve(&mut tx, thread, by, at).await?;
+        tx.commit().await
+    }
+
+    async fn delete_comment(&self, id: &str, at: &str) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        crate::sqlite_comments::delete(&mut tx, id, at).await?;
+        tx.commit().await
+    }
+
+    async fn delete_comment_thread(&self, thread: &str) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        crate::sqlite_comments::delete_thread(&mut tx, thread).await?;
+        tx.commit().await
     }
 
     async fn publish(&self, p: Publish) -> Result<Entry> {
@@ -2304,6 +2342,16 @@ impl Store for SqliteStore {
                 .bind(from)
                 .execute(&mut *tx)
                 .await?;
+            // Of versions that could not take over the language, the comments stay with them.
+            sqlx::query(
+                "UPDATE hazel_comments SET locale = ?1 WHERE collection = ?2 AND locale = ?3 AND trash_id IS NULL \
+                 AND NOT EXISTS (SELECT 1 FROM hazel_entries e WHERE e.entry_id = hazel_comments.entry_id AND e.locale = ?3)",
+            )
+            .bind(to)
+            .bind(collection)
+            .bind(from)
+            .execute(&mut *tx)
+            .await?;
             sqlx::query("UPDATE OR REPLACE hazel_old_addresses SET locale = ? WHERE collection = ? AND locale = ?")
                 .bind(to)
                 .bind(collection)
@@ -2916,6 +2964,7 @@ impl Store for SqliteStore {
             entry: rewrite_entry,
             revision: rewrite_revision,
             typed: rewrite_typed,
+            renamed,
             commit,
             public,
         } = migration;
@@ -2977,6 +3026,7 @@ impl Store for SqliteStore {
             }
         }
         crate::sqlite_trash::migrate(&mut tx, &model.name, &rewrite_revision).await?;
+        crate::sqlite_comments::rename_fields(&mut tx, &model.name, &renamed).await?;
         if let Some(rewrite) = rewrite_typed {
             crate::sqlite_live::migrate(&mut tx, &model.name, &rewrite).await?;
         }
