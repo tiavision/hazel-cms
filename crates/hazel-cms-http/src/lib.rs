@@ -27,6 +27,7 @@ mod media;
 mod notifications;
 pub mod openapi;
 mod page_types;
+mod passages;
 mod public;
 mod reading;
 mod related;

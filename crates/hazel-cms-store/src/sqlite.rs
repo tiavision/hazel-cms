@@ -664,11 +664,19 @@ async fn record_revision(conn: &mut SqliteConnection, e: &Entry, meta: &Revision
     .execute(&mut *conn)
     .await?;
     if let Some(keep) = meta.keep {
-        sqlx::query("DELETE FROM hazel_revisions WHERE entry_id = ? AND published = 0 AND rev <= ?")
-            .bind(&e.row_id)
-            .bind(e.rev - i64::from(keep.max(1)))
-            .execute(&mut *conn)
-            .await?;
+        // Those with comments on a passage stay, too: where it stands by now is worked out from them.
+        sqlx::query(
+            "DELETE FROM hazel_revisions WHERE entry_id = ?1 AND published = 0 AND rev <= ?2 AND NOT EXISTS \
+               (SELECT 1 FROM hazel_comments c WHERE c.collection = ?3 AND c.entry_id = ?4 AND c.locale = ?5 \
+                 AND c.trash_id IS NULL AND c.passage IS NOT NULL AND c.rev = hazel_revisions.rev)",
+        )
+        .bind(&e.row_id)
+        .bind(e.rev - i64::from(keep.max(1)))
+        .bind(&e.collection)
+        .bind(&e.id)
+        .bind(&e.locale)
+        .execute(&mut *conn)
+        .await?;
     }
     Ok(())
 }

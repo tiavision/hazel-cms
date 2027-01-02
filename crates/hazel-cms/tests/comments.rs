@@ -41,6 +41,15 @@ fields:
   site_title: { type: string }
 ";
 
+const NOTES: &str = "
+title_field: title
+x-cms-revisions: 1
+fields:
+  title: { type: string, required: true }
+  body: { type: string, x-cms-widget: markdown }
+  tags: { type: array, items: { type: string } }
+";
+
 const QUIET: &str = "
 x-cms-comments: false
 title_field: title
@@ -74,6 +83,7 @@ async fn site() -> Site {
         ("local", LOCAL),
         ("wiki", WIKI),
         ("settings", SETTINGS),
+        ("notes", NOTES),
         ("quiet", QUIET),
         ("sealed", SEALED),
     ];
@@ -588,4 +598,167 @@ async fn keys_without_a_person_sign_with_their_name() {
     let to = r.headers["location"].to_str().unwrap();
     assert!(to.contains("/comments/"), "{to}");
     assert_eq!(r.body["comments"][0]["by_name"], "Reviewer");
+}
+
+/// Saves the entry's `body` and returns its new revision.
+async fn write(s: &Site, entry: &str, rev: i64, body: &str) -> i64 {
+    let rev = rev.to_string();
+    let with = [ANN[0], ANN[1], ("if-match", rev.as_str())];
+    let data = Some(json!({ "data": { "title": "Plan", "body": body } }));
+    s.ok(Method::PATCH, entry, data, &with).await["rev"].as_i64().unwrap()
+}
+
+/// What the passage of a thread says in `text` by now.
+fn there(thread: &Value, of: &str, text: &str) -> Option<String> {
+    let at = &thread["passage"][of];
+    let (from, to) = (at["from"].as_u64()? as usize, at["to"].as_u64()? as usize);
+    let units: Vec<u16> = text.encode_utf16().collect();
+    Some(String::from_utf16(&units[from..to]).unwrap())
+}
+
+#[tokio::test]
+async fn a_passage_follows_its_words() {
+    let s = site().await;
+    let page = s.entry("notes", "Plan", &ANN).await;
+    let first = "😀 We open on Monday. Bring tea, or more tea.";
+    let rev = write(&s, &page, 1, first).await;
+    let about = |quote: &str| json!({ "body": "why?", "field": "body", "passage": { "quote": quote } });
+    let t = s.say(&page, about("open on Monday"), &VIC).await;
+    assert_eq!(t["passage"]["quote"], "open on Monday");
+    assert_eq!(t["passage"]["draft"], json!({ "from": 6, "to": 20 }));
+    assert!(t["passage"]["published"].is_null());
+    assert!(s.say(&page, json!({ "body": "x", "field": "body" }), &VIC).await["passage"].is_null());
+    let twice = json!({ "body": "why?", "field": "body", "passage": { "quote": "tea", "from": 41 } });
+    let tea = s.say(&page, twice, &VIC).await;
+    assert_eq!(tea["passage"]["draft"]["from"], 41);
+
+    // Changed twice: the revision it was written on is kept for it, where others are not.
+    s.publish(&page, &rev.to_string(), &ADMIN).await;
+    let second = "First of all: we open again on Monday. Bring tea, or more tea.";
+    let rev = write(&s, &page, rev, second).await;
+    let rev = write(&s, &page, rev, second).await;
+    let list = s.list(&page, &ANN).await;
+    let t = &list["items"][0];
+    assert_eq!(there(t, "draft", second).as_deref(), Some("open again on Monday"));
+    assert_eq!(there(t, "published", first).as_deref(), Some("open on Monday"));
+    assert_eq!(there(&list["items"][2], "draft", second).as_deref(), Some("tea"));
+    assert_eq!(list["items"][2]["passage"]["draft"]["from"], 58);
+
+    // Gone with its words, and back with them.
+    let rev = write(&s, &page, rev, "Nothing is decided. Bring tea.").await;
+    let t = &s.list(&page, &ANN).await["items"][0];
+    assert!(t["passage"]["draft"].is_null());
+    assert_eq!(t["passage"]["quote"], "open on Monday");
+    write(&s, &page, rev, first).await;
+    let t = &s.list(&page, &ANN).await["items"][0];
+    assert_eq!(there(t, "draft", first).as_deref(), Some("open on Monday"));
+    // An answer is about what the thread is about.
+    let answer = s.say(&page, json!({ "body": "so", "thread": t["id"] }), &ANN).await;
+    assert_eq!(answer["passage"], t["passage"]);
+}
+
+#[tokio::test]
+async fn a_passage_of_a_draft_keeps_its_revision() {
+    let s = site().await;
+    let page = s.entry("notes", "Plan", &ANN).await;
+    let mut rev = write(&s, &page, 1, "We open on Monday at nine.").await;
+    let about = json!({ "body": "why?", "field": "body", "passage": { "quote": "Monday" } });
+    s.say(&page, about, &ANN).await;
+    for text in [
+        "We all open on Monday at ten.",
+        "They open late on Monday, at ten.",
+        "Late on Monday, or never.",
+    ] {
+        rev = write(&s, &page, rev, text).await;
+        let list = s.list(&page, &ANN).await;
+        assert_eq!(there(&list["items"][0], "draft", text).as_deref(), Some("Monday"));
+    }
+    let revs = s.ok(Method::GET, &format!("{page}/revisions"), None, &ANN).await;
+    let revs: Vec<_> = revs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["rev"].as_i64().unwrap())
+        .collect();
+    assert_eq!(revs, [5, 2]);
+    // Out of the trash, too.
+    s.ok(Method::DELETE, &page, None, &ANN).await;
+    let trash = "/admin/api/collections/notes/trash";
+    let item = id(&s.ok(Method::GET, trash, None, &ANN).await["items"][0]);
+    s.ok(Method::POST, &format!("{trash}/{item}/restore"), None, &ANN).await;
+    let list = s.list(&page, &ANN).await;
+    assert_eq!(
+        there(&list["items"][0], "draft", "Late on Monday, or never.").as_deref(),
+        Some("Monday")
+    );
+}
+
+#[tokio::test]
+async fn a_passage_has_to_be_there() {
+    let s = site().await;
+    let page = s.entry("notes", "Plan", &ANN).await;
+    write(&s, &page, 1, "tea and tea").await;
+    let long = "x".repeat(5001);
+    let code = |r: &Value| r["errors"][0]["code"].as_str().unwrap_or("").to_owned();
+    for (field, passage, path, said) in [
+        ("body", json!({ "quote": "coffee" }), "/passage", "passage_not_found"),
+        ("body", json!({ "quote": "tea" }), "/passage", "passage_ambiguous"),
+        (
+            "body",
+            json!({ "quote": "tea", "from": 1 }),
+            "/passage",
+            "passage_ambiguous",
+        ),
+        ("body", json!({ "quote": " " }), "/passage/quote", ""),
+        ("body", json!({ "quote": long }), "/passage/quote", "maxLength"),
+        ("tags", json!({ "quote": "tea" }), "/passage", "passage_not_found"),
+    ] {
+        let body = json!({ "body": "why?", "field": field, "passage": passage });
+        let (status, r) = s.refused(&page, body, &ANN).await;
+        assert_eq!((status, r["errors"][0]["path"].as_str().unwrap()), (422, path), "{r}");
+        assert_eq!(code(&r), said);
+    }
+    let (status, r) = s
+        .refused(&page, json!({ "body": "why?", "passage": { "quote": "tea" } }), &ANN)
+        .await;
+    assert_eq!((status, code(&r).as_str()), (422, "required"));
+    let t = s.say(&page, json!({ "body": "a" }), &ANN).await;
+    let body = json!({ "body": "why?", "thread": t["id"], "passage": { "quote": "and" } });
+    assert_eq!(s.refused(&page, body, &ANN).await.0, 422);
+    assert_eq!(s.list(&page, &ANN).await["open"], 1);
+
+    let sealed = s.entry("sealed", "1.abc", &ANN).await;
+    let body = json!({ "body": "1.abc", "field": "title", "passage": { "quote": "1.abc" } });
+    assert_eq!(code(&s.refused(&sealed, body, &ANN).await.1), "pattern");
+}
+
+#[tokio::test]
+async fn who_sees_no_drafts_hears_nothing_of_them_from_a_passage() {
+    let s = site().await;
+    let space = s.cms.create_space("Team", "ann", None).await.unwrap().id;
+    s.cms
+        .add_space_member(&space, "vic", None, SpaceRole::Viewer, "ann")
+        .await
+        .unwrap();
+    let entries = format!("/admin/api/spaces/{space}/collections/wiki/entries");
+    let body = json!({ "data": { "title": "Plan for Monday" } });
+    let page = format!(
+        "{entries}/{}",
+        id(&s.ok(Method::POST, &entries, Some(body), &ANN).await)
+    );
+    s.publish(&page, "1", &ANN).await;
+    let with = [ANN[0], ANN[1], ("if-match", "1")];
+    let edit = Some(json!({ "data": { "title": "Secret plan for Monday" } }));
+    s.ok(Method::PATCH, &page, edit, &with).await;
+    let about = |quote: &str| json!({ "body": "why?", "field": "title", "passage": { "quote": quote } });
+    let (status, r) = s.refused(&page, about("Secret"), &VIC).await;
+    assert_eq!(
+        (status, r["errors"][0]["code"].as_str()),
+        (422, Some("passage_not_found"))
+    );
+    let t = s.say(&page, about("Monday"), &VIC).await;
+    assert_eq!(t["passage"]["published"], json!({ "from": 9, "to": 15 }));
+    assert!(t["passage"]["draft"].is_null());
+    let list = s.list(&page, &ANN).await;
+    assert_eq!(list["items"][0]["passage"]["draft"], json!({ "from": 16, "to": 22 }));
 }

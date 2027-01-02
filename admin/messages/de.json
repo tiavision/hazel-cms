@@ -387,7 +387,12 @@
     "startedThread": "{name} hat Ihre Seite kommentiert",
     "oneMore": "1 weiterer Kommentar",
     "manyMore": "{n} weitere Kommentare",
-    "readInApp": "Verschlüsselt: in der App öffnen, in der es geschrieben wurde."
+    "readInApp": "Verschlüsselt: in der App öffnen, in der es geschrieben wurde.",
+    "passageChanged": "Dieser Text wurde geändert.",
+    "showPassage": "Diese Wörter im Text zeigen: {quote}",
+    "notSaved": "Diese Wörter sind noch nicht gespeichert. Speichere zuerst den Entwurf, um sie zu kommentieren.",
+    "wholeField": "Stattdessen das ganze Feld kommentieren",
+    "commentOnSelected": "Markierte Wörter kommentieren"
   },
   "say": {
     "sameInEveryLanguage": "In jeder Sprache gleich: Eine Änderung hier ändert alle.",
