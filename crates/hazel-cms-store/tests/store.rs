@@ -331,6 +331,7 @@ async fn lists(store: &dyn Store) {
         page_types: None,
         collection: "items".into(),
         source: Source::Draft,
+        content: Content::Whole,
         status: None,
         scheduled: false,
         filters: vec![],
@@ -348,6 +349,38 @@ async fn lists(store: &dyn Store) {
         limit: 2,
         after: None,
     };
+    // A list that shows some fields has those of the copy it reads, the one it is sorted by, and all else but content.
+    for source in [Source::Draft, Source::Published] {
+        let whole = ListQuery { source, ..base.clone() };
+        for md in [false, true] {
+            for fields in [None, Some(vec!["n".to_owned()])] {
+                let shown = ListQuery {
+                    content: Content::Shown {
+                        fields: fields.clone(),
+                        md,
+                    },
+                    ..whole.clone()
+                };
+                let mut expected = store.list_entries(&whole).await.unwrap();
+                let found = store.list_entries(&shown).await.unwrap();
+                for e in &mut expected.items {
+                    let (data, other) = match source {
+                        Source::Draft => (Some(&mut e.data), e.published.as_mut()),
+                        Source::Published => (e.published.as_mut(), Some(&mut e.data)),
+                    };
+                    if let Some(f) = &fields {
+                        data.unwrap().retain(|k, _| f.contains(k) || k == "title");
+                    }
+                    other.into_iter().for_each(|o| o.clear());
+                    if source == Source::Draft || !md {
+                        e.published_md = None;
+                    }
+                }
+                assert_eq!(found.items, expected.items);
+                assert_eq!(format!("{:?}", found.next), format!("{:?}", expected.next));
+            }
+        }
+    }
     // Paginate through all five by title.
     let mut titles = vec![];
     let mut q = base.clone();
@@ -704,6 +737,7 @@ async fn published_places(store: &dyn Store) {
         page_types: None,
         collection: "pages".into(),
         source: Source::Published,
+        content: Content::Whole,
         status: None,
         scheduled: false,
         filters: vec![],

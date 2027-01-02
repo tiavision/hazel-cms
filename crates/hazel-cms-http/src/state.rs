@@ -239,6 +239,9 @@ impl AppState {
         }
         let catalog = Catalog::new(models, stored, locales.into(), &config)?;
         let auth = auth_runtime(&config)?;
+        if auth.config.local_sign_in && identity.is_some() {
+            return Err("auth: `local_sign_in` does nothing in an app that signs people in itself; remove it".into());
+        }
         Ok(Self(Arc::new(Inner {
             store,
             blobs,
@@ -534,7 +537,8 @@ impl AppState {
         if let Some(identity) = self.identity() {
             return identity.login_url();
         }
-        (!self.0.config.auth.providers.is_empty()).then(|| self.url("/auth/login"))
+        let auth = &self.0.config.auth;
+        (auth.local_sign_in || !auth.providers.is_empty()).then(|| self.url("/auth/login"))
     }
 
     pub(crate) fn api(&self, name: &str) -> Option<ModelApi> {
@@ -650,6 +654,27 @@ fn auth_runtime(config: &StateConfig) -> Result<AuthRuntime, String> {
             ));
         }
     }
+    if ids.contains(crate::auth::local::ID) {
+        return Err(format!(
+            "auth: provider id `{}` is taken, by `local_sign_in`",
+            crate::auth::local::ID
+        ));
+    }
+    if auth.local_sign_in
+        && !config
+            .public_url
+            .as_deref()
+            .is_some_and(crate::auth::local::is_local_url)
+    {
+        return Err(format!(
+            "auth: `local_sign_in` lets everyone in as an admin, so it is only for hazel on your own computer and needs a \
+             `public_url` such as \"http://localhost:8080\" ({}). Online, set up a provider in [[cms.auth.providers]] instead",
+            match &config.public_url {
+                Some(url) => format!("it is \"{url}\""),
+                None => "it is not set".into(),
+            }
+        ));
+    }
     if !auth.providers.is_empty() && config.public_url.is_none() {
         return Err("auth: OIDC login needs `public_url`, to build the redirect URI".into());
     }
@@ -666,8 +691,8 @@ fn auth_runtime(config: &StateConfig) -> Result<AuthRuntime, String> {
             .collect::<Result<Vec<_>, _>>()?
     };
     #[cfg(not(feature = "oidc"))]
-    if !auth.providers.is_empty() {
-        return Err("auth: OIDC providers are configured, but hazel-cms was built without the `oidc` feature".into());
+    if auth.local_sign_in || !auth.providers.is_empty() {
+        return Err("auth: OIDC providers or `local_sign_in` are configured, but hazel-cms was built without the `oidc` feature".into());
     }
     Ok(AuthRuntime {
         config: auth,

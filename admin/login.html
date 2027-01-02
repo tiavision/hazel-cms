@@ -1,4 +1,4 @@
-<!-- Sign-in: the configured OIDC providers, or the host app's own sign-in when the CMS is embedded. -->
+<!-- Sign-in: the configured OIDC providers, the button for your own computer, or the host app's own sign-in when the CMS is embedded. -->
 <!doctype html>
 <html data-sn-attr="{ lang: $locale }" data-sn-path="/__hazel__/admin/login">
 <head>
@@ -20,7 +20,7 @@
       <h1 data-sn-text="m.signInToHazelCms()"></h1>
       <template data-sn-if="$url.problem && !cmsMe">
         <div data-tm-callout role="alert" data-sn-attr="{ 'data-tm-tone': $url.problem == 'cancelled' ? null : 'danger' }"
-             data-sn-text="$url.problem == 'cancelled' ? m.signInCancelled() : m.signInFailed()"></div>
+             data-sn-text="$url.problem == 'cancelled' ? m.signInCancelled() : $url.problem == 'elsewhere' ? m.signInElsewhere() : m.signInFailed()"></div>
       </template>
       <template data-sn-if="cmsMe">
         <p><template data-sn-text="m.youAreSignedIn()"></template><template data-sn-text="cmsMe.name ? m.asName({ name: cmsMe.name }) : ''"></template>.</p>
@@ -29,7 +29,7 @@
       <template data-sn-else>
         <div data-tm-layout="stack" data-tm-gap="sm">
           <template data-sn-for="p in providers">
-            <a role="button" data-tm-icon="log-in" data-sn-attr="{ href: p.login_url + '&return_to=' + encodeURIComponent($url.next ?? '/__hazel__/admin/') }"><template data-sn-text="m.signInWith()"></template> <template data-sn-text="p.name"></template></a>
+            <a role="button" data-tm-icon="log-in" data-sn-attr="{ href: p.login_url + '&return_to=' + encodeURIComponent($url.next ?? '/__hazel__/admin/') }" data-sn-text="p.id == 'this-computer' ? m.thisComputer() : m.signInWith() + ' ' + p.name"></a>
           </template>
           <template data-sn-else>
             <p data-tm-muted data-sn-show="$meta.providers.loadedAt || $meta.providers.error" data-sn-text="m.thisCmsHasNoSign()"></p>

@@ -9,7 +9,7 @@ use hazel_cms_http::{
     SecretKey, StateConfig,
 };
 use hazel_cms_store::{
-    ContentEvent, ListQuery, NewNotification, ReadUpTo, Sort, SortKey, Source, Space, SpaceData, SpaceMember,
+    Content, ContentEvent, ListQuery, NewNotification, ReadUpTo, Sort, SortKey, Source, Space, SpaceData, SpaceMember,
     SqliteStore, Store,
 };
 use sqlx::SqlitePool;
@@ -614,6 +614,7 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
             page_types: None,
             collection: m.name.clone(),
             source: Source::Draft,
+            content: Content::Whole,
             status: None,
             scheduled: false,
             filters: vec![],

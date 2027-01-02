@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 pub struct AuthConfig {
     /// OIDC providers for the built-in login (`[[cms.auth.providers]]`).
     pub providers: Vec<OidcProviderConfig>,
+    /// A button "This computer" on the sign-in page, which signs in whoever presses it as an admin. Only for hazel on
+    /// your own computer: it needs a `public_url` at `localhost`, and answers only requests sent there.
+    pub local_sign_in: bool,
     /// Who becomes admin on first login: `"<issuer>|<subject>"`, or an email address the
     /// provider has verified.
     pub bootstrap_admins: Vec<String>,
@@ -29,6 +32,7 @@ impl Default for AuthConfig {
     fn default() -> Self {
         Self {
             providers: Vec::new(),
+            local_sign_in: false,
             bootstrap_admins: Vec::new(),
             role_from_claim: None,
             session_idle_minutes: 12 * 60,
