@@ -89,7 +89,7 @@ test('an admin adds a webhook, sees its secret once, and a publish is delivered 
   await page.getByRole('button', { name: 'Done' }).click();
   await expect.poll(() => secret.count()).toBe(0);
   const row = page.getByRole('row', { name: /Rebuild site/ });
-  expect(await row.innerText()).toContain('Publish, unpublish, delete · Pages');
+  expect(await row.innerText()).toContain('Publish, unpublish, delete, content type · Pages');
   expect(await row.innerText()).toContain('Active');
 
   // A publish through the API reaches the receiver, signed.

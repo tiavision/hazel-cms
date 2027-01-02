@@ -24,6 +24,9 @@ pub struct FieldErrorBody {
     /// such as `taken`. Not every error has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// For a change to a content type: how many entries it concerns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entries: Option<u64>,
 }
 
 /// 422: the request body does not match the model. One error per failing location.

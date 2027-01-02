@@ -846,3 +846,193 @@ async fn what_is_in_the_trash_follows_a_change() {
     let old = get(&app, &format!("{entry}/revisions/1")).await;
     assert_eq!(old.body["data"]["place"], "Globe", "{}", old.body);
 }
+
+#[tokio::test]
+async fn a_model_file_takes_over_a_stored_type_with_its_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = dir.path().join("models");
+    std::fs::create_dir(&models).unwrap();
+    let start = async || {
+        let cms = hazel_cms::Cms::builder()
+            .models_dir(&models)
+            .database(hazel_cms::Database::path(dir.path().join("cms.db")))
+            .identity(TestIdentity)
+            .build()
+            .await;
+        cms.map(|c| c.router())
+    };
+    let app = start().await.unwrap();
+    // Values that YAML would read as something else without quotes.
+    let def = with_field(
+        shows(),
+        "sold_out",
+        json!({ "type": "string", "enum": ["yes", "no", "3", "~"], "x-cms-help": "a: b # c" }),
+    );
+    assert_eq!(put(&app, SHOWS, def).await.status, StatusCode::CREATED);
+    let r = post(&app, ENTRIES, json!({ "data": { "title": "Gala", "sold_out": "no" } })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let id = r.body["id"].as_str().unwrap().to_owned();
+
+    let (status, headers, file) = get_raw(&app, &format!("{SHOWS}/file"), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-disposition"], "attachment; filename=\"shows.yaml\"");
+    let text = String::from_utf8(file).unwrap();
+    assert!(text.find("title:").unwrap() < text.find("venue:").unwrap(), "{text}");
+    let eli = [("x-test-user", "eli"), ("x-test-role", "editor")];
+    let (status, ..) = get_raw(&app, &format!("{SHOWS}/file"), &eli).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    drop(app);
+
+    // A file that says something else does not take over.
+    std::fs::write(models.join("shows.yaml"), text.replace("Venue", "Place")).unwrap();
+    let e = start().await.err().expect("two definitions").to_string();
+    assert!(
+        e.contains("`shows` is defined in a model file and, differently, in the admin"),
+        "{e}"
+    );
+
+    std::fs::write(models.join("shows.yaml"), &text).unwrap();
+    for _ in 0..2 {
+        let app = start().await.unwrap();
+        assert_eq!(get(&app, SHOWS).await.body["stored"], false);
+        assert_eq!(
+            get(&app, &format!("{ENTRIES}/{id}")).await.body["data"]["title"],
+            "Gala"
+        );
+        let (status, ..) = get_raw(&app, &format!("{SHOWS}/file"), &[]).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+}
+
+#[tokio::test]
+async fn a_type_without_entries_can_change_freely() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    assert_eq!(put(&app, SHOWS, shows()).await.status, StatusCode::CREATED);
+    let mut def = shows();
+    def["fields"]["description"] = json!({ "type": "string", "x-cms-widget": "textarea", "x-cms-search": 3 });
+    def["fields"]["venue"] = json!({ "type": "string", "x-cms-relation": "pages" });
+    let r = put(&app, SHOWS, def.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // What is set at creation stays.
+    let mut tree = def.clone();
+    tree["kind"] = json!("tree");
+    let r = put(&app, SHOWS, tree).await;
+    assert_eq!(r.body["errors"][0]["code"], "fixed", "{}", r.body);
+
+    // Search finds by the new settings, and something in the trash counts as content.
+    let r = post(
+        &app,
+        ENTRIES,
+        json!({ "data": { "title": "Gala", "description": "With a tombola" } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let id = r.body["id"].as_str().unwrap();
+    let hits = get(&app, "/admin/api/search?q=tombola").await.body;
+    assert_eq!(hits["items"].as_array().unwrap().len(), 1, "{hits}");
+    let r = send(&app, Method::DELETE, &format!("{ENTRIES}/{id}"), None, &[]).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let r = put(&app, SHOWS, shows()).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+    assert_eq!(r.body["errors"][0]["code"], "fixed");
+}
+
+#[tokio::test]
+async fn a_change_says_what_it_does_and_what_is_in_its_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    assert_eq!(put(&app, SHOWS, shows()).await.status, StatusCode::CREATED);
+    for (title, venue) in [("Gala", Some("Hall A")), ("Ball", None), ("Revue", None)] {
+        let mut data = json!({ "title": title, "starts_at": "2030-01-01T10:00:00Z" });
+        if let Some(v) = venue {
+            data["venue"] = json!(v);
+        }
+        let r = post(&app, ENTRIES, json!({ "data": data })).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    }
+    let listed = get(&app, "/admin/api/models?counts=true").await.body;
+    let of = |n: &str| {
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(of("shows")["entries"], 3);
+    assert_eq!(of("pages")["entries"], 0);
+    assert!(get(&app, SHOWS).await.body.get("entries").is_none());
+
+    let mut def = shows();
+    def["fields"]["venue"]["x-cms-label"] = json!("Place");
+    def["fields"]["venue"]["required"] = json!(true);
+    def["fields"].as_object_mut().unwrap().remove("starts_at");
+    let uri = format!("{SHOWS}?dry_run=true");
+    let r = put(&app, &uri, def.clone()).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let errors: Vec<_> = r.body["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["path"].as_str().unwrap(),
+                e["code"].as_str().unwrap(),
+                e["entries"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            ("/fields/starts_at", "holds_content", 3),
+            ("/fields/venue", "no_value", 2)
+        ]
+    );
+    // Also what it would do otherwise.
+    assert_eq!(r.body["details"][0]["code"], "field_label", "{}", r.body);
+
+    let r = put(
+        &app,
+        &uri,
+        migrating(def, json!({ "remove": ["starts_at"], "fill": { "venue": "Foyer" } })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body["details"],
+        json!([
+            { "code": "field_label", "name": "venue", "label": "Place", "from": "Venue" },
+            { "code": "field_required", "name": "venue", "label": "Place" },
+            { "code": "field_filled", "name": "venue", "label": "Place", "entries": 2 },
+            { "code": "field_removed", "name": "starts_at", "label": "Starts at", "entries": 3 },
+        ])
+    );
+    assert_eq!(r.body["changes"].as_array().unwrap().len(), 4);
+    assert_eq!(r.body["changes"][0], "Field “Venue” (venue) is now called “Place”");
+}
+
+#[tokio::test]
+async fn a_type_is_not_overwritten_unseen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_cms, app) = cms_at(dir.path()).await;
+    let put = async |def: Value, header: (&str, &str)| send(&app, Method::PUT, SHOWS, Some(def), &[header]).await;
+    let made = put(shows(), ("if-none-match", "*")).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let r = put(shows(), ("if-none-match", "*")).await;
+    assert_eq!((r.status, &r.body["code"]), (StatusCode::CONFLICT, &json!("exists")));
+
+    let read = format!("\"{}\"", made.body["model"]["version"].as_str().unwrap());
+    let first = with_field(shows(), "one", json!({ "type": "string" }));
+    let r = put(first.clone(), ("if-match", &read)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = put(
+        with_field(shows(), "two", json!({ "type": "string" })),
+        ("if-match", &read),
+    )
+    .await;
+    assert_eq!((r.status, &r.body["code"]), (StatusCode::CONFLICT, &json!("changed")));
+    assert_eq!(get(&app, SHOWS).await.body["definition"], first);
+}

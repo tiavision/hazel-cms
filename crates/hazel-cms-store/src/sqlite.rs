@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
@@ -2863,9 +2863,14 @@ impl Store for SqliteStore {
         crate::sqlite_models::list(&self.pool).await
     }
 
-    async fn put_model(&self, model: StoredModel) -> Result<StoredModel> {
-        let _turn = self.turn().await;
-        crate::sqlite_models::put(&mut *self.pool.acquire().await?, model).await
+    async fn put_model(&self, model: StoredModel, public: bool) -> Result<StoredModel> {
+        let mut tx = self.begin_write().await?;
+        let (by, at) = (model.updated_by.clone(), model.updated_at.clone());
+        let saved = crate::sqlite_models::put(&mut tx, model).await?;
+        let seq = crate::sqlite_models::log(&mut tx, &saved.name, &by, &at, public).await?;
+        tx.commit().await?;
+        self.committed(seq);
+        Ok(saved)
     }
 
     async fn migrate_model(&self, migration: ModelMigration) -> Result<MigrationReport> {
@@ -2874,6 +2879,7 @@ impl Store for SqliteStore {
             entry: rewrite_entry,
             revision: rewrite_revision,
             commit,
+            public,
         } = migration;
         let to_text = |m: &serde_json::Map<String, Value>| serde_json::to_string(m).expect("JSON serializes");
         let mut report = MigrationReport::default();
@@ -2933,18 +2939,34 @@ impl Store for SqliteStore {
             }
         }
         crate::sqlite_trash::migrate(&mut tx, &model.name, &rewrite_revision).await?;
-        crate::sqlite_models::put(&mut tx, model).await?;
+        let saved = crate::sqlite_models::put(&mut tx, model).await?;
         if commit {
+            let (by, at) = (&saved.updated_by, &saved.updated_at);
+            let seq = crate::sqlite_models::log(&mut tx, &saved.name, by, at, public).await?;
             tx.commit().await?;
+            self.committed(seq);
         } else {
             tx.rollback().await?;
         }
         Ok(report)
     }
 
-    async fn delete_model(&self, name: &str) -> Result<()> {
+    async fn delete_model(&self, name: &str, by: &str, public: bool) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        crate::sqlite_models::delete(&mut tx, name).await?;
+        let seq = crate::sqlite_models::log(&mut tx, name, by, &hazel_cms_core::time::now(), public).await?;
+        tx.commit().await?;
+        self.committed(seq);
+        Ok(())
+    }
+
+    async fn release_model(&self, name: &str) -> Result<()> {
         let _turn = self.turn().await;
-        crate::sqlite_models::delete(&self.pool, name).await
+        crate::sqlite_models::delete(&mut *self.pool.acquire().await?, name).await
+    }
+
+    async fn count_entries(&self, collections: &[&str]) -> Result<HashMap<String, EntryCount>> {
+        crate::sqlite_models::count(&self.pool, collections).await
     }
 
     async fn create_webhook(&self, webhook: Webhook) -> Result<()> {
@@ -3057,6 +3079,37 @@ impl Store for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The event log is made anew to allow `model`; clients resume where they were.
+    #[tokio::test]
+    async fn the_event_log_survives_the_model_events_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(&dir.path().join("cms.db")).await.unwrap();
+        let mut before = sqlx::migrate!("./migrations/sqlite");
+        before.dangerous_set_table_name(MIGRATIONS_TABLE);
+        before.migrations.to_mut().retain(|m| m.version < 28);
+        before.run(&store.pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO hazel_events (seq, at, op, collection, entry_id, by, public, affected, locale, title) VALUES \
+             (7, 't', 'publish', 'pages', 'e1', 'u', 1, '[\"e2\"]', 'de', 'Eins'), (9, 't', 'delete', 'pages', 'e1', 'u', 1, NULL, '', NULL)",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let old = store.events_after(0, 10).await.unwrap();
+        store.migrate().await.unwrap();
+        assert_eq!(store.events_after(0, 10).await.unwrap(), old);
+        let title: String = sqlx::query_scalar("SELECT title FROM hazel_events WHERE seq = 7")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(title, "Eins");
+        let mut conn = store.pool.acquire().await.unwrap();
+        let seq = crate::sqlite_models::log(&mut conn, "shows", "u", "t", true)
+            .await
+            .unwrap();
+        assert_eq!(seq, 10);
+    }
 
     /// The role column is replaced to allow `viewer`; people keep their roles and stay signed in.
     #[tokio::test]

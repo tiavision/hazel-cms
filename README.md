@@ -194,6 +194,11 @@ all content.
   the `login_url` of the host's `Identity` with `?next=<path>` to come back to.
 - Admins see everyone who has signed in under Admin, Users: they give each person a role or
   remove them. Someone new has no role until then.
+- Admins create and change content types under Admin, Content types, without code: a name, fields in everyday kinds (short
+  text, date and time, picture or file, link to an entry, ...), and their order. A change is saved after a review that says what
+  it does to the entries there are and asks for what these need. Content blocks and page types are kept as they are and
+  changed through the API; types from model files are shown, and changed in their file. See
+  [Content types in the admin API](#content-types-in-the-admin-api).
 - `admin_ui = false` in `[cms]` (or `.admin_ui(false)` on the builder) turns it off; the API stays.
 - Its pages only place components (`cms-shell`, `cms-collection`, `cms-editor`, `cms-field-*`),
   its helpers are named `cms.*` and its types `Cms*`, so a later release can ship them as a
@@ -238,15 +243,20 @@ and restarting; entries that no longer match are reported at startup.
 Models can also be created and changed while the CMS runs, without files, by admins and by API
 keys with `manage:models`. They are stored in the database (`hazel_models`) and come back on
 every start, beside the model files. A name lives in one place: a model file cannot be changed
-through the API (409 `defined_in_file`), and a file with the name of a stored model stops the
-CMS at startup. A CMS may start with an empty models directory and get all its types this way.
+through the API (409 `defined_in_file`), and a file that defines a stored model differently stops the
+CMS at startup. A file that says the same takes the model over, with all its entries; from then on the
+model is changed in that file. A CMS may start with an empty models directory and get all its types this way.
 
 - `PUT /admin/api/models/{name}` takes the definition, the same shape as a model file in JSON
   (`label`, `kind`, `title_field`, `slug_field`, `fields`, `types`, ...), and creates (201) or
   changes (200) the type. The answer lists what changed, one sentence each, and how many entries
-  the type has. `?dry_run=true` checks the change and answers the same, without saving.
+  the type has. `?dry_run=true` checks the change and answers the same, without saving. `details` has the same changes
+  for a program, each with a `code` (`field_added`, `field_removed`, ...), the field and how many entries it is about.
+  `If-None-Match: *` only creates (409 `exists`); `If-Match: "<version>"` only changes the version you read (409 `changed`).
 - `GET /admin/api/models[/{name}]` marks these types `stored: true` and returns their
-  `definition`.
+  `definition` and its `version`; with `?counts=true` each model says how many `entries` it has.
+- `GET /admin/api/models/{name}/file` is a stored type as a model file (YAML). Put it into the models directory and restart,
+  and the file takes the type over.
 - `DELETE /admin/api/models/{name}` deletes a stored type that has no entries and that no other
   type relates to (409 `has_entries`, `in_use`).
 
@@ -277,10 +287,12 @@ beside the definition says how:
 
 The content, what is built from it (links, search, parsed Markdown) and the definition change in
 one transaction; saves, scheduled publishing and imports wait for it. Revision numbers and dates
-stay, and no events or webhooks are sent. What no longer fits after that is refused with 422 and
-a sentence per field (`"1 entry would no longer fit `price`: …"`), as are, for now, changes to
-what a field links to, its media types, Markdown or search settings, the kind,
-`personal`, turning `localized` off, and the page type rules of a tree. Types kept in spaces (`personal`, `spaces`) are defined in files only.
+stay, and no events are sent for the entries, only one `model` event for the type ([Live updates](#live-updates),
+[Webhooks](#webhooks)). What no longer fits after that is refused with 422 and
+a sentence per field (`"1 entry would no longer fit `price`: …"`, with a `code` such as `no_value` and the number of `entries`), as
+are, for now, changes to what a field links to, its media types, Markdown or search settings, the kind,
+`personal`, turning `localized` off, and the page type rules of a tree. While a type has no entries, in the trash neither, all of
+it can change except the kind, `personal` and turning `localized` off. Types kept in spaces (`personal`, `spaces`) are defined in files only.
 
 Restoring an older version leaves out fields the model no longer has.
 
@@ -1049,7 +1061,8 @@ server-sent event streams follow that log:
   public collections.
 - `GET /admin/api/events` also sends draft saves (`create`, `update`, and `move` when a tree
   page's path changed) and who made each change. It covers only the collections the caller may
-  read.
+  read. When a content type is created, changed or deleted, it sends `event: models` and ends; the client reconnects,
+  and the new stream covers the types there are now.
 
 Both take `collections=a,b` to narrow the stream. Each change is an event named `content`, and
 it carries no content, so clients refetch what they show:
@@ -1069,17 +1082,18 @@ data: {"seq":42,"at":"2026-01-21T10:00:00Z","op":"move","collection":"pages","id
 - **Idle streams.** An idle stream sends `event: heartbeat` every 25 seconds.
 - **Shutdown.** Streams end with a `retry:` hint when the server shuts down.
 - **Slow clients.** A slow client only delays its own reads from the log.
-- **The admin UI.** Collection lists update live.
+- **The admin UI.** Collection lists update live, and so do forms and the menu when a content type changes.
 
 In a host, `cms.subscribe()` returns a `tokio::sync::broadcast::Receiver<ContentEvent>` of the
-same changes (fed by `cms.run`).
+same changes (fed by `cms.run`). A changed content type is one with the op `model` and an empty `id`.
 
 ## Webhooks
 
 Admins add webhooks in the admin (Admin, Webhooks) or through `/admin/api/webhooks`: a URL,
 the collections and ops it hears (none ticked: all), and whether draft changes count. A new
-webhook hears `publish`, `unpublish` and `delete` of every collection, without drafts: what a
-static site rebuilds on.
+webhook hears `publish`, `unpublish` and `delete` of every collection, without drafts, and `model`: what a
+static site rebuilds on. `model` is a content type created, changed or deleted through the API or in the admin; its `collection` is the
+type's name and its `id` is empty. Types the public API does not serve count as drafts.
 
 The CMS POSTs JSON to the URL:
 

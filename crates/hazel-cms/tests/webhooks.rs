@@ -139,7 +139,7 @@ async fn publishing_sends_one_signed_delivery_and_logs_it() {
     let (hook, secret) = create_hook(&app, json!({ "name": "Rebuild", "url": rx.url })).await;
     assert!(secret.starts_with("whsec_"), "{secret}");
     let r = get(&app, &format!("{HOOKS}/{hook}")).await;
-    assert_eq!(r.body["ops"], json!(["publish", "unpublish", "delete"]));
+    assert_eq!(r.body["ops"], json!(["publish", "unpublish", "delete", "model"]));
     assert_eq!(r.body["drafts"], false);
     assert!(r.body.get("secret").is_none());
 
@@ -496,4 +496,39 @@ async fn a_subtree_move_sends_one_delivery_naming_the_affected_pages() {
 
     token.cancel();
     task.await.unwrap().unwrap();
+}
+
+/// A site rebuilds when a content type it reads changes, as what it reads from it does too.
+#[tokio::test]
+async fn a_changed_content_type_reaches_the_webhooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cms, app) = open_cms(dir.path()).await;
+    let mut rx = Receiver::start().await;
+    let r = post(&app, HOOKS, json!({ "name": "Site", "url": rx.url })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let stop = CancellationToken::new();
+    let run = tokio::spawn({
+        let (cms, stop) = (cms.clone(), stop.clone());
+        async move { cms.run(stop).await }
+    });
+    let put = async |name: &str, public: bool| {
+        let def = json!({ "label": name, "public": public, "title_field": "title", "fields": { "title": { "type": "string" } } });
+        let r = send(&app, Method::PUT, &format!("/admin/api/models/{name}"), Some(def), &[]).await;
+        assert!(r.status.is_success(), "{}", r.body);
+    };
+    put("shows", true).await;
+    let (_, body, _) = rx.next().await;
+    let e = &body["events"][0];
+    assert_eq!(
+        (&e["op"], &e["collection"], &e["id"]),
+        (&json!("model"), &json!("shows"), &json!(""))
+    );
+    assert_eq!(e["public"], true);
+    // What the public API never served is nothing a site hears about; what it stops serving is.
+    put("internal", false).await;
+    rx.nothing().await;
+    put("shows", false).await;
+    assert_eq!(rx.next().await.1["events"][0]["collection"], "shows");
+    stop.cancel();
+    run.await.unwrap().unwrap();
 }

@@ -1,0 +1,267 @@
+<!-- One content type (admins only): its name, its fields in the order of the form, and its settings. `name` is null for a
+     new one. Nothing is saved before "Review and save" has said what the change does to the entries there are, and has
+     asked for what these need. A content type from a model file is shown, and changed there. -->
+<template data-sn-props="{ name: string | null }">
+  <div data-tm-layout="stack" data-tm-gap="lg" class="cms-type"
+       data-sn-state="{ form: ct.noTypeForm(), field: ct.noField(), review: ct.noReview(), error: '' }">
+    <sn-resource name="cmsTypes" src="/admin/api/models?counts=true" type="CmsTypeList" then="form = ct.loadedType(form, $result, name)"></sn-resource>
+    <cms-unsaved data-sn-on-leave="ct.isChanged(form) && $event.preventDefault()"></cms-unsaved>
+
+    <div data-tm-layout="stack" data-tm-gap="xs">
+      <div data-tm-layout="row" data-tm-gap="sm">
+        <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>
+        <a href="/__hazel__/admin/types" data-tm-icon="arrow-left" data-sn-text="m.types.contentTypes()"></a>
+      </div>
+      <h1 data-sn-text="name == null ? m.types.newType() : form.savedLabel || name"></h1>
+      <template data-sn-if="form.was != null">
+        <p data-tm-muted data-sn-text="ct.summary(form)"></p>
+      </template>
+      <div role="status">
+        <template data-sn-if="$url.ready && form.was != null && !review.saved && !ct.isChanged(form)">
+          <div data-tm-callout data-tm-tone="success" data-tm-layout="row" data-tm-gap="sm">
+            <span data-tm-grow data-sn-text="m.types.isReady({ label: form.savedLabel })"></span>
+            <template data-sn-if="form.kind == 'singleton'"><a data-sn-href="/__hazel__/admin/s/{form.was}" data-sn-text="m.types.fillItIn()"></a></template>
+          <template data-sn-else><a data-sn-href="/__hazel__/admin/c/{form.was}/new" data-sn-text="m.types.firstEntry()"></a></template>
+          </div>
+        </template>
+        <template data-sn-if="review.saved && !ct.isChanged(form)">
+          <div data-tm-callout data-tm-tone="success" data-sn-text="m.types.changesSaved()"></div>
+        </template>
+      </div>
+      <div role="alert">
+        <template data-sn-if="cmsMe && cmsMe.role != 'admin'">
+          <div data-tm-callout data-tm-tone="warning" data-sn-text="m.types.adminsOnly()"></div>
+        </template>
+        <template data-sn-if="$meta.cmsTypes.error">
+          <div data-tm-callout data-tm-tone="danger" data-sn-text="cms.saidError($meta.cmsTypes.error)"></div>
+        </template>
+        <template data-sn-if="name != null && cmsTypes && !cmsTypes.items.some((t) => t.name == name)">
+          <div data-tm-callout data-tm-tone="danger" data-sn-text="m.types.noSuchType()"></div>
+        </template>
+      </div>
+    </div>
+
+    <template data-sn-if="form.ready">
+      <div data-tm-layout="stack" data-tm-gap="lg">
+        <template data-sn-if="!form.editable">
+          <div data-tm-callout data-tm-tone="warning">
+            <strong data-sn-text="m.types.inFile()"></strong>
+            <template data-sn-text="m.types.inFileHelp({ file: form.name + '.yaml' })"></template>
+          </div>
+        </template>
+
+        <template data-sn-if="form.editable">
+          <div data-tm-layout="stack" data-tm-gap="xs">
+          <label><template data-sn-text="m.name()"></template>
+            <input id="cms-type-name" required maxlength="100" autocomplete="off" aria-describedby="cms-type-name-help" data-sn-attr="{ value: form.label }"
+                   data-sn-on-input="form = ct.withLabel(form, $el.value, cmsTypes?.items ?? []); error = ''">
+          </label>
+          <small id="cms-type-name-help" data-tm-muted data-sn-text="ct.nameHelp(form)"></small>
+          </div>
+        </template>
+        <template data-sn-if="name == null">
+          <fieldset data-tm-layout="stack" data-tm-gap="sm">
+            <legend data-sn-text="m.types.whatIsIt()"></legend>
+            <div data-tm-layout="grid" data-tm-gap="sm" style="--tm-min: 13rem">
+              <template data-sn-for="s in ct.SHAPES" data-sn-key="s.kind">
+                <label class="cms-choice">
+                  <input type="radio" name="cms-type-kind" data-sn-attr="{ value: s.kind, checked: form.kind == s.kind }" data-sn-on-change="form = ct.withKind(form, s.kind)">
+                  <span><strong data-sn-text="s.label"></strong><br><small data-tm-muted data-sn-text="s.help"></small></span>
+                </label>
+              </template>
+            </div>
+            <small data-tm-muted data-sn-text="m.types.cantChangeLater()"></small>
+          </fieldset>
+        </template>
+
+        <section data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-type-fields">
+          <h2 id="cms-type-fields" data-sn-text="m.types.fields()"></h2>
+          <alloy-sortable data-sn-with="{ items: form.fields, keyOf: (f) => f.key, nameOf: (f) => f.label, label: m.types.fieldList(), disabled: !form.editable, text: words.sortableText() }"
+                          data-sn-on-move="form.fields = alloy.reorder(form.fields, $event.detail)">
+            <div slot="item" class="cms-type-field" data-tm-grow data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+              <span data-tm-grow><strong data-sn-text="$slot.item.label"></strong> <small data-tm-muted data-sn-text="ct.about($slot.item)"></small></span>
+              <template data-sn-if="ct.markOf(form, $slot.item)">
+                <span data-tm-badge data-tm-tone="info" data-sn-text="ct.markOf(form, $slot.item)"></span>
+              </template>
+              <template data-sn-if="form.editable">
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-sn-attr="{ 'aria-label': m.types.editField({ label: $slot.item.label }) }"
+                        data-sn-on-click="field = $slot.item; error = ''; openDialog('cms-type-field')" data-sn-text="m.types.edit()"></button>
+              </template>
+            </div>
+          </alloy-sortable>
+          <template data-sn-if="form.editable">
+            <button type="button" data-tm-variant="secondary" data-tm-self="start" data-tm-icon="plus" data-sn-on-click="error = ''; openDialog('cms-type-kinds')"><span data-sn-text="m.types.addField()"></span></button>
+          </template>
+          <div role="status">
+            <template data-sn-if="ct.removedFields(form).length">
+              <div data-tm-layout="row" data-tm-gap="sm">
+                <span data-sn-text="m.types.removedOnes({ labels: ct.removedFields(form).map((f) => f.label).join(', ') })"></span>
+                <button type="button" data-tm-variant="link" data-sn-on-click="form = ct.withRemovedBack(form)" data-sn-text="m.types.putBack()"></button>
+              </div>
+            </template>
+          </div>
+          <template data-sn-if="form.pageTypes.length">
+            <small data-tm-muted data-sn-text="m.types.pageTypes({ names: form.pageTypes.join(', ') })"></small>
+          </template>
+        </section>
+
+        <template data-sn-if="form.editable">
+          <section data-tm-layout="stack" data-tm-gap="sm" aria-labelledby="cms-type-settings">
+            <h2 id="cms-type-settings" data-sn-text="m.settings()"></h2>
+            <div data-tm-layout="stack" data-tm-gap="xs">
+              <label><input type="checkbox" aria-describedby="cms-type-public" data-sn-attr="{ checked: form.public }" data-sn-on-change="form.public = $el.checked">
+                <template data-sn-text="m.types.websitesRead()"></template></label>
+              <small id="cms-type-public" data-tm-muted data-sn-text="m.types.websitesReadHelp()"></small>
+            </div>
+            <template data-sn-if="cmsTypes?.locales.length || form.localized">
+              <div data-tm-layout="stack" data-tm-gap="xs">
+                <label><input type="checkbox" aria-describedby="cms-type-localized" data-sn-attr="{ checked: form.localized, disabled: form.wasLocalized }" data-sn-on-change="form.localized = $el.checked">
+                  <template data-sn-text="m.types.perLanguage()"></template></label>
+                <small id="cms-type-localized" data-tm-muted data-sn-text="m.types.perLanguageHelp()"></small>
+              </div>
+            </template>
+          </section>
+        </template>
+
+        <template data-sn-if="name == null">
+          <details>
+            <summary data-sn-text="m.types.apiNameLabel()"></summary>
+            <label><span data-tm-sr-only data-sn-text="m.types.apiNameLabel()"></span>
+              <input maxlength="63" autocomplete="off" autocapitalize="off" spellcheck="false" data-sn-attr="{ value: form.name }"
+                     data-sn-on-input="form.name = $el.value.trim(); form.auto = false">
+            </label>
+          </details>
+        </template>
+
+        <template data-sn-if="form.was != null && form.public">
+          <details>
+            <summary data-sn-text="m.types.forDevelopers()"></summary>
+            <div data-tm-layout="stack" data-tm-gap="md">
+              <div data-tm-layout="stack" data-tm-gap="xs">
+                <span data-sn-text="m.types.readItAt()"></span>
+                <pre><code data-sn-text="ct.readAt(form)"></code></pre>
+              </div>
+              <div data-tm-layout="stack" data-tm-gap="xs">
+                <span data-sn-text="m.types.getTheTypes()"></span>
+                <pre><code data-sn-text="ct.specLine()"></code></pre>
+                <small data-tm-muted data-sn-text="m.types.specHelp()"></small>
+              </div>
+            </div>
+          </details>
+        </template>
+
+        <template data-sn-if="form.was != null && form.editable">
+          <div data-tm-layout="stack" data-tm-gap="md">
+            <div data-tm-layout="stack" data-tm-gap="xs">
+              <a data-sn-href="/__hazel__/admin/api/models/{form.was}/file" download role="button" data-tm-variant="secondary" data-tm-icon="download" data-tm-self="start" data-sn-text="m.types.download()"></a>
+              <small data-tm-muted data-sn-text="m.types.downloadHelp()"></small>
+            </div>
+            <div data-tm-layout="stack" data-tm-gap="xs">
+              <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-self="start" data-sn-attr="{ disabled: form.entries !== 0 }"
+                      data-sn-confirm="m.types.deleteAsk({ label: form.savedLabel })"
+                      data-sn-delete="/admin/api/models/{form.was}"
+                      data-sn-then="form = ct.settledForm(form); refresh(cmsModels); navigate('/__hazel__/admin/types')"
+                      data-sn-catch="error = cms.saidError($error)"><span data-sn-text="m.types.deleteType()"></span></button>
+              <template data-sn-if="form.entries !== 0"><small data-tm-muted data-sn-text="m.types.deleteHelp()"></small></template>
+            </div>
+          </div>
+        </template>
+
+        <template data-sn-if="form.editable">
+          <div data-tm-layout="stack" data-tm-gap="sm" data-tm-sticky="bottom" data-tm-pad="sm">
+            <div role="alert">
+              <template data-sn-if="error">
+                <div data-tm-callout data-tm-tone="danger" data-tm-layout="row" data-tm-gap="sm">
+                  <span data-tm-grow data-sn-text="error"></span>
+                  <template data-sn-if="name != null">
+                    <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-sn-on-click="form = ct.noTypeForm(); error = ''; refresh(cmsTypes)" data-sn-text="m.types.startAgain()"></button>
+                  </template>
+                </div>
+              </template>
+            </div>
+            <div data-tm-layout="row" data-tm-gap="sm">
+              <template data-sn-if="name == null">
+                <button type="button" data-sn-call="cmsApi.createType(form, cmsTypes?.items ?? [])"
+                        data-sn-then="form = $result; refresh(cmsModels); navigate('/__hazel__/admin/types/' + $result.name + '?ready=1')"
+                        data-sn-catch="error = ct.saidRefusal($error)" data-sn-text="m.types.create()"></button>
+              </template>
+              <template data-sn-else>
+                <button type="button" data-sn-attr="{ disabled: !ct.isChanged(form) }" data-sn-call="cmsApi.reviewType(form)"
+                        data-sn-then="review = $result; error = ''; openDialog('cms-type-review')"
+                        data-sn-catch="error = ct.saidRefusal($error)" data-sn-text="m.types.review()"></button>
+              </template>
+              <span data-tm-muted data-sn-text="name == null ? m.types.createNote() : ct.isChanged(form) ? m.types.notSavedYet() : m.types.nothingChanged()"></span>
+            </div>
+          </div>
+        </template>
+      </div>
+    </template>
+
+    <dialog id="cms-type-kinds" aria-labelledby="cms-type-kinds-title" closedby="any">
+      <header>
+        <h2 id="cms-type-kinds-title" data-sn-text="m.types.whatGoesIn()"></h2>
+        <button type="button" commandfor="cms-type-kinds" command="close" data-sn-attr="{ 'aria-label': m.close() }"></button>
+      </header>
+      <div data-tm-layout="grid" data-tm-gap="xs" data-tm-align="start" style="--tm-min: 13rem">
+        <template data-sn-for="k in ct.KINDS" data-sn-key="k.kind">
+          <button type="button" data-tm-variant="item" data-sn-on-click="closeDialog('cms-type-kinds'); field = ct.newField(k.kind); openDialog('cms-type-field')">
+            <span><strong data-sn-text="k.label"></strong><br><small data-tm-muted data-sn-text="k.help"></small></span>
+          </button>
+        </template>
+      </div>
+    </dialog>
+
+    <dialog id="cms-type-field" aria-labelledby="cms-type-field-title" data-sn-on-close="field = null" data-sn-let="{ there: form.fields.some((f) => f.key == field?.key) }">
+      <header>
+        <h2 id="cms-type-field-title" data-sn-text="there ? m.types.fieldOf() : m.types.newField()"></h2>
+        <button type="button" commandfor="cms-type-field" command="close" data-sn-attr="{ 'aria-label': m.close() }"></button>
+      </header>
+      <template data-sn-if="field">
+        <cms-type-field data-sn-with="{ form, field, types: cmsTypes?.items ?? [] }"
+                        data-sn-on-edit="field = $event.detail"
+                        data-sn-on-done="form = ct.withField(form, $event.detail); closeDialog('cms-type-field')"></cms-type-field>
+      </template>
+      <footer>
+        <template data-sn-if="there && field && ct.canBeRequired(field)">
+          <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
+                  data-sn-on-click="form = ct.withoutField(form, field?.key); closeDialog('cms-type-field')"><span data-sn-text="m.types.removeField()"></span></button>
+        </template>
+        <button type="button" data-tm-variant="secondary" commandfor="cms-type-field" command="close" data-sn-text="m.cancel()"></button>
+        <button form="cms-type-field-form" data-sn-text="there ? m.done() : m.types.addField()"></button>
+      </footer>
+    </dialog>
+
+    <dialog id="cms-type-review" aria-labelledby="cms-type-review-title" data-sn-on-close="review.saved && refresh(cmsModels)">
+      <header>
+        <h2 id="cms-type-review-title" data-sn-text="m.types.reviewTitle({ label: form.savedLabel })"></h2>
+        <button type="button" commandfor="cms-type-review" command="close" data-sn-attr="{ 'aria-label': m.close() }"></button>
+      </header>
+      <form id="cms-type-save" data-tm-layout="stack" data-tm-gap="md" data-sn-call="cmsApi.saveType(form, review)"
+            data-sn-then="review = $result; form = ct.savedForm(form, $result); $result.saved && closeDialog('cms-type-review'); refresh(cmsTypes)"
+            data-sn-catch="error = ct.saidRefusal($error); closeDialog('cms-type-review')">
+        <ul>
+          <template data-sn-for="l in review.lines"><li data-sn-text="l"></li></template>
+        </ul>
+        <template data-sn-for="l in review.losses">
+          <div data-tm-callout data-tm-tone="warning"><strong data-sn-text="l"></strong><template data-sn-text="m.types.lossHelp()"></template></div>
+        </template>
+        <div role="alert">
+          <template data-sn-for="s in review.stops">
+            <div data-tm-callout data-tm-tone="danger" data-sn-text="s"></div>
+          </template>
+        </div>
+        <template data-sn-for="a in review.asks" data-sn-key="a.name">
+          <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="sm" data-sn-on-edit="review = ct.answered(review, a.name, $event.detail)">
+            <span><strong data-sn-text="a.head"></strong><br><template data-sn-text="m.types.askHelp()"></template></span>
+            <sn-component use="{ text: 'cms-field-text', textarea: 'cms-field-textarea', number: 'cms-field-number', toggle: 'cms-field-toggle', date: 'cms-field-date', datetime: 'cms-field-datetime', select: 'cms-field-select', tags: 'cms-field-tags', json: 'cms-field-json' }[a.field.widget]" data-sn-with="{ field: a.field, value: a.value, error: a.error || null }"></sn-component>
+          </div>
+        </template>
+        <template data-sn-if="review.sites"><p data-tm-muted data-sn-text="review.sites"></p></template>
+      </form>
+      <footer>
+        <button type="button" data-tm-variant="secondary" commandfor="cms-type-review" command="close" data-sn-text="m.types.keepEditing()"></button>
+        <button form="cms-type-save" data-sn-attr="{ disabled: !ct.allFilled(review) }" data-sn-text="m.types.saveChanges()"></button>
+      </footer>
+    </dialog>
+  </div>
+</template>

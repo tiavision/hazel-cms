@@ -471,17 +471,23 @@ impl CmsBuilder {
         store.migrate().await?;
         // Content types created through the admin API come from the database, beside the files.
         let mut stored = std::collections::HashMap::new();
+        let mut taken_over = Vec::new();
         let mut list = fixed;
         for m in store.list_models().await? {
-            if list.iter().any(|f| f.name == m.name) {
-                return Err(Error::Config(format!(
-                    "content type `{}` is defined in a model file and was also created in the admin; \
-                     remove the file, or delete the content type in the admin",
-                    m.name
-                )));
-            }
             let model = hazel_cms_core::Model::from_definition(&m.name, m.definition.clone())
                 .map_err(|e| Error::Config(format!("content type `{}` stored in the database: {e}", m.name)))?;
+            if let Some(file) = list.iter().find(|f| f.name == m.name) {
+                if file.schema != model.schema {
+                    return Err(Error::Config(format!(
+                        "content type `{}` is defined in a model file and, differently, in the admin. To keep it in \
+                         the file, start without the file, download it in the admin (Content types) and put that one \
+                         into the models directory; to keep it in the admin, remove the file",
+                        m.name
+                    )));
+                }
+                taken_over.push(m.name);
+                continue;
+            }
             list.push(model);
             stored.insert(m.name, m.definition);
         }
@@ -489,6 +495,10 @@ impl CmsBuilder {
             tracing::warn!("no content types yet: add model files, or create content types in the admin");
         }
         let models = Models::new(list)?;
+        for name in taken_over {
+            store.release_model(&name).await?;
+            tracing::info!(model = %name, "the content type is defined in its model file from now on");
+        }
         report_invalid_entries(store.as_ref(), &models).await?;
         // `subscribe()` receivers get every event after this point, even when run() starts later.
         let events_from = store.event_bounds().await?.map_or(0, |(_, max)| max);

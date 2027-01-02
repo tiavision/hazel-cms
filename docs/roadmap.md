@@ -358,6 +358,8 @@ Safe type changes (whole number to number, short to long text) need no data step
 before. Left for later: changing relation, media, Markdown and search settings of a field in use,
 and removing a page type or a whole type that has entries.
 
-**Step 3** (needs approval): a "Content types" page in the admin: a plain form with field kinds
-in everyday words, showing the dry run before saving. A live event when the models change, so
-an open admin reloads its forms.
+**Step 3, built**: a "Content types" page in the admin: a form with field kinds in everyday
+words, and a review before saving that says what a change does to the entries there are and asks
+for values where they need some. Open admins take in changed types at once, webhooks hear of them (`model`),
+and a downloaded model file takes a type over at the next start. Content blocks and page types
+stay with the API and the files. Left for later: editing those two on the page.

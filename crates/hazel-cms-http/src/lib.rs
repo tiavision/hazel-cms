@@ -193,6 +193,7 @@ pub fn router(state: AppState) -> Router {
                 .put(content_types::put_model)
                 .delete(content_types::delete_model),
         )
+        .route("/admin/api/models/{name}/file", get(content_types::model_file))
         .merge(collection_routes().layer(for_space.clone()))
         .route("/admin/api/spaces", get(spaces::list_spaces).post(spaces::create_space))
         .route(

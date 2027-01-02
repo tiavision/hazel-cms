@@ -5,14 +5,31 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
+The first start adds one migration (the event log takes changed content types); the config and the model files need no change.
+
+- **A webhook without any op ticked hears every op, so it now hears changed content types, too** (`"op": "model"`, with an empty `id`).
+  Other webhooks there are do not; tick "Content type" to let a site rebuild when a type changes.
+
 For Rust hosts:
 
+- `Cms::subscribe` also sends events with the op `model`: a content type was changed, `collection` is its name, and the entry's id is empty.
+- `Store::put_model`, `Store::delete_model` and `ModelMigration` take whether the public API serves the model, for the event. `Store` has the
+  new methods `release_model` and `count_entries`, and `FieldError` has the new field `entries`.
 - `SortKey::Field` has the new field `by`: whether the values are in order as text, as they are, or as points in time.
 - `Store` has the new method `index_fields`. A store of your own need not implement it.
 - `Store::delete_live_draft` answers `NotFound` when the row does not hold that language (any more), as `put_live_draft` does.
 
 ### New and fixed
 
+- **Content types can be created and changed in the admin**, under Admin, Content types: a name, fields in everyday kinds, and their order.
+  Before a change is saved, a review says what it does to the entries there are, and asks for values where a field becomes required. Forms, the
+  API and both specs follow at once. [More](https://github.com/tiavision/hazel-cms#content-types-in-the-admin-api).
+- **A content type can move into a model file.** "Download as model file" (or `GET /admin/api/models/{name}/file`) gives the file; in the models
+  directory it takes the type over at the next start, with all entries. Before, a file with the name of a stored type always stopped the start; now
+  only one that says something else does.
+- **Changed content types reach open admins and webhooks.** An open form takes in the new fields, and a webhook can hear `model`, which new webhooks do.
+- For programs that change content types: `details` beside the sentences, `code` and `entries` in errors, `If-None-Match: *` and `If-Match`, and
+  `?counts=true`. A type without entries can change everything but its kind, `personal` and turning `localized` off.
 - **An upload can have sizes of an image made ahead.** `POST /admin/api/media?prepare=480,1440x810` makes them in the background, so that
   the first visitor of a page with new images does not wait for them. [More](https://github.com/tiavision/hazel-cms#image-sizes).
 - A size of an image that was deleted while the size was being made no longer stays in the media storage.

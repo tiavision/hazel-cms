@@ -28,7 +28,7 @@ pub use blobs::{S3BlobStore, S3Config};
 pub use sqlite::{MIGRATIONS_TABLE, SqliteStore};
 pub use types::*;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use async_trait::async_trait;
 use hazel_cms_core::Entry;
@@ -503,12 +503,20 @@ pub trait Store: Send + Sync + 'static {
     /// Every stored model, by name.
     async fn list_models(&self) -> Result<Vec<StoredModel>>;
     /// Creates a model or replaces its definition; `created_*` of an existing one are kept.
-    async fn put_model(&self, model: StoredModel) -> Result<StoredModel>;
+    /// Logs an event of the op `model`; `public` says whether the public API served or serves it.
+    async fn put_model(&self, model: StoredModel, public: bool) -> Result<StoredModel>;
     /// Saves a model's new definition and rewrites its entries, their published copies, their
     /// revisions and what they derive, all or nothing. Revision numbers and dates stay.
     async fn migrate_model(&self, migration: ModelMigration) -> Result<MigrationReport>;
-    /// [`StoreError::NotFound`] when there is no such stored model.
-    async fn delete_model(&self, name: &str) -> Result<()>;
+    /// [`StoreError::NotFound`] when there is no such stored model. Logs an event as
+    /// [`Store::put_model`] does.
+    async fn delete_model(&self, name: &str, by: &str, public: bool) -> Result<()>;
+    /// Drops a model's stored definition because a model file has the same one now. Its entries
+    /// stay, and nothing is logged.
+    async fn release_model(&self, name: &str) -> Result<()>;
+    /// How many entries each of these collections has, and how many are in the trash. An entry in
+    /// several languages counts once.
+    async fn count_entries(&self, collections: &[&str]) -> Result<HashMap<String, EntryCount>>;
 }
 
 pub(crate) fn json_object(text: &str) -> Result<Map<String, Value>> {

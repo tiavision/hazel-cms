@@ -29,6 +29,8 @@
       <sn-event name="reset" resource="cmsEntry" op="refresh"></sn-event>
       <sn-event name="content" type="{ id: string }" resource="cmsSingle" op="refresh" when="$event.id == form.entry?.id && !cms.isSaving()"></sn-event>
       <sn-event name="reset" resource="cmsSingle" op="refresh"></sn-event>
+      <sn-event name="models" resource="cmsModels" op="refresh"></sn-event>
+      <sn-event name="models" resource="cmsModel" op="refresh"></sn-event>
     </sn-sync>
     <cms-unsaved data-sn-on-leave="(cms.losesEdits(form) || cms.isUploading()) && $event.preventDefault()"></cms-unsaved>
     <template data-sn-if="cms.liveUrl(cmsModel, form, $url.space) && cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">
