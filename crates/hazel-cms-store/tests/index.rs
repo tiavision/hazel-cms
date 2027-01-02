@@ -83,6 +83,7 @@ async fn found(store: &SqliteStore, collections: &[&str], state: &'static str, e
             }],
             state,
             locale: Some(String::new()),
+            fallback: None,
             limit: 50,
             offset: 0,
         })

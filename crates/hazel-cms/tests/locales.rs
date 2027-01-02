@@ -1006,3 +1006,93 @@ async fn entries_that_get_a_language_while_the_cms_runs_are_indexed_by_its_rules
     assert_eq!(found(&app, "city", "en").await, ["Lear"]);
     assert_eq!(found(&app, "Kartoffeln", "en").await, [""; 0]);
 }
+
+#[tokio::test]
+async fn search_finds_entries_that_are_not_translated() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = searching(dir.path(), "english, german", false).await;
+    let make = async |title: &str, body: &str| {
+        let id = create(&app, title, None).await;
+        patch(&app, &id, "en", json!({ "body": body })).await;
+        publish(&app, &id, "en").await;
+        id
+    };
+    let translated = async |id: &str, title: &str, body: &str| {
+        translate(&app, id, "de").await;
+        patch(&app, id, "de", json!({ "title": title, "body": body })).await;
+    };
+    make("Only English", "Three cities").await;
+    let both = make("Both", "Many cities").await;
+    translated(&both, "Beide", "Viele Kartoffeln").await;
+    publish(&app, &both, "de").await;
+    let draft = make("Half", "Old cities").await;
+    translated(&draft, "Halb", "Alte Kartoffeln").await;
+
+    let search = async |api: &str, query: &str| {
+        let r = get(&app, &format!("{api}/search?{query}")).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let items = r.body["items"].as_array().unwrap();
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        let mut all: Vec<(String, String)> = items.iter().map(|i| (text(&i["title"]), text(&i["locale"]))).collect();
+        all.sort();
+        (all, r.body)
+    };
+    let hits = |all: &[(&str, &str)]| -> Vec<(String, String)> {
+        all.iter().map(|(t, l)| (t.to_string(), l.to_string())).collect()
+    };
+    let public = "/api/v1";
+    assert_eq!(search(public, "q=city&locale=de").await.0, hits(&[]));
+    assert_eq!(search(public, "q=city&locale=de&fallback=false").await.0, hits(&[]));
+    // By the rules of the language they are in. One that is published in German is not found by its English text, one
+    // whose German version is a draft is, and leads to its English address.
+    let (found, body) = search(public, "q=city&locale=de&fallback=true").await;
+    assert_eq!(found, hits(&[("Half", "en"), ("Only English", "en")]));
+    let paths: Vec<&Value> = body["items"].as_array().unwrap().iter().map(|i| &i["path"]).collect();
+    assert!(paths.contains(&&json!("half")), "{body}");
+    assert!(
+        body["items"][0]["snippet"]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["hit"] == true && p["text"] == "cities"),
+        "{body}"
+    );
+    assert_eq!(
+        search(public, "q=Kartoffel&locale=de&fallback=true").await.0,
+        hits(&[("Beide", "de")])
+    );
+    assert_eq!(
+        search(public, "q=city&fallback=true").await.0,
+        hits(&[("Both", "en"), ("Half", "en"), ("Only English", "en")]),
+        "nothing twice in the default language"
+    );
+    // Among drafts, a version that is not published counts.
+    assert_eq!(
+        search("/admin/api", "q=city&locale=de&fallback=true").await.0,
+        hits(&[("Only English", "en")])
+    );
+
+    // Page by page, and with both languages on them.
+    let german = create(&app, "Filler", None).await;
+    translated(&german, "Beide zwei", "Noch eine city").await;
+    publish(&app, &german, "de").await;
+    let mut seen = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let (page, body) = search(public, &format!("q=city&locale=de&fallback=true&limit=1{cursor}")).await;
+        assert_eq!(page.len(), 1, "{body}");
+        seen.extend(page);
+        match body["next"].as_str() {
+            Some(n) => cursor = format!("&cursor={n}"),
+            None => break,
+        }
+    }
+    seen.sort();
+    assert_eq!(
+        seen,
+        hits(&[("Beide zwei", "de"), ("Half", "en"), ("Only English", "en")])
+    );
+
+    let r = get(&app, "/api/v1/search?q=city&fallback=yes").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}

@@ -1360,11 +1360,18 @@ pub fn public_spec(models: &Models, server: &str, auth: &AuthConfig, locales: &[
         paths["/api/v1/search"]["get"]["parameters"]
             .as_array_mut()
             .expect("parameters")
-            .push(json!({
-                "name": "locale", "in": "query",
-                "description": "The language to search in localized collections; the default language when left out.",
-                "schema": { "type": "string", "enum": locales },
-            }));
+            .extend([
+                json!({
+                    "name": "locale", "in": "query",
+                    "description": "The language to search in localized collections; the default language when left out.",
+                    "schema": { "type": "string", "enum": locales },
+                }),
+                json!({
+                    "name": "fallback", "in": "query",
+                    "description": "`true` also finds entries that are not published in the requested language, in the default one.",
+                    "schema": { "type": "string", "enum": ["true", "false"] },
+                }),
+            ]);
     }
     localize(&mut paths, &mut schemas, models, locales, false);
     md_schemas(&mut schemas);

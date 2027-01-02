@@ -2322,6 +2322,15 @@
             }
           },
           {
+            "name": "fallback",
+            "in": "query",
+            "description": "`true` also finds entries that have no version in `locale`, in the default language.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "published",
             "in": "query",
             "description": "`true` searches what is published instead of the drafts, as for a site. Always so for who only reads in a shared space.",
@@ -6486,6 +6495,13 @@
           },
           "collection": {
             "type": "string"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language it is in. Left out where the model has none."
           },
           "title": {
             "type": "string"

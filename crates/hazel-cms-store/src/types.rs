@@ -990,9 +990,20 @@ pub struct SearchQuery {
     pub state: &'static str,
     /// Only variants in this language (and entries of models that are not localized).
     pub locale: Option<String>,
+    /// Also entries that `locale` is missing for, in another language.
+    pub fallback: Option<SearchFallback>,
     pub limit: u32,
     /// Skip this many results (the cursor).
     pub offset: u32,
+}
+
+/// Where to look for the entries that have no version in the language of a [`SearchQuery`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchFallback {
+    /// The language they are looked up in instead.
+    pub locale: String,
+    /// What to look for there, in collections with languages only.
+    pub parts: Vec<SearchPart>,
 }
 
 /// The words to look for in some collections.

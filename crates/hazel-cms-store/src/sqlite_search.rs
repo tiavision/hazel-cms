@@ -152,36 +152,63 @@ fn part_expr(p: &SearchPart, state: &str) -> String {
     format!("scope_idx : ({}) AND {words}", scopes.join(" OR "))
 }
 
-pub(crate) async fn search(pool: &SqlitePool, q: &SearchQuery) -> Result<Vec<SearchHit>> {
+/// The hits of some parts, for a `WHERE` that goes on; nothing when there are no parts.
+fn push_hits(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, parts: &[SearchPart], state: &'static str) -> bool {
     let (wt, wl, wb) = hazel_cms_core::search::COLUMN_WEIGHTS;
-    let Some(expr) = q
-        .parts
+    let Some(expr) = parts
         .iter()
-        .map(|p| part_expr(p, q.state))
+        .map(|p| part_expr(p, state))
         .reduce(|a, b| format!("({a}) OR ({b})"))
     else {
-        return Ok(Vec::new());
+        return false;
     };
-    // The best hits first, then their texts: sorting would otherwise carry the text of every hit.
-    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(format!(
-        "WITH hits AS MATERIALIZED (SELECT d.id, d.entry_id, d.locale, d.collection, \
+    qb.push(format!(
+        "SELECT d.id, d.entry_id, d.locale, d.collection, \
            bm25(hazel_search, 0, 0, 0, 0, {wt}, {wl}, {wb}) AS rank \
            FROM hazel_search CROSS JOIN hazel_search_docs d ON d.id = hazel_search.rowid WHERE hazel_search MATCH "
     ));
     qb.push_bind(expr);
-    qb.push(" AND d.state = ").push_bind(q.state);
-    if let Some(l) = &q.locale {
-        qb.push(" AND d.locale IN ('', ").push_bind(l.clone()).push(")");
-    }
-    if q.parts.iter().all(|p| !p.collections.is_empty()) {
+    qb.push(" AND d.state = ").push_bind(state);
+    if parts.iter().all(|p| !p.collections.is_empty()) {
         qb.push(" AND d.collection IN (");
         let mut sep = qb.separated(", ");
-        for c in q.parts.iter().flat_map(|p| &p.collections) {
+        for c in parts.iter().flat_map(|p| &p.collections) {
             sep.push_bind(c.clone());
         }
         qb.push(")");
     }
-    qb.push(" ORDER BY rank, d.entry_id LIMIT ")
+    true
+}
+
+pub(crate) async fn search(pool: &SqlitePool, q: &SearchQuery) -> Result<Vec<SearchHit>> {
+    // The best hits first, then their texts: sorting would otherwise carry the text of every hit.
+    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new("WITH hits AS MATERIALIZED (");
+    let mut any = push_hits(&mut qb, &q.parts, q.state);
+    if any && let Some(l) = &q.locale {
+        qb.push(" AND d.locale IN ('', ").push_bind(l.clone()).push(")");
+    }
+    // Looked up apart, since the words can have other stems there. The ranks are those of one index.
+    if let (Some(l), Some(f)) = (&q.locale, &q.fallback)
+        && f.locale != *l
+        && !f.parts.is_empty()
+    {
+        if any {
+            qb.push(" UNION ALL ");
+        }
+        any = push_hits(&mut qb, &f.parts, q.state);
+        qb.push(" AND d.locale = ").push_bind(f.locale.clone());
+        qb.push(" AND NOT EXISTS (SELECT 1 FROM hazel_entries o WHERE o.entry_id = d.entry_id AND o.locale = ");
+        qb.push_bind(l.clone());
+        qb.push(if q.state == "published" {
+            " AND o.published IS NOT NULL)"
+        } else {
+            ")"
+        });
+    }
+    if !any {
+        return Ok(Vec::new());
+    }
+    qb.push(" ORDER BY rank, entry_id LIMIT ")
         .push_bind(i64::from(q.limit))
         .push(" OFFSET ")
         .push_bind(i64::from(q.offset));
