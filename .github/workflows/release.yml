@@ -13,7 +13,7 @@ name: Release
 # "Re-run failed jobs": crates that are published already are skipped.
 #
 # No stored token: crates.io and npm trust this workflow through GitHub's OIDC token (trusted publishing), set up once
-# per crate and for the npm package, for the environment `release`. README, "Releasing".
+# per crate and for the npm package, for the environment `release`. docs/development.md, "Releasing".
 on:
   workflow_dispatch:
     inputs:
@@ -145,7 +145,7 @@ jobs:
           cp target/${{ matrix.target }}/release/hazel-cms LICENSE README.md CHANGELOG.md hazel-cms.example.toml "pkg/$name/"
           cp dist/${{ matrix.arch }}/licenses/THIRD-PARTY-NOTICES.txt "pkg/$name/"
           cp -r models "pkg/$name/"
-          cp docs/deploy.md "pkg/$name/docs/"
+          cp docs/*.md "pkg/$name/docs/"
           tar -C pkg -czf "pkg/$name.tar.gz" "$name"
           (cd pkg && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
       - name: The binary is static and runs
@@ -241,7 +241,7 @@ jobs:
         run: |
           package=@tiavision/hazel-cms-live
           if ! npm view "$package" name >/dev/null 2>&1; then
-            echo "::warning::$package is not on npm yet: publish it by hand once (README, Releasing)"
+            echo "::warning::$package is not on npm yet: publish it by hand once (docs/development.md, Releasing)"
           elif [ -n "$(npm view "$package@$VERSION" version 2>/dev/null)" ]; then
             echo "$package $VERSION is published already"
           else

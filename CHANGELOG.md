@@ -30,19 +30,19 @@ For Rust hosts:
 ### New and fixed
 
 - **Comments on entries and their fields**, in threads that can be resolved, in the admin and the admin API. They are never public.
-  [More](https://github.com/tiavision/hazel-cms#comments).
+  [More](https://github.com/tiavision/hazel-cms/blob/main/docs/editing.md#comments).
 - **Comments on a passage**: select words in a text and comment on them. They are highlighted, and the highlight follows them while the text is
-  edited. [More](https://github.com/tiavision/hazel-cms#comments-on-a-passage).
+  edited. [More](https://github.com/tiavision/hazel-cms/blob/main/docs/editing.md#comments-on-a-passage).
 - **Mentions and notifications**: `@` in a comment mentions someone who can read it, and a list in the admin shows mentions, answers and comments on
   one's own entries. Webhooks can hear of new comments with the new op `comment`, when they name it.
-  [More](https://github.com/tiavision/hazel-cms#mentions-and-notifications).
+  [More](https://github.com/tiavision/hazel-cms/blob/main/docs/editing.md#mentions-and-notifications).
 - A search no longer fails when it finds a single word of more than about 160 characters, such as a long address or encoded data.
 - **A starter for websites with sinter**: [examples/starter](https://github.com/tiavision/hazel-cms/tree/main/examples/starter) is a small
   site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a
   content type clicked together in the admin to a page that is checked against its fields.
 - **Sign in on your own computer without a provider**: with `local_sign_in = true` under `[cms.auth]`, the sign-in page has a button "This
   computer" that signs you in as an admin. It is off by default, hazel-cms starts with it only if `public_url` is at `localhost`, and it
-  works only for requests sent there. [More](https://github.com/tiavision/hazel-cms#on-your-own-computer).
+  works only for requests sent there. [More](https://github.com/tiavision/hazel-cms/blob/main/docs/auth.md#on-your-own-computer).
 - **Saving and publishing are faster**: about a quarter less time for a page that is saved and published in one request, and a sixth less for a
   page saved first and then published. Markdown is read once instead of twice, and a save takes half as many trips to the database.
   What is stored stays the same.
