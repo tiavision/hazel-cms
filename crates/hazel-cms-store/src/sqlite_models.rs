@@ -1,8 +1,10 @@
 //! Content types stored in SQLite (created through the admin API).
 
+use std::collections::HashMap;
+
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::types::StoredModel;
+use crate::types::{EntryCount, StoredModel};
 use crate::{Result, StoreError};
 
 #[derive(sqlx::FromRow)]
@@ -66,13 +68,47 @@ pub(crate) async fn put(conn: &mut SqliteConnection, m: StoredModel) -> Result<S
     .try_into()
 }
 
-pub(crate) async fn delete(pool: &SqlitePool, name: &str) -> Result<()> {
+pub(crate) async fn delete(conn: &mut SqliteConnection, name: &str) -> Result<()> {
     let r = sqlx::query("DELETE FROM hazel_models WHERE name = ?")
         .bind(name)
-        .execute(pool)
+        .execute(conn)
         .await?;
     if r.rows_affected() == 0 {
         return Err(StoreError::NotFound);
     }
     Ok(())
+}
+
+/// Logs that the content type `name` was created, changed or deleted; returns the event's `seq`.
+pub(crate) async fn log(conn: &mut SqliteConnection, name: &str, by: &str, at: &str, public: bool) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO hazel_events (at, op, collection, entry_id, by, public) VALUES (?, 'model', ?, '', ?, ?) RETURNING seq",
+    )
+    .bind(at)
+    .bind(name)
+    .bind(by)
+    .bind(public)
+    .fetch_one(conn)
+    .await?)
+}
+
+pub(crate) async fn count(pool: &SqlitePool, collections: &[&str]) -> Result<HashMap<String, EntryCount>> {
+    let mut out = HashMap::new();
+    for c in collections {
+        let (entries, trashed): (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(DISTINCT entry_id) FROM hazel_entries WHERE collection = ?1), \
+                    (SELECT COUNT(DISTINCT entry_id) FROM hazel_trash WHERE collection = ?1)",
+        )
+        .bind(c)
+        .fetch_one(pool)
+        .await?;
+        out.insert(
+            (*c).to_owned(),
+            EntryCount {
+                entries: entries.unsigned_abs(),
+                trashed: trashed.unsigned_abs(),
+            },
+        );
+    }
+    Ok(out)
 }

@@ -479,7 +479,7 @@
           "Events"
         ],
         "summary": "Changes to content, drafts included, as server-sent events.",
-        "description": "Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made\neach change, for the collections the caller may read.",
+        "description": "Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made\neach change, for the collections the caller may read. When a content type was created, changed\nor deleted, it sends an event named `models` (`{\"seq\", \"at\"}`) and ends: read\n`/admin/api/models` again, and reconnect.",
         "operationId": "streamEvents",
         "parameters": [
           {
@@ -525,7 +525,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A stream of `content`, `heartbeat` and `reset` events",
+            "description": "A stream of `content`, `models`, `heartbeat` and `reset` events",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -1850,6 +1850,17 @@
         ],
         "summary": "All models the caller may read.",
         "operationId": "listModels",
+        "parameters": [
+          {
+            "name": "counts",
+            "in": "query",
+            "description": "Also say how many entries each model has.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Every model the caller may read",
@@ -1857,6 +1868,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -1900,6 +1921,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "counts",
+            "in": "query",
+            "description": "Also say how many entries each model has.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -1909,6 +1939,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ModelInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -1950,7 +1990,7 @@
           "Models"
         ],
         "summary": "Create or change a content type.",
-        "description": "The body is the model's definition, the same shape as a model file (`label`, `kind`,\n`title_field`, `slug_field`, `fields`, ...). Models from files cannot be changed here (409\n`defined_in_file`). `migrate` beside the definition says what happens to existing content:\n`{\"rename\": {\"venue\": \"place\"}, \"remove\": [\"seats\"], \"fill\": {\"price\": 0}}`. After that,\nevery entry (draft and published copy) must fit the new definition, or the change is refused,\nnaming the fields. For now a change must not touch\nwhat is built from stored content: a field's relation, media types, Markdown or search\nsettings, the kind, the title and slug fields, or the page type rules of a tree with\npages. Anything else is refused with 422.\n\n`localized` can be turned on: the entries there are become the default language's versions.\nMark fields that every language shares (`x-cms-localized: false`) in the same change; later,\na field can only stop being shared.",
+        "description": "The body is the model's definition, the same shape as a model file (`label`, `kind`,\n`title_field`, `slug_field`, `fields`, ...). Models from files cannot be changed here (409\n`defined_in_file`). `migrate` beside the definition says what happens to existing content:\n`{\"rename\": {\"venue\": \"place\"}, \"remove\": [\"seats\"], \"fill\": {\"price\": 0}}`. After that,\nevery entry (draft and published copy) must fit the new definition, or the change is refused,\nnaming the fields. For now a change must not touch\nwhat is built from stored content: a field's relation, media types, Markdown or search\nsettings, the title and slug fields, or the page type rules of a tree. While the type has no\nentries, and none in the trash, all of these can change. The kind never can. Anything else is\nrefused with 422.\n\n`If-None-Match: *` only creates (409 `exists`). `If-Match` with the `version` you read only\nchanges that one (409 `changed`).\n\n`localized` can be turned on: the entries there are become the default language's versions.\nMark fields that every language shares (`x-cms-localized: false`) in the same change; later,\na field can only stop being shared.",
         "operationId": "putModel",
         "parameters": [
           {
@@ -2035,7 +2075,7 @@
             }
           },
           "409": {
-            "description": "The model is defined in a file",
+            "description": "The model is defined in a file, exists already (`If-None-Match: *`), or is not the version of `If-Match` any more",
             "content": {
               "application/json": {
                 "schema": {
@@ -2059,7 +2099,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorBody"
+                  "$ref": "#/components/schemas/ModelRefused"
                 }
               }
             }
@@ -2120,6 +2160,79 @@
           },
           "409": {
             "description": "Defined in a file, has entries, or another type relates to it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/api/models/{name}/file": {
+      "get": {
+        "tags": [
+          "Models"
+        ],
+        "summary": "A stored content type as a model file (YAML), to keep in a models directory.",
+        "description": "Put into a models directory, the file takes the place of the stored type at the next start, as\nlong as the two say the same. Its entries stay.",
+        "operationId": "getModelFile",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Model name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The model file",
+            "content": {
+              "application/yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admins and keys with `manage:models` only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The model is defined in a file",
             "content": {
               "application/json": {
                 "schema": {
@@ -7092,6 +7205,15 @@
               "null"
             ],
             "description": "What is wrong, for a program that says it in its own words: the schema's keyword (`maxLength`), or a word\nsuch as `taken`. Not every error has one."
+          },
+          "entries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For a change to a content type: how many entries it concerns.",
+            "minimum": 0
           }
         }
       },
@@ -7669,6 +7791,7 @@
           "dry_run",
           "created",
           "changes",
+          "details",
           "entries",
           "model"
         ],
@@ -7688,6 +7811,13 @@
             },
             "description": "What changes, one sentence each. Empty when the definition is the same."
           },
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelChangeDetail"
+            },
+            "description": "The same changes in the same order, for a program that says them in its own words."
+          },
           "entries": {
             "type": "integer",
             "format": "int64",
@@ -7697,6 +7827,47 @@
           "model": {
             "$ref": "#/components/schemas/ModelInfo",
             "description": "The content type as it is (or would be) after the change."
+          }
+        }
+      },
+      "ModelChangeDetail": {
+        "type": "object",
+        "description": "One change of [`ModelChange::changes`].",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The content type: `created`, `label` (another label, `from` the old one), `public`, `not_public`, `shareable`,\n`not_shareable`, `localized`. A field: `field_added`, `field_label` (another label, `from` the old one),\n`field_renamed` (`name` is new, `from` the old one), `field_changed`, `field_required`, `field_optional`,\n`field_filled` (in `entries` entries), `field_removed` (with what `entries` entries hold in it). A page type:\n`type_added`, `type_removed`. Else `order` (only the order of the fields), `settings`, or `history_dropped`\n(`entries` older versions lose content of an earlier field)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The field or page type."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What people call the content type, the field or the page type."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -7787,6 +7958,22 @@
               "null"
             ],
             "description": "The definition of a stored model, the same shape as a model file; `null` for models from\nfiles."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Changes with the definition of a stored model: send it as `If-Match` to change the one you\nread. `null` for models from files."
+          },
+          "entries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "With `?counts=true`: how many entries the model has, each counted once however many\nlanguages it has. Left out for models kept in people's spaces.",
+            "minimum": 0
           }
         }
       },
@@ -7809,6 +7996,49 @@
               "type": "string"
             },
             "description": "The content languages, the default first; empty when none are configured."
+          }
+        }
+      },
+      "ModelRefused": {
+        "type": "object",
+        "description": "422: the definition is not valid, or the change is not possible with the content there is. `changes` and `details`\nare there when only the content stands in the way.",
+        "required": [
+          "code",
+          "message",
+          "errors"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Always `validation_failed`."
+          },
+          "message": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldErrorBody"
+            },
+            "description": "`code` is `no_value` when `entries` entries have nothing in a field that is required (`migrate.fill`),\n`holds_content` when they have something in a field that is gone (`migrate.remove`), `fixed` for what cannot\nchange, or a keyword of JSON Schema (`maxLength`) that what `entries` entries hold does not meet."
+          },
+          "changes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "details": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ModelChangeDetail"
+            }
           }
         }
       },
@@ -8411,7 +8641,7 @@
           },
           "drafts": {
             "type": "boolean",
-            "description": "Whether it also hears changes the public site does not see (drafts). When false, only\n`publish`, `unpublish` and the deletion of published entries reach it."
+            "description": "Whether it also hears changes the public site does not see (drafts). When false, only\n`publish`, `unpublish`, the deletion of published entries and changes to public content\ntypes reach it."
           },
           "active": {
             "type": "boolean",
@@ -8430,7 +8660,7 @@
       },
       "WebhookCreate": {
         "type": "object",
-        "description": "A new webhook. Left out: all collections, ops `publish`, `unpublish` and `delete`, no\ndrafts, active.",
+        "description": "A new webhook. Left out: all collections, ops `publish`, `unpublish`, `delete` and `model`, no\ndrafts, active.",
         "required": [
           "name",
           "url"
@@ -8513,14 +8743,15 @@
           },
           "op": {
             "type": "string",
-            "pattern": "^(create|update|move|publish|unpublish|delete)$"
+            "description": "`model` says that the content type `collection` itself was created, changed or deleted: what\nis read from it may look different, and both OpenAPI specs are new.",
+            "pattern": "^(create|update|move|publish|unpublish|delete|model)$"
           },
           "collection": {
             "type": "string"
           },
           "id": {
             "type": "string",
-            "description": "The entry's id."
+            "description": "The entry's id; empty for `model`."
           },
           "rev": {
             "type": [

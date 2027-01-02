@@ -10,6 +10,9 @@ pub struct FieldError {
     /// word such as `taken`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// For a change to a content type: how many entries it concerns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entries: Option<u64>,
 }
 
 impl FieldError {
@@ -18,11 +21,17 @@ impl FieldError {
             path: path.into(),
             message: message.into(),
             code: None,
+            entries: None,
         }
     }
 
     pub fn with_code(mut self, code: impl Into<String>) -> Self {
         self.code = Some(code.into());
+        self
+    }
+
+    pub fn with_entries(mut self, entries: u64) -> Self {
+        self.entries = Some(entries);
         self
     }
 }

@@ -53,6 +53,7 @@ struct PublicFixed;
         crate::content_types::put_model,
         crate::locales::put_locales,
         crate::content_types::delete_model,
+        crate::content_types::model_file,
         crate::admin_auth::me,
         crate::admin_auth::list_users,
         crate::admin_auth::update_user,

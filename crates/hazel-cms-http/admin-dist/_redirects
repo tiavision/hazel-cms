@@ -4,3 +4,4 @@
 /__hazel__/admin/s/:name  /__hazel__/admin/singleton  200
 /__hazel__/admin/spaces/:space  /__hazel__/admin/space  200
 /__hazel__/admin/trash/:collection  /__hazel__/admin/trash  200
+/__hazel__/admin/types/:type  /__hazel__/admin/type  200

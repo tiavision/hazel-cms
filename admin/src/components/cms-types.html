@@ -1,0 +1,48 @@
+<!-- The content types (admins only): what each is, how many fields and entries it has, and where it is changed. -->
+<template>
+  <div data-tm-layout="stack" data-tm-gap="lg">
+    <sn-resource name="cmsTypes" src="/admin/api/models?counts=true" type="CmsTypeList"></sn-resource>
+    <sn-sync src="/admin/api/events" heartbeat="30s">
+      <sn-event name="models" resource="cmsTypes" op="refresh"></sn-event>
+      <sn-event name="models" resource="cmsModels" op="refresh"></sn-event>
+      <sn-event name="reset" resource="cmsTypes" op="refresh"></sn-event>
+    </sn-sync>
+
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>
+      <h1 data-tm-grow data-sn-text="m.types.contentTypes()"></h1>
+      <a href="/__hazel__/admin/new-type" data-tm-icon="plus" role="button" data-sn-text="m.types.newType()"></a>
+    </div>
+    <p data-tm-muted data-sn-text="m.types.intro()"></p>
+
+    <div role="alert">
+      <template data-sn-if="cmsMe && cmsMe.role != 'admin'">
+        <div data-tm-callout data-tm-tone="warning" data-sn-text="m.types.adminsOnly()"></div>
+      </template>
+      <template data-sn-if="$meta.cmsTypes.error">
+        <div data-tm-callout data-tm-tone="danger" data-sn-text="cms.saidError($meta.cmsTypes.error)"></div>
+      </template>
+    </div>
+    <div data-tm-scroll>
+      <table>
+        <thead><tr><th scope="col" data-sn-text="m.name()"></th><th scope="col" data-sn-text="m.types.kind()"></th><th scope="col" data-tm-num data-sn-text="m.types.fields()"></th><th scope="col" data-tm-num data-sn-text="m.types.entriesHead()"></th><th scope="col" data-sn-text="m.types.changedIn()"></th></tr></thead>
+        <tbody>
+          <template data-sn-for="t in cmsTypes?.items ?? []" data-sn-key="t.name">
+            <tr>
+              <td><a data-sn-href="/__hazel__/admin/types/{t.name}" data-sn-text="t.label"></a></td>
+              <td data-sn-text="ct.shapeLabel(t.kind)"></td>
+              <td data-tm-num data-sn-text="ct.fieldCount(t)"></td>
+              <td data-tm-num data-sn-text="ct.typeCount(t)"></td>
+              <td data-sn-text="t.stored ? m.types.here() : m.types.modelFile()"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <div role="status">
+      <template data-sn-if="cmsTypes && !cmsTypes.items.length">
+        <p data-tm-muted data-sn-text="m.types.noneYet()"></p>
+      </template>
+    </div>
+  </div>
+</template>

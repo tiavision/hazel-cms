@@ -8,6 +8,7 @@
     <sn-sync src="/admin/api/events?space={$url.space || null}" heartbeat="30s">
       <sn-event name="content" resource="cmsChanges" op="refresh"></sn-event>
       <sn-event name="reset" resource="cmsChanges" op="refresh"></sn-event>
+      <sn-event name="models" resource="cmsModels" op="refresh"></sn-event>
     </sn-sync>
     <div data-tm-layout="row" data-tm-gap="sm">
       <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>

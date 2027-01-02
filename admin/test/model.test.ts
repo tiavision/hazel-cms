@@ -336,9 +336,9 @@ describe('media', () => {
 describe('webhooks', () => {
   test('a new webhook hears what a static site rebuilds on', () => {
     const f = cms.webhookForm(null);
-    expect(f.ops).toEqual(['publish', 'unpublish', 'delete']);
+    expect(f.ops).toEqual(['publish', 'unpublish', 'delete', 'model']);
     expect(f.collections).toEqual([]);
-    expect(cms.webhookBody(f)).toEqual({ name: '', url: '', collections: [], ops: ['publish', 'unpublish', 'delete'], drafts: false, active: true });
+    expect(cms.webhookBody(f)).toEqual({ name: '', url: '', collections: [], ops: ['publish', 'unpublish', 'delete', 'model'], drafts: false, active: true });
   });
 
   test('ticking keeps the listed order', () => {
@@ -730,4 +730,10 @@ test('files uploaded from a page go where the page is', () => {
   expect(cms.uploadSpace(pages, 'team')).toBe('');
   expect(cms.uploadSpace({ ...pages, personal: true }, null)).toBe('home');
   expect(cms.uploadSpace({ ...pages, personal: true }, 'team')).toBe('team');
+});
+
+test('a model that comes again leaves what is typed into a new entry', () => {
+  const typed = { ...cms.newForm('p1'), draft: { title: 'Secret plan' } };
+  expect(cms.typedNew(typed, pages)).toBe(typed);
+  expect(cms.typedNew(cms.newForm('p1'), pages)).toEqual(cms.newForm('p1', cms.newType(pages)));
 });

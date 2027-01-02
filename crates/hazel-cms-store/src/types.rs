@@ -490,9 +490,11 @@ pub struct ContentEvent {
     /// Increases with every change and never repeats: the SSE event id.
     pub seq: i64,
     pub at: String,
-    /// `create`, `update`, `move` (a tree page's path changed), `publish`, `unpublish`, `delete`.
+    /// `create`, `update`, `move` (a tree page's path changed), `publish`, `unpublish`, `delete`, or `model`: the
+    /// content type `collection` itself was created, changed or deleted.
     pub op: String,
     pub collection: String,
+    /// Empty for `model`.
     #[serde(rename = "id")]
     pub entry_id: String,
     /// The draft's revision, or for `publish` the published one.
@@ -735,7 +737,7 @@ pub struct Webhook {
     pub secret: String,
     /// Collections whose changes it hears; empty for all.
     pub collections: Vec<String>,
-    /// Ops it hears (`create`, `update`, `move`, `publish`, `unpublish`, `delete`); empty for all.
+    /// Ops it hears (`create`, `update`, `move`, `publish`, `unpublish`, `delete`, `model`); empty for all.
     pub ops: Vec<String>,
     /// Also changes the public site does not see (drafts). When false, only events with
     /// `public` set are delivered.
@@ -1112,6 +1114,13 @@ pub struct StoredModel {
     pub updated_at: String,
 }
 
+/// How much a collection holds (see [`crate::Store::count_entries`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EntryCount {
+    pub entries: u64,
+    pub trashed: u64,
+}
+
 /// A change to a stored model that rewrites the content it has, in one transaction (see
 /// [`crate::Store::migrate_model`]).
 #[derive(Clone)]
@@ -1123,6 +1132,8 @@ pub struct ModelMigration {
     pub revision: RewriteRevisionFn,
     /// `false` rolls everything back at the end: only the report is wanted.
     pub commit: bool,
+    /// Whether the public API served the model before or serves it now.
+    pub public: bool,
 }
 
 pub type RewriteEntryFn = std::sync::Arc<dyn Fn(&Entry) -> RewrittenEntry + Send + Sync>;

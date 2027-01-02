@@ -172,3 +172,30 @@ rt-visual textarea {
     padding-block-end: var(--rt-dock, 0px);
   }
 }
+/* A content type: the fields as rows in one box, and the choice of what it is as cards. */
+.cms-type {
+  max-inline-size: 48rem;
+}
+.cms-type ul:has(> li[data-al-key]) {
+  border: 1px solid color-mix(in oklab, currentColor 15%, transparent);
+  border-radius: var(--tm-radius);
+}
+.cms-type li[data-al-key] {
+  border-radius: 0;
+  padding: var(--tm-space-xs) var(--tm-space-sm);
+}
+.cms-type li[data-al-key] + li[data-al-key] {
+  border-block-start: 1px solid color-mix(in oklab, currentColor 10%, transparent);
+}
+.cms-type-field {
+  min-block-size: 2.5rem;
+}
+.cms-choice {
+  padding: var(--tm-space-sm);
+  border: 1px solid color-mix(in oklab, currentColor 20%, transparent);
+  border-radius: var(--tm-radius);
+}
+.cms-choice:has(:checked) {
+  border-color: var(--tm-accent);
+  background: color-mix(in oklab, var(--tm-accent) 6%, transparent);
+}

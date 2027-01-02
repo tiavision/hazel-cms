@@ -1,0 +1,83 @@
+<!-- The dialog of one field of a content type: its name, its help, and what it holds. Of a field that is there already and
+   has entries, what it holds stays as it is. Emits `edit` with the whole changed field, and `done` with it once
+   nothing is missing. The name has the focus: it isn't there yet when the dialog looks for what to focus. -->
+<template data-sn-props="{ form: CmsTypeForm; field: CmsTypeField; types: CmsTypeInfo[] }"
+        data-sn-emits="{ edit: CmsTypeField; done: CmsTypeField }">
+  <form id="cms-type-field-form" novalidate data-tm-layout="stack" data-tm-gap="md"
+        data-sn-state="{ problem: '' }" data-sn-let="{ settled: ct.isSettled(form, field) }"
+        data-sn-on-submit="$event.preventDefault(); problem = ct.fieldProblem(form, field); problem || emit('done', field)">
+    <p data-tm-muted data-sn-text="ct.kindLabel(field.kind)"></p>
+    <div role="alert">
+      <template data-sn-if="problem"><div data-tm-callout data-tm-tone="danger" data-sn-text="problem"></div></template>
+    </div>
+    <label><template data-sn-text="m.name()"></template>
+      <input required data-sn-ref="name" maxlength="100" autocomplete="off" data-sn-attr="{ value: field.label }" data-sn-on-input="problem = ''; emit('edit', ct.relabelled(form, field, $el.value))">
+    </label>
+    <div data-tm-layout="stack" data-tm-gap="xs">
+    <label><template data-sn-text="m.types.help()"></template>
+      <input maxlength="500" autocomplete="off" aria-describedby="cms-type-field-help" data-sn-attr="{ value: field.help }" data-sn-on-input="emit('edit', ct.fieldWith(field, { help: $el.value }))">
+    </label>
+    <small id="cms-type-field-help" data-tm-muted data-sn-text="m.types.helpHelp()"></small>
+    </div>
+    <template data-sn-if="field.kind == 'choice'">
+      <label><template data-sn-text="m.types.choicesLabel()"></template>
+        <textarea rows="5" data-sn-attr="{ value: field.choices }" data-sn-on-input="problem = ''; emit('edit', ct.fieldWith(field, { choices: $el.value }))"></textarea>
+      </label>
+    </template>
+    <template data-sn-if="field.kind == 'relation'">
+      <label><template data-sn-text="m.types.linksTo()"></template>
+        <select required data-sn-attr="{ disabled: settled }" data-sn-on-change="problem = ''; emit('edit', ct.fieldWith(field, { target: $el.value }))">
+          <option value="" data-sn-attr="{ selected: !field.target }" data-sn-text="m.types.chooseTarget()"></option>
+          <template data-sn-for="t in ct.targets(types, field.target)" data-sn-key="t.name">
+            <option data-sn-attr="{ value: t.name, selected: field.target == t.name }" data-sn-text="t.label"></option>
+          </template>
+        </select>
+      </label>
+    </template>
+    <fieldset data-tm-layout="stack" data-tm-gap="sm">
+      <legend data-tm-sr-only data-sn-text="m.settings()"></legend>
+      <template data-sn-if="ct.canBeRequired(field)">
+        <label><input type="checkbox" data-sn-attr="{ checked: field.required }" data-sn-on-change="emit('edit', ct.fieldWith(field, { required: $el.checked }))">
+          <template data-sn-text="m.types.mustFill()"></template></label>
+      </template>
+      <template data-sn-if="ct.canBeMany(field)">
+        <label><input type="checkbox" data-sn-attr="{ checked: field.many, disabled: settled }" data-sn-on-change="emit('edit', ct.fieldWith(field, { many: $el.checked }))">
+          <template data-sn-text="m.types.more()"></template></label>
+      </template>
+      <template data-sn-if="field.kind == 'media'">
+        <label><input type="checkbox" data-sn-attr="{ checked: field.pictures, disabled: settled }" data-sn-on-change="emit('edit', ct.fieldWith(field, { pictures: $el.checked }))">
+          <template data-sn-text="m.types.onlyPictures()"></template></label>
+      </template>
+      <template data-sn-if="ct.canBeFound(field)">
+        <label><input type="checkbox" data-sn-attr="{ checked: field.search, disabled: settled }" data-sn-on-change="emit('edit', ct.fieldWith(field, { search: $el.checked }))">
+          <template data-sn-text="m.types.foundBySearch()"></template></label>
+      </template>
+      <template data-sn-if="ct.canBeShared(form, field)">
+        <label><input type="checkbox" data-sn-attr="{ checked: field.shared, disabled: ct.sharedIsSettled(form, field) }" data-sn-on-change="emit('edit', ct.fieldWith(field, { shared: $el.checked }))">
+          <template data-sn-text="m.types.sameEverywhere()"></template></label>
+      </template>
+    </fieldset>
+    <template data-sn-if="field.kind == 'blocks' || field.kind == 'other'">
+      <small data-tm-muted data-sn-text="m.types.blocksNote()"></small>
+    </template>
+    <template data-sn-else data-sn-if="settled && (ct.canBeMany(field) || ct.canBeFound(field))">
+      <small data-tm-muted data-sn-text="m.types.settledNote()"></small>
+    </template>
+    <details>
+      <summary data-sn-text="m.types.apiNameLabel()"></summary>
+      <label><span data-tm-sr-only data-sn-text="m.types.apiNameLabel()"></span>
+        <input maxlength="63" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="cms-type-field-api" data-sn-attr="{ value: field.name }"
+               data-sn-on-input="problem = ''; emit('edit', ct.fieldWith(field, { name: $el.value.trim(), auto: false }))">
+      </label>
+      <small id="cms-type-field-api" data-tm-muted data-sn-text="m.types.apiNameHelp()"></small>
+    </details>
+  </form>
+</template>
+
+<script lang="ts">
+  import { CmsTypeFieldComponent } from './cms-type-field.html';
+
+  export class CmsTypeField extends CmsTypeFieldComponent {
+    connected() { requestAnimationFrame(() => this.refs.name?.focus()); }
+  }
+</script>
