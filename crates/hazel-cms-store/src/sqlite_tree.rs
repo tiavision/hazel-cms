@@ -97,8 +97,9 @@ fn select_nodes(source: Source, title_field: Option<&str>) -> Result<String> {
     ))
 }
 
-/// The pages of a tree, or only the one with the entry id `up_from` and those above it, each once: in the first of `locales` it has (the
-/// tree is shared by every language). Reading the published copy, a published version wins over a draft-only one.
+/// The pages of a tree, or only the one with the entry id `up_from` and those above it, each once: in the first of
+/// `locales` it has (the tree is shared by every language). Reading the published copy, a published version wins over a
+/// draft-only one.
 async fn read_nodes(
     pool: &SqlitePool,
     collection: &str,
