@@ -63,7 +63,7 @@ pub use webhooks::{
     DeliveryBody, MAX_ATTEMPTS, SecretKey, WebhookBody, WebhookEvent, WebhookPayload, backoff, deliver_due,
     http_client, queue_webhook_events, run_webhooks, signature,
 };
-pub use wiki::{reindex, stored_models};
+pub use wiki::{reindex, reindex_model, stored_models};
 
 use axum::Router;
 use axum::extract::FromRequest;

@@ -310,7 +310,7 @@ pub async fn restore(
                 id: item.id.clone(),
                 locale: locale.clone(),
                 slug,
-                derived: crate::wiki::derive(state.search_mode(), m, &data),
+                derived: crate::wiki::derive(state.search_mode(), m, &locale, &data),
                 data: data.clone(),
                 tree: m.is_tree(),
                 parent_id: parent_id.clone(),

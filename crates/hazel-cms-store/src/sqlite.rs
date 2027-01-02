@@ -696,7 +696,7 @@ async fn write_shared(
             .ok_or(StoreError::NotFound)?;
         record_revision(conn, &other, &meta).await?;
         if let Some(derive) = &shared.derive {
-            write_derived(conn, &other, "draft", &derive(&other.data)).await?;
+            write_derived(conn, &other, "draft", &derive(&other.locale, &other.data)).await?;
         }
         record_event(
             conn,
@@ -784,7 +784,7 @@ async fn publish_shared(
                 .await?;
         }
         if let Some(derive) = &shared.derive {
-            write_derived(conn, &other, "published", &derive(&published)).await?;
+            write_derived(conn, &other, "published", &derive(&other.locale, &published)).await?;
         }
         last = Some(
             record_event(

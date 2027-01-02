@@ -337,7 +337,7 @@ impl CmsBuilder {
     }
 
     /// How full-text search treats words (default [`SearchMode::Default`]); a language mode
-    /// stems words, e.g. `"german".parse()`. A change rebuilds the index at the next build.
+    /// stems words, e.g. `"german".parse()`, or `"german, english".parse()` for content in both. A change rebuilds the index at the next build.
     ///
     /// [`SearchMode::Default`]: hazel_cms_core::search::SearchMode::Default
     pub fn search_mode(mut self, mode: hazel_cms_core::search::SearchMode) -> Self {
@@ -535,12 +535,14 @@ impl CmsBuilder {
         .map_err(Error::Config)?;
         // Stored versions follow the models: a model that became localized gets the default
         // language for its existing entries.
+        let mut moved = Vec::new();
         for m in hazel_cms_http::stored_models(&state).await? {
             let n = state
                 .store()
                 .normalize_locales(m.key(), m.localized, &state.default_locale())
                 .await?;
             if n > 0 {
+                moved.push(m.clone());
                 tracing::info!(model = %m.name, entries = n, localized = m.localized, "updated entry languages");
             }
         }
@@ -559,6 +561,11 @@ impl CmsBuilder {
                 entries = n,
                 "rebuilt the search index and links"
             );
+        } else if search_mode.goes_by_language() {
+            // These were indexed by the rules of another language than they are in now.
+            for m in moved {
+                hazel_cms_http::reindex_model(&state, &m).await?;
+            }
         }
         Ok(Cms {
             inner: Arc::new(Inner {

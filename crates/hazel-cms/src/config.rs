@@ -97,9 +97,26 @@ pub struct McpConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct SearchConfig {
     /// `default` (words match as prefixes, diacritics ignored), `trigram` (substrings, any
-    /// language) or a language for stemming: `german`, `english`, `french`, … Changing it
+    /// language) or a language for stemming: `german`, `english`, `french`, … Several languages
+    /// are a list in the file, `["german", "english"]`, and `german, english` here. Changing it
     /// rebuilds the index at the next start.
+    #[serde(deserialize_with = "one_or_more")]
     pub mode: String,
+}
+
+/// A text, or a list of them, which are joined with commas.
+fn one_or_more<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged, expecting = "a search mode, or a list of languages")]
+    enum OneOrMore {
+        One(String),
+        More(Vec<String>),
+    }
+    match OneOrMore::deserialize(d)? {
+        OneOrMore::One(s) => Ok(s),
+        OneOrMore::More(l) if l.is_empty() => Err(serde::de::Error::custom("the list of languages is empty")),
+        OneOrMore::More(l) => Ok(l.join(", ")),
+    }
 }
 
 impl Default for SearchConfig {
@@ -251,6 +268,29 @@ mod tests {
             assert_eq!(c.cms.base_path, "/cms");
             assert_eq!(c.cms.models_dir, PathBuf::from("m"));
             assert_eq!(c.cms.database_path(), PathBuf::from("/srv/data/hazel-cms.db"));
+            Ok(())
+        });
+    }
+
+    #[test]
+    #[allow(clippy::result_large_err)]
+    fn search_takes_one_language_or_several() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("c.toml");
+        let mode = |toml: &str| {
+            std::fs::write(&file, format!("[cms.search]\nmode = {toml}\n")).unwrap();
+            load::<HostConfig>(Some(&file), "NOPE_").map(|c| c.cms.search.mode)
+        };
+        assert_eq!(mode("\"german\"").unwrap(), "german");
+        assert_eq!(mode("[\"german\", \"english\"]").unwrap(), "german, english");
+        assert!(mode("[]").is_err());
+        assert!(mode("3").is_err());
+        figment::Jail::expect_with(|jail| {
+            for value in ["german, english", "[german, english]"] {
+                jail.set_env("SEARCHTEST_CMS__SEARCH__MODE", value);
+                let c: HostConfig = load(None, "SEARCHTEST_").unwrap();
+                assert_eq!(c.cms.search.mode, "german, english");
+            }
             Ok(())
         });
     }

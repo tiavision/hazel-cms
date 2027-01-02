@@ -213,7 +213,7 @@ pub async fn restore_entry_revision(
     // The model may have changed since: the old data must still be valid.
     crate::page_types::check(m, page_type.as_deref(), &data)?;
     crate::media::check_media_fields(&state, m, &data).await?;
-    let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let derived = crate::wiki::derive(state.search_mode(), m, &current.locale, &data);
     let shared = crate::admin::shared_fields(&state, m, &data);
     let whole = page_type != m.type_or_default(current.page_type.as_deref());
     crate::admin::check_reach(&state, &access, m, &current, &shared, whole).await?;
@@ -304,7 +304,7 @@ pub async fn restore_singleton_revision(
     drop_removed_fields(m, None, &mut r.data);
     check(m, &r.data)?;
     crate::media::check_media_fields(&state, m, &r.data).await?;
-    let derived = crate::wiki::derive(state.search_mode(), m, &r.data);
+    let derived = crate::wiki::derive(state.search_mode(), m, &current.locale, &r.data);
     let shared = crate::admin::shared_fields(&state, m, &r.data);
     crate::admin::check_singleton_reach(&state, &access, m, &current.locale, &shared).await?;
     let (e, _) = state

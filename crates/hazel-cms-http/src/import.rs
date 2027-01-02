@@ -1496,7 +1496,7 @@ async fn write_entry(
         let pubs = publish && p.existing.as_ref().is_none_or(|e| !unchanged || wants_publish(e));
         return Ok((written, pubs));
     }
-    let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let derived = crate::wiki::derive(state.search_mode(), m, &p.locale, &data);
     let now = hazel_cms_core::time::now();
     let (entry, written) = match &p.existing {
         Some(e) if unchanged => (e.clone(), ImportChange::Unchanged),
@@ -1596,7 +1596,7 @@ async fn write_entry(
                 expected_rev: entry.rev,
                 by: who.by.to_owned(),
                 at: hazel_cms_core::time::now(),
-                derived: crate::wiki::derive(state.search_mode(), m, &entry.data),
+                derived: crate::wiki::derive(state.search_mode(), m, &entry.locale, &entry.data),
                 md: crate::wiki::md_trees(m, &entry.data),
                 shared: crate::admin::shared_fields(state, m, &entry.data),
             })

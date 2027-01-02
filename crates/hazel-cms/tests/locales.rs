@@ -873,3 +873,136 @@ async fn a_move_goes_with_a_shared_field_or_another_type() {
         (&json!(guide), &json!("faq"), &json!("ops"), &json!("guide/page"))
     );
 }
+
+/// A CMS on `dir` that searches by the rules of `mode`; `localized` is whether notes have languages, too.
+async fn searching(dir: &std::path::Path, mode: &str, localized: bool) -> Router {
+    let notes = NOTES_MODEL.replace("markdown }", "markdown, x-cms-search: true }");
+    let notes = if localized {
+        format!("localized: true\n{notes}")
+    } else {
+        notes
+    };
+    hazel_cms::Cms::builder()
+        .models(vec![
+            hazel_cms::Model::from_yaml("docs", DOCS_MODEL).unwrap(),
+            hazel_cms::Model::from_yaml("notes", &notes).unwrap(),
+        ])
+        .locales(["en", "de"])
+        .database(hazel_cms::Database::path(dir.join("cms.db")))
+        .identity(TestIdentity)
+        .search_mode(mode.parse().unwrap())
+        .build()
+        .await
+        .unwrap()
+        .router()
+}
+
+/// The titles that `q` finds, sorted.
+async fn found(app: &Router, q: &str, locale: &str) -> Vec<String> {
+    let r = get(app, &format!("/admin/api/search?q={q}&locale={locale}")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let items = r.body["items"].as_array().unwrap();
+    let mut titles: Vec<String> = items.iter().map(|i| i["title"].as_str().unwrap().to_owned()).collect();
+    titles.sort();
+    titles
+}
+
+#[tokio::test]
+async fn search_goes_by_the_rules_of_each_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = searching(dir.path(), "german", false).await;
+    let notes = "/admin/api/collections/notes/entries";
+    for (title, body) in [
+        ("Umzug", "Kiste mit Kartoffel"),
+        ("Move", "The cities we visited"),
+        ("Both", "Cities und Kartoffel"),
+    ] {
+        let r = post(&app, notes, json!({ "data": { "title": title, "body": body } })).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    }
+    let doc = create(&app, "Guide", None).await;
+    translate(&app, &doc, "de").await;
+    patch(&app, &doc, "en", json!({ "body": "Three cities" })).await;
+    patch(
+        &app,
+        &doc,
+        "de",
+        json!({ "title": "Anleitung", "body": "Eine Kartoffel" }),
+    )
+    .await;
+    assert_eq!(found(&app, "city", "en").await, [""; 0], "German rules only");
+
+    // Another mode makes the index anew. Notes are found by the rules of both languages, docs by those of their own.
+    drop(app);
+    let app = searching(dir.path(), "german, english", false).await;
+    assert_eq!(found(&app, "city", "en").await, ["Both", "Guide", "Move"]);
+    assert_eq!(found(&app, "city", "de").await, ["Both", "Move"]);
+    assert_eq!(found(&app, "Kartoffeln", "de").await, ["Anleitung", "Both", "Umzug"]);
+    assert_eq!(found(&app, "Kartoffeln", "en").await, ["Both", "Umzug"]);
+    assert_eq!(
+        found(&app, "Kartoffeln+city", "de").await,
+        ["Both"],
+        "every word must match"
+    );
+    let r = get(&app, "/admin/api/search?q=city&locale=en&collections=docs").await;
+    let parts = r.body["items"][0]["snippet"]["parts"].as_array().unwrap();
+    assert!(
+        parts.iter().any(|p| p["hit"] == true && p["text"] == "cities"),
+        "{parts:?}"
+    );
+
+    // A language that is not in the list goes by its own rules all the same, one without rules by the words as they are.
+    put(
+        &app,
+        "/admin/api/locales",
+        json!({ "locales": ["en", "de", "fr", "pl"] }),
+    )
+    .await;
+    translate(&app, &doc, "fr").await;
+    translate(&app, &doc, "pl").await;
+    patch(
+        &app,
+        &doc,
+        "fr",
+        json!({ "title": "Notice", "body": "Nous continuerons" }),
+    )
+    .await;
+    patch(&app, &doc, "pl", json!({ "title": "Poradnik", "body": "Stare miasta" })).await;
+    assert_eq!(found(&app, "continuer", "fr").await, ["Notice"]);
+    assert_eq!(found(&app, "miast", "pl").await, ["Poradnik"]);
+
+    // Notes get languages, and with that English rules only.
+    drop(app);
+    let app = searching(dir.path(), "english,german", true).await;
+    assert_eq!(found(&app, "city", "en").await, ["Both", "Guide", "Move"]);
+    assert_eq!(found(&app, "Kartoffeln", "en").await, [""; 0]);
+    // And lose them again.
+    drop(app);
+    let app = searching(dir.path(), "english,german", false).await;
+    assert_eq!(found(&app, "Kartoffeln", "de").await, ["Anleitung", "Both", "Umzug"]);
+}
+
+#[tokio::test]
+async fn entries_that_get_a_language_while_the_cms_runs_are_indexed_by_its_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = searching(dir.path(), "german, english", false).await;
+    let mut def = json!({
+        "kind": "collection", "title_field": "title", "slug_field": "slug",
+        "fields": {
+            "title": { "type": "string", "minLength": 1, "required": true },
+            "slug": { "type": "string" },
+            "body": { "type": "string", "x-cms-widget": "markdown", "x-cms-search": true }
+        }
+    });
+    let uri = "/admin/api/models/shows";
+    assert_eq!(put(&app, uri, def.clone()).await.status, StatusCode::CREATED);
+    let data = json!({ "data": { "title": "Lear", "body": "Cities und Kartoffel" } });
+    let r = post(&app, "/admin/api/collections/shows/entries", data).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(found(&app, "Kartoffeln", "en").await, ["Lear"]);
+    def["localized"] = json!(true);
+    let r = put(&app, uri, def).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(found(&app, "city", "en").await, ["Lear"]);
+    assert_eq!(found(&app, "Kartoffeln", "en").await, [""; 0]);
+}

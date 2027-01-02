@@ -1,12 +1,15 @@
 //! Full-text search: how text is indexed and queried for a configured language mode, and the
 //! plain-text snippets with highlights that results carry.
 //!
-//! Three modes, as `search.mode` in the config:
+//! Four modes, as `search.mode` in the config:
 //! - `default`: SQLite's `unicode61` tokenizer without diacritics; every query word matches as a
 //!   prefix (`straß` finds `Straße`).
 //! - `trigram`: substring matching for any language (words of three letters or more).
 //! - a Snowball language such as `german`: words are stemmed in Rust when indexed and when
 //!   queried, so `Häuser` finds `Haus`. Prefix matching on the stems stays on.
+//! - several languages, such as `german, english`: an entry with a language goes by the rules of
+//!   that one (see [`SearchMode::for_locale`]), one without by the rules of each in the list, so
+//!   any of them can find it.
 //!
 //! Every query word is quoted, so what a user types is never FTS5 syntax.
 
@@ -19,6 +22,22 @@ pub enum SearchMode {
     Default,
     Trigram,
     Stemmed(Algorithm),
+    /// Several languages.
+    Languages(Languages),
+}
+
+/// Two or more languages with stemming rules; their order does not matter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Languages(u32); // A bit for each of LANGUAGES.
+
+impl Languages {
+    fn iter(self) -> impl Iterator<Item = (&'static str, Algorithm)> {
+        LANGUAGES
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| self.0 & (1 << i) != 0)
+            .map(|(_, l)| *l)
+    }
 }
 
 const LANGUAGES: &[(&str, Algorithm)] = &[
@@ -42,18 +61,89 @@ const LANGUAGES: &[(&str, Algorithm)] = &[
     ("turkish", Algorithm::Turkish),
 ];
 
+/// The stemming rules for a language tag such as `de` or `en-GB`.
+fn algorithm_of(locale: &str) -> Option<Algorithm> {
+    Some(match locale.split('-').next()? {
+        "ar" => Algorithm::Arabic,
+        "da" => Algorithm::Danish,
+        "nl" => Algorithm::Dutch,
+        "en" => Algorithm::English,
+        "fi" => Algorithm::Finnish,
+        "fr" => Algorithm::French,
+        "de" => Algorithm::German,
+        "el" => Algorithm::Greek,
+        "hu" => Algorithm::Hungarian,
+        "it" => Algorithm::Italian,
+        "no" | "nb" | "nn" => Algorithm::Norwegian,
+        "pt" => Algorithm::Portuguese,
+        "ro" => Algorithm::Romanian,
+        "ru" => Algorithm::Russian,
+        "es" => Algorithm::Spanish,
+        "sv" => Algorithm::Swedish,
+        "ta" => Algorithm::Tamil,
+        "tr" => Algorithm::Turkish,
+        _ => return None,
+    })
+}
+
+/// The different stems of a word, by the rules of each stemmer. Those that differ in accents only are one to the index.
+fn stems(stemmers: &[Stemmer], word: &str) -> Vec<String> {
+    let word = word.to_lowercase();
+    let mut out: Vec<String> = Vec::with_capacity(stemmers.len());
+    for s in stemmers {
+        let stem = s.stem(&word);
+        if !stem.is_empty()
+            && !out
+                .iter()
+                .any(|o| *o == stem || fold_lower(o).text == fold_lower(&stem).text)
+        {
+            out.push(stem.into_owned());
+        }
+    }
+    out
+}
+
 impl SearchMode {
+    /// The mode for an entry in `locale` (empty: in no language), to index it and to look for it. With several languages,
+    /// one that has stemming rules goes by them, also when it is not in the list; any other is matched as by `default`,
+    /// since the rules of another language would only cut its words in the wrong places.
+    ///
+    /// Changes to this need a new number in [`SearchMode::index_name`], too.
+    pub fn for_locale(&self, locale: &str) -> SearchMode {
+        match self {
+            SearchMode::Languages(_) if !locale.is_empty() => {
+                algorithm_of(locale).map_or(SearchMode::Default, SearchMode::Stemmed)
+            }
+            _ => *self,
+        }
+    }
+
+    /// Whether the language of an entry makes a difference to the index.
+    pub fn goes_by_language(&self) -> bool {
+        matches!(self, SearchMode::Languages(_))
+    }
+
+    fn stemmers(&self) -> Vec<Stemmer> {
+        match self {
+            SearchMode::Stemmed(a) => vec![Stemmer::create(*a)],
+            SearchMode::Languages(l) => l.iter().map(|(_, a)| Stemmer::create(a)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The name in the config.
-    pub fn name(&self) -> &'static str {
+    pub fn name(&self) -> String {
         match self {
             SearchMode::Default => "default",
             SearchMode::Trigram => "trigram",
+            SearchMode::Languages(l) => return l.iter().map(|(n, _)| n).collect::<Vec<_>>().join(", "),
             SearchMode::Stemmed(a) => LANGUAGES
                 .iter()
                 .find(|(_, x)| x == a)
                 .map(|(n, _)| *n)
                 .unwrap_or("default"),
         }
+        .to_owned()
     }
 
     /// What the index is made with, stored beside it: another one than stored has it rebuilt on start. That is the
@@ -61,8 +151,8 @@ impl SearchMode {
     /// changes stems, since the words in the index would no longer be those that are looked for.
     pub fn index_name(&self) -> String {
         match self {
-            SearchMode::Stemmed(_) => format!("{} 2", self.name()),
-            _ => self.name().to_owned(),
+            SearchMode::Stemmed(_) | SearchMode::Languages(_) => format!("{} 2", self.name()),
+            _ => self.name(),
         }
     }
 
@@ -77,10 +167,10 @@ impl SearchMode {
     /// The text to put in the index for `text`: stems for a language mode, else the text.
     pub fn index_text(&self, text: &str) -> String {
         match self {
-            SearchMode::Stemmed(a) => {
-                let stemmer = Stemmer::create(*a);
+            SearchMode::Stemmed(_) | SearchMode::Languages(_) => {
+                let stemmers = self.stemmers();
                 words(text)
-                    .map(|(_, w)| stemmer.stem(&w.to_lowercase()).into_owned())
+                    .flat_map(|(_, w)| stems(&stemmers, w))
                     .collect::<Vec<_>>()
                     .join(" ")
             }
@@ -88,27 +178,28 @@ impl SearchMode {
         }
     }
 
-    /// The query words, as the index sees them (stemmed in a language mode, lower case).
-    pub fn query_terms(&self, q: &str) -> Vec<String> {
+    /// The query words, as the index sees them (lower case; in a language mode, the stems: one for each language whose
+    /// stem is another).
+    pub fn query_terms(&self, q: &str) -> Vec<Vec<String>> {
         match self {
             SearchMode::Trigram => q
                 .split_whitespace()
                 .filter(|t| t.chars().count() >= 3)
-                .map(str::to_lowercase)
+                .map(|t| vec![t.to_lowercase()])
                 .collect(),
-            SearchMode::Stemmed(a) => {
-                let stemmer = Stemmer::create(*a);
+            SearchMode::Stemmed(_) | SearchMode::Languages(_) => {
+                let stemmers = self.stemmers();
                 words(q)
-                    .map(|(_, w)| stemmer.stem(&w.to_lowercase()).into_owned())
+                    .map(|(_, w)| stems(&stemmers, w))
                     .filter(|s| !s.is_empty())
                     .collect()
             }
-            SearchMode::Default => words(q).map(|(_, w)| w.to_lowercase()).collect(),
+            SearchMode::Default => words(q).map(|(_, w)| vec![w.to_lowercase()]).collect(),
         }
     }
 
     /// The FTS5 `MATCH` expression for what a user typed, or `None` when it has no words.
-    /// Every word is quoted; all must match.
+    /// Every word is quoted; all must match, each with any of its stems.
     pub fn match_expr(&self, q: &str) -> Option<String> {
         let terms = self.query_terms(q);
         if terms.is_empty() {
@@ -118,16 +209,25 @@ impl SearchMode {
         Some(
             terms
                 .iter()
-                .map(|t| format!("\"{}\"{star}", t.replace('"', "\"\"")))
+                .map(|any| {
+                    let any: Vec<String> = any
+                        .iter()
+                        .map(|t| format!("\"{}\"{star}", t.replace('"', "\"\"")))
+                        .collect();
+                    match any.as_slice() {
+                        [one] => one.clone(),
+                        _ => format!("({})", any.join(" OR ")),
+                    }
+                })
                 .collect::<Vec<_>>()
-                .join(" "),
+                .join(" AND "),
         )
     }
 
     /// A snippet of `text` around what `q` matches: at most about `max` characters, with the
     /// matched words marked. `None` when nothing in `text` matches.
     pub fn snippet(&self, text: &str, q: &str, max: usize) -> Option<Snippet> {
-        let terms = self.query_terms(q);
+        let terms: Vec<String> = self.query_terms(q).into_iter().flatten().collect();
         if terms.is_empty() {
             return None;
         }
@@ -199,12 +299,13 @@ impl SearchMode {
                 out.sort_by_key(|r| r.start);
                 out
             }
-            SearchMode::Stemmed(a) => {
-                let stemmer = Stemmer::create(*a);
+            SearchMode::Stemmed(_) | SearchMode::Languages(_) => {
+                let stemmers = self.stemmers();
                 words(text)
                     .filter(|(_, w)| {
-                        let s = stemmer.stem(&w.to_lowercase()).into_owned();
-                        terms.iter().any(|t| s.starts_with(t.as_str()))
+                        stems(&stemmers, w)
+                            .iter()
+                            .any(|s| terms.iter().any(|t| s.starts_with(t.as_str())))
                     })
                     .map(|(i, w)| i..i + w.len())
                     .collect()
@@ -227,21 +328,30 @@ impl std::str::FromStr for SearchMode {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, String> {
-        let s = s.trim().to_ascii_lowercase();
-        match s.as_str() {
-            "" | "default" => Ok(SearchMode::Default),
-            "trigram" => Ok(SearchMode::Trigram),
-            name => LANGUAGES
-                .iter()
-                .find(|(n, _)| *n == name)
-                .map(|(_, a)| SearchMode::Stemmed(*a))
-                .ok_or_else(|| {
-                    format!(
-                        "unknown search mode `{name}`: use `default`, `trigram` or a language ({})",
-                        LANGUAGES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
-                    )
-                }),
+        let names: Vec<String> = s.split(',').map(|n| n.trim().to_ascii_lowercase()).collect();
+        match names.as_slice() {
+            [one] if one.is_empty() || one == "default" => return Ok(SearchMode::Default),
+            [one] if one == "trigram" => return Ok(SearchMode::Trigram),
+            _ => {}
         }
+        let mut languages = Languages(0);
+        for name in &names {
+            let Some(i) = LANGUAGES.iter().position(|(n, _)| n == name) else {
+                if name == "default" || name == "trigram" {
+                    return Err(format!("`{name}` stands alone: only languages can be listed together"));
+                }
+                return Err(format!(
+                    "unknown search mode `{name}`: use `default`, `trigram` or one or more languages ({})",
+                    LANGUAGES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
+                ));
+            };
+            languages.0 |= 1 << i;
+        }
+        let mut each = languages.iter();
+        Ok(match (each.next(), each.next()) {
+            (Some((_, one)), None) => SearchMode::Stemmed(one),
+            _ => SearchMode::Languages(languages),
+        })
     }
 }
 
@@ -404,7 +514,7 @@ mod tests {
         let m = SearchMode::Default;
         assert_eq!(
             m.match_expr("foo \"bar\" OR title:x").unwrap(),
-            "\"foo\"* \"bar\"* \"or\"* \"title\"* \"x\"*"
+            "\"foo\"* AND \"bar\"* AND \"or\"* AND \"title\"* AND \"x\"*"
         );
         assert_eq!(m.match_expr(" - ! "), None);
         let g: SearchMode = "german".parse().unwrap();
@@ -414,9 +524,44 @@ mod tests {
         assert_eq!(t.match_expr("ab straße").unwrap(), "\"straße\"");
         assert!("klingon".parse::<SearchMode>().is_err());
         // An index with the stems of an older version is made anew.
-        assert_eq!((g.name(), g.index_name().as_str()), ("german", "german 2"));
+        assert_eq!((g.name().as_str(), g.index_name().as_str()), ("german", "german 2"));
         assert_eq!(m.index_name(), "default");
         assert_eq!(g.match_expr("abgebildet").unwrap(), "\"abgebild\"*");
+    }
+
+    #[test]
+    fn several_languages() {
+        let both: SearchMode = "german, English".parse().unwrap();
+        assert_eq!(both, "english,german,german".parse().unwrap());
+        assert_eq!(both.index_name(), "english, german 2");
+        assert_eq!(both.name().parse(), Ok(both));
+        // One language in a list is that language, and the index stays as it is.
+        assert_eq!("german,german".parse(), "german".parse::<SearchMode>());
+        for bad in ["german,trigram", "default,german", "german,", ",", "german,klingon"] {
+            assert!(bad.parse::<SearchMode>().is_err(), "{bad}");
+        }
+
+        // In no language: by the rules of both, and one stem where they agree (accents aside).
+        assert_eq!(both.index_text("Häuser houses Garten"), "häuser haus hous garten gart");
+        assert_eq!(
+            both.match_expr("Häuser Garten").unwrap(),
+            "(\"häuser\"* OR \"haus\"*) AND (\"garten\"* OR \"gart\"*)"
+        );
+        let s = both.snippet("Two houses, zwei Häuser", "house haus", 200).unwrap();
+        assert_eq!(s.parts.iter().filter(|p| p.hit).count(), 2, "{s:?}");
+
+        // In a language: by its rules, listed or not; without rules for it, the words as they are.
+        for (locale, mode) in [
+            ("de", "german"),
+            ("en-GB", "english"),
+            ("fr", "french"),
+            ("pl", "default"),
+        ] {
+            assert_eq!(both.for_locale(locale), mode.parse().unwrap(), "{locale}");
+        }
+        assert_eq!(both.for_locale(""), both);
+        let german: SearchMode = "german".parse().unwrap();
+        assert_eq!(german.for_locale("en"), german);
     }
 
     #[test]

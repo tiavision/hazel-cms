@@ -265,9 +265,9 @@ pub(crate) fn shared_fields(state: &AppState, m: &Model, data: &Map<String, Valu
         .collect();
     let mode = state.search_mode();
     let model = state.models().get(&m.name).cloned();
-    let derive = model
-        .clone()
-        .map(|m| -> DeriveFn { Arc::new(move |data: &Map<String, Value>| crate::wiki::derive(mode, &m, data)) });
+    let derive = model.clone().map(|m| -> DeriveFn {
+        Arc::new(move |locale: &str, data: &Map<String, Value>| crate::wiki::derive(mode, &m, locale, data))
+    });
     let md = model.map(|m| -> MdFn { Arc::new(move |data: &Map<String, Value>| crate::wiki::md_trees(&m, data)) });
     SharedFields { values, derive, md }
 }
@@ -574,7 +574,7 @@ pub async fn create_entry(
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
     crate::media::check_media_reach(&state, &access, &data).await?;
-    let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let derived = crate::wiki::derive(state.search_mode(), m, &locale, &data);
     let id = hazel_cms_core::entry::new_id();
     let e = state
         .store()
@@ -764,7 +764,7 @@ pub async fn translate_entry(
     .await?;
     let slug = ensure_slug(m, &mut data)?;
     crate::wiki::prepare_save(&state, Some(&access), m, &body.locale, &mut data).await?;
-    let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let derived = crate::wiki::derive(state.search_mode(), m, &body.locale, &data);
     let e = state
         .store()
         .create_entry(NewEntry {
@@ -905,7 +905,7 @@ pub(crate) async fn save_draft(
     crate::media::check_media_fields(state, m, &data).await?;
     crate::wiki::prepare_save(state, Some(access), m, &current.locale, &mut data).await?;
     crate::media::check_media_reach(state, access, &data).await?;
-    let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let derived = crate::wiki::derive(state.search_mode(), m, &current.locale, &data);
     let shared = shared_fields(state, m, &data);
     let moved = parent_id.as_ref().is_some_and(|p| *p != current.parent_id);
     check_reach(state, access, m, current, &shared, moved || page_type != old_type).await?;
@@ -1078,7 +1078,7 @@ pub(crate) async fn publish_now(
             expected_rev: e.rev,
             by: by.to_owned(),
             at: hazel_cms_core::time::now(),
-            derived: crate::wiki::derive(state.search_mode(), m, &e.data),
+            derived: crate::wiki::derive(state.search_mode(), m, &e.locale, &e.data),
             md: crate::wiki::md_trees(m, &e.data),
             shared: shared_fields(state, m, &e.data),
         })
@@ -1301,7 +1301,7 @@ pub async fn put_singleton(
     crate::media::check_media_fields(&state, m, &data).await?;
     crate::wiki::prepare_save(&state, Some(&access), m, &locale, &mut data).await?;
     crate::media::check_media_reach(&state, &access, &data).await?;
-    let derived = crate::wiki::derive(state.search_mode(), m, &data);
+    let derived = crate::wiki::derive(state.search_mode(), m, &locale, &data);
     let shared = shared_fields(&state, m, &data);
     check_singleton_reach(&state, &access, m, &locale, &shared).await?;
     let (e, created) = state

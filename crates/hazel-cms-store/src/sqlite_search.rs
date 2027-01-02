@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::types::{Backlink, SearchDoc, SearchHit, SearchQuery};
+use crate::types::{Backlink, SearchDoc, SearchHit, SearchPart, SearchQuery};
 use crate::{Result, StoreError};
 
 pub(crate) async fn configure(pool: &SqlitePool, mode: &str, tokenizer: &str) -> Result<bool> {
@@ -138,18 +138,29 @@ struct HitRow {
     rank: f64,
 }
 
+/// The words of a part, in its collections only.
+fn part_expr(p: &SearchPart, state: &str) -> String {
+    let words = format!("{{title_idx lead_idx body_idx}} : ({})", p.expr);
+    if p.collections.is_empty() {
+        return words;
+    }
+    let scopes: Vec<String> = p
+        .collections
+        .iter()
+        .map(|c| format!("\"{}\"", scope_word(c, state)))
+        .collect();
+    format!("scope_idx : ({}) AND {words}", scopes.join(" OR "))
+}
+
 pub(crate) async fn search(pool: &SqlitePool, q: &SearchQuery) -> Result<Vec<SearchHit>> {
     let (wt, wl, wb) = hazel_cms_core::search::COLUMN_WEIGHTS;
-    let words = format!("{{title_idx lead_idx body_idx}} : ({})", q.expr);
-    let expr = if q.collections.is_empty() {
-        words
-    } else {
-        let scopes: Vec<String> = q
-            .collections
-            .iter()
-            .map(|c| format!("\"{}\"", scope_word(c, q.state)))
-            .collect();
-        format!("scope_idx : ({}) AND {words}", scopes.join(" OR "))
+    let Some(expr) = q
+        .parts
+        .iter()
+        .map(|p| part_expr(p, q.state))
+        .reduce(|a, b| format!("({a}) OR ({b})"))
+    else {
+        return Ok(Vec::new());
     };
     // The best hits first, then their texts: sorting would otherwise carry the text of every hit.
     let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(format!(
@@ -162,10 +173,10 @@ pub(crate) async fn search(pool: &SqlitePool, q: &SearchQuery) -> Result<Vec<Sea
     if let Some(l) = &q.locale {
         qb.push(" AND d.locale IN ('', ").push_bind(l.clone()).push(")");
     }
-    if !q.collections.is_empty() {
+    if q.parts.iter().all(|p| !p.collections.is_empty()) {
         qb.push(" AND d.collection IN (");
         let mut sep = qb.separated(", ");
-        for c in &q.collections {
+        for c in q.parts.iter().flat_map(|p| &p.collections) {
             sep.push_bind(c.clone());
         }
         qb.push(")");
