@@ -44,8 +44,8 @@ async function signedIn(user: string): Promise<{ page: Page; done: () => void }>
   return { page, done: () => expect(errors).toEqual([]) };
 }
 
-const create = async (page: Page, title: string): Promise<string> => {
-  const r = await page.request.post(`${ORIGIN}/cms/admin/api/collections/pages/entries`, { data: { data: { title } }, headers: { 'x-cms-request': '1' } });
+const create = async (page: Page, title: string, more: { [field: string]: string } = {}): Promise<string> => {
+  const r = await page.request.post(`${ORIGIN}/cms/admin/api/collections/pages/entries`, { data: { data: { title, ...more } }, headers: { 'x-cms-request': '1' } });
   return `${ORIGIN}/cms/admin/c/pages/${((await r.json()) as { id: string }).id}`;
 };
 
@@ -161,6 +161,96 @@ test('a mention: picked with the keyboard, told at once, read by looking at the 
   await expect.poll(() => eli.page.getByText('Nothing new.').count()).toBe(1);
   await eli.page.getByRole('combobox', { name: 'Show' }).selectOption('all');
   await expect.poll(() => eli.page.getByRole('main').getByRole('listitem').filter({ hasText: 'Budget' }).count()).toBe(1);
+  eli.done();
+  vi.done();
+});
+
+/** The words that stand out in a text that is read. */
+const shown = (page: Page, name = 'cms-passage') =>
+  page.evaluate((n) => [...(CSS.highlights.get(n) ?? [])].map((r) => (r as Range).toString()), name);
+
+/** Selects `words` in the first element that has them in one piece. */
+const select = (page: Page, at: string, words: string) =>
+  page.locator(at).evaluate((root, words) => {
+    const all = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (all.nextNode()) {
+      const from = all.currentNode.textContent!.indexOf(words);
+      if (from >= 0) return getSelection()!.setBaseAndExtent(all.currentNode, from, all.currentNode, from + words.length);
+    }
+    throw new Error(`no ${words}`);
+  }, words);
+
+test('a comment on a passage: asked by a viewer, highlighted for the editor, and it follows the words', async () => {
+  const [eli, vi] = [await signedIn('eli'), await signedIn('vi')];
+  const body = '# Plan\n\nWe **open** on Monday at nine.\n\nBring tea, or more tea.\n';
+  const url = await create(eli.page, 'Opening', { body, summary: 'Who opens on Monday?' });
+  await vi.page.goto(url);
+  await vi.page.locator('#cms-body h1').waitFor();
+  await select(vi.page, '#cms-body', 'more tea');
+  await vi.page.getByRole('button', { name: 'Comment on the selected words' }).click();
+  const box = vi.page.getByRole('textbox', { name: 'Comment on Body' });
+  await expect.poll(() => box.evaluate((el) => el === document.activeElement)).toBe(true);
+  expect(await vi.page.locator('.cms-field-threads blockquote').innerText()).toBe('more tea');
+  await box.fill('Why more?');
+  await vi.page.locator('.cms-field-threads').getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect.poll(() => shown(vi.page)).toEqual(['more tea']);
+  expect(await vi.page.locator('.cms-field-threads blockquote').count()).toBe(0);
+
+  // The editor sees it in the text, and a click on it opens the thread.
+  await eli.page.goto(url);
+  const text = eli.page.locator('#cms-body .ProseMirror');
+  await text.locator('.rt-mark', { hasText: 'more tea' }).click();
+  const thread = eli.page.locator('.cms-field-threads').getByRole('article');
+  await expect.poll(() => thread.evaluate((el) => el === document.activeElement)).toBe(true);
+  expect(await thread.innerText()).toContain('Why more?');
+  await text.locator('.rt-mark.on').waitFor();
+
+  // They ask about words themselves, those in bold among them.
+  await select(eli.page, '#cms-body .ProseMirror', ' on Monday');
+  await text.evaluate((el) => {
+    const s = getSelection()!;
+    s.setBaseAndExtent(el.querySelector('strong')!.firstChild!, 0, s.focusNode!, s.focusOffset);
+  });
+  await eli.page.locator('#cms-body [data-rt-command=comment][aria-disabled=false]').click();
+  await eli.page.getByRole('textbox', { name: 'Comment on Body' }).fill('Or Tuesday?');
+  await eli.page.locator('.cms-field-threads').getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect.poll(async () => (await text.locator('.rt-mark').allInnerTexts()).join('')).toBe('open on Mondaymore tea');
+  await expect.poll(() => shown(vi.page)).toEqual(['open on Monday', 'more tea'].reverse());
+
+  // Words that are not saved yet have to be first.
+  await text.locator('h1').click();
+  await eli.page.keyboard.press('End');
+  await eli.page.keyboard.type(' for us');
+  expect((await text.locator('.rt-mark').allInnerTexts()).join('')).toBe('open on Mondaymore tea');
+  await select(eli.page, '#cms-body .ProseMirror', 'for us');
+  await eli.page.locator('#cms-body [data-rt-command=comment][aria-disabled=false]').click();
+  const unsaved = eli.page.getByText('These words are not saved yet.');
+  await unsaved.waitFor();
+  await eli.page.getByRole('button', { name: 'Save draft' }).click();
+  await expect.poll(() => unsaved.count()).toBe(0);
+  await eli.page.getByRole('button', { name: 'Comment on the whole field instead' }).click();
+  await expect.poll(async () => (await text.locator('.rt-mark').allInnerTexts()).join('')).toBe('open on Mondaymore tea');
+
+  // The viewer's page follows. Gone with its words, the thread stays.
+  await expect.poll(() => vi.page.locator('#cms-body h1').innerText()).toBe('Plan for us');
+  await expect.poll(() => shown(vi.page)).toEqual(['more tea', 'open on Monday']);
+  await text.locator('p', { hasText: 'Bring' }).click({ clickCount: 3 });
+  await eli.page.keyboard.type('Bring cake.');
+  await eli.page.getByRole('button', { name: 'Save draft' }).click();
+  await expect.poll(() => shown(vi.page)).toEqual(['open on Monday']);
+  const list = vi.page.getByRole('region', { name: 'Comments' });
+  await expect.poll(() => list.getByRole('article').first().innerText()).toMatch(/more tea\s+This text has changed\./);
+
+  // From a thread to its words.
+  await list.getByRole('button', { name: 'Show these words in the text: open on Monday' }).click();
+  await expect.poll(() => shown(vi.page, 'cms-passage-on')).toEqual(['open on Monday']);
+
+  // Of a plain text: what is selected when its comments are opened.
+  await eli.page.getByLabel('Summary').evaluate((el) => (el as HTMLInputElement).setSelectionRange(4, 9));
+  await eli.page.getByRole('button', { name: 'Comment on Summary' }).click();
+  await eli.page.getByRole('textbox', { name: 'Comment on Summary' }).fill('Me');
+  await eli.page.locator('.cms-field-threads').filter({ hasText: 'opens' }).getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect.poll(async () => (await shown(vi.page)).includes('opens')).toBe(true);
   eli.done();
   vi.done();
 });

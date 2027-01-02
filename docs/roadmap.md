@@ -330,9 +330,9 @@ value, so two people who both change it are asked which one to keep.
 
 Asked for by Tia. **Step 1, built**: threads on entries and their fields ([Comments](editing.md#comments)).
 **Step 2, built**: mentions and notifications, which a host app can show as its own.
+**Step 3, built**: comments on a passage of a text, outside content blocks.
 
-Next, each on its own: comments on a passage of a text;
-tools for AI agents over MCP that read comments and leave a review; suggested changes that a person accepts; comments in exports when asked for.
+Next, each on its own: tools for AI agents over MCP that read comments and leave a review; suggested changes that a person accepts; comments in exports when asked for.
 
 ## Left out on purpose
 

@@ -1,11 +1,53 @@
-<!-- Beside a field's label: how many threads are open about it. The button opens them below the field, with a box for a new one. -->
-<template data-sn-props="{ about: CmsAbout | null; field: string; label: string; model: CmsModelLike | null }">
+<!-- Beside a field's label: how many threads are open about it. The button opens them below the field, with a box for a new one.
+     When someone wants to comment on words in the field (`asked`), or chose a passage in it (`marked`), they open by
+     themselves. Of a plain text, words that are selected when the button is pressed are what the new comment is about. -->
+<template data-sn-props="{ about: CmsAbout | null; field: string; label: string; model: CmsModelLike | null; asked?: CmsAsked | null; marked?: CmsMarked | null; saved?: unknown }" data-sn-emits="{ comment: { from: number; to: number } }">
   <div data-sn-state="{ shown: false }" data-sn-attr="{ hidden: !about }">
-    <button type="button" class="cms-field-talk" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="message-square"
+    <button type="button" class="cms-field-talk" data-sn-ref="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="message-square"
             data-sn-attr="{ 'aria-expanded': shown ? 'true' : 'false' }"
             data-sn-on-click="shown = !shown"><span aria-hidden="true" data-sn-text="talk.openOn(cmsComments, field)"></span><span data-tm-sr-only data-sn-text="talk.buttonName(cmsComments, field, label)"></span></button>
     <template data-sn-if="shown && about">
-      <div class="cms-field-threads"><cms-comments data-sn-with="{ about, field, model }"></cms-comments></div>
+      <div class="cms-field-threads"><cms-comments data-sn-with="{ about, field, model, asked, saved }"></cms-comments></div>
     </template>
   </div>
 </template>
+
+<script lang="ts">
+  import { CmsFieldCommentsComponent } from './cms-field-comments.html';
+
+  export class CmsFieldComments extends CmsFieldCommentsComponent {
+    #asked: unknown = null;
+    #marked = 0;
+
+    connected() {
+      this.refs.button?.addEventListener('click', () => {
+        const box = document.getElementById(`cms-${this.props.field}`);
+        if (!this.state.shown || !(box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement)) return;
+        const { selectionStart: from, selectionEnd: to } = box;
+        if (from != null && to != null && from < to) this.emit('comment', { from, to });
+      });
+      this.#marked = this.props.marked?.n ?? 0;
+      this.propsChanged();
+    }
+
+    propsChanged() {
+      const { asked, marked } = this.props;
+      if (asked && asked !== this.#asked) this.#show('.cms-new textarea');
+      this.#asked = asked;
+      if (marked && marked.n != this.#marked && marked.to == 'thread') this.#show(`[data-thread="${CSS.escape(marked.id)}"]`);
+      this.#marked = marked?.n ?? 0;
+    }
+
+    /** Opens the threads and goes to what `selector` finds there, which is drawn a moment later. */
+    async #show(selector: string) {
+      this.state.shown = true;
+      let el: HTMLElement | null | undefined;
+      for (let frames = 0; !el && frames < 60; frames++) {
+        await new Promise(requestAnimationFrame);
+        el = this.root?.querySelector<HTMLElement>(selector);
+      }
+      el?.focus({ preventScroll: true });
+      el?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+</script>

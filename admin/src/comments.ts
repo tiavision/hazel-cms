@@ -2,6 +2,8 @@
 import { m } from '@tiaforge-ui/sinter/messages';
 import { API } from './base';
 import { fieldsOf, shortDate, type ModelLike } from './model';
+import { movedSpan, type Span } from './passages';
+import type { RtMark } from '@tiavision/sinter-richtext';
 
 /** A comment: the one that starts a thread, or an answer (the spec's `CommentItem`). */
 export interface Comment {
@@ -35,6 +37,10 @@ export interface Typed {
 export interface Thread {
   id: string;
   field: string | null;
+  /** The words in the field that it is about, and where they stand in what is saved; null for all of it. */
+  passage: { quote: string; draft: Span | null; published: Span | null } | null;
+  /** Where that is in the text that this page had when it read the comments. */
+  place?: { text: string; span: Span | null };
   on: 'draft' | 'published';
   rev: number | null;
   resolved_at: string | null;
@@ -54,6 +60,8 @@ export interface About {
   space: string;
   /** Whether some who read it see only what is published, so that it matters which of the two a comment is about. */
   readers: boolean;
+  /** Which of the two this page shows. */
+  reads: Thread['on'];
   /** What a new thread is about, unless said otherwise. */
   on: Thread['on'];
 }
@@ -73,12 +81,13 @@ interface EntryLike {
 }
 
 /** What the comments of the page are about; null where there are none: a new entry, or a content type without them. */
-export function aboutEntry(model: ModelLike | null | undefined, entry: EntryLike | null | undefined, space: string | null | undefined): About | null {
+export function aboutEntry(model: ModelLike | null | undefined, entry: EntryLike | null | undefined, space: string | null | undefined, edits = true): About | null {
   if (!model || !entry?.id || !takesComments(model)) return null;
   const published = entry.status == 'published';
+  const shared = !!space && space != 'home';
   return {
     model: model.name, id: entry.id, singleton: model.kind == 'singleton', locale: entry.locale ?? '', space: space ?? '',
-    readers: published && !!model.spaces && !!space && space != 'home', on: published && !entry.changed ? 'published' : 'draft',
+    readers: published && !!model.spaces && shared, reads: shared && !edits ? 'published' : 'draft', on: published && !entry.changed ? 'published' : 'draft',
   };
 }
 
@@ -135,6 +144,80 @@ export const deleteQuestion = (t: Thread, c: Comment): string => (t.comments.at(
 
 /** Whether there is something to send. */
 export const isText = (typed: Typed): boolean => typed.body.trim() != '';
+
+// --- Passages ---
+
+/** What someone selected to comment on: the text as it was then, and where in it. */
+export interface Asked extends Span {
+  field: string;
+  text: string;
+}
+
+/** The thread whose passage stands out. `n` counts, so that the same one can be asked for again. */
+export interface Marked {
+  id: string;
+  n: number;
+  /** Where to go: to the comments, or to the words that they are about. */
+  to: 'thread' | 'text';
+}
+
+export const noAsked = (): Asked | null => null;
+export const noMarked = (): Marked | null => null;
+export const askAbout = (field: string, text: unknown, span: Span): Asked => ({ field, text: String(text ?? ''), from: span.from, to: span.to });
+export const markThread = (id: string, was: Marked | null, to: Marked['to']): Marked => ({ id, n: (was?.n ?? 0) + 1, to });
+
+/** The threads, each with where its words stand in `data`, which the page showed as saved when it asked for them. */
+export const placed = (threads: readonly Thread[], about: About, data: { readonly [name: string]: unknown }): Thread[] =>
+  threads.map((t) => (t.passage && t.field != null ? { ...t, place: { text: String(data[t.field] ?? ''), span: t.passage[about.reads] } } : t));
+
+/** The passages to highlight in `field`, which says `value` by now: those of open threads, and the one that was asked for. */
+export function marksOf(threads: readonly Thread[] | null | undefined, field: string, value: unknown, marked: Marked | null): RtMark[] {
+  return (threads ?? []).flatMap((t) => {
+    if (t.field != field || !t.place?.span || (t.resolved_at && t.id != marked?.id)) return [];
+    const span = movedSpan(t.place.text, String(value ?? ''), t.place.span);
+    return span ? [{ id: t.id, ...span, on: t.id == marked?.id }] : [];
+  });
+}
+
+/** The words that were selected, as they are saved (`saved`); null while they are not. */
+export function askedIn(asked: Asked, saved: unknown): { quote: string; from: number } | null {
+  const words = asked.text.slice(asked.from, asked.to);
+  const from = asked.from + words.length - words.trimStart().length;
+  const quote = words.trim();
+  const span = quote ? movedSpan(asked.text, String(saved ?? ''), { from, to: from + quote.length }) : null;
+  return span && String(saved).slice(span.from, span.to) == quote ? { quote, from: span.from } : null;
+}
+
+/** Whether words in `field` can have a comment of their own. */
+export const hasPassages = (field: { widget: string }): boolean => ['markdown', 'text', 'textarea'].includes(field.widget);
+
+/** `marked`, when its thread is about `field`. */
+export const markedIn = (threads: readonly Thread[] | null | undefined, field: string, marked: Marked | null): Marked | null =>
+  marked && (threads ?? []).some((t) => t.id == marked.id && t.field == field) ? marked : null;
+
+/** Where the words of the thread `id` stand in the form (`data`) by now, and in which field, for `showPassage`. */
+export const fieldOf = (threads: readonly Thread[] | null | undefined, id: string): string => (threads ?? []).find((t) => t.id == id)?.field ?? '';
+export const spanIn = (threads: readonly Thread[] | null | undefined, marked: Marked | null, data: { readonly [name: string]: unknown }): Span | null =>
+  (marked && marksOf(threads, fieldOf(threads, marked.id), data[fieldOf(threads, marked.id)], marked).find((x) => x.on)) || null;
+
+/** What goes with a new thread. Of a text that the page does not show, where the words are in it is not known. */
+export function passageFor(asked: Asked | null, saved: unknown, about: About, on: string): { quote: string; from: number | null } | null {
+  const found = asked && askedIn(asked, saved);
+  return found && { quote: found.quote, from: on == about.reads || about.on == 'published' ? found.from : null };
+}
+
+/** Words from the Markdown, without its marks: one line of 200 characters at most. */
+export function quoteText(quote: string): string {
+  const text = quote
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, '')
+    .replace(/\*\*|__|~~|`/g, '')
+    .replace(/(?<![\p{L}\p{N}])[*_]+|[*_]+(?![\p{L}\p{N}])/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const letters = Array.from(text || quote.trim());
+  return letters.length > 200 ? `${letters.slice(0, 199).join('')}…` : letters.join('');
+}
 
 // --- Mentions ---
 

@@ -50,7 +50,7 @@ Ready for a server? [docs/deploy.md](docs/deploy.md) has the reverse proxy, back
 
 - A visual editor that stores plain Markdown, with tables, checklists, pasted pictures and a Markdown view
 - [Live editing](docs/editing.md#editing-together): several people in one text, each with a cursor
-- [Comments](docs/editing.md#comments) on a page or a single field, with mentions and notifications
+- [Comments](docs/editing.md#comments) on a page, a field or [a few words](docs/editing.md#comments-on-a-passage), with mentions and notifications
 - Drafts, [scheduled publishing, preview links](docs/editing.md#preview-and-scheduling), full history with a word-by-word compare, and a [trash](docs/editing.md#trash)
 - Content in [several languages](docs/languages.md), each published on its own. The admin speaks English and German.
 
@@ -127,7 +127,7 @@ Look elsewhere if you need:
 | [Admin UI](docs/admin.md)<a id="admin-ui"></a> | What the admin can do, and how to work on it |
 | [Content models](docs/content-models.md)<a id="content-models"></a><a id="content-types-in-the-admin-api"></a> | Fields, trees, page types, blocks, changing types while the CMS runs |
 | [API](docs/api.md)<a id="apis"></a><a id="long-lists"></a><a id="related-entries"></a><a id="old-addresses"></a><a id="pages-for-signed-in-people"></a> | Routes, filters, related entries, addresses a page had before |
-| [Editing](docs/editing.md)<a id="drafts-and-revisions"></a><a id="trash"></a><a id="editing-together"></a><a id="comments"></a><a id="mentions-and-notifications"></a><a id="preview-and-scheduling"></a> | Drafts, trash, live editing, comments, preview and scheduling |
+| [Editing](docs/editing.md)<a id="drafts-and-revisions"></a><a id="trash"></a><a id="editing-together"></a><a id="comments"></a><a id="comments-on-a-passage"></a><a id="mentions-and-notifications"></a><a id="preview-and-scheduling"></a> | Drafts, trash, live editing, comments, preview and scheduling |
 | [Languages](docs/languages.md)<a id="languages"></a> | Content in several languages |
 | [Wiki](docs/wiki.md)<a id="wiki"></a><a id="export-and-import-as-a-zip-archive"></a> | Links, search, templates, import and export |
 | [Spaces and public pages](docs/spaces.md)<a id="personal-collections-and-shared-spaces"></a><a id="public-pages"></a> | Private wikis, team wikis, single pages for everyone |

@@ -5481,7 +5481,7 @@
       "post": {
         "operationId": "addEntryComment",
         "summary": "Comment on an entry, or answer a comment",
-        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. Answers with the thread. Neither the entry nor its history changes.",
+        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. With `passage` it is about some words of a field: 422 `passage_not_found` or `passage_ambiguous` when they are not there, or more than once, and nothing is saved then. Answers with the thread. Neither the entry nor its history changes.",
         "tags": [
           "Entries"
         ],
@@ -6765,7 +6765,7 @@
       "post": {
         "operationId": "addSingletonComment",
         "summary": "Comment on a singleton, or answer a comment",
-        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. Answers with the thread. Neither the entry nor its history changes.",
+        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. With `passage` it is about some words of a field: 422 `passage_not_found` or `passage_ambiguous` when they are not there, or more than once, and nothing is saved then. Answers with the thread. Neither the entry nor its history changes.",
         "tags": [
           "Entries"
         ],
@@ -8056,6 +8056,61 @@
           }
         }
       },
+      "CommentPassage": {
+        "type": "object",
+        "description": "The words that a thread is about, and where they stand by now.",
+        "required": [
+          "quote"
+        ],
+        "properties": {
+          "quote": {
+            "type": "string"
+          },
+          "draft": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentSpan",
+                "description": "Where they stand in the draft. Null when they are not in it any more, and for those who see no drafts."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "published": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentSpan",
+                "description": "Where they stand in what is published. Null when they are not in it, or nothing is published."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CommentSpan": {
+        "type": "object",
+        "description": "A place in the text of a field, counted in UTF-16 units, as JavaScript does.",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "to": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Where the next character after it stands.",
+            "minimum": 0
+          }
+        }
+      },
       "CommentThread": {
         "type": "object",
         "required": [
@@ -8076,6 +8131,17 @@
               "null"
             ],
             "description": "The field it is about; null for the whole entry. The content type may not have that field any more."
+          },
+          "passage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentPassage",
+                "description": "The words of that field it is about; null for all of it. They stay as they were when the thread was started."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "on": {
             "$ref": "#/components/schemas/CommentsOn",
@@ -9294,6 +9360,17 @@
             ],
             "description": "For a new thread: the field it is about. Left out, it is about the whole entry."
           },
+          "passage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewPassage",
+                "description": "For a new thread, with a `field` of text: the words in it that it is about. Left out, it is about all of the\nfield. Not for content types that take only comments of a given form: their apps put the words into the text."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "on": {
             "oneOf": [
               {
@@ -9312,6 +9389,31 @@
             },
             "description": "The ids of the people it mentions, who are told (see `…/mentionable`). What the text says does not count.",
             "maxItems": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewPassage": {
+        "type": "object",
+        "description": "Words in a field that a new thread is about.",
+        "required": [
+          "quote"
+        ],
+        "properties": {
+          "quote": {
+            "type": "string",
+            "description": "They have to stand in the text like this, its Markdown included: in the saved draft, or in what is published (`on`).",
+            "maxLength": 5000,
+            "minLength": 1
+          },
+          "from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Where they start, in UTF-16 units. Needed when they are in the text more than once.",
+            "minimum": 0
           }
         },
         "additionalProperties": false

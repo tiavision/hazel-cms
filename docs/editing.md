@@ -88,12 +88,35 @@ x-cms-comments: { pattern: "^enc1:[A-Za-z0-9+/=]+$", maxLength: 20000 }   # defa
 | Admin route | |
 |---|---|
 | `GET …/entries/{id}/comments` | The threads, the oldest first. `state=open`, `resolved` or `all` (the default); `limit`, and `after` with the `next` of the page before. |
-| `POST …/entries/{id}/comments` | `{"body": "…"}` starts a thread, with `"field"` about a field; with `"thread"` it answers one. |
+| `POST …/entries/{id}/comments` | `{"body": "…"}` starts a thread, with `"field"` about a field, with [`"passage"`](#comments-on-a-passage) about words in it; with `"thread"` it answers one. |
 | `PATCH …/comments/{comment}` | `{"body": "…"}` changes the text, `{"resolved": true}` resolves the thread. |
 | `DELETE …/comments/{comment}` | Deletes a comment, with `?thread=true` the whole thread. |
 
 Singletons have them at `/admin/api/singletons/{name}/comments`, spaces below their own address. The text is plain text. An API key that reads drafts
 reads comments, and one that may write entries or drafts writes them; they are marked as an agent's. An entry can have 2,000 comments in each language.
+
+### Comments on a passage
+
+A comment can be about some words of a text: select them and press the comment button in the Markdown editor (Ctrl/⌘+Alt+M), or the one that
+appears where the entry is only read. In a plain text field, select them and open the field's comments. The words are highlighted, a click on them
+opens the thread, and a click on the quote in a thread goes to them.
+
+The highlight follows its words while people edit, also together. It is never moved to words that only look similar: once the words are gone,
+the thread stays, with what it was about and "This text has changed". When they are back, such as with an older version, so is the highlight.
+Words have to be saved before they can be commented on. Resolving a thread takes its highlight away.
+
+Over the API, a new thread takes `"passage": {"quote": "…"}` beside `"field"`: the words exactly as they are in the saved text, with their Markdown,
+5,000 characters at most. In the draft or in the published copy, as `"on"` says. When they are not there it is a 422 `passage_not_found`, and when they are
+there more than once `passage_ambiguous`, unless `"from"` says where they start. A thread has the quote and where it is now, in the draft and in what
+is published, null where it is gone:
+
+```json
+"passage": { "quote": "open on Monday", "draft": { "from": 6, "to": 20 }, "published": null }
+```
+
+Places are counted in UTF-16 units, as JavaScript does. Where the words are now is worked out from the version the thread was started on, so that
+version is kept, even when `x-cms-revisions` would let it go. A content type whose comments have a `pattern` takes no passages, as the quote would be
+readable: an encrypting app puts the words into the text of the comment and finds them itself. Texts inside content blocks have none yet.
 
 ### Mentions and notifications
 

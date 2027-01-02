@@ -7,7 +7,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use crate::types::{Comment, CommentEdit, CommentPage, CommentPlace, CommentQuery, CommentWriter, Mention};
 use crate::{Result, StoreError};
 
-const COLUMNS: &str = "id, thread_id, collection, entry_id, locale, field, on_draft, rev, resolved_at, resolved_by, \
+const COLUMNS: &str = "id, thread_id, collection, entry_id, locale, field, passage, on_draft, rev, resolved_at, resolved_by, \
                        resolved_by_name, body, created_by, by_name, agent, created_at, edited_at, deleted_at, mentions";
 
 /// The threads of a version: `?1` to `?3` are its place, `?4` is whether those on the draft count.
@@ -111,8 +111,8 @@ pub(crate) async fn add(conn: &mut SqliteConnection, c: &Comment, limit: u32) ->
         }
     }
     sqlx::query(
-        "INSERT INTO hazel_comments (id, thread_id, collection, entry_id, locale, field, on_draft, rev, body, \
-           created_by, by_name, agent, created_at, mentions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO hazel_comments (id, thread_id, collection, entry_id, locale, field, passage, on_draft, rev, body, \
+           created_by, by_name, agent, created_at, mentions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&c.id)
     .bind(&c.thread_id)
@@ -120,6 +120,11 @@ pub(crate) async fn add(conn: &mut SqliteConnection, c: &Comment, limit: u32) ->
     .bind(&c.entry_id)
     .bind(&c.locale)
     .bind(&c.field)
+    .bind(
+        c.passage
+            .as_ref()
+            .map(|p| serde_json::to_string(p).expect("JSON serializes")),
+    )
     .bind(c.on_draft)
     .bind(c.rev)
     .bind(&c.body)
