@@ -176,6 +176,37 @@ rt-visual textarea {
   padding-inline-start: var(--tm-space-md);
   border-inline-start: 2px solid var(--tm-accent);
 }
+/* Clear of the bar with "Save" when they are scrolled to. */
+.cms-field-threads :is(textarea, .cms-thread) {
+  scroll-margin-block: var(--tm-space-md) 10rem;
+}
+/* The words that a thread is about: there, and in the text. */
+:root {
+  --rt-mark: #e0a800;
+}
+.cms-quote {
+  display: block;
+  margin: 0;
+  padding: 0 0 0 var(--tm-space-sm);
+  border: 0;
+  border-inline-start: 3px solid var(--rt-mark);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+button.cms-quote:hover {
+  background: color-mix(in oklab, var(--rt-mark) 15%, transparent);
+}
+::highlight(cms-passage) {
+  background-color: color-mix(in srgb, var(--rt-mark) 25%, transparent);
+}
+::highlight(cms-passage-on) {
+  background-color: color-mix(in srgb, var(--rt-mark) 55%, transparent);
+}
 /* Focused from a link to it, for screen readers; nothing to act on. */
 #cms-compare-title:focus {
   outline: none;

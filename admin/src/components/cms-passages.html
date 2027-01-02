@@ -1,0 +1,140 @@
+<!-- The passages that comments are about, in a text that is read (`text`, and `markdown` for how it is shown): highlighted in
+     the element before this one, which has the text. A click on one chooses it (`mark`, with the thread's id), and words
+     that are selected get a button to comment on them (`comment`, with where they are in `text`). -->
+<template data-sn-props="{ text: string; markdown: boolean; marks: CmsMark[]; marked: CmsMarked | null }" data-sn-emits="{ mark: string; comment: { from: number; to: number } }">
+  <div data-sn-state="{ offered: false }">
+    <button type="button" data-tm-size="sm" data-tm-icon="message-square" data-sn-ref="button" data-sn-attr="{ hidden: !offered }" data-sn-text="m.talk.commentOnSelected()"></button>
+  </div>
+</template>
+<style>
+  button { position: fixed; z-index: 30; box-shadow: var(--tm-shadow-lg); }
+</style>
+
+<script lang="ts">
+  import { markAt, shownAt, sourceOf, wordsIn, type Span, type Word } from '../passages';
+  import { CmsPassagesComponent } from './cms-passages.html';
+
+  /** What is highlighted on the page, of all fields. A browser that cannot do that shows the text without. */
+  const shared = (name: string): Highlight | null => {
+    if (!globalThis.CSS?.highlights || typeof Highlight == 'undefined') return null;
+    const there = CSS.highlights.get(name) ?? new Highlight();
+    CSS.highlights.set(name, there);
+    return there;
+  };
+
+  export class CmsPassages extends CmsPassagesComponent {
+    #stop = new AbortController();
+    #pieces: Text[] = [];
+    #words: Word[] = [];
+    #ranges: { range: Range; on: boolean }[] = [];
+    #selected: Span | null = null;
+    #marked = 0;
+    #frame = 0;
+    #observer: MutationObserver | null = null;
+
+    get #shown(): Element | null { return this.root?.previousElementSibling ?? null; }
+
+    connected() {
+      const { signal } = this.#stop;
+      // The text is drawn by itself, maybe later than this.
+      this.#observer = new MutationObserver(() => this.#later());
+      const at = this.#shown;
+      if (at) this.#observer.observe(at, { childList: true, subtree: true, characterData: true });
+      at?.addEventListener('click', (e) => this.#click(e as MouseEvent), { signal });
+      document.addEventListener('selectionchange', () => this.#select(), { signal });
+      for (const type of ['scroll', 'resize']) addEventListener(type, () => this.state.offered && this.#select(), { signal, capture: true, passive: true });
+      const button = this.refs.button;
+      // The selection stays.
+      button?.addEventListener('mousedown', (e) => e.preventDefault(), { signal });
+      button?.addEventListener('click', () => {
+        const span = this.#selected;
+        getSelection()?.removeAllRanges();
+        if (span) this.emit('comment', span);
+      }, { signal });
+      this.#marked = this.props.marked?.n ?? 0;
+      this.#draw();
+    }
+    propsChanged() {
+      this.#draw();
+      const { marked } = this.props;
+      if (marked && marked.n != this.#marked && marked.to == 'text') this.#ranges.find((r) => r.on)?.range.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+      this.#marked = marked?.n ?? 0;
+    }
+    disconnected() {
+      this.#stop.abort();
+      this.#observer?.disconnect();
+      cancelAnimationFrame(this.#frame);
+      this.#clear();
+    }
+
+    #later() {
+      cancelAnimationFrame(this.#frame);
+      this.#frame = requestAnimationFrame(() => this.#draw());
+    }
+    #clear() {
+      for (const { range, on } of this.#ranges) shared(on ? 'cms-passage-on' : 'cms-passage')?.delete(range);
+      this.#ranges = [];
+    }
+    /** Which word is which, as the text is by now. */
+    #read() {
+      const at = this.#shown;
+      const all = at ? document.createTreeWalker(at, NodeFilter.SHOW_TEXT) : null;
+      this.#pieces = [];
+      while (all?.nextNode()) this.#pieces.push(all.currentNode as Text);
+      this.#words = wordsIn(this.props.text, this.#pieces.map((p) => p.data), this.props.markdown);
+    }
+    #draw() {
+      this.#clear();
+      if (!this.props.marks.length) return;
+      this.#read();
+      for (const mark of this.props.marks) {
+        const place = shownAt(this.#words, mark);
+        if (!place) continue;
+        const range = document.createRange();
+        range.setStart(this.#pieces[place.start.piece]!, place.start.at);
+        range.setEnd(this.#pieces[place.end.piece]!, place.end.at);
+        this.#ranges.push({ range, on: !!mark.on });
+        shared(mark.on ? 'cms-passage-on' : 'cms-passage')?.add(range);
+      }
+    }
+    #click(e: MouseEvent) {
+      if ((e.target as Element).closest('a, button') || !getSelection()?.isCollapsed) return;
+      const on = (r: DOMRect) => r.left <= e.clientX && e.clientX <= r.right && r.top <= e.clientY && e.clientY <= r.bottom;
+      if (!this.#ranges.some(({ range }) => [...range.getClientRects()].some(on))) return;
+      const word = this.#words.find((w) => {
+        const range = document.createRange();
+        range.setStart(this.#pieces[w.piece]!, w.at);
+        range.setEnd(this.#pieces[w.piece]!, w.at + w.length);
+        return [...range.getClientRects()].some(on);
+      });
+      // Between two words of one passage.
+      const mark = word ? markAt(this.props.marks, word.source) : this.props.marks[this.#ranges.findIndex(({ range }) => [...range.getClientRects()].some(on))];
+      if (mark) this.emit('mark', mark.id);
+    }
+    #select() {
+      const [selection, at, button] = [getSelection(), this.#shown, this.refs.button];
+      const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+      if (!range || !at?.contains(range.commonAncestorContainer) || !button) {
+        if (this.state.offered) this.state.offered = false;
+        return;
+      }
+      this.#read();
+      const inside = this.#pieces.flatMap((p, piece) => (range.intersectsNode(p) ? [{ p, piece }] : []));
+      const [first, final] = [inside[0], inside.at(-1)];
+      this.#selected =
+        first && final
+          ? sourceOf(
+              this.#words,
+              { piece: first.piece, at: first.p == range.startContainer ? range.startOffset : 0 },
+              { piece: final.piece, at: final.p == range.endContainer ? range.endOffset : final.p.length },
+            )
+          : null;
+      this.state.offered = !!this.#selected;
+      const box = [...range.getClientRects()].at(-1);
+      if (!box) return;
+      // Below the last line that is selected: a phone has its own menu above.
+      button.style.insetBlockStart = `${Math.max(8, Math.min(box.bottom + 12, innerHeight - 56))}px`;
+      button.style.left = `${Math.max(8, Math.min(box.left, innerWidth - 240))}px`;
+    }
+  }
+</script>

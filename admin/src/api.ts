@@ -8,7 +8,7 @@ import { sessionOf } from './live';
 import { compareFields, type DiffField } from './diff';
 import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, isUploading, liveUrl, mediaIdsOf, mediaMarkdown, mergeForm, patchBody, putData, refTargets, saidError, typedForm, whileSaving, whileUploading, type Failure, type Form, type Links, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
 import { noReview, putBody, reviewOf, settledForm, typeProblem, type Review, type TypeForm } from './content-types';
-import { mentionedIn, type About, type Thread, type Typed } from './comments';
+import { mentionedIn, passageFor, placed, type About, type Asked, type Thread, type Typed } from './comments';
 import { scopesOf, type KeyForm, type KeyLike } from './api-keys';
 export type { Ref, Titles };
 
@@ -160,8 +160,8 @@ const commentsUrl = (a: About, of = '', params: { [name: string]: string } = {})
   (a.singleton ? `${API}/singletons/${enc(a.model)}` : `${API}/collections/${enc(a.model)}/entries/${enc(a.id)}`) +
   `/comments${of && `/${enc(of)}`}${query({ ...params, locale: a.locale, space: a.space })}`;
 
-/** Every thread on an entry, resolved ones too, the oldest first. */
-export async function comments(about: About | null, ctx: Ctx): Promise<Thread[]> {
+/** Every thread on an entry, resolved ones too, the oldest first. `data` is what the page shows as saved. */
+export async function comments(about: About | null, data: { [name: string]: unknown }, ctx: Ctx): Promise<Thread[]> {
   const all: Thread[] = [];
   for (let after = ''; about; ) {
     const page = (await ctx.request(commentsUrl(about, '', { limit: '100', after }))) as { items: Thread[]; next: string | null };
@@ -169,15 +169,16 @@ export async function comments(about: About | null, ctx: Ctx): Promise<Thread[]>
     if (!page.next) break;
     after = page.next;
   }
-  return all;
+  return about ? placed(all, about, data) : all;
 }
 
 /** A comment as it is sent: whom it mentions goes as ids, as names say nothing for sure. */
 const sent = ({ body, people }: Typed) => ({ body: body.trim(), mentions: mentionedIn(body, people) });
 
-/** Starts a thread about `field`, or about the whole entry for null. */
-export async function startThread(about: About, field: string | null, on: string, typed: Typed, ctx: Ctx): Promise<Thread> {
-  return (await ctx.request(commentsUrl(about), { method: 'POST', body: { ...sent(typed), field, on: on || null }, headers: csrf })) as Thread;
+/** Starts a thread about `field` or the words `asked` for in it, which is saved as `saved`; about the whole entry for null. */
+export async function startThread(about: About, field: string | null, on: string, typed: Typed, asked: Asked | null, saved: unknown, ctx: Ctx): Promise<Thread> {
+  const passage = passageFor(asked, saved, about, on || about.on);
+  return (await ctx.request(commentsUrl(about), { method: 'POST', body: { ...sent(typed), field, passage, on: on || null }, headers: csrf })) as Thread;
 }
 
 export async function answerThread(about: About, thread: string, typed: Typed, ctx: Ctx): Promise<Thread> {
@@ -256,6 +257,25 @@ export async function revealThread(thread: string, _ctx: Ctx): Promise<null> {
   if (!el) return null;
   el.scrollIntoView({ block: 'center' });
   el.focus({ preventScroll: true });
+  return null;
+}
+
+/** Scrolls to the passage that stands out in `field`. In a plain text it is selected. */
+export async function showPassage(field: string, span: { from: number; to: number } | null, _ctx: Ctx): Promise<null> {
+  const root = document.getElementById(`cms-${field}`);
+  const find = () => root?.querySelector('.ProseMirror .rt-mark.on');
+  for (let frames = 0; root && !find() && frames < 5; frames++) await new Promise(requestAnimationFrame);
+  const mark = find();
+  if (mark?.checkVisibility()) mark.scrollIntoView({ block: 'center' });
+  else {
+    const box = root?.matches('textarea, input') ? root : root?.querySelector('textarea');
+    if (!span || !(box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement)) return null;
+    // A browser scrolls to the selection when the field takes the focus.
+    box.setSelectionRange(span.from, span.from);
+    box.blur();
+    box.focus();
+    box.setSelectionRange(span.from, span.to);
+  }
   return null;
 }
 

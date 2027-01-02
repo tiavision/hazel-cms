@@ -11,7 +11,7 @@ const comment = (over: Partial<Comment> = {}): Comment => ({
   id: 'a', body: 'x', created_by: 'ann', by_name: 'Ann', agent: false, created_at: '2030-03-01T09:00:00Z', edited_at: null, deleted: false, can_edit: false, can_delete: false, mentions: [], ...over,
 });
 const thread = (over: Partial<Thread> = {}): Thread => ({
-  id: 'a', field: null, on: 'draft', rev: 1, resolved_at: null, resolved_by: null, resolved_by_name: null, can_resolve: true, can_delete: true, comments: [comment()], ...over,
+  id: 'a', field: null, passage: null, on: 'draft', rev: 1, resolved_at: null, resolved_by: null, resolved_by_name: null, can_resolve: true, can_delete: true, comments: [comment()], ...over,
 });
 const entry = { id: 'e', locale: 'de', status: 'published', changed: false };
 

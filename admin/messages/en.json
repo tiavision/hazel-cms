@@ -387,7 +387,12 @@
     "startedThread": "{name} commented on your page",
     "oneMore": "1 more comment",
     "manyMore": "{n} more comments",
-    "readInApp": "Encrypted: open it in the app it was written in."
+    "readInApp": "Encrypted: open it in the app it was written in.",
+    "passageChanged": "This text has changed.",
+    "showPassage": "Show these words in the text: {quote}",
+    "notSaved": "These words are not saved yet. Save the draft first to comment on them.",
+    "wholeField": "Comment on the whole field instead",
+    "commentOnSelected": "Comment on the selected words"
   },
   "say": {
     "sameInEveryLanguage": "The same in every language: a change here changes all of them.",

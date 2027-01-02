@@ -1,9 +1,10 @@
 <!-- An entry's values to read, for someone who may not change them: each field's label and value, and a blocks
-     field as its items, each with the label of its kind and its own fields. -->
-<template data-sn-props="{ fields: CmsField[]; data: { [name: string]: unknown }; titles?: CmsTitles; media?: CmsMedia[]; about: CmsAbout | null; model: CmsModelLike | null }">
+     field as its items, each with the label of its kind and its own fields. Words in a text can be
+     commented on, and those that are stand out. -->
+<template data-sn-props="{ fields: CmsField[]; data: { [name: string]: unknown }; titles?: CmsTitles; media?: CmsMedia[]; about: CmsAbout | null; model: CmsModelLike | null; asked: CmsAsked | null; marked: CmsMarked | null }" data-sn-emits="{ ask: CmsAsked | null }">
   <dl data-tm-layout="stack" data-tm-gap="md">
     <template data-sn-for="f in fields" data-sn-key="f.name">
-      <div class="cms-talked" data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + f.name }">
+      <div class="cms-talked" data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + f.name }" data-sn-on-comment="emit('ask', talk.askAbout(f.name, data[f.name], $event.detail))">
         <dt data-tm-muted data-sn-text="f.label"></dt>
         <dd>
           <template data-sn-if="f.widget == 'blocks' && cms.blockCount(data[f.name])">
@@ -24,9 +25,12 @@
             </ol>
           </template>
           <template data-sn-else>
-            <sn-component use="{ markdown: 'cms-view-markdown', media: 'cms-view-media', text: 'cms-view-text' }[cms.viewOf(f, data[f.name])]" data-sn-with="{ field: f, value: data[f.name], titles: titles ?? {}, media: media ?? [] }"></sn-component>
+            <div><sn-component use="{ markdown: 'cms-view-markdown', media: 'cms-view-media', text: 'cms-view-text' }[cms.viewOf(f, data[f.name])]" data-sn-with="{ field: f, value: data[f.name], titles: titles ?? {}, media: media ?? [] }"></sn-component></div>
+            <template data-sn-if="about && talk.hasPassages(f) && data[f.name]">
+              <cms-passages data-sn-with="{ text: String(data[f.name]), markdown: f.widget == 'markdown', marks: talk.marksOf(cmsComments, f.name, data[f.name], marked), marked }"></cms-passages>
+            </template>
           </template>
-          <cms-field-comments data-sn-with="{ about, field: f.name, label: f.label, model }"></cms-field-comments>
+          <cms-field-comments data-sn-with="{ about, field: f.name, label: f.label, model, asked: asked?.field == f.name ? asked : null, marked: talk.markedIn(cmsComments, f.name, marked), saved: data[f.name] }"></cms-field-comments>
         </dd>
       </div>
     </template>

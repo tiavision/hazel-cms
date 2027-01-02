@@ -8,9 +8,11 @@
      they were put; of one that could not be uploaded it says why.
      `links` is what the text's links to entries lead to, for the card at a link; `space` is the page's.
      `cursors` are others who write in the text; the editor's `cursor` event, where this person does, goes on up as it is.
+     `marks` are passages that comments are about, and with `comments` there is a button for a new one: the editor's `mark`
+     and `comment` events go on up, too.
      Native `change` events from inside the editor (its link panel) carry no detail: only the editor's own, with the
      text, is passed on. -->
-<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; cursors?: CmsCursor[]; links?: CmsLinks; space?: string; filesIn?: string }" data-sn-emits="{ edit: unknown; pick: CmsPick; linkto: string }">
+<template data-sn-props="{ field: CmsField; value: unknown; error: string | null; cursors?: CmsCursor[]; marks?: CmsMark[]; comments?: boolean; links?: CmsLinks; space?: string; filesIn?: string }" data-sn-emits="{ edit: unknown; pick: CmsPick; linkto: string }">
   <div class="cms-markdown" data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ id: 'cms-' + field.name }"
        data-sn-state="{ mode: cms.textMode(), notUploaded: '' }" data-sn-persist="markdown-editor">
     <!-- rt-visual names its field itself (label); the label above it is only visible text. -->
@@ -24,7 +26,7 @@
               data-sn-attr="{ 'aria-label': m.insertAnImageOrFile({ label: field.label }) }"
               data-sn-on-click="emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })" data-sn-text="m.insertFile()"></button>
     </div>
-    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error, cursors: cursors ?? [], lead: words.leadOf(links ?? {}, space ?? ''), files: '*/*', entries: words.editorEntries(), text: words.editorText() }"
+    <rt-visual data-sn-with="{ label: field.label, value: String(value ?? ''), mode, layout: 'split', maxlength: field.maxLength ?? undefined, required: field.required, describedby: cms.describedBy(field, error) ?? undefined, invalid: !!error, cursors: cursors ?? [], marks: marks ?? [], comments: comments ?? false, lead: words.leadOf(links ?? {}, space ?? ''), files: '*/*', entries: words.editorEntries(), text: words.editorText() }"
                data-sn-on-mode="mode = $event.detail"
                data-sn-on-entry="$event.detail == 'page' ? emit('linkto', field.name) : emit('pick', { field: field.name, into: 'markdown', accept: '', multiple: false })"
                data-sn-on-files="notUploaded = ''"

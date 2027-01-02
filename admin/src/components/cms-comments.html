@@ -1,6 +1,7 @@
 <!-- The comments on an entry (the page's resource `cmsComments`), with a box to start a thread. `field` limits both to one
-     field; null is the whole entry, and then lists the threads about its fields too, each with the field's name. -->
-<template data-sn-props="{ about: CmsAbout | null; field: string | null; model: CmsModelLike | null }">
+     field; null is the whole entry, and then lists the threads about its fields too, each with the field's name.
+     `asked` are words in the field that a new thread is about, whose field is saved as `saved`; `ask` with null lets go of them. -->
+<template data-sn-props="{ about: CmsAbout | null; field: string | null; model: CmsModelLike | null; asked?: CmsAsked | null; saved?: unknown }" data-sn-emits="{ ask: CmsAsked | null }">
   <div data-tm-layout="stack" data-tm-gap="sm" data-sn-state="{ body: talk.nothing(), on: '', error: '', all: '' }"
        data-sn-let="{ open: talk.threadsOf(cmsComments, field, false), done: talk.threadsOf(cmsComments, field, true), shown: all ? all == 'yes' : field == null && talk.threadsOf(cmsComments, null, true).some((t) => t.id == $url.thread) }">
     <cms-unsaved data-sn-on-leave="talk.isText(body) && $event.preventDefault()"></cms-unsaved>
@@ -25,14 +26,22 @@
         </template>
       </div>
     </template>
-    <div data-tm-layout="stack" data-tm-gap="xs">
+    <div class="cms-new" data-tm-layout="stack" data-tm-gap="xs">
+      <template data-sn-if="asked">
+        <div data-tm-layout="row" data-tm-gap="xs" data-tm-align="center">
+          <blockquote class="cms-quote" data-tm-grow data-sn-text="talk.quoteText(asked.text.slice(asked.from, asked.to))"></blockquote>
+          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x" data-sn-attr="{ 'aria-label': m.talk.wholeField(), title: m.talk.wholeField() }"
+                  data-sn-on-click="emit('ask', null)"></button>
+        </div>
+        <div role="alert"><template data-sn-if="!talk.askedIn(asked, saved)"><small data-tm-tone="danger" data-sn-text="m.talk.notSaved()"></small></template></div>
+      </template>
       <cms-comment-box data-sn-with="{ label: field == null ? m.talk.placeholder() : m.talk.commentOn({ label: talk.fieldLabel(model, field) }), value: body, about, on: on || about.on, hint: m.talk.placeholder() }"
                        data-sn-on-typed="body = $event.detail"></cms-comment-box>
       <div role="alert"><template data-sn-if="error"><small data-tm-tone="danger" data-sn-text="error"></small></template></div>
       <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
-        <button type="button" data-tm-size="sm" data-sn-attr="{ disabled: !talk.isText(body) }"
-                data-sn-call="cmsApi.startThread(about, field, on, body)"
-                data-sn-then="body = talk.nothing(); error = ''; refresh(cmsComments)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.talk.send()"></button>
+        <button type="button" data-tm-size="sm" data-sn-attr="{ disabled: !talk.isText(body) || (!!asked && !talk.askedIn(asked, saved)) }"
+                data-sn-call="cmsApi.startThread(about, field, on, body, asked ?? null, saved)"
+                data-sn-then="body = talk.nothing(); error = ''; emit('ask', null); refresh(cmsComments)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.talk.send()"></button>
         <template data-sn-if="about.readers">
           <label data-tm-layout="row" data-tm-gap="xs" data-tm-align="center">
             <small data-sn-text="m.talk.whoSees()"></small>

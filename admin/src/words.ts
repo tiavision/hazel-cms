@@ -7,6 +7,7 @@ import type { ComboboxText, SortableText } from '@tiavision/sinter-alloy';
 import type { RtEntry, RtLead, RtText } from '@tiavision/sinter-richtext';
 
 const EDITOR: RtText = {
+  comment: 'Kommentieren',
   write: 'Schreiben',
   preview: 'Vorschau',
   previewOf: (label) => `${label}: Vorschau`,

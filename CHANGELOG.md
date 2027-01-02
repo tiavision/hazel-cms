@@ -5,7 +5,7 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
-The first start adds two migrations (comments, and notifications about them).
+The first start adds three migrations (comments, notifications about them, and comments on a passage).
 
 - **Everyone with a role can comment, viewers included, on every collection.** To leave one out, set `x-cms-comments: false` in its model file,
   or turn off "People can comment" on the Content types page.
@@ -31,6 +31,8 @@ For Rust hosts:
 
 - **Comments on entries and their fields**, in threads that can be resolved, in the admin and the admin API. They are never public.
   [More](https://github.com/tiavision/hazel-cms#comments).
+- **Comments on a passage**: select words in a text and comment on them. They are highlighted, and the highlight follows them while the text is
+  edited. [More](https://github.com/tiavision/hazel-cms#comments-on-a-passage).
 - **Mentions and notifications**: `@` in a comment mentions someone who can read it, and a list in the admin shows mentions, answers and comments on
   one's own entries. Webhooks can hear of new comments with the new op `comment`, when they name it.
   [More](https://github.com/tiavision/hazel-cms#mentions-and-notifications).
