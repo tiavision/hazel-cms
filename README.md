@@ -1175,15 +1175,6 @@ tasks.await??;
 - **Database.** A separate SQLite file is recommended (SQLite has one writer at a time). A
   shared file works too: every CMS table is prefixed `hazel_`, and the CMS records its
   migrations in `hazel_migrations`, never in sqlx's `_sqlx_migrations`.
-- **Speed.** Pages are read 1.5 to 3 times as fast when SQLite keeps its query plans. It is a setting of the build,
-  which cargo takes from your project only, so add it to your `.cargo/config.toml`:
-
-  ```toml
-  [env]
-  LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_QPSG"
-  ```
-
-  It holds for your own queries in the same binary, too: SQLite then no longer looks at bound values to pick an index.
 - **Background work** runs only in `cms.run(shutdown)`; `build()` spawns nothing. Use the
   same token for graceful shutdown: when it is cancelled, `run` ends the open event streams,
   which graceful shutdown would otherwise wait for, and keeps what people are typing. The library

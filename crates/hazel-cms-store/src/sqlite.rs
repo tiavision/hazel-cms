@@ -151,6 +151,7 @@ impl SqliteStore {
             .busy_timeout(Duration::from_secs(5));
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
+            .after_connect(|conn, _| Box::pin(crate::sqlite_plans::keep_plans(conn)))
             .connect_with(options)
             .await?;
         Ok(Self {
@@ -182,7 +183,8 @@ impl SqliteStore {
     }
 
     /// Uses a pool the host app owns. The host decides the pool's settings; enable foreign keys
-    /// (sqlx does by default) and a busy timeout.
+    /// (sqlx does by default) and a busy timeout. Queries run faster with SQLite's `SQLITE_DBCONFIG_ENABLE_QPSG` on, which
+    /// [`SqliteStore::open`] turns on.
     pub fn from_pool(pool: SqlitePool) -> Self {
         Self {
             pool,

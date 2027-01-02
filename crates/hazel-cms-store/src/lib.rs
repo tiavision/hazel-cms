@@ -14,6 +14,7 @@ mod sqlite_fields;
 mod sqlite_live;
 mod sqlite_media;
 mod sqlite_models;
+mod sqlite_plans;
 mod sqlite_search;
 mod sqlite_spaces;
 mod sqlite_trash;
