@@ -104,6 +104,7 @@ struct Inner {
     mcp_uploads: crate::mcp::upload::Tickets,
     recent_events: Arc<crate::events::Recent>,
     comments: tokio::sync::broadcast::Sender<crate::comments::CommentChange>,
+    agent_comments: crate::comments::AgentComments,
     /// Whose notifications changed.
     notified: tokio::sync::broadcast::Sender<String>,
 }
@@ -258,6 +259,7 @@ impl AppState {
             mcp_uploads: Default::default(),
             recent_events: Default::default(),
             comments: tokio::sync::broadcast::channel(256).0,
+            agent_comments: Default::default(),
             notified: tokio::sync::broadcast::channel(1024).0,
         })))
     }
@@ -359,6 +361,10 @@ impl AppState {
 
     pub(crate) fn comment_changes(&self) -> tokio::sync::broadcast::Receiver<crate::comments::CommentChange> {
         self.0.comments.subscribe()
+    }
+
+    pub(crate) fn agent_comments(&self) -> &crate::comments::AgentComments {
+        &self.0.agent_comments
     }
 
     /// Tells these people's pages, and a host app, that there is something new or something was read.

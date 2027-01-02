@@ -25,6 +25,8 @@ enum Who {
     KeyWritePages,
     /// Drafts of everything.
     KeyDrafts,
+    /// Comments on everything.
+    KeyComment,
     KeyReadPublic,
 }
 
@@ -41,6 +43,7 @@ const EVERYONE: &[Who] = &[
     KeyReadDrafts,
     KeyWritePages,
     KeyDrafts,
+    KeyComment,
     KeyReadPublic,
 ];
 
@@ -198,6 +201,7 @@ async fn fixture() -> Fixture {
         (KeyReadDrafts, json!(["read:drafts"])),
         (KeyWritePages, json!(["write:pages"])),
         (KeyDrafts, json!(["draft:*"])),
+        (KeyComment, json!(["comment:*"])),
         (KeyReadPublic, json!(["read:public"])),
     ] {
         let r = as_admin(
@@ -248,7 +252,7 @@ async fn call(f: &Fixture, who: Who, method: Method, uri: &str, body: Option<Val
         EditorSettingsOnly => vec![("x-test-user", "limited"), ("x-test-role", "table")],
         Author => vec![("x-test-user", "author"), ("x-test-role", "author")],
         Viewer => vec![("x-test-user", "viewer"), ("x-test-role", "viewer")],
-        KeyReadDrafts | KeyWritePages | KeyDrafts | KeyReadPublic => {
+        KeyReadDrafts | KeyWritePages | KeyDrafts | KeyComment | KeyReadPublic => {
             bearer = format!("Bearer {}", f.keys.iter().find(|(w, _)| *w == who).unwrap().1);
             vec![("authorization", bearer.as_str())]
         }
@@ -271,7 +275,16 @@ fn cases() -> Vec<Case> {
         body,
         allowed,
     };
-    let readers: &[Who] = &[Admin, Editor, Author, Viewer, KeyReadDrafts, KeyWritePages, KeyDrafts];
+    let readers: &[Who] = &[
+        Admin,
+        Editor,
+        Author,
+        Viewer,
+        KeyReadDrafts,
+        KeyWritePages,
+        KeyDrafts,
+        KeyComment,
+    ];
     let media_readers: &[Who] = &[
         Admin,
         Editor,
@@ -281,6 +294,7 @@ fn cases() -> Vec<Case> {
         KeyReadDrafts,
         KeyWritePages,
         KeyDrafts,
+        KeyComment,
     ];
     let page_writers: &[Who] = &[Admin, Editor, KeyWritePages];
     let page_drafters: &[Who] = &[Admin, Editor, KeyWritePages, KeyDrafts];
@@ -296,6 +310,7 @@ fn cases() -> Vec<Case> {
         KeyReadDrafts,
         KeyWritePages,
         KeyDrafts,
+        KeyComment,
         KeyReadPublic,
     ];
     vec![
@@ -314,6 +329,7 @@ fn cases() -> Vec<Case> {
                 KeyReadDrafts,
                 KeyWritePages,
                 KeyDrafts,
+                KeyComment,
             ],
         ),
         c(Method::GET, "/admin/api/models/{name}", None, readers),
@@ -347,6 +363,7 @@ fn cases() -> Vec<Case> {
                 KeyReadDrafts,
                 KeyWritePages,
                 KeyDrafts,
+                KeyComment,
             ],
         ),
         c(Method::GET, "/admin/api/events?collections=pages", None, readers),
@@ -605,6 +622,7 @@ fn cases() -> Vec<Case> {
                 Viewer,
                 KeyReadDrafts,
                 KeyDrafts,
+                KeyComment,
             ],
         ),
         c(
@@ -661,6 +679,7 @@ fn cases() -> Vec<Case> {
                 Viewer,
                 KeyReadDrafts,
                 KeyDrafts,
+                KeyComment,
             ],
         ),
         c(
@@ -675,6 +694,7 @@ fn cases() -> Vec<Case> {
                 Viewer,
                 KeyReadDrafts,
                 KeyDrafts,
+                KeyComment,
             ],
         ),
         c(
@@ -683,18 +703,24 @@ fn cases() -> Vec<Case> {
             None,
             settings_drafters,
         ),
-        // Comments: whoever reads the page with a role, and keys that may save it.
+        // Comments: whoever reads the page with a role, and keys that may save it or comment on it.
         c(
             Method::GET,
             "/admin/api/collections/pages/entries/{admin_page}/mentionable",
             None,
-            &[Admin, Editor, Author, Viewer, KeyWritePages, KeyDrafts],
+            &[Admin, Editor, Author, Viewer, KeyWritePages, KeyDrafts, KeyComment],
         ),
         c(
             Method::GET,
             "/admin/api/singletons/settings/mentionable",
             None,
-            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyDrafts],
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyDrafts, KeyComment],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/collections/pages/entries/{admin_page}/review",
+            Some(json!({ "comments": [{ "body": "Me too" }] })),
+            &[Admin, Editor, Author, Viewer, KeyWritePages, KeyDrafts, KeyComment],
         ),
         c(
             Method::GET,
@@ -706,7 +732,7 @@ fn cases() -> Vec<Case> {
             Method::POST,
             "/admin/api/collections/pages/entries/{admin_page}/comments",
             Some(json!({ "body": "Me too" })),
-            &[Admin, Editor, Author, Viewer, KeyWritePages, KeyDrafts],
+            &[Admin, Editor, Author, Viewer, KeyWritePages, KeyDrafts, KeyComment],
         ),
         c(
             Method::PATCH,
@@ -733,6 +759,12 @@ fn cases() -> Vec<Case> {
             &[Admin, Editor, KeyWritePages],
         ),
         c(
+            Method::POST,
+            "/admin/api/singletons/settings/review",
+            Some(json!({ "comments": [{ "body": "Me too" }] })),
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyDrafts, KeyComment],
+        ),
+        c(
             Method::GET,
             "/admin/api/singletons/settings/comments",
             None,
@@ -744,13 +776,14 @@ fn cases() -> Vec<Case> {
                 Viewer,
                 KeyReadDrafts,
                 KeyDrafts,
+                KeyComment,
             ],
         ),
         c(
             Method::POST,
             "/admin/api/singletons/settings/comments",
             Some(json!({ "body": "Me too" })),
-            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyDrafts],
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyDrafts, KeyComment],
         ),
         c(
             Method::PATCH,
@@ -1138,6 +1171,9 @@ async fn a_key_for_drafts_changes_nothing_readers_see() {
         (json!(["draft:pages"]), StatusCode::CREATED),
         (json!(["draft:nope"]), StatusCode::UNPROCESSABLE_ENTITY),
         (json!(["draft:media"]), StatusCode::CREATED),
+        (json!(["comment:pages"]), StatusCode::CREATED),
+        (json!(["comment:nope"]), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!(["comment:media"]), StatusCode::UNPROCESSABLE_ENTITY),
     ] {
         let r = post(&f.app, "/admin/api/api-keys", json!({ "name": "k", "scopes": scopes })).await;
         assert_eq!(r.status, status, "{}", r.body);

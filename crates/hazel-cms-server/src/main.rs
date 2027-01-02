@@ -77,7 +77,8 @@ enum ApiKeyCommand {
         #[arg(long)]
         name: String,
         /// read:public, read:drafts, write:*, write:media, write:<collection>, draft:*, draft:media or draft:<collection> (drafts and
-        /// new files only: no publishing, no deleting), or manage:models. Repeat for several.
+        /// new files only: no publishing, no deleting), comment:* or comment:<collection> (read and comment, change nothing),
+        /// or manage:models. Repeat for several.
         #[arg(long = "scope", required = true)]
         scopes: Vec<String>,
         /// Make a key that acts for this person (email address or user id), such as for their AI agent. It reaches

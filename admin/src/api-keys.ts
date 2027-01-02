@@ -3,8 +3,8 @@
 import { m } from '@tiaforge-ui/sinter/messages';
 import { isKept, userName, type UserLike } from './model';
 
-/** What a key may do with a collection or the files: nothing, `draft:` or `write:`. */
-export type Level = '' | 'draft' | 'write';
+/** What a key may do with a collection or the files: nothing, `comment:`, `draft:` or `write:`. */
+export type Level = '' | 'comment' | 'draft' | 'write';
 
 /** A key as `GET /admin/api/api-keys` lists it. */
 export interface KeyLike {
@@ -49,7 +49,7 @@ export function keyAt(form: KeyForm, name: string, level: Level): KeyForm {
 
 /** The level a select's value stands for. */
 export function levelOf(value: string): Level {
-  return value == 'draft' || value == 'write' ? value : '';
+  return value == 'comment' || value == 'draft' || value == 'write' ? value : '';
 }
 
 /** What the page has to tell after a change: a new key, once, or what happened. A key still shown stays when another
@@ -58,25 +58,39 @@ export function keyNews(secret = '', saved = ''): { secret: string; copied: stri
   return { secret, copied: '', saved };
 }
 
-/** One choice of a level: for `files` in other words, as a file has no draft. */
-export function levels(files = false): { value: Level; label: string }[] {
+/** One choice of a level: for `files` in other words, as a file has no draft; `comments` is whether there can be any. */
+export function levels(files = false, comments = !files): { value: Level; label: string }[] {
   return [
     { value: '', label: m.keys.nothing() },
+    ...(comments ? [{ value: 'comment' as const, label: m.keys.comment() }] : []),
     { value: 'draft', label: files ? m.keys.addFiles() : m.keys.saveDrafts() },
     { value: 'write', label: files ? m.keys.changeFiles() : m.keys.publish() },
   ];
+}
+
+interface PlaceModel {
+  name: string;
+  label: string;
+  personal?: boolean;
+  spaces?: boolean;
+  schema?: { [key: string]: unknown };
 }
 
 export interface KeyPlace {
   name: string;
   label: string;
   files: boolean;
+  /** Whether it takes comments. */
+  comments: boolean;
 }
 
 /** What a level can be given for: every model that is not kept in people's spaces, and the files. */
-export function places(models: readonly { name: string; label: string; personal?: boolean; spaces?: boolean }[] | null | undefined): KeyPlace[] {
+export function places(models: readonly PlaceModel[] | null | undefined): KeyPlace[] {
   const own = (models ?? []).filter((x) => !isKept(x) && x.name != 'media');
-  return [...own.map((x) => ({ name: x.name, label: x.label, files: false })), { name: 'media', label: m.files(), files: true }];
+  return [
+    ...own.map((x) => ({ name: x.name, label: x.label, files: false, comments: x.schema?.['x-cms-comments'] !== false })),
+    { name: 'media', label: m.files(), files: true, comments: false },
+  ];
 }
 
 /** The scopes the form stands for. */
@@ -94,11 +108,13 @@ export function scopesOf(form: KeyForm): string[] {
 export function scopeLines(scopes: readonly string[], labels: { [name: string]: string }): string[] {
   const at = (level: string) =>
     scopes.filter((s) => s.startsWith(level) && !s.endsWith(':*') && s != `${level}media`).map((s) => labels[s.slice(level.length)] ?? s.slice(level.length)).join(', ');
-  const [drafts, writes] = [at('draft:'), at('write:')];
+  const [comments, drafts, writes] = [at('comment:'), at('draft:'), at('write:')];
   const has = (s: string) => scopes.includes(s);
   return [
     has('read:public') && m.keys.readsPublished(),
     has('read:drafts') && m.keys.readsDrafts(),
+    has('comment:*') && m.keys.commentsAll(),
+    comments && m.keys.commentsIn({ where: comments }),
     has('draft:*') && m.keys.draftsAll(),
     drafts && m.keys.draftsIn({ where: drafts }),
     has('draft:media') && m.keys.addsFiles(),

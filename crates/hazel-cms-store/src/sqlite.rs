@@ -2151,14 +2151,16 @@ impl Store for SqliteStore {
         crate::sqlite_comments::thread(&self.pool, place, id).await
     }
 
-    async fn add_comment(&self, comment: &Comment, limit: u32, notify: &[Notify]) -> Result<()> {
+    async fn add_comments(&self, comments: &[(Comment, Vec<Notify>)], limit: u32) -> Result<()> {
         let mut tx = self.begin_write().await?;
-        crate::sqlite_comments::add(&mut tx, comment, limit).await?;
-        if !comment.agent {
-            let thread = ReadUpTo::Thread(comment.thread_id.clone());
-            crate::sqlite_notifications::read(&mut tx, &comment.created_by, &thread, &comment.created_at).await?;
+        for (comment, notify) in comments {
+            crate::sqlite_comments::add(&mut tx, comment, limit).await?;
+            if !comment.agent {
+                let thread = ReadUpTo::Thread(comment.thread_id.clone());
+                crate::sqlite_notifications::read(&mut tx, &comment.created_by, &thread, &comment.created_at).await?;
+            }
+            crate::sqlite_notifications::add(&mut tx, &comment.id, notify).await?;
         }
-        crate::sqlite_notifications::add(&mut tx, &comment.id, notify).await?;
         tx.commit().await
     }
 

@@ -138,7 +138,7 @@
               <template data-sn-for="p in keys.places(cmsModels)" data-sn-key="p.name">
                 <label><template data-sn-text="p.label"></template>
                   <select data-sn-on-change="problem = ''; form = keys.keyAt(form, p.name, keys.levelOf($el.value))">
-                    <template data-sn-for="l in keys.levels(p.files)" data-sn-key="l.value">
+                    <template data-sn-for="l in keys.levels(p.files, p.comments)" data-sn-key="l.value">
                       <option data-sn-attr="{ value: l.value, selected: (form.each[p.name] ?? '') == l.value }" data-sn-text="l.label"></option>
                     </template>
                   </select>

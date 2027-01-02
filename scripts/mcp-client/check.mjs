@@ -22,7 +22,8 @@ for (const t of ['search', 'get_page', 'tree', 'list_children', 'backlinks', 'li
   if (!names.includes(t)) fail(`tools/list lacks ${t}: ${names}`);
 }
 const writing = tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name);
-if (writing.join() != 'create_page,update_page,upload_file') fail(`the tools that write should be create_page, update_page and upload_file: ${writing}`);
+const expected = 'add_review,reply_comment,resolve_comment,create_page,update_page,upload_file';
+if (writing.join() != expected) fail(`the tools that write should be ${expected}: ${writing}`);
 
 const text = (r) => r.content.map((c) => c.text).join('\n');
 const page = await client.callTool({ name: 'get_page', arguments: { path: 'guides' } });
@@ -51,6 +52,20 @@ const draft = await client.callTool({ name: 'get_page', arguments: { ...pages, i
 if (!text(draft).includes('Second draft.')) fail(`get_page of the draft: ${text(draft)}`);
 const unseen = await client.callTool({ name: 'get_page', arguments: { ...pages, id } });
 if (!unseen.isError) fail('a draft should not be readable as published content');
+
+// A review of it.
+const to = { ...pages, id };
+const review = await client.callTool({ name: 'add_review', arguments: { ...to, comments: [{ body: 'Third?', quote: 'Second' }] } });
+if (review.isError) fail(`add_review: ${text(review)}`);
+const thread = review.structuredContent.items[0].id;
+const lost = await client.callTool({ name: 'add_review', arguments: { ...to, comments: [{ body: 'x' }, { body: 'y', quote: 'Tenth' }] } });
+if (!lost.isError || !text(lost).includes('comment 2')) fail(`a review with a wrong quote: ${text(lost)}`);
+const answered = await client.callTool({ name: 'reply_comment', arguments: { ...to, thread, body: 'No.' } });
+if (answered.isError) fail(`reply_comment: ${text(answered)}`);
+const listed = await client.callTool({ name: 'list_comments', arguments: to });
+if (listed.structuredContent?.open != 1 || !text(listed).includes('> Second')) fail(`list_comments: ${text(listed)}`);
+const resolved = await client.callTool({ name: 'resolve_comment', arguments: { ...to, thread } });
+if (resolved.isError) fail(`resolve_comment: ${text(resolved)}`);
 
 // A file, sent to the address the tool answers with. The server may have no public address of its own.
 const upload = await client.callTool({ name: 'upload_file', arguments: { filename: 'dot.gif', alt: 'A dot' } });

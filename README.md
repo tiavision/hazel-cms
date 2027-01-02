@@ -66,7 +66,7 @@ Ready for a server? [docs/deploy.md](docs/deploy.md) has the reverse proxy, back
 - Content types as [YAML files](docs/content-models.md) in git, or clicked together in the admin
 - A public and an admin [API](docs/api.md), each with an OpenAPI 3.1 spec made from your content types
 - [Webhooks and live events](docs/events.md), [image resizing](docs/media.md#image-sizes), media on disk or in S3
-- An [MCP server](docs/mcp.md), off by default: agents can read your content and, if you allow it, write drafts. They cannot publish.
+- An [MCP server](docs/mcp.md), off by default: agents can read your content, review it in comments and, if you allow it, write drafts. They cannot publish.
 - In Rust, hazel is [a library first](docs/embedding.md): mount it in your axum app and still ship one binary
 
 **Running it**

@@ -89,11 +89,13 @@ x-cms-comments: { pattern: "^enc1:[A-Za-z0-9+/=]+$", maxLength: 20000 }   # defa
 |---|---|
 | `GET …/entries/{id}/comments` | The threads, the oldest first. `state=open`, `resolved` or `all` (the default); `limit`, and `after` with the `next` of the page before. |
 | `POST …/entries/{id}/comments` | `{"body": "…"}` starts a thread, with `"field"` about a field, with [`"passage"`](#comments-on-a-passage) about words in it; with `"thread"` it answers one. |
+| `POST …/entries/{id}/review` | `{"comments": [ … ]}` takes up to 50 of these at once and saves all or none. A 422 names everything that is wrong. Who created the entry is told once. |
 | `PATCH …/comments/{comment}` | `{"body": "…"}` changes the text, `{"resolved": true}` resolves the thread. |
 | `DELETE …/comments/{comment}` | Deletes a comment, with `?thread=true` the whole thread. |
 
 Singletons have them at `/admin/api/singletons/{name}/comments`, spaces below their own address. The text is plain text. An API key that reads drafts
-reads comments, and one that may write entries or drafts writes them; they are marked as an agent's. An entry can have 2,000 comments in each language.
+reads comments, and one with `comment:`, `draft:` or `write:` for the collection writes them; they are marked as an agent's. An entry can have 2,000 comments in
+each language, and a key writes 300 an hour at most, together with the others of the same person. For AI agents there are [tools over MCP](mcp.md).
 
 ### Comments on a passage
 

@@ -81,7 +81,7 @@ way in: any role will do, and what someone may do there depends on the space.
 
 **API keys** (`Authorization: Bearer hazel_…`, only a hash is stored) carry scopes:
 `read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing),
-`draft:*` or `draft:<collection>`, `write:media`, `draft:media`, and `manage:models` to create and change [content types](content-models.md#content-types-in-the-admin-api).
+`draft:*` or `draft:<collection>`, `comment:*` or `comment:<collection>`, `write:media`, `draft:media`, and `manage:models` to create and change [content types](content-models.md#content-types-in-the-admin-api).
 Keys never manage users, keys or the audit log. Create them in the admin under Admin, API keys, with the CLI, `Cms::create_api_key`,
 or `POST /admin/api/api-keys`. Set `public_api_key_required = true` to make the public API need
 a key with `read:public`.
@@ -91,6 +91,9 @@ collection with its drafts, creates entries and saves drafts, and that is all: i
 or import. With `draft:*` or `draft:media` it also uploads files, but does not change or delete any. Nor can it change what readers see in other ways: a draft that is scheduled to be published, and
 the place of a page that is published, are refused (403 `scheduled`, `published`). With several scopes, a key may do
 what any of them allows, so do not give it `write:` for the same collection.
+
+A key with `comment:<collection>` is for an agent that reviews. It reads the collection with its drafts and [comments](editing.md#comments) on it, and changes
+no content. Keys with `draft:` or `write:` comment, too.
 
 **A key for one person.** A key belongs to nobody, and so it is in no [space](spaces.md#personal-collections-and-shared-spaces). One made with
 `--user` acts for a person who has signed in before, such as for their AI agent:

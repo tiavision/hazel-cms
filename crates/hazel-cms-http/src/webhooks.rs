@@ -839,7 +839,7 @@ fn new_delivery(webhook_id: &str, events: Vec<WebhookEvent>, test: bool) -> Webh
 }
 
 /// Queues a delivery for each webhook that hears of comments on `collection`. The text is not in it.
-pub(crate) async fn comment_added(state: &AppState, collection: &str, c: &hazel_cms_store::Comment) {
+pub(crate) async fn comments_added(state: &AppState, collection: &str, comments: &[&hazel_cms_store::Comment]) {
     let queue = async {
         let mut any = false;
         for w in state.store().list_webhooks().await? {
@@ -847,7 +847,7 @@ pub(crate) async fn comment_added(state: &AppState, collection: &str, c: &hazel_
             if !w.active || !here || !w.ops.iter().any(|o| o == COMMENT) {
                 continue;
             }
-            let event = WebhookEvent {
+            let event = |c: &&hazel_cms_store::Comment| WebhookEvent {
                 seq: 0,
                 at: c.created_at.clone(),
                 op: COMMENT.to_owned(),
@@ -864,7 +864,7 @@ pub(crate) async fn comment_added(state: &AppState, collection: &str, c: &hazel_
                 thread: Some(c.thread_id.clone()),
                 comment: Some(c.id.clone()),
             };
-            let delivery = new_delivery(&w.id, vec![event], false);
+            let delivery = new_delivery(&w.id, comments.iter().map(event).collect(), false);
             state.store().add_webhook_delivery(delivery).await?;
             any = true;
         }

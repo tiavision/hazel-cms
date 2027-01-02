@@ -4,6 +4,7 @@
 //! comment changes neither the entry nor its history.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -33,6 +34,13 @@ const MAX_LIMIT: u32 = 100;
 
 /// How many comments a version of an entry can have.
 const MAX_COMMENTS: u32 = 2000;
+
+/// How many comments a review can have.
+pub(crate) const MAX_REVIEW: usize = 50;
+
+/// How many comments API keys write in an hour: each key, and all the keys of one person together. Two agents that answer
+/// each other would never stop.
+const AGENT_COMMENTS: usize = 300;
 
 /// The longest passage, in characters.
 const MAX_QUOTE: usize = 5000;
@@ -182,6 +190,19 @@ pub struct NewCommentBody {
     pub mentions: Vec<String>,
 }
 
+/// Body of `POST …/review`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewBody {
+    comments: Vec<NewCommentBody>,
+}
+
+/// The threads of a review, in its order.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Review {
+    pub items: Vec<CommentThread>,
+}
+
 /// Body of `PATCH …/comments/{comment}`: either `body` or `resolved`.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -210,6 +231,33 @@ pub(crate) struct CommentChange {
     pub place: CommentPlace,
     pub thread: String,
     pub on_draft: bool,
+}
+
+/// A comment that is checked and not yet saved.
+struct NewComment {
+    comment: Comment,
+    /// The one that starts its thread.
+    first: Comment,
+    answers: bool,
+    listeners: Vec<Notify>,
+}
+
+/// How many comments API keys have written lately, by who signs them.
+#[derive(Debug, Default)]
+pub(crate) struct AgentComments(Mutex<HashMap<String, (Instant, usize)>>);
+
+impl AgentComments {
+    /// Counts `n` more, unless that is too many.
+    fn allows(&self, who: &str, n: usize) -> bool {
+        let mut all = self.0.lock().expect("agent comments lock");
+        all.retain(|_, (since, _)| since.elapsed() < Duration::from_secs(3600));
+        let (_, count) = all.entry(who.to_owned()).or_insert((Instant::now(), 0));
+        let fits = *count + n <= AGENT_COMMENTS;
+        if fits {
+            *count += n;
+        }
+        fits
+    }
 }
 
 /// The entry that a request is about, with what the caller may do there.
@@ -524,8 +572,74 @@ impl<'a> Target<'a> {
             collection: &self.m.name,
         })?;
         let body: NewCommentBody = parse(headers, bytes)?;
+        let new = self.prepare(body, hazel_cms_core::entry::new_id()).await?;
+        let (id, thread) = (new.comment.id.clone(), new.comment.thread_id.clone());
+        self.save(vec![new]).await?;
+        let to = format!("{}/{id}", self.path());
+        Ok((
+            StatusCode::CREATED,
+            [(header::LOCATION, self.state.url(&to))],
+            Json(self.thread(&thread).await?),
+        )
+            .into_response())
+    }
+
+    /// Several comments at once: all of them are saved, or none.
+    async fn review(&self, headers: &HeaderMap, bytes: &Bytes) -> Result<Response, ApiError> {
+        self.access.require(Action::Comment {
+            collection: &self.m.name,
+        })?;
+        let body: ReviewBody = parse(headers, bytes)?;
+        if body.comments.is_empty() || body.comments.len() > MAX_REVIEW {
+            return Err(ApiError::field(
+                "/comments",
+                format!("a review has 1 to {MAX_REVIEW} comments"),
+            ));
+        }
+        // They are listed by their ids, so these have to be in the order of the review.
+        let mut ids: Vec<String> = body.comments.iter().map(|_| hazel_cms_core::entry::new_id()).collect();
+        ids.sort();
+        let (mut all, mut errors) = (Vec::new(), Vec::new());
+        for (i, (comment, id)) in body.comments.into_iter().zip(ids).enumerate() {
+            match self.prepare(comment, id).await {
+                Ok(new) => all.push(new),
+                // Whatever is wrong is said at once, so that it can be put right at once.
+                Err(e) => match e.field_errors() {
+                    Some(of) => errors.extend(of.into_iter().map(|mut e| {
+                        e.path = format!("/comments/{i}{}", e.path);
+                        e
+                    })),
+                    None => return Err(e),
+                },
+            }
+        }
+        if !errors.is_empty() {
+            return Err(ApiError::validation(errors));
+        }
+        // Who created the entry hears once that there is a review.
+        let mut told = false;
+        for n in &mut all {
+            n.listeners
+                .retain(|n| n.reason != NotifyReason::Thread || !std::mem::replace(&mut told, true));
+        }
+        let mut threads: Vec<String> = Vec::new();
+        for n in &all {
+            if !threads.contains(&n.comment.thread_id) {
+                threads.push(n.comment.thread_id.clone());
+            }
+        }
+        self.save(all).await?;
+        let mut items = Vec::new();
+        for id in threads {
+            items.extend(self.state.store().comment_thread(&self.place(), &id).await?);
+        }
+        let items = self.show_all(items).await?;
+        Ok((StatusCode::CREATED, Json(Review { items })).into_response())
+    }
+
+    /// Checks a new comment, and finds out who hears of it.
+    async fn prepare(&self, body: NewCommentBody, id: String) -> Result<NewComment, ApiError> {
         self.check_text(&body.body)?;
-        let id = hazel_cms_core::entry::new_id();
         let mut comment = Comment {
             thread_id: id.clone(),
             id,
@@ -594,26 +708,46 @@ impl<'a> Target<'a> {
         let place = self.about(first.on_draft);
         comment.mentions = place.mentioned(&body.mentions, &[]).await?;
         let listeners = place.listeners(&comment, &before, &self.e.created_by).await?;
+        Ok(NewComment {
+            first,
+            answers: !before.is_empty(),
+            comment,
+            listeners,
+        })
+    }
+
+    async fn save(&self, all: Vec<NewComment>) -> Result<(), ApiError> {
+        if self.access.via == Via::ApiKey && !self.state.agent_comments().allows(&self.access.id, all.len()) {
+            return Err(ApiError::plain(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_comments_at_once",
+                format!("API keys write {AGENT_COMMENTS} comments an hour at most; try again later"),
+            ));
+        }
+        let (mut comments, mut firsts, mut told) = (Vec::new(), Vec::new(), Vec::new());
+        for n in all {
+            told.extend(n.listeners.iter().map(|l| l.user.clone()));
+            // Who answers has read the thread.
+            if n.answers && !n.comment.agent {
+                told.push(n.comment.created_by.clone());
+            }
+            firsts.push(n.first);
+            comments.push((n.comment, n.listeners));
+        }
         self.state
             .store()
-            .add_comment(&comment, MAX_COMMENTS, &listeners)
+            .add_comments(&comments, MAX_COMMENTS)
             .await
             .map_err(store_error)?;
-        self.tell(&first);
-        // Who answers has read the thread.
-        let writer = (!before.is_empty() && !comment.agent).then(|| comment.created_by.clone());
-        self.state.notified(listeners.into_iter().map(|n| n.user).chain(writer));
-        if !self.m.is_scoped() {
-            crate::webhooks::comment_added(self.state, &self.m.name, &comment).await;
+        for first in &firsts {
+            self.tell(first);
         }
-        let thread = self.thread(&comment.thread_id).await?;
-        let to = format!("{}/{}", self.path(), comment.id);
-        Ok((
-            StatusCode::CREATED,
-            [(header::LOCATION, self.state.url(&to))],
-            Json(thread),
-        )
-            .into_response())
+        self.state.notified(told);
+        if !self.m.is_scoped() {
+            let comments: Vec<&Comment> = comments.iter().map(|(c, _)| c).collect();
+            crate::webhooks::comments_added(self.state, &self.m.name, &comments).await;
+        }
+        Ok(())
     }
 
     fn new_passage(&self, p: &NewPassage, field: Option<&str>, on_draft: bool) -> Result<Passage, ApiError> {
@@ -886,6 +1020,19 @@ pub async fn add_entry_comment(
     target.add(&headers, &bytes).await
 }
 
+pub async fn review_entry(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, id)): Path<(String, String)>,
+    lp: LocaleParams,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response, ApiError> {
+    let api = collection_api(&state, &access, &name)?;
+    let target = Target::entry(&state, &access, &api.model, &id, &lp).await?;
+    target.review(&headers, &bytes).await
+}
+
 pub async fn update_entry_comment(
     State(state): State<AppState>,
     access: Access,
@@ -934,6 +1081,19 @@ pub async fn add_singleton_comment(
     let api = singleton_api(&state, &name)?;
     let target = Target::singleton(&state, &access, &api.model, &lp).await?;
     target.add(&headers, &bytes).await
+}
+
+pub async fn review_singleton(
+    State(state): State<AppState>,
+    access: Access,
+    Path(name): Path<String>,
+    lp: LocaleParams,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response, ApiError> {
+    let api = singleton_api(&state, &name)?;
+    let target = Target::singleton(&state, &access, &api.model, &lp).await?;
+    target.review(&headers, &bytes).await
 }
 
 pub async fn update_singleton_comment(

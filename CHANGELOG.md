@@ -17,7 +17,7 @@ For Rust hosts:
 - **Implement `Identity::person` and `Identity::people` if your app gives people their roles**, so that comments can mention them. Otherwise only
   members of a space can be mentioned. `Cms::subscribe_notifications`, `notifications`, `read_notifications` and `notifications_after` let
   your app show what is new among its own notifications.
-- `Store` has new methods for comments (`comments`, `comment_thread`, `add_comment`, `edit_comment`, `resolve_comments`, `delete_comment`,
+- `Store` has new methods for comments (`comments`, `comment_thread`, `add_comments`, `edit_comment`, `resolve_comments`, `delete_comment`,
   `delete_comment_thread`) and notifications (`notifications`, `read_notifications`, `notifications_after`, `prune_notifications`), and `StoreError` the new case `TooManyComments`.
 - `ModelMigration` has the new field `renamed`, the renamed fields, so that comments follow them. A `Store` of your own also has to move
   comments to the trash and back with their entry.
@@ -36,6 +36,10 @@ For Rust hosts:
 - **Mentions and notifications**: `@` in a comment mentions someone who can read it, and a list in the admin shows mentions, answers and comments on
   one's own entries. Webhooks can hear of new comments with the new op `comment`, when they name it.
   [More](https://github.com/tiavision/hazel-cms/blob/main/docs/editing.md#mentions-and-notifications).
+- **AI agents read comments and review pages** over MCP, with the new tools `list_comments`, `add_review`, `reply_comment` and `resolve_comment`. They are there
+  as soon as MCP is on, for callers who may comment. [More](https://github.com/tiavision/hazel-cms/blob/main/docs/mcp.md).
+- **API keys that may only comment**: the new scopes `comment:<collection>` and `comment:*` read content with its drafts and comment on it, and change nothing.
+  "Read and comment" on the API keys page. `POST …/review` takes several comments at once.
 - A search no longer fails when it finds a single word of more than about 160 characters, such as a long address or encoded data.
 - **A starter for websites with sinter**: [examples/starter](https://github.com/tiavision/hazel-cms/tree/main/examples/starter) is a small
   site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a

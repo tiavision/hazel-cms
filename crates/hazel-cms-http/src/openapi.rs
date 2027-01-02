@@ -168,6 +168,7 @@ struct PublicFixed;
         crate::comments::CommentSpan,
         crate::comments::NewPassage,
         crate::comments::CommentList,
+        crate::comments::Review,
         crate::comments::NewCommentBody,
         crate::comments::EditCommentBody,
         crate::comments::CommentEventBody,
@@ -2103,6 +2104,10 @@ fn comment_ops(
     (new, edit): (Value, Value),
     tags: &Value,
 ) {
+    let error =
+        |description: &str| json!({ "description": description, "content": json_content(schema_ref("ErrorBody")) });
+    let too_many = || error("`too_many_comments`: the entry has as many as it can have");
+    let slow_down = || error("`too_many_comments_at_once`: API keys write 300 comments an hour at most");
     let list = format!("{base}/comments");
     if !params.is_empty() {
         paths[&list]["parameters"] = json!(params);
@@ -2127,9 +2132,9 @@ fn comment_ops(
     paths[&list]["post"] = json!({
         "operationId": format!("add{t}Comment"),
         "summary": format!("Comment on {label}, or answer a comment"),
-        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. With `passage` it is about some words of a field: 422 `passage_not_found` or `passage_ambiguous` when they are not there, or more than once, and nothing is saved then. Answers with the thread. Neither the entry nor its history changes.",
+        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it or comment on it. With `passage` it is about some words of a field: 422 `passage_not_found` or `passage_ambiguous` when they are not there, or more than once, and nothing is saved then. Answers with the thread. Neither the entry nor its history changes.",
         "tags": tags,
-        "requestBody": { "required": true, "content": json_content(new) },
+        "requestBody": { "required": true, "content": json_content(new.clone()) },
         "responses": {
             "201": {
                 "description": "The thread with the comment",
@@ -2139,9 +2144,36 @@ fn comment_ops(
             "400": resp_ref("BadRequest"),
             "401": resp_ref("Unauthenticated"),
             "404": resp_ref("NotFound"),
-            "409": { "description": "`too_many_comments`: the entry has as many as it can have", "content": json_content(schema_ref("ErrorBody")) },
+            "409": too_many(),
             "415": resp_ref("UnsupportedMediaType"),
             "422": resp_ref("ValidationFailed"),
+            "429": slow_down(),
+        },
+    });
+    let review = format!("{base}/review");
+    if !params.is_empty() {
+        paths[&review]["parameters"] = json!(params);
+    }
+    paths[&review]["post"] = json!({
+        "operationId": format!("review{t}"),
+        "summary": format!("Leave several comments on {label} at once"),
+        "description": "For who may comment. All of them are saved, or none: a 422 names everything that is wrong, such as `/comments/2/passage`. Who created the entry is told once.",
+        "tags": tags,
+        "requestBody": { "required": true, "content": json_content(json!({
+            "type": "object",
+            "properties": { "comments": { "type": "array", "minItems": 1, "maxItems": 50, "items": new } },
+            "required": ["comments"],
+            "additionalProperties": false,
+        })) },
+        "responses": {
+            "201": ok_json("The threads of these comments, in their order", schema_ref("Review"), false),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
+            "409": too_many(),
+            "415": resp_ref("UnsupportedMediaType"),
+            "422": resp_ref("ValidationFailed"),
+            "429": slow_down(),
         },
     });
     let people = format!("{base}/mentionable");

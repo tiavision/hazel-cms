@@ -8,7 +8,6 @@ Is something missing that you need? [Open an issue](https://github.com/tiavision
 
 ## Next
 
-- **Reviews by AI agents.** [MCP](mcp.md) tools that read [comments](editing.md#comments) and leave some.
 - **Suggested changes**, which a person accepts or turns down.
 - **Comments in exports**, when asked for.
 

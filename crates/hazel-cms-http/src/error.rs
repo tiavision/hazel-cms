@@ -123,6 +123,10 @@ impl ApiError {
     pub fn coded_field(path: impl Into<String>, code: &str, message: impl Into<String>) -> Self {
         Self::validation(vec![FieldError::new(path, message).with_code(code)])
     }
+    /// The failing fields, when that is what it is about.
+    pub(crate) fn field_errors(&self) -> Option<Vec<FieldError>> {
+        serde_json::from_value(self.body.get("errors")?.clone()).ok()
+    }
     pub fn conflict(current: Value) -> Self {
         Self {
             status: StatusCode::CONFLICT,
