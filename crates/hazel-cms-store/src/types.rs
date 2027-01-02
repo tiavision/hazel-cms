@@ -901,6 +901,9 @@ pub struct Comment {
     pub locale: String,
     /// The field that the thread is about; `None` for the whole entry, and in answers.
     pub field: Option<String>,
+    /// The words of that field that the thread is about; `None` for all of it, and in answers.
+    #[sqlx(json(nullable))]
+    pub passage: Option<Passage>,
     /// Whether the thread is about the draft, so only those who see drafts see it. `false` in answers.
     pub on_draft: bool,
     /// The revision that the thread was started on. `None` in answers.
@@ -921,6 +924,18 @@ pub struct Comment {
     pub deleted_at: Option<String>,
     #[sqlx(json)]
     pub mentions: Vec<Mention>,
+}
+
+/// Words in a field, as they stood in the revision that the thread about them was started on.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Passage {
+    /// Where they started and ended, in UTF-16 units.
+    pub from: u64,
+    pub to: u64,
+    pub quote: String,
+    /// What stood right before and after them.
+    pub before: String,
+    pub after: String,
 }
 
 /// Someone a comment mentions, by the name they had then.

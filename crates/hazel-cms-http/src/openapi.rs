@@ -164,6 +164,9 @@ struct PublicFixed;
         crate::comments::CommentsOn,
         crate::comments::CommentItem,
         crate::comments::CommentThread,
+        crate::comments::CommentPassage,
+        crate::comments::CommentSpan,
+        crate::comments::NewPassage,
         crate::comments::CommentList,
         crate::comments::NewCommentBody,
         crate::comments::EditCommentBody,
@@ -2124,7 +2127,7 @@ fn comment_ops(
     paths[&list]["post"] = json!({
         "operationId": format!("add{t}Comment"),
         "summary": format!("Comment on {label}, or answer a comment"),
-        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. Answers with the thread. Neither the entry nor its history changes.",
+        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. With `passage` it is about some words of a field: 422 `passage_not_found` or `passage_ambiguous` when they are not there, or more than once, and nothing is saved then. Answers with the thread. Neither the entry nor its history changes.",
         "tags": tags,
         "requestBody": { "required": true, "content": json_content(new) },
         "responses": {

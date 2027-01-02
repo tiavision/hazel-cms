@@ -3,17 +3,20 @@
 //! Whoever has a role that reads the entry also comments, viewers included. Nothing of this is in the public API. A
 //! comment changes neither the entry nor its history.
 
+use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, Instant};
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
 use hazel_cms_core::{CommentRules, Entry, FieldError, Model, SchemaValidator};
 use hazel_cms_store::{
-    Comment, CommentEdit, CommentPlace, CommentQuery, CommentWriter, Notify, NotifyReason, StoreError,
+    Comment, CommentEdit, CommentPlace, CommentQuery, CommentWriter, Notify, NotifyReason, Passage, StoreError,
 };
 use http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use utoipa::ToSchema;
 
 use crate::admin::{collection_api, load_singleton, load_to_read, singleton_api};
@@ -22,6 +25,7 @@ use crate::body::json_body;
 use crate::error::ApiError;
 use crate::locales::LocaleParams;
 use crate::notifications::{Person, PersonList, Place};
+use crate::passages::{Changes, Missing, find, passage, same_surroundings, units};
 use crate::state::AppState;
 
 const DEFAULT_LIMIT: u32 = 50;
@@ -30,12 +34,38 @@ const MAX_LIMIT: u32 = 100;
 /// How many comments a version of an entry can have.
 const MAX_COMMENTS: u32 = 2000;
 
+/// The longest passage, in characters.
+const MAX_QUOTE: usize = 5000;
+
+/// How long a request looks for where passages went.
+const LOOK_FOR: Duration = Duration::from_millis(300);
+
 /// What a thread is about: what readers of the published copy see, or the draft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum CommentsOn {
     Draft,
     Published,
+}
+
+/// The words that a thread is about, and where they stand by now.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CommentPassage {
+    pub quote: String,
+    /// Where they stand in the draft. Null when they are not in it any more, and for those who see no drafts.
+    #[schema(nullable)]
+    pub draft: Option<CommentSpan>,
+    /// Where they stand in what is published. Null when they are not in it, or nothing is published.
+    #[schema(nullable)]
+    pub published: Option<CommentSpan>,
+}
+
+/// A place in the text of a field, counted in UTF-16 units, as JavaScript does.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub struct CommentSpan {
+    pub from: u64,
+    /// Where the next character after it stands.
+    pub to: u64,
 }
 
 /// A comment: the one that starts a thread, or an answer.
@@ -72,6 +102,9 @@ pub struct CommentThread {
     /// The field it is about; null for the whole entry. The content type may not have that field any more.
     #[schema(nullable)]
     pub field: Option<String>,
+    /// The words of that field it is about; null for all of it. They stay as they were when the thread was started.
+    #[schema(nullable)]
+    pub passage: Option<CommentPassage>,
     /// Those who see no drafts do not see threads on them.
     pub on: CommentsOn,
     /// The revision it was started on.
@@ -105,6 +138,19 @@ pub struct CommentList {
     pub resolved: u64,
 }
 
+/// Words in a field that a new thread is about.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewPassage {
+    /// They have to stand in the text like this, its Markdown included: in the saved draft, or in what is published (`on`).
+    #[schema(min_length = 1, max_length = 5000)]
+    pub quote: String,
+    /// Where they start, in UTF-16 units. Needed when they are in the text more than once.
+    #[serde(default)]
+    #[schema(nullable)]
+    pub from: Option<u64>,
+}
+
 /// Body of `POST …/comments`.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -120,6 +166,11 @@ pub struct NewCommentBody {
     #[serde(default)]
     #[schema(nullable)]
     pub field: Option<String>,
+    /// For a new thread, with a `field` of text: the words in it that it is about. Left out, it is about all of the
+    /// field. Not for content types that take only comments of a given form: their apps put the words into the text.
+    #[serde(default)]
+    #[schema(nullable)]
+    pub passage: Option<NewPassage>,
     /// For a new thread: whether it is about the draft, so that only those who see drafts see it, or about what is
     /// published. Default: `published` while the draft is what is published, else `draft`.
     #[serde(default)]
@@ -270,12 +321,71 @@ impl<'a> Target<'a> {
             .ok_or_else(no_comment)
     }
 
-    fn show(&self, comments: Vec<Comment>) -> CommentThread {
+    /// What the draft says, or what is published, as far as the caller sees it.
+    fn data(&self, draft: bool) -> Option<&Map<String, Value>> {
+        if draft {
+            self.access.sees_drafts().then_some(&self.e.data)
+        } else {
+            self.e.published.as_ref()
+        }
+    }
+
+    /// The threads as the caller sees them.
+    async fn show_all(&self, threads: Vec<Vec<Comment>>) -> Result<Vec<CommentThread>, ApiError> {
+        let until = Instant::now() + LOOK_FOR;
+        let place = self.place();
+        let mut versions: BTreeMap<i64, Map<String, Value>> = BTreeMap::new();
+        for rev in threads
+            .iter()
+            .filter(|t| t[0].passage.is_some())
+            .filter_map(|t| t[0].rev)
+        {
+            if !versions.contains_key(&rev)
+                && let Some(v) = (self.state.store())
+                    .get_revision(&place.collection, &place.entry_id, &place.locale, rev)
+                    .await?
+            {
+                versions.insert(rev, v.data);
+            }
+        }
+        let mut changes: HashMap<(i64, String, bool), Changes<'_>> = HashMap::new();
+        let mut found = Vec::new();
+        for first in threads.iter().map(|t| &t[0]) {
+            let (Some(p), Some(field)) = (&first.passage, &first.field) else {
+                found.push(None);
+                continue;
+            };
+            let mut look = |draft: bool| {
+                let new = self.data(draft)?.get(field)?.as_str()?;
+                let old = first
+                    .rev
+                    .and_then(|r| Some((r, versions.get(&r)?.get(field)?.as_str()?)));
+                let at = match old {
+                    Some((rev, old)) => changes
+                        .entry((rev, field.clone(), draft))
+                        .or_insert_with(|| Changes::new(old, new, until))
+                        .follow(p),
+                    None => same_surroundings(new, p),
+                }?;
+                let (from, to) = units(new, &at);
+                Some(CommentSpan { from, to })
+            };
+            found.push(Some(CommentPassage {
+                quote: p.quote.clone(),
+                draft: look(true),
+                published: look(false),
+            }));
+        }
+        Ok((threads.into_iter().zip(found)).map(|(t, p)| self.show(t, p)).collect())
+    }
+
+    fn show(&self, comments: Vec<Comment>, passage: Option<CommentPassage>) -> CommentThread {
         let first = &comments[0];
         let moderates = self.moderates();
         CommentThread {
             id: first.id.clone(),
             field: first.field.clone(),
+            passage,
             on: if first.on_draft {
                 CommentsOn::Draft
             } else {
@@ -313,7 +423,10 @@ impl<'a> Target<'a> {
     /// The thread as it is now, or `NotFound`.
     async fn thread(&self, id: &str) -> Result<CommentThread, ApiError> {
         let thread = self.state.store().comment_thread(&self.place(), id).await?;
-        thread.map(|t| self.show(t)).ok_or_else(no_comment)
+        self.show_all(thread.into_iter().collect())
+            .await?
+            .pop()
+            .ok_or_else(no_comment)
     }
 
     fn about(&self, on_draft: bool) -> Place<'_> {
@@ -391,7 +504,7 @@ impl<'a> Target<'a> {
                 limit: limit + 1,
             })
             .await?;
-        let mut items: Vec<CommentThread> = page.threads.into_iter().map(|t| self.show(t)).collect();
+        let mut items: Vec<CommentThread> = self.show_all(page.threads).await?;
         let next = if items.len() > limit as usize {
             items.truncate(limit as usize);
             items.last().map(|t| t.id.clone())
@@ -420,6 +533,7 @@ impl<'a> Target<'a> {
             entry_id: self.e.id.clone(),
             locale: self.e.locale.clone(),
             field: None,
+            passage: None,
             on_draft: false,
             rev: None,
             resolved_at: None,
@@ -440,6 +554,9 @@ impl<'a> Target<'a> {
             let only_new = "only for a new thread, not for an answer";
             if body.field.is_some() {
                 return Err(ApiError::field("/field", only_new));
+            }
+            if body.passage.is_some() {
+                return Err(ApiError::field("/passage", only_new));
             }
             if body.on.is_some() {
                 return Err(ApiError::field("/on", only_new));
@@ -462,8 +579,11 @@ impl<'a> Target<'a> {
                     format!("`{}` has no field `{f}`", self.m.name),
                 ));
             }
-            comment.field = body.field;
             comment.on_draft = self.on_draft(body.on)?;
+            if let Some(p) = &body.passage {
+                comment.passage = Some(self.new_passage(p, body.field.as_deref(), comment.on_draft)?);
+            }
+            comment.field = body.field;
             comment.rev = if comment.on_draft {
                 Some(self.e.rev)
             } else {
@@ -494,6 +614,43 @@ impl<'a> Target<'a> {
             Json(thread),
         )
             .into_response())
+    }
+
+    fn new_passage(&self, p: &NewPassage, field: Option<&str>, on_draft: bool) -> Result<Passage, ApiError> {
+        let bad = |code, message: &str| Err(ApiError::coded_field("/passage", code, message));
+        if self.rules.pattern.is_some() {
+            return bad(
+                "pattern",
+                "not stored here, where comments need a given form: put the words into the text of the comment",
+            );
+        }
+        let Some(field) = field else {
+            return bad("required", "needs the `field` that it is in");
+        };
+        if p.quote.trim().is_empty() {
+            return Err(ApiError::field("/passage/quote", "needs the words it is about"));
+        }
+        if p.quote.chars().count() > MAX_QUOTE {
+            let message = format!("longer than {MAX_QUOTE} characters");
+            return Err(ApiError::coded_field("/passage/quote", "maxLength", message));
+        }
+        let text = self.data(on_draft).and_then(|d| d.get(field));
+        let text = match text {
+            None | Some(Value::Null) => "",
+            Some(Value::String(s)) => s,
+            Some(_) => return Err(ApiError::field("/field", "not a text, so it has no passages")),
+        };
+        match find(text, &p.quote, p.from) {
+            Ok(at) => Ok(passage(text, &at)),
+            Err(Missing::NotThere) => bad(
+                "passage_not_found",
+                "these words are not in the text as it is saved: quote them exactly, with their Markdown",
+            ),
+            Err(Missing::Which) => bad(
+                "passage_ambiguous",
+                "these words are in the text more than once: quote more of it, or say where they start (`from`)",
+            ),
+        }
     }
 
     fn path(&self) -> String {
