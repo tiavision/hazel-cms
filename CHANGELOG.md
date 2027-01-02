@@ -9,6 +9,7 @@ For Rust hosts:
 
 - `SortKey::Field` has the new field `by`: whether the values are in order as text, as they are, or as points in time.
 - `Store` has the new method `index_fields`. A store of your own need not implement it.
+- `Store::delete_live_draft` answers `NotFound` when the row does not hold that language (any more), as `put_live_draft` does.
 
 ### New and fixed
 
@@ -24,7 +25,8 @@ For Rust hosts:
   however many entries there are: event archives, catalogues, imported data. Worth it from roughly 10,000 entries in a collection.
   [More](https://github.com/tiavision/hazel-cms#long-lists).
 - **Deleting a language of a page no longer ends live editing of another one.** At an unlucky moment it did, and the last words typed there
-  were lost.
+  were lost. Text discarded or taken back at such a moment came back at the next edit, and an editor opened then lacked what was typed
+  before.
 - **The admin's previews of images are small copies.** The media library, the picker and media fields loaded every image at its full size.
 
 ## 0.10.0

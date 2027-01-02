@@ -273,7 +273,8 @@ pub trait Store: Send + Sync + 'static {
     async fn live_draft(&self, row_id: &str) -> Result<Option<LiveDraft>>;
     /// `NotFound` when the version does not exist (any more).
     async fn put_live_draft(&self, draft: LiveDraft) -> Result<()>;
-    /// Removes what is being typed into the version in the row `row_id`, if that is still the one in `locale`.
+    /// Removes what is being typed into the version in the row `row_id`; `NotFound` when that is not the one in `locale`
+    /// (any more).
     async fn delete_live_draft(&self, row_id: &str, locale: &str) -> Result<()>;
 
     /// Which of these entry ids, of any collection, have a published copy (in any language).

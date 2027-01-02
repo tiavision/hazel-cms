@@ -408,6 +408,19 @@ async fn leave(state: AppState, room: Arc<Room>) {
     room.done.cancel();
 }
 
+/// What was typed into `e` and kept.
+async fn kept_draft(state: &AppState, e: &Entry) -> Result<Option<LiveDraft>, StoreError> {
+    match state.store().live_draft(&e.row_id).await {
+        // Better without what was typed than an entry that nobody can edit or save.
+        Err(StoreError::Corrupt(why)) => {
+            tracing::error!(why, entry = %e.id, "what was typed into an entry cannot be read; starting from its last version");
+            Ok(None)
+        }
+        // (the version may have been deleted just now, and its row be another's)
+        found => Ok(found?.filter(|d| d.locale == e.locale)),
+    }
+}
+
 /// Opens the shared text of `e`: the one people are working on, the one that was kept, or a new one.
 async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> {
     let name = (e.id.clone(), e.locale.clone());
@@ -423,15 +436,17 @@ async fn open(state: &AppState, m: &Model, e: &Entry) -> Result<Open, ApiError> 
         held.room.done.cancel();
         rooms.remove(&name);
     }
-    let kept = match state.store().live_draft(&e.row_id).await {
-        // Better without what was typed than an entry that nobody can edit or save.
-        Err(StoreError::Corrupt(why)) => {
-            tracing::error!(why, entry = %e.id, "what was typed into an entry cannot be read; starting from its last version");
-            None
-        }
-        // (the version may have been deleted just now, and its row be another's)
-        found => found?.filter(|d| d.locale == e.locale),
-    };
+    let mut kept = kept_draft(state, e).await?;
+    if kept.is_none()
+        && let Some(e) = state
+            .store()
+            .get_entry(m.key(), &e.locale, Lookup::Id(&e.id))
+            .await?
+            .filter(|f| f.row_id != e.row_id)
+    {
+        // Another language was deleted since `e` was read, and this one moved to its row, with what is typed into it.
+        kept = kept_draft(state, &e).await?;
+    }
     let now = match kept {
         Some(d) => {
             let typed = d.people.into_iter().collect();
