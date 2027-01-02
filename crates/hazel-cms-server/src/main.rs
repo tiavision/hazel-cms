@@ -217,8 +217,15 @@ async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         base => axum::Router::new().nest(base, cms.router()),
     };
     cms.verify_mount(&app).await?;
-    if config.cms.auth.providers.is_empty() {
-        tracing::warn!("no OIDC provider in [[cms.auth.providers]]; only API keys can use the admin API");
+    if config.cms.auth.local_sign_in {
+        tracing::warn!(
+            "local_sign_in is on: whoever reaches this server can become an admin. Keep it on this computer"
+        );
+    } else if config.cms.auth.providers.is_empty() {
+        tracing::warn!(
+            "no OIDC provider in [[cms.auth.providers]]; only API keys can use the admin API (to try hazel on your own \
+             computer, set local_sign_in)"
+        );
     }
 
     let shutdown = CancellationToken::new();
@@ -236,6 +243,8 @@ async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         wait_for_signal().await;
         signal.cancel();
     });
+    // Who connects matters to the local sign-in.
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown.clone().cancelled_owned())
         .await?;

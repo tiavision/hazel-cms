@@ -18,6 +18,8 @@ For Rust hosts:
   `delete_comment_thread`), and `StoreError` the new case `TooManyComments`.
 - `ModelMigration` has the new field `renamed`, the renamed fields, so that comments follow them. A `Store` of your own also has to move
   comments to the trash and back with their entry.
+- `AuthConfig` has the new field `local_sign_in`. An app with an `Identity` of its own leaves it off.
+- `this-computer` is no longer free as the id of a provider.
 - `ListQuery` has the new field `content`. `Content::Whole` returns entries as before.
 
 ### New and fixed
@@ -28,6 +30,9 @@ For Rust hosts:
 - **A starter for websites with sinter**: [examples/starter](https://github.com/tiavision/hazel-cms/tree/main/examples/starter) is a small
   site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a
   content type clicked together in the admin to a page that is checked against its fields.
+- **Sign in on your own computer without a provider**: with `local_sign_in = true` under `[cms.auth]`, the sign-in page has a button "This
+  computer" that signs you in as an admin. It is off by default, hazel-cms starts with it only if `public_url` is at `localhost`, and it
+  works only for requests sent there. [More](https://github.com/tiavision/hazel-cms#on-your-own-computer).
 - **Saving and publishing are faster**: about a quarter less time for a page that is saved and published in one request, and a sixth less for a
   page saved first and then published. Markdown is read once instead of twice, and a save takes half as many trips to the database.
   What is stored stays the same.

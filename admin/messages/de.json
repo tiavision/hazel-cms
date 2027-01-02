@@ -12,6 +12,8 @@
   "signInWith": "Anmelden mit",
   "signInCancelled": "Die Anmeldung wurde abgebrochen.",
   "signInFailed": "Die Anmeldung hat nicht geklappt. Bitte versuchen Sie es noch einmal.",
+  "signInElsewhere": "Diese Anmeldung geht nur auf dem Computer, auf dem hazel läuft, unter einer Adresse, die mit http://localhost beginnt.",
+  "thisComputer": "Dieser Computer",
   "thisCmsHasNoSign": "Dieses CMS hat keine eigene Anmeldung. Melden Sie sich in der App an, zu der es gehört.",
   "media": "Medien",
   "search": "Suche",
