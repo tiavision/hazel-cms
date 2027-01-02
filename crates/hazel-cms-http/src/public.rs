@@ -185,12 +185,16 @@ async fn one(
 ) -> Result<Response, ApiError> {
     let opts = ViewOptions::parse(query)?;
     let related = related::parse(state, m, true, query)?;
-    let show_one = async |e: &Entry| {
+    let show_one = async |e: &Entry, is_root: bool| {
         let mut v = show(state, None, m, &[e], None, opts).await?;
         add_related(state, None, m, &[e], &mut v, &related, opts).await?;
         let mut v = v.remove(0);
         if m.is_tree() {
-            v["breadcrumbs"] = json!(crate::tree::breadcrumbs(state, m, &e.id, &e.locale).await?);
+            v["breadcrumbs"] = if is_root {
+                json!([])
+            } else {
+                json!(crate::tree::breadcrumbs(state, m, &e.id, &e.locale).await?)
+            };
         }
         Ok::<_, ApiError>(v)
     };
@@ -201,7 +205,7 @@ async fn one(
     if let Some(token) = token
         && let Some(e) = crate::schedule::preview_draft(state, m, &token, lookup).await?
     {
-        let mut r = axum::Json(show_one(&e).await?).into_response();
+        let mut r = axum::Json(show_one(&e, false).await?).into_response();
         r.headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
         return Ok(r);
@@ -215,7 +219,7 @@ async fn one(
             "no such published entry"
         })
     })?;
-    let mut v = show_one(&e).await?;
+    let mut v = show_one(&e, e.published_parent_id.is_none()).await?;
     if let Some(a) = moved_from {
         v["moved_from"] = json!(a);
     }

@@ -47,14 +47,22 @@ fn read_rows<T: serde::de::DeserializeOwned>(json: &str) -> Result<Vec<T>> {
     serde_json::from_str(json).map_err(|e| StoreError::Corrupt(e.to_string()))
 }
 
+/// The parent of a page `e` in the copy `source` reads.
+fn parent_of(source: Source) -> &'static str {
+    match source {
+        Source::Draft => "e.parent_id",
+        Source::Published => "CASE WHEN e.published_rev IS NOT NULL THEN e.published_parent_id ELSE e.parent_id END",
+    }
+}
+
 /// Selects nodes for the copy `source` reads, up to the condition on the collection. All but the title comes from the
 /// index `hazel_entries_tree` (a published copy exists when there is a `published_rev`), and the title from
 /// `hazel_search_docs`. Only a page whose title is not there, or was read from another field, is read itself.
 fn select_nodes(source: Source, title_field: Option<&str>) -> Result<String> {
-    let (parent, path, slug, data, ty, state) = match source {
-        Source::Draft => ("e.parent_id", "e.path", "e.slug", "e.data", "e.page_type", "'draft'"),
+    let parent = parent_of(source);
+    let (path, slug, data, ty, state) = match source {
+        Source::Draft => ("e.path", "e.slug", "e.data", "e.page_type", "'draft'"),
         Source::Published => (
-            "CASE WHEN e.published_rev IS NOT NULL THEN e.published_parent_id ELSE e.parent_id END",
             "COALESCE(e.published_path, e.path)",
             "COALESCE(e.published_slug, e.slug)",
             "COALESCE(e.published, e.data)",
@@ -89,24 +97,43 @@ fn select_nodes(source: Source, title_field: Option<&str>) -> Result<String> {
     ))
 }
 
-/// The pages of a tree, or only the one with the entry id `only`, each once: in the first of `locales` it has (the
-/// tree is shared by every language). Reading the published copy, a published version wins over a draft-only one.
+/// The pages of a tree, or only the one with the entry id `up_from` and those above it, each once: in the first of
+/// `locales` it has (the tree is shared by every language). Reading the published copy, a published version wins over a
+/// draft-only one.
 async fn read_nodes(
     pool: &SqlitePool,
     collection: &str,
     locales: &[String],
     source: Source,
     title_field: Option<&str>,
-    only: Option<&str>,
+    up_from: Option<&str>,
 ) -> Result<HashMap<String, TreeNode>> {
-    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(select_nodes(source, title_field)?);
-    qb.push_bind(collection.to_owned()).push(" AND e.locale IN (''");
-    for l in locales {
-        qb.push(", ").push_bind(l.clone());
+    let in_locales = |qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>| {
+        qb.push(" AND e.locale IN (''");
+        for l in locales {
+            qb.push(", ").push_bind(l.clone());
+        }
+        qb.push(")");
+    };
+    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new("");
+    if let Some(id) = up_from {
+        // All the way up in one query. Languages may have different parents, so this can find pages too many, but none
+        // twice: a chain that leads back to itself ends.
+        let parent = parent_of(source);
+        qb.push("WITH RECURSIVE up (id) AS (SELECT ").push_bind(id.to_owned());
+        qb.push(format_args!(
+            " UNION SELECT {parent} FROM up CROSS JOIN hazel_entries e INDEXED BY hazel_entries_tree \
+             WHERE e.path IS NOT NULL AND e.entry_id = up.id AND {parent} IS NOT NULL AND e.collection = "
+        ))
+        .push_bind(collection.to_owned());
+        in_locales(&mut qb);
+        qb.push(") ");
     }
-    qb.push(")");
-    if let Some(id) = only {
-        qb.push(" AND e.entry_id = ").push_bind(id.to_owned());
+    qb.push(select_nodes(source, title_field)?)
+        .push_bind(collection.to_owned());
+    in_locales(&mut qb);
+    if up_from.is_some() {
+        qb.push(" AND e.entry_id IN (SELECT id FROM up)");
     }
     let rows: String = qb.build_query_scalar().fetch_one(pool).await?;
     let rows: Vec<NodeRow> = read_rows(&rows)?;
@@ -156,17 +183,10 @@ pub(crate) async fn ancestors(
     source: Source,
     title_field: Option<&str>,
 ) -> Result<Vec<TreeNode>> {
-    let one = async |id: String| -> Result<Option<TreeNode>> {
-        let found = read_nodes(pool, collection, locales, source, title_field, Some(&id)).await?;
-        Ok(found.into_values().next())
-    };
+    let mut found = read_nodes(pool, collection, locales, source, title_field, Some(id)).await?;
     let mut out: Vec<TreeNode> = Vec::new();
-    let mut next = one(id.to_owned()).await?.and_then(|n| n.parent_id);
-    while let Some(p) = next {
-        if p == id || out.iter().any(|n| n.id == p) {
-            break;
-        }
-        let Some(n) = one(p).await? else { break };
+    let mut next = found.remove(id).and_then(|n| n.parent_id);
+    while let Some(n) = next.and_then(|p| found.remove(&p)) {
         next = n.parent_id.clone();
         out.push(n);
     }
