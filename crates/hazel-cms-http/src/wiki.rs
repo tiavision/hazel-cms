@@ -223,6 +223,28 @@ fn unique(ids: impl Iterator<Item = String>) -> Vec<String> {
 /// What a copy of the data derives: its outgoing links and its search document. `locale` is the language of the entry's
 /// version, empty for a model that is not localized.
 pub(crate) fn derive(mode: SearchMode, m: &Model, locale: &str, data: &Map<String, Value>) -> Derived {
+    derive_with(mode, m, locale, data, &Map::new())
+}
+
+/// [`derive`] and [`md_trees`] of the same data, whose Markdown is parsed once for both.
+pub(crate) fn derive_and_md(
+    mode: SearchMode,
+    m: &Model,
+    locale: &str,
+    data: &Map<String, Value>,
+) -> (Derived, Option<String>) {
+    let trees = trees(m, data);
+    (derive_with(mode, m, locale, data, &trees), stored_trees(trees))
+}
+
+/// [`derive`], with the [`trees`] of Markdown fields where there are some already.
+fn derive_with(
+    mode: SearchMode,
+    m: &Model,
+    locale: &str,
+    data: &Map<String, Value>,
+    trees: &Map<String, Value>,
+) -> Derived {
     let mut links = Vec::new();
     for v in m.markdown_values(data) {
         if let Value::String(s) = v.value {
@@ -273,10 +295,11 @@ pub(crate) fn derive(mode: SearchMode, m: &Model, locale: &str, data: &Map<Strin
         let (mut lead, mut body) = (Vec::new(), Vec::new());
         for (field, weight, md) in m.search_fields() {
             if let Some(v) = data.get(field) {
-                let text = match m.field(field) {
-                    Some(f) if hazel_cms_core::blocks::is_blocks(&f.schema) => {
+                let text = match (m.field(field), trees.get(field)) {
+                    (Some(f), _) if hazel_cms_core::blocks::is_blocks(&f.schema) => {
                         hazel_cms_core::blocks::search_text(&f.schema, v)
                     }
+                    (_, Some(tree)) if md => markdown::node_text(tree),
                     _ => field_text(v, md),
                 };
                 if !text.is_empty() {
@@ -300,9 +323,23 @@ pub(crate) fn derive(mode: SearchMode, m: &Model, locale: &str, data: &Map<Strin
 }
 
 /// The Markdown fields of the data as parsed trees, as stored with the published copy.
-/// A blocks field's trees are a list beside its items: for each item, an object of its Markdown
-/// fields' trees, or null when it has none (`md.content[2].body`).
 pub(crate) fn md_trees(m: &Model, data: &Map<String, Value>) -> Option<String> {
+    stored_trees(trees(m, data))
+}
+
+fn stored_trees(fields: Map<String, Value>) -> Option<String> {
+    if fields.is_empty() {
+        return None;
+    }
+    let mut md = json!({ "parser": markdown::PARSER_VERSION });
+    md["fields"] = Value::Object(fields);
+    // (Not `to_string` of the value, which is slower.)
+    Some(serde_json::to_string(&md).expect("JSON serializes"))
+}
+
+/// The parsed trees by field. A blocks field's trees are a list beside its items: for each item, an object of its Markdown
+/// fields' trees, or null when it has none (`md.content[2].body`).
+fn trees(m: &Model, data: &Map<String, Value>) -> Map<String, Value> {
     let mut fields: Map<String, Value> = m
         .markdown_fields()
         .into_iter()
@@ -339,10 +376,7 @@ pub(crate) fn md_trees(m: &Model, data: &Map<String, Value>) -> Option<String> {
             fields.insert(f.name.clone(), Value::Array(trees));
         }
     }
-    if fields.is_empty() {
-        return None;
-    }
-    Some(json!({ "parser": markdown::PARSER_VERSION, "fields": fields }).to_string())
+    fields
 }
 
 // Public responses ---------------------------------------------------------------------------
@@ -1397,6 +1431,7 @@ pub async fn reindex_model(state: &AppState, m: &Model) -> Result<usize, hazel_c
                 locale: None,
                 fallback: None,
                 source: Source::Draft,
+                content: hazel_cms_store::Content::Whole,
                 status: None,
                 scheduled: false,
                 filters: vec![],
@@ -1416,10 +1451,7 @@ pub async fn reindex_model(state: &AppState, m: &Model) -> Result<usize, hazel_c
             .await?;
         for e in &page.items {
             let draft = derive(mode, m, &e.locale, &e.data);
-            let published = e
-                .published
-                .as_ref()
-                .map(|p| (derive(mode, m, &e.locale, p), md_trees(m, p)));
+            let published = e.published.as_ref().map(|p| derive_and_md(mode, m, &e.locale, p));
             state
                 .store()
                 .set_derived(

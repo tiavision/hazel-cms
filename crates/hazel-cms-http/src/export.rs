@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 
 use futures_util::StreamExt;
 use hazel_cms_core::{Entry, Model, markdown};
-use hazel_cms_store::{ListQuery, Media, Sort, SortKey, Source, StoreError};
+use hazel_cms_store::{Content, ListQuery, Media, Sort, SortKey, Source, StoreError};
 use serde_json::{Map, Value};
 
 use crate::import::PLACE;
@@ -96,6 +96,7 @@ async fn all_entries(state: &AppState, m: &Model) -> Result<Vec<Entry>, StoreErr
                 locale: None,
                 fallback: None,
                 source: Source::Draft,
+                content: Content::Whole,
                 status: None,
                 scheduled: false,
                 filters: vec![],

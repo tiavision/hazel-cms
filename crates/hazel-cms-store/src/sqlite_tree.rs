@@ -43,7 +43,7 @@ impl From<NodeRow> for TreeNode {
     }
 }
 
-fn read_rows<T: serde::de::DeserializeOwned>(json: &str) -> Result<Vec<T>> {
+pub(crate) fn read_rows<T: serde::de::DeserializeOwned>(json: &str) -> Result<Vec<T>> {
     serde_json::from_str(json).map_err(|e| StoreError::Corrupt(e.to_string()))
 }
 
@@ -509,6 +509,30 @@ pub(crate) async fn parent_exists(conn: &mut sqlx::SqliteConnection, collection:
     .fetch_optional(&mut *conn)
     .await?;
     found.map(|_| ()).ok_or(StoreError::ParentNotFound)
+}
+
+/// The path of a new page `slug` below `parent`, which must exist (in any language). `None` when `parent` has no version
+/// in `locale`: then it is made of slugs in other languages, which [`repath`] finds (and refuses a tree that is too deep).
+pub(crate) async fn path_below(
+    conn: &mut sqlx::SqliteConnection,
+    collection: &str,
+    parent: &str,
+    locale: &str,
+    slug: &str,
+) -> Result<Option<String>> {
+    let found: Vec<(String, String)> = sqlx::query_as(
+        "SELECT locale, path FROM hazel_entries WHERE +collection = ? AND entry_id = ? AND path IS NOT NULL",
+    )
+    .bind(collection)
+    .bind(parent)
+    .fetch_all(&mut *conn)
+    .await?;
+    if found.is_empty() {
+        return Err(StoreError::ParentNotFound);
+    }
+    let too_deep = |path: &str| path.matches('/').count() as i64 >= MAX_DEPTH - 1;
+    let above = found.into_iter().find(|(l, path)| l == locale && !too_deep(path));
+    Ok(above.map(|(_, path)| format!("{path}/{slug}")))
 }
 
 /// The last position among the children of `parent` (the top level for `None`), in any language.

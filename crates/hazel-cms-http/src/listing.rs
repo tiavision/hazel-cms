@@ -5,8 +5,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hazel_cms_core::{EntryStatus, FieldKind, Model};
 use hazel_cms_store::{
-    Compare, CompareAs, CompareOp, Filter, IndexedField, ListQuery, Position, SYSTEM_COLUMNS, Search, Sort, SortBy,
-    SortKey, Source, Timeline,
+    Compare, CompareAs, CompareOp, Content, Filter, IndexedField, ListQuery, Position, SYSTEM_COLUMNS, Search, Sort,
+    SortBy, SortKey, Source, Timeline,
 };
 use serde_json::{Value, json};
 
@@ -57,6 +57,7 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool, zone: &jiff::tz::Tim
     let mut cursor = None;
     let mut sort = None;
     let mut fields = None;
+    let mut md = false;
     let mut status = None;
     let mut scheduled = false;
     let mut filters = Vec::new();
@@ -104,6 +105,8 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool, zone: &jiff::tz::Tim
                 });
             }
             "q" if admin => {}
+            // (`ViewOptions` checks it.)
+            "md" if !admin => md = true,
             "links" if admin => {
                 links = match v.as_str() {
                     "broken" => Some(hazel_cms_store::LinkFilter::Broken),
@@ -196,6 +199,10 @@ pub fn parse(model: &Model, raw: Option<&str>, admin: bool, zone: &jiff::tz::Tim
             page_types,
             collection: model.key().to_owned(),
             source: if admin { Source::Draft } else { Source::Published },
+            content: Content::Shown {
+                fields: fields.clone(),
+                md,
+            },
             status,
             scheduled,
             filters,

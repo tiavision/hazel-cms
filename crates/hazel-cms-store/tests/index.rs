@@ -325,3 +325,125 @@ async fn saves_take_turns_and_reads_go_on() {
     }
     assert_eq!(rows(&store).await, (60, 60));
 }
+
+/// What is stored about entries, without the numbers of rows in the index.
+async fn stored(store: &SqliteStore) -> Vec<String> {
+    let mut all = Vec::new();
+    for sql in [
+        "SELECT json_array(id, locale, slug, status, data, published, rev, published_rev, parent_id, position, path, \
+         published_slug, published_parent_id, published_path, published_md, updated_by) FROM hazel_entries ORDER BY id",
+        "SELECT json_array(entry_id, rev, data, slug, parent_id, published) FROM hazel_revisions ORDER BY entry_id, rev",
+        "SELECT json_array(source_id, target_id, field, state, locale) FROM hazel_links ORDER BY 1",
+        "SELECT json_array(d.entry_id, d.locale, d.state, d.collection, d.title, d.title_field, s.title, s.lead, s.body, \
+         s.scope_idx, s.title_idx, s.lead_idx, s.body_idx) \
+         FROM hazel_search_docs d LEFT JOIN hazel_search s ON s.rowid = d.id ORDER BY 1",
+    ] {
+        let found: Vec<String> = sqlx::query_scalar(sql).fetch_all(store.pool()).await.unwrap();
+        all.extend(found);
+    }
+    all
+}
+
+#[tokio::test]
+async fn saving_and_publishing_at_once_stores_the_same_as_one_after_the_other() {
+    let (dir, other_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (at_once, in_turn) = (open(&dir).await, open(&other_dir).await);
+    let with = || PublishWith {
+        md: Some("{}".into()),
+        shared: Default::default(),
+    };
+    let link = |to: &str, field: &str| LinkRow {
+        target_id: to.into(),
+        field: field.into(),
+    };
+    for (store, one_step) in [(&at_once, true), (&in_turn, false)] {
+        let publish = async |id: &str, rev: i64, derived: Derived| {
+            if one_step {
+                return;
+            }
+            let p = Publish {
+                collection: "wiki".into(),
+                id: id.into(),
+                locale: String::new(),
+                expected_rev: rev,
+                by: "ann".into(),
+                at: "2027-01-01T00:00:00.000Z".into(),
+                derived,
+                md: with().md,
+                shared: Default::default(),
+            };
+            store.publish(p).await.unwrap();
+        };
+        for (id, parent) in [("a", None), ("b", Some("a"))] {
+            let data = json!({ "title": id, "body": "first words" })
+                .as_object()
+                .unwrap()
+                .clone();
+            let mut derived = doc(&data, "title");
+            // One of them twice: it is kept once.
+            derived.links = vec![link("b", "body"), link("a", "body"), link("b", "body")];
+            let new = NewEntry {
+                locale: String::new(),
+                id: id.into(),
+                collection: "wiki".into(),
+                slug: Some(id.into()),
+                derived: derived.clone(),
+                data,
+                tree: true,
+                parent_id: parent.map(str::to_owned),
+                page_type: None,
+                by: "ann".into(),
+                at: "2027-01-01T00:00:00.000Z".into(),
+                revision: RevisionMeta::default(),
+                publish: one_step.then(with),
+            };
+            let e = store.create_entry(new).await.unwrap();
+            assert_eq!(e.published.is_some(), one_step);
+            publish(id, 1, derived).await;
+        }
+        let data = json!({ "title": "A", "body": "second words" })
+            .as_object()
+            .unwrap()
+            .clone();
+        let mut derived = doc(&data, "title");
+        derived.links = vec![link("b", "more")];
+        let update = EntryUpdate {
+            collection: "wiki".into(),
+            id: "a".into(),
+            locale: String::new(),
+            expected_rev: Some(1),
+            data,
+            slug: Some("new".into()),
+            tree: true,
+            parent_id: None,
+            page_type: None,
+            shared: Default::default(),
+            retyped: vec![],
+            by: "ann".into(),
+            at: "2027-01-01T00:00:00.000Z".into(),
+            revision: RevisionMeta::default(),
+            derived: derived.clone(),
+            publish: one_step.then(with),
+        };
+        let e = store.update_entry(update).await.unwrap();
+        assert_eq!(e.path.as_deref(), Some("new"));
+        publish("a", 2, derived).await;
+
+        let b = store.get_entry("wiki", "", Lookup::Id("b")).await.unwrap().unwrap();
+        assert_eq!(b.published_path.as_deref(), Some("new/b"));
+        for state in ["draft", "published"] {
+            assert_eq!(found(store, &["wiki"], state, "first").await, ["b"]);
+            assert_eq!(found(store, &["wiki"], state, "second").await, ["a"]);
+        }
+        assert_eq!(rows(store).await, (4, 4));
+        // Fails when the index has words of a text that is no longer there.
+        sqlx::query("INSERT INTO hazel_search (hazel_search) VALUES ('integrity-check')")
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+    let all = stored(&at_once).await;
+    // 2 entries, 3 revisions, 2 links of `b` and 1 of `a` in both copies, 4 texts.
+    assert_eq!(all.len(), 2 + 3 + 6 + 4, "{all:#?}");
+    assert_eq!(all, stored(&in_turn).await);
+}

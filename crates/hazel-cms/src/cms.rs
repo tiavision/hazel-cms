@@ -6,7 +6,7 @@ use hazel_cms_core::{Model, Models, Role, SpaceRole};
 use hazel_cms_http::spaces::{self, SpaceError};
 use hazel_cms_http::{AppState, AuthConfig, BASE_PATH_HEADER, Identity, SecretKey, StateConfig};
 use hazel_cms_store::{
-    ContentEvent, ListQuery, Sort, SortKey, Source, Space, SpaceData, SpaceMember, SqliteStore, Store,
+    Content, ContentEvent, ListQuery, Sort, SortKey, Source, Space, SpaceData, SpaceMember, SqliteStore, Store,
 };
 use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
@@ -610,6 +610,7 @@ async fn report_invalid_entries(store: &dyn Store, models: &Models) -> Result<()
             page_types: None,
             collection: m.name.clone(),
             source: Source::Draft,
+            content: Content::Whole,
             status: None,
             scheduled: false,
             filters: vec![],
