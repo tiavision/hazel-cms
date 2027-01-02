@@ -351,6 +351,19 @@ fn cases() -> Vec<Case> {
         ),
         c(Method::GET, "/admin/api/events?collections=pages", None, readers),
         c(Method::GET, "/admin/api/changes", None, media_readers),
+        // A person's own, so not for keys.
+        c(
+            Method::GET,
+            "/admin/api/notifications",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer],
+        ),
+        c(
+            Method::POST,
+            "/admin/api/notifications/read",
+            Some(json!({ "until": 0 })),
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer],
+        ),
         c(Method::GET, "/admin/api/changes?collections=pages", None, readers),
         c(Method::GET, "/admin/api/media", None, media_readers),
         // JSON is not an upload (400), but only after the permission check.
@@ -671,6 +684,18 @@ fn cases() -> Vec<Case> {
             settings_drafters,
         ),
         // Comments: whoever reads the page with a role, and keys that may save it.
+        c(
+            Method::GET,
+            "/admin/api/collections/pages/entries/{admin_page}/mentionable",
+            None,
+            &[Admin, Editor, Author, Viewer, KeyWritePages, KeyDrafts],
+        ),
+        c(
+            Method::GET,
+            "/admin/api/singletons/settings/mentionable",
+            None,
+            &[Admin, Editor, EditorSettingsOnly, Author, Viewer, KeyDrafts],
+        ),
         c(
             Method::GET,
             "/admin/api/collections/pages/entries/{admin_page}/comments",

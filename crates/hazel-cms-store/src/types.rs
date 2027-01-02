@@ -904,6 +904,126 @@ pub struct Comment {
     pub edited_at: Option<String>,
     /// Set when it was deleted and stays only because there are answers to it.
     pub deleted_at: Option<String>,
+    #[sqlx(json)]
+    pub mentions: Vec<Mention>,
+}
+
+/// Someone a comment mentions, by the name they had then.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Mention {
+    pub id: String,
+    pub name: String,
+}
+
+/// Why someone hears about a comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyReason {
+    /// It mentions them.
+    Mention,
+    /// It is in a thread they wrote in.
+    Reply,
+    /// It starts a thread on what they created.
+    Thread,
+}
+
+impl NotifyReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mention => "mention",
+            Self::Reply => "reply",
+            Self::Thread => "thread",
+        }
+    }
+}
+
+/// Someone to tell about a comment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notify {
+    pub user: String,
+    pub reason: NotifyReason,
+}
+
+/// What a person may read: a collection, or a model in one space.
+#[derive(Debug, Clone)]
+pub struct NotificationPlace<'a> {
+    pub collection: &'a str,
+    pub title_field: Option<&'a str>,
+    /// Also the drafts there.
+    pub drafts: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct NotificationQuery<'a> {
+    pub user: &'a str,
+    pub places: &'a [NotificationPlace<'a>],
+    /// Only threads in which something is unread.
+    pub unread: bool,
+    /// Only what is older than this [`Notification::seq`].
+    pub before: Option<i64>,
+    pub limit: u32,
+}
+
+/// A thread that a person heard about, by its newest comment that they did.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Notification {
+    pub seq: i64,
+    pub thread_id: String,
+    pub comment_id: String,
+    pub collection: String,
+    pub entry_id: String,
+    pub locale: String,
+    /// The entry's.
+    pub title: Option<String>,
+    pub field: Option<String>,
+    pub on_draft: bool,
+    /// `Mention` if one of the comments mentions them.
+    pub reason: NotifyReason,
+    /// How many comments are unread; of a thread that is read, how many they heard about.
+    pub count: i64,
+    pub read: bool,
+    pub body: String,
+    pub created_by: String,
+    pub by_name: Option<String>,
+    pub agent: bool,
+    pub created_at: String,
+}
+
+/// That someone heard about a comment.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct NewNotification {
+    /// Later ones have greater numbers.
+    pub seq: i64,
+    /// As in [`Comment::created_by`].
+    pub user_id: String,
+    pub reason: NotifyReason,
+    pub read: bool,
+    pub comment_id: String,
+    pub thread_id: String,
+    /// The key the entry is stored under: for a model kept in spaces, with the space's scope.
+    pub collection: String,
+    pub entry_id: String,
+    pub locale: String,
+    pub created_at: String,
+}
+
+/// What a person has read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadUpTo {
+    /// Everything in this thread.
+    Thread(String),
+    /// Everything up to this [`Notification::seq`].
+    Seq(i64),
+}
+
+/// How a comment is changed.
+#[derive(Debug, Clone)]
+pub struct CommentEdit<'a> {
+    pub body: &'a str,
+    /// `None` leaves them as they are. Who is not in here any more does not hear about it any more.
+    pub mentions: Option<&'a [Mention]>,
+    /// Whom to tell in addition.
+    pub notify: &'a [Notify],
+    pub at: &'a str,
 }
 
 #[derive(Debug, Clone)]

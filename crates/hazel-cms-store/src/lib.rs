@@ -15,6 +15,7 @@ mod sqlite_fields;
 mod sqlite_live;
 mod sqlite_media;
 mod sqlite_models;
+mod sqlite_notifications;
 mod sqlite_plans;
 mod sqlite_search;
 mod sqlite_spaces;
@@ -205,17 +206,35 @@ pub trait Store: Send + Sync + 'static {
 
     /// An answer opens its thread again when that was resolved. `NotFound` when the version or the thread does not exist
     /// (any more), `TooManyComments` when the version has `limit` of them.
-    async fn add_comment(&self, comment: &Comment, limit: u32) -> Result<()>;
+    ///
+    /// `notify` hear about it, and its writer has read the thread, unless an agent wrote it for them.
+    async fn add_comment(&self, comment: &Comment, limit: u32, notify: &[Notify]) -> Result<()>;
 
-    async fn edit_comment(&self, id: &str, body: &str, at: &str) -> Result<()>;
+    /// Who had heard about the comment and does not any more.
+    async fn edit_comment(&self, id: &str, edit: &CommentEdit<'_>) -> Result<Vec<String>>;
 
     /// `by` resolves a thread, `None` opens it again.
     async fn resolve_comments(&self, thread: &str, by: Option<&CommentWriter>, at: &str) -> Result<()>;
 
     /// A comment that others answered stays without its text and who wrote it, until these are gone too.
-    async fn delete_comment(&self, id: &str, at: &str) -> Result<()>;
+    /// Nobody hears about it any more; the answer is who had.
+    async fn delete_comment(&self, id: &str, at: &str) -> Result<Vec<String>>;
 
-    async fn delete_comment_thread(&self, thread: &str) -> Result<()>;
+    /// Like [`Store::delete_comment`], with all the answers.
+    async fn delete_comment_thread(&self, thread: &str) -> Result<Vec<String>>;
+
+    /// What someone heard about comments, the newest first, in the places they may read now; and how many threads have
+    /// something unread there.
+    async fn notifications(&self, query: &NotificationQuery<'_>) -> Result<(Vec<Notification>, u64)>;
+
+    /// Whether anything of it was unread.
+    async fn read_notifications(&self, user: &str, what: &ReadUpTo, at: &str) -> Result<bool>;
+
+    /// Of everyone, the oldest first, after `seq`.
+    async fn notifications_after(&self, seq: i64, limit: u32) -> Result<Vec<NewNotification>>;
+
+    /// Forgets what was read before `read_before`.
+    async fn prune_notifications(&self, read_before: &str) -> Result<u64>;
 
     /// Copies the draft to the published copy, if the draft is still at `expected_rev`, and
     /// with it the slug, parent and path the public API serves. In a tree, published

@@ -775,6 +775,39 @@ x-cms-comments: { pattern: "^enc1:[A-Za-z0-9+/=]+$", maxLength: 20000 }   # defa
 Singletons have them at `/admin/api/singletons/{name}/comments`, spaces below their own address. The text is plain text. An API key that reads drafts
 reads comments, and one that may write entries or drafts writes them; they are marked as an agent's. An entry can have 2,000 comments in each language.
 
+### Mentions and notifications
+
+Type `@` in a comment to mention someone who can read it. People hear about a comment that mentions them, about answers in threads they wrote in,
+and about new threads on entries they created; not about their own. "Notifications" in the admin's menu lists them, with one item for each thread,
+and counts the unread ones. Looking at the thread marks it as read. What was read stays in the list for 30 days. A deleted comment goes from it, and so does
+everything on an entry that the person may not read any more. hazel sends no emails.
+
+Whom a comment mentions is always sent as ids beside the text, and never read out of it, so it works for encrypted comments, too. The ids, and that someone
+was mentioned, are then not encrypted.
+
+| Admin route | |
+|---|---|
+| `GET …/entries/{id}/mentionable?q=an` | Up to 20 people who can be mentioned: `{"items": [{"id": "…", "name": "Ana"}]}`. `on` is `draft` or `published`, what the comment is about. |
+| `POST …/comments` with `"mentions": ["<id>"]` | Mentions them, 50 at most. `PATCH` with a `body` takes `mentions`, too; left out, they stay. |
+| `GET /admin/api/notifications` | What is unread, the newest first, with `unread`, the number of threads; `state=all` also has what was read. `limit`, and `before` with the `next` of the page before. |
+| `POST /admin/api/notifications/read` | `{"thread": "…"}` marks a thread as read, `{"until": 42}` everything up to that `seq`. |
+
+Everyone who can comment on an entry sees the names of the others who can read it. API keys have no notifications. What an agent writes for a person is news for
+that person.
+
+**In your own app.** A host with its own sign-in says who its people are: `Identity::people` finds them by name, and `Identity::person` looks one up by id, to
+see whether they still have access. Without these, the CMS knows the people in its own role table and the members of a space. The host can show notifications among its own:
+
+```rust
+// Someone's list changed (their id): show it again.
+let mut changed = cms.subscribe_notifications();
+// The list, as the route gives it.
+let list = cms.notifications(principal, &NotificationsQuery::default()).await?;
+cms.read_notifications("host|ana", &ReadUpTo::Thread(thread)).await?;
+// Each new one once, also after a restart, such as to send it to a phone. Keep the last `seq`.
+let new = cms.notifications_after(last_seq, 100).await?;
+```
+
 ## Preview and scheduling
 
 **Preview.** A public model can name the page that shows a draft:
@@ -1137,6 +1170,7 @@ data: {"seq":42,"at":"2026-01-21T10:00:00Z","op":"move","collection":"pages","id
   reload what it shows.
 - **Comments.** The admin stream also sends `event: comment` with the `collection`, the entry's `id` and the `thread` when something
   about its [comments](#comments) changed. These have no id and are not repeated, so read the comments you show again after a reconnect.
+  `event: notifications` tells a person, and nobody else, that their [notifications](#mentions-and-notifications) changed.
 - **Idle streams.** An idle stream sends `event: heartbeat` every 25 seconds.
 - **Shutdown.** Streams end with a `retry:` hint when the server shuts down.
 - **Slow clients.** A slow client only delays its own reads from the log.
@@ -1148,10 +1182,12 @@ same changes (fed by `cms.run`). A changed content type is one with the op `mode
 ## Webhooks
 
 Admins add webhooks in the admin (Admin, Webhooks) or through `/admin/api/webhooks`: a URL,
-the collections and ops it hears (none ticked: all), and whether draft changes count. A new
+the collections and ops it hears (none ticked: all but `comment`), and whether draft changes count. A new
 webhook hears `publish`, `unpublish` and `delete` of every collection, without drafts, and `model`: what a
 static site rebuilds on. `model` is a content type created, changed or deleted through the API or in the admin; its `collection` is the
 type's name and its `id` is empty. Types the public API does not serve count as drafts.
+`comment` is a new comment on a collection that is not kept in spaces, whether or not drafts count: with the `thread` and the `comment`'s id, without its text, and with `seq` 0.
+Only webhooks that name it hear it.
 
 The CMS POSTs JSON to the URL:
 

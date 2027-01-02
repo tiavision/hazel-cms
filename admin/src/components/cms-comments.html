@@ -1,8 +1,8 @@
 <!-- The comments on an entry (the page's resource `cmsComments`), with a box to start a thread. `field` limits both to one
      field; null is the whole entry, and then lists the threads about its fields too, each with the field's name. -->
 <template data-sn-props="{ about: CmsAbout | null; field: string | null; model: CmsModelLike | null }">
-  <div data-tm-layout="stack" data-tm-gap="sm" data-sn-state="{ body: '', on: '', error: '', all: false }"
-       data-sn-let="{ open: talk.threadsOf(cmsComments, field, false), done: talk.threadsOf(cmsComments, field, true) }">
+  <div data-tm-layout="stack" data-tm-gap="sm" data-sn-state="{ body: talk.nothing(), on: '', error: '', all: '' }"
+       data-sn-let="{ open: talk.threadsOf(cmsComments, field, false), done: talk.threadsOf(cmsComments, field, true), shown: all ? all == 'yes' : field == null && talk.threadsOf(cmsComments, null, true).some((t) => t.id == $url.thread) }">
     <cms-unsaved data-sn-on-leave="talk.isText(body) && $event.preventDefault()"></cms-unsaved>
     <template data-sn-if="about"><div data-tm-layout="stack" data-tm-gap="sm">
     <template data-sn-if="$meta.cmsComments.error">
@@ -12,26 +12,27 @@
       <p data-tm-muted data-sn-text="m.talk.none()"></p>
     </template>
     <template data-sn-for="t in open" data-sn-key="t.id">
-      <cms-thread data-sn-with="{ thread: t, about, label: field == null ? talk.fieldLabel(model, t.field) : '' }"></cms-thread>
+      <cms-thread data-sn-with="{ thread: t, about, label: field == null ? talk.fieldLabel(model, t.field) : '', named: field == null }"></cms-thread>
     </template>
     <template data-sn-if="done.length">
-      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-self="start" data-sn-attr="{ 'aria-expanded': all ? 'true' : 'false' }"
-              data-sn-on-click="all = !all" data-sn-text="all ? m.talk.hideResolved() : m.talk.showResolved({ n: done.length })"></button>
+      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-self="start" data-sn-attr="{ 'aria-expanded': shown ? 'true' : 'false' }"
+              data-sn-on-click="all = shown ? 'no' : 'yes'" data-sn-text="shown ? m.talk.hideResolved() : m.talk.showResolved({ n: done.length })"></button>
     </template>
-    <template data-sn-if="all">
+    <template data-sn-if="shown">
       <div data-tm-layout="stack" data-tm-gap="sm">
         <template data-sn-for="t in done" data-sn-key="t.id">
-          <cms-thread data-sn-with="{ thread: t, about, label: field == null ? talk.fieldLabel(model, t.field) : '' }"></cms-thread>
+          <cms-thread data-sn-with="{ thread: t, about, label: field == null ? talk.fieldLabel(model, t.field) : '', named: field == null }"></cms-thread>
         </template>
       </div>
     </template>
     <div data-tm-layout="stack" data-tm-gap="xs">
-      <textarea rows="2" maxlength="10000" data-sn-attr="{ 'aria-label': field == null ? m.talk.placeholder() : m.talk.commentOn({ label: talk.fieldLabel(model, field) }), placeholder: m.talk.placeholder() }" data-sn-model="body"></textarea>
+      <cms-comment-box data-sn-with="{ label: field == null ? m.talk.placeholder() : m.talk.commentOn({ label: talk.fieldLabel(model, field) }), value: body, about, on: on || about.on, hint: m.talk.placeholder() }"
+                       data-sn-on-typed="body = $event.detail"></cms-comment-box>
       <div role="alert"><template data-sn-if="error"><small data-tm-tone="danger" data-sn-text="error"></small></template></div>
       <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
         <button type="button" data-tm-size="sm" data-sn-attr="{ disabled: !talk.isText(body) }"
                 data-sn-call="cmsApi.startThread(about, field, on, body)"
-                data-sn-then="body = ''; error = ''; refresh(cmsComments)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.talk.send()"></button>
+                data-sn-then="body = talk.nothing(); error = ''; refresh(cmsComments)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.talk.send()"></button>
         <template data-sn-if="about.readers">
           <label data-tm-layout="row" data-tm-gap="xs" data-tm-align="center">
             <small data-sn-text="m.talk.whoSees()"></small>

@@ -498,3 +498,20 @@ async fn comments_reach_only_who_may_read_them() {
     notes_only.quiet().await;
     public.quiet().await;
 }
+
+#[tokio::test]
+async fn only_the_person_is_told_about_notifications() {
+    let (_cms, app, _dir) = cms().await;
+    let page = post(&app, PAGES, json!({ "data": { "title": "A" } })).await.body;
+    let comments = format!("{PAGES}/{}/comments", page["id"].as_str().unwrap());
+    // It comes whatever collections they look at.
+    let mut author = open(&app, "/admin/api/events?collections=notes", &[]).await;
+    let mut other = open(&app, "/admin/api/events?collections=notes", &[("x-test-user", "ben")]).await;
+    let mut public = open(&app, "/api/v1/events", &[]).await;
+    let why = Some(json!({ "body": "Why?" }));
+    send(&app, Method::POST, &comments, why, &[("x-test-user", "ben")]).await;
+    let m = author.next().await.unwrap();
+    assert_eq!((m.event.as_str(), m.id, m.data), ("notifications", None, json!({})));
+    other.quiet().await;
+    public.quiet().await;
+}

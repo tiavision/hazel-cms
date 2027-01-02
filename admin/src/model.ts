@@ -1354,6 +1354,7 @@ export const WEBHOOK_OPS: { op: string; label: string }[] = [
   { op: 'create', get label() { return m.say.opCreate(); } },
   { op: 'update', get label() { return m.say.opUpdate(); } },
   { op: 'move', get label() { return m.say.opMove(); } },
+  { op: 'comment', get label() { return m.say.opComment(); } },
 ];
 
 export const WEBHOOK_OP_NAMES: string[] = WEBHOOK_OPS.map((o) => o.op);

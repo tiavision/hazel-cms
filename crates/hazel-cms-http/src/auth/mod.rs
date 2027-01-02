@@ -434,7 +434,7 @@ pub(crate) async fn key_access(state: &AppState, token: &str) -> Result<Access, 
     })
 }
 
-async fn host_access(state: &AppState, principal: crate::Principal) -> Result<Access, ApiError> {
+pub(crate) async fn host_access(state: &AppState, principal: crate::Principal) -> Result<Access, ApiError> {
     let (role, collections, user_id) = match &principal.roles {
         Some(roles) => (highest(roles.iter().copied()), None, None),
         None => {

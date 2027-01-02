@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { aboutEntry, buttonName, deleteQuestion, fieldLabel, openOn, openText, takesComments, threadsOf, writerOf, type Comment, type Thread } from '../src/comments';
+import { aboutEntry, beingNamed, buttonName, deleteQuestion, fieldLabel, mentionedIn, noticeBody, noticeText, noticeTitle, openOn, openText, partsOf, takesComments, threadsOf, unreadCount, withName, writerOf, type Comment, type Notice, type Person, type Thread } from '../src/comments';
 import type { ModelLike } from '../src/model';
 import { definitionFrom, isChanged, typeForm } from '../src/content-types';
 import './texts';
@@ -8,7 +8,7 @@ const model = (over: Partial<ModelLike> = {}, schema: object = {}): ModelLike =>
   name: 'pages', label: 'Pages', kind: 'tree', schema: { properties: { body: { type: 'string', 'x-cms-label': 'Text' } }, ...schema }, ...over,
 });
 const comment = (over: Partial<Comment> = {}): Comment => ({
-  id: 'a', body: 'x', created_by: 'ann', by_name: 'Ann', agent: false, created_at: '2030-03-01T09:00:00Z', edited_at: null, deleted: false, can_edit: false, can_delete: false, ...over,
+  id: 'a', body: 'x', created_by: 'ann', by_name: 'Ann', agent: false, created_at: '2030-03-01T09:00:00Z', edited_at: null, deleted: false, can_edit: false, can_delete: false, mentions: [], ...over,
 });
 const thread = (over: Partial<Thread> = {}): Thread => ({
   id: 'a', field: null, on: 'draft', rev: 1, resolved_at: null, resolved_by: null, resolved_by_name: null, can_resolve: true, can_delete: true, comments: [comment()], ...over,
@@ -69,4 +69,39 @@ test('the switch of a content type keeps how comments look', () => {
   expect(definitionFrom({ ...type({ 'x-cms-comments': false }), comments: true })).not.toHaveProperty('x-cms-comments');
   const sealed = type({ 'x-cms-comments': { pattern: '^1' } });
   expect(definitionFrom(sealed)['x-cms-comments']).toEqual({ pattern: '^1' });
+});
+
+test('names in a text', () => {
+  const [ana, li] = [{ id: '1', name: 'Ana' }, { id: '2', name: 'Ana Li (HR)' }];
+  const named = (text: string, people: Person[]) => partsOf(text, people).filter((p) => p.name).map((p) => p.text);
+  expect(partsOf('Hi @Ana, see\nbelow', [ana])).toEqual([{ text: 'Hi ', name: false }, { text: '@Ana', name: true }, { text: ', see\nbelow', name: false }]);
+  expect(named('@Ana Li (HR) and @Ana', [ana, li])).toEqual(['@Ana Li (HR)', '@Ana']);
+  expect(named('@Anabel @Bob', [ana])).toEqual([]);
+  expect([partsOf(null, [ana]), partsOf('@Ana', null)]).toEqual([[], [{ text: '@Ana', name: false }]]);
+  // Who was picked and then deleted from the text is not told.
+  expect(mentionedIn('@Ana Li (HR)?', [ana, li])).toEqual(['2']);
+});
+
+test('which name is being written', () => {
+  const at = (text: string, people: Person[] = []) => beingNamed(text, text.length, people);
+  expect(at('Hi @')).toEqual({ from: 3, q: '' });
+  expect(at('Hi @an')).toEqual({ from: 3, q: 'an' });
+  expect(at('(@Ana L')).toEqual({ from: 1, q: 'Ana L' });
+  expect([at('ana@example'), at('Hi @ you'), at('@ana\n')]).toEqual([null, null, null]);
+  expect(at('@Ana and more', [{ id: '1', name: 'Ana' }])).toBeNull();
+  expect(beingNamed('@an you', 3, [])).toEqual({ from: 0, q: 'an' });
+  expect(withName('Ask @an now', 4, 7, 'Ana Li')).toEqual({ body: 'Ask @Ana Li now', cursor: 12 });
+});
+
+test('what a notification says', () => {
+  const n = (over: Partial<Notice> = {}): Notice => ({
+    seq: 3, thread: 't', collection: 'pages', space: null, id: 'e', title: 'Plan', field: null, reason: 'mention', count: 1, read: false,
+    comment: { body: 'Look', created_by: 'ann', by_name: 'Ann', agent: false, created_at: '2030-03-01T09:00:00Z' }, ...over,
+  });
+  expect(noticeText(n(), [model()])).toBe('Ann mentioned you');
+  expect(noticeText(n({ reason: 'reply', field: 'body', count: 3 }), [model()])).toBe('Ann replied · Text · 2 more comments');
+  expect(noticeTitle(n({ title: null }), [model()])).toBe('Pages');
+  expect(noticeBody(n(), [model()])).toBe('Look');
+  expect(noticeBody(n(), [model({}, { 'x-cms-comments': { pattern: '^1' } })])).toContain('Encrypted');
+  expect([unreadCount(null), unreadCount({ unread: 0 }), unreadCount({ unread: 2 }), unreadCount({ unread: 120 })]).toEqual(['', '', '2', '99+']);
 });

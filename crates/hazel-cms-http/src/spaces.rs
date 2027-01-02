@@ -186,6 +186,35 @@ pub(crate) async fn models_of_all(state: &AppState, access: &Access) -> Result<V
     Ok(out)
 }
 
+/// Where someone may read: a model, bound to its space if it is kept in one.
+pub(crate) struct Readable {
+    pub model: Arc<Model>,
+    /// The id and name of the shared space.
+    pub space: Option<(String, String)>,
+    pub drafts: bool,
+}
+
+/// Everything that `access` may read, in every space they are in.
+pub(crate) async fn places_of(state: &AppState, access: &Access) -> Result<Vec<Readable>, ApiError> {
+    let of = |access: &Access, space: Option<(String, String)>| {
+        let drafts = access.sees_drafts();
+        let models = state.readable_models(access);
+        models.into_iter().map(move |model| Readable {
+            model,
+            space: space.clone(),
+            drafts,
+        })
+    };
+    // Without a space, what is kept in them is the caller's own.
+    let mut out: Vec<Readable> = of(&access.outside(), None).collect();
+    if person(access).is_ok() {
+        for (s, role) in state.store().list_spaces(&access.id).await? {
+            out.extend(of(&access.at(&s.id, &s.scope, role), Some((s.id, s.name))));
+        }
+    }
+    Ok(out)
+}
+
 // Routes of a space ----------------------------------------------------------------------------
 
 /// `/admin/api/spaces/{space}/collections/…`: the routes of `/admin/api/collections/…` (`inner`)

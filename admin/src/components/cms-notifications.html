@@ -1,0 +1,74 @@
+<!-- The threads with comments that the person hears about, newest first: mentions, answers, and new threads on what they
+     created. Unread ones, or with the URL's `state` all of the last 30 days. Follows along live. -->
+<template>
+  <div data-tm-layout="stack" data-tm-gap="lg" data-sn-state="{ error: '' }">
+    <sn-resource name="cmsNotices" type="CmsNotice[]" src="/admin/api/notifications?state={$url.state == 'all' ? 'all' : 'unread'}" select="items" key="thread"
+                 paginate="{ append: { before: $item.seq }, size: 50, more: 'next' }"></sn-resource>
+    <sn-sync src="/admin/api/events" heartbeat="30s">
+      <sn-event name="notifications" resource="cmsNotices" op="refresh"></sn-event>
+      <sn-event name="reset" resource="cmsNotices" op="refresh"></sn-event>
+      <sn-event name="notifications" resource="cmsUnread" op="refresh"></sn-event>
+      <sn-event name="models" resource="cmsModels" op="refresh"></sn-event>
+    </sn-sync>
+    <div data-tm-layout="row" data-tm-gap="sm">
+      <button popovertarget="rail" data-tm-show="narrow" data-tm-icon="menu" data-tm-variant="ghost" data-sn-attr="{ 'aria-label': m.openMenu() }"></button>
+      <h1 data-tm-grow data-sn-text="m.talk.notifications()"></h1>
+    </div>
+    <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+      <label>
+        <span data-tm-sr-only data-sn-text="m.talk.show()"></span>
+        <select data-sn-model="$url.state">
+          <option value="" data-sn-text="m.talk.unreadOnes()"></option>
+          <option value="all" data-sn-text="m.talk.last30Days()"></option>
+        </select>
+      </label>
+      <template data-sn-if="cmsNotices.some((n) => !n.read)">
+        <button type="button" data-tm-variant="secondary" data-tm-icon="check"
+                data-sn-call="cmsApi.markRead({ until: cmsNotices[0]?.seq ?? 0 })"
+                data-sn-then="error = ''; refresh(cmsNotices); refresh(cmsUnread)" data-sn-catch="error = cms.saidError($error)"><span data-sn-text="m.talk.markAllRead()"></span></button>
+      </template>
+    </div>
+    <div role="alert">
+      <template data-sn-if="error || $meta.cmsNotices.error">
+        <div data-tm-callout data-tm-tone="danger" data-sn-text="error || cms.saidError($meta.cmsNotices.error)"></div>
+      </template>
+    </div>
+    <ol data-tm-list>
+      <template data-sn-for="n in cmsNotices" data-sn-key="n.thread">
+        <li data-tm-layout="stack" data-tm-gap="xs">
+          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap" data-tm-align="center">
+            <template data-sn-if="talk.isSingle(n, cmsModels)">
+              <a data-sn-href="/__hazel__/admin/s/{n.collection}?locale={n.locale || null}&thread={n.thread}" data-sn-text="talk.noticeTitle(n, cmsModels)"></a>
+            </template>
+            <template data-sn-else>
+              <a data-sn-href="/__hazel__/admin/c/{n.collection}/{n.id}?locale={n.locale || null}&space={n.space?.id ?? null}&thread={n.thread}" data-sn-text="talk.noticeTitle(n, cmsModels)"></a>
+            </template>
+            <small data-tm-muted data-sn-text="n.space?.name ?? cms.modelLabels(cmsModels)[n.collection] ?? n.collection"></small>
+            <template data-sn-if="n.locale"><span data-tm-badge data-sn-attr="{ title: cms.localeName(n.locale ?? '') }" data-sn-text="(n.locale ?? '').toUpperCase()"></span></template>
+            <template data-sn-if="$url.state == 'all' && !n.read"><span data-tm-badge data-tm-tone="accent" data-sn-text="m.talk.new()"></span></template>
+            <span data-tm-grow></span>
+            <template data-sn-if="!n.read">
+              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="check" data-sn-attr="{ 'aria-label': m.talk.markRead({ title: talk.noticeTitle(n, cmsModels) }) }"
+                      data-sn-call="cmsApi.markRead({ thread: n.thread })"
+                      data-sn-then="error = ''; refresh(cmsNotices); refresh(cmsUnread)" data-sn-catch="error = cms.saidError($error)"></button>
+            </template>
+          </div>
+          <span data-tm-muted data-sn-text="talk.noticeTime(n) + ' · ' + talk.noticeText(n, cmsModels)"></span>
+          <p class="cms-said" data-tm-clamp="3" data-sn-text="talk.noticeBody(n, cmsModels)"></p>
+        </li>
+      </template>
+    </ol>
+    <p data-sn-show="$meta.cmsNotices.loading && !cmsNotices.length" aria-busy="true" data-sn-text="m.loading()"></p>
+    <template data-sn-if="$meta.cmsNotices.hasNext">
+      <button type="button" data-tm-variant="secondary" data-tm-self="start" data-sn-on-click="page(cmsNotices, 'next')" data-sn-text="m.showMore()"></button>
+    </template>
+    <div role="status">
+      <template data-sn-if="$meta.cmsNotices.loadedAt && !cmsNotices.length && !$meta.cmsNotices.loading">
+        <p data-tm-muted data-sn-text="$url.state == 'all' ? m.talk.nothingLately() : m.talk.nothingNew()"></p>
+      </template>
+    </div>
+  </div>
+</template>
+<style>
+  .cms-said { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

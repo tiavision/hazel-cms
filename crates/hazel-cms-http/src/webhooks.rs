@@ -45,7 +45,18 @@ const EVENTS_PER_DELIVERY: u32 = 100;
 /// Deliveries sent at the same time.
 const PARALLEL: usize = 4;
 /// The ops a webhook can hear.
-pub const OPS: [&str; 7] = ["create", "update", "move", "publish", "unpublish", "delete", "model"];
+pub const OPS: [&str; 8] = [
+    "create",
+    "update",
+    "move",
+    "publish",
+    "unpublish",
+    "delete",
+    "model",
+    COMMENT,
+];
+/// A new comment. Only a webhook that names it hears of those, as they are for the people behind the site.
+const COMMENT: &str = "comment";
 /// What a new webhook hears when the request does not say: what a static site rebuilds on.
 const DEFAULT_OPS: [&str; 4] = ["publish", "unpublish", "delete", "model"];
 
@@ -143,7 +154,7 @@ pub struct WebhookBody {
     pub url: String,
     /// Collections it hears; empty for all.
     pub collections: Vec<String>,
-    /// Ops it hears; empty for all.
+    /// Ops it hears; empty for all but `comment`.
     pub ops: Vec<String>,
     /// Whether it also hears changes the public site does not see (drafts). When false, only
     /// `publish`, `unpublish`, the deletion of published entries and changes to public content
@@ -254,11 +265,12 @@ pub struct WebhookPayload {
 /// One change, as a webhook receives it.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct WebhookEvent {
+    /// 0 for `comment`.
     pub seq: i64,
     pub at: String,
-    /// `model` says that the content type `collection` itself was created, changed or deleted: what
+    /// `comment` says that someone commented on the entry; `drafts` does not matter for it. `model` says that the content type `collection` itself was created, changed or deleted: what
     /// is read from it may look different, and both OpenAPI specs are new.
-    #[schema(pattern = "^(create|update|move|publish|unpublish|delete|model)$")]
+    #[schema(pattern = "^(create|update|move|publish|unpublish|delete|model|comment)$")]
     pub op: String,
     pub collection: String,
     /// The entry's id; empty for `model`.
@@ -281,6 +293,11 @@ pub struct WebhookEvent {
     /// Trees with page types: the page's type. Left out otherwise.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub page_type: Option<String>,
+    /// Only for `comment`: the thread it is in, and the comment itself. Left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
 }
 
 fn webhook_body(w: Webhook) -> WebhookBody {
@@ -821,6 +838,46 @@ fn new_delivery(webhook_id: &str, events: Vec<WebhookEvent>, test: bool) -> Webh
     }
 }
 
+/// Queues a delivery for each webhook that hears of comments on `collection`. The text is not in it.
+pub(crate) async fn comment_added(state: &AppState, collection: &str, c: &hazel_cms_store::Comment) {
+    let queue = async {
+        let mut any = false;
+        for w in state.store().list_webhooks().await? {
+            let here = w.collections.is_empty() || w.collections.iter().any(|n| n == collection);
+            if !w.active || !here || !w.ops.iter().any(|o| o == COMMENT) {
+                continue;
+            }
+            let event = WebhookEvent {
+                seq: 0,
+                at: c.created_at.clone(),
+                op: COMMENT.to_owned(),
+                collection: collection.to_owned(),
+                id: c.entry_id.clone(),
+                rev: None,
+                path: None,
+                old_path: None,
+                public: false,
+                locale: Some(c.locale.clone()).filter(|l| !l.is_empty()),
+                by: c.created_by.clone(),
+                affected: None,
+                page_type: None,
+                thread: Some(c.thread_id.clone()),
+                comment: Some(c.id.clone()),
+            };
+            let delivery = new_delivery(&w.id, vec![event], false);
+            state.store().add_webhook_delivery(delivery).await?;
+            any = true;
+        }
+        Ok::<_, StoreError>(any)
+    };
+    match queue.await {
+        Ok(true) => state.wake_webhooks(),
+        Ok(false) => {}
+        // The comment is there; only the webhook does not hear of it.
+        Err(e) => tracing::warn!(error = %e, "could not queue a webhook delivery for a comment"),
+    }
+}
+
 /// What [`queue_webhook_events`] did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Queued {
@@ -879,6 +936,8 @@ pub async fn queue_webhook_events(store: &dyn Store, debounce: Duration) -> Resu
                     by: e.by.clone(),
                     affected: e.affected.clone(),
                     page_type: e.page_type.clone(),
+                    thread: None,
+                    comment: None,
                 })
                 .collect();
             let delivery = (!events.is_empty()).then(|| new_delivery(&w.id, events, false));

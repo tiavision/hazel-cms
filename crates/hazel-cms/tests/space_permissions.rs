@@ -352,6 +352,12 @@ fn cases() -> Vec<Case> {
         ),
         // Every member has a say.
         c(
+            Method::GET,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/mentionable",
+            None,
+            READ,
+        ),
+        c(
             Method::POST,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/comments",
             Some(json!({ "body": "On Monday" })),

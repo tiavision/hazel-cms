@@ -104,6 +104,8 @@ struct Inner {
     mcp_uploads: crate::mcp::upload::Tickets,
     recent_events: Arc<crate::events::Recent>,
     comments: tokio::sync::broadcast::Sender<crate::comments::CommentChange>,
+    /// Whose notifications changed.
+    notified: tokio::sync::broadcast::Sender<String>,
 }
 
 /// The models a CMS serves at one moment, with their request validators and both specs.
@@ -253,6 +255,7 @@ impl AppState {
             mcp_uploads: Default::default(),
             recent_events: Default::default(),
             comments: tokio::sync::broadcast::channel(256).0,
+            notified: tokio::sync::broadcast::channel(1024).0,
         })))
     }
 
@@ -353,6 +356,18 @@ impl AppState {
 
     pub(crate) fn comment_changes(&self) -> tokio::sync::broadcast::Receiver<crate::comments::CommentChange> {
         self.0.comments.subscribe()
+    }
+
+    /// Tells these people's pages, and a host app, that there is something new or something was read.
+    pub(crate) fn notified(&self, users: impl IntoIterator<Item = String>) {
+        for user in users {
+            let _ = self.0.notified.send(user);
+        }
+    }
+
+    /// The ids of people whose notifications changed.
+    pub fn notified_people(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.0.notified.subscribe()
     }
 
     pub(crate) fn live(&self) -> &crate::live::Live {

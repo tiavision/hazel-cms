@@ -114,3 +114,53 @@ test('people change and delete what they wrote themselves', async () => {
   eli.done();
   vi.done();
 });
+
+test('a mention: picked with the keyboard, told at once, read by looking at the thread', async () => {
+  const [eli, vi] = [await signedIn('eli'), await signedIn('vi')];
+  const url = await create(eli.page, 'Budget');
+  await eli.page.goto(url);
+  // In view only when they come to it: a page that is open does not say that it was read.
+  await eli.page.setViewportSize({ width: 1000, height: 500 });
+  await vi.page.goto(`${ORIGIN}/cms/admin/notifications`);
+  await expect.poll(() => vi.page.getByRole('status').getByText('Nothing new.').count()).toBe(1);
+
+  const box = eli.page.getByRole('textbox', { name: 'Write a comment' });
+  await box.pressSequentially('Hi @vi');
+  const list = eli.page.getByRole('listbox', { name: 'People' });
+  await expect.poll(() => list.getByRole('option').allInnerTexts()).toEqual(['Vi Viewer']);
+  await box.press('Enter');
+  expect(await box.inputValue()).toBe('Hi @Vi Viewer ');
+  await expect.poll(() => list.count()).toBe(0);
+  await box.pressSequentially('is this right?');
+  expect(await list.count()).toBe(0);
+  const comments = eli.page.getByRole('region', { name: 'Comments' });
+  await comments.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect.poll(() => comments.getByRole('article').locator('strong', { hasText: '@Vi Viewer' }).count()).toBe(1);
+  expect(await box.inputValue()).toBe('');
+
+  // It comes to their open page by itself.
+  const item = vi.page.getByRole('main').getByRole('listitem');
+  await expect.poll(() => item.count()).toBe(1);
+  expect(await item.innerText()).toMatch(/Budget[\s\S]*Eli Editor mentioned you[\s\S]*Hi @Vi Viewer is this right\?/);
+  const rail = vi.page.getByRole('navigation').getByRole('link', { name: /^Notifications/ });
+  await expect.poll(() => rail.innerText()).toMatch(/Notifications\s*1/);
+  await item.getByRole('link', { name: 'Budget' }).click();
+  const thread = vi.page.getByRole('region', { name: 'Comments' }).getByRole('article');
+  await expect.poll(() => thread.evaluate((el) => el === document.activeElement)).toBe(true);
+  await expect.poll(() => rail.innerText()).toBe('Notifications');
+
+  // The answer is news for who started the thread; they look at it in the list and mark it there.
+  await eli.page.goto(`${ORIGIN}/cms/admin/`);
+  await thread.getByRole('button', { name: 'Reply' }).click();
+  await thread.getByRole('textbox', { name: 'Reply to Eli Editor' }).fill('Yes');
+  await thread.getByRole('button', { name: 'Reply' }).click();
+  await expect.poll(() => thread.getByText('Yes', { exact: true }).count()).toBe(1);
+  await eli.page.goto(`${ORIGIN}/cms/admin/notifications`);
+  await eli.page.getByRole('main').getByText('Vi Viewer replied').waitFor();
+  await eli.page.getByRole('button', { name: 'Mark all as read' }).click();
+  await expect.poll(() => eli.page.getByText('Nothing new.').count()).toBe(1);
+  await eli.page.getByRole('combobox', { name: 'Show' }).selectOption('all');
+  await expect.poll(() => eli.page.getByRole('main').getByRole('listitem').filter({ hasText: 'Budget' }).count()).toBe(1);
+  eli.done();
+  vi.done();
+});

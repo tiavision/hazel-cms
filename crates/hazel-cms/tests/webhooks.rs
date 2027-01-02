@@ -532,3 +532,45 @@ async fn a_changed_content_type_reaches_the_webhooks() {
     stop.cancel();
     run.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn comments_reach_only_webhooks_that_name_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cms, app) = open_cms(dir.path()).await;
+    let _running = run(&cms);
+    let mut named = Receiver::start().await;
+    let mut all = Receiver::start().await;
+    let page = create_page(&app, "A").await;
+    create_hook(
+        &app,
+        json!({ "name": "Comments", "url": named.url, "ops": ["comment"] }),
+    )
+    .await;
+    create_hook(
+        &app,
+        json!({ "name": "All", "url": all.url, "ops": [], "drafts": true }),
+    )
+    .await;
+    let thread = post(
+        &app,
+        &format!("{PAGES}/{page}/comments"),
+        json!({ "body": "Just for us" }),
+    )
+    .await;
+    let (_, payload, raw) = named.next().await;
+    let e = &payload["events"][0];
+    assert_eq!(
+        (&e["op"], &e["collection"], &e["id"]),
+        (&json!("comment"), &json!("pages"), &json!(page))
+    );
+    assert_eq!((&e["thread"], &e["comment"]), (&thread.body["id"], &thread.body["id"]));
+    assert!(!String::from_utf8_lossy(&raw).contains("Just for us"));
+    // Later ones come, too, and nothing twice.
+    let answer = json!({ "body": "Yes", "thread": thread.body["id"] });
+    post(&app, &format!("{PAGES}/{page}/comments"), answer).await;
+    let (_, payload, _) = named.next().await;
+    assert_eq!(payload["events"].as_array().unwrap().len(), 1);
+    assert_ne!(payload["events"][0]["comment"], thread.body["id"]);
+    named.nothing().await;
+    all.nothing().await;
+}

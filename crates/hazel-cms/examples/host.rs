@@ -56,6 +56,19 @@ impl hazel_cms::Identity for HostIdentity {
         principal(email.to_lowercase().strip_suffix("@example.com")?)
     }
 
+    // For comments: whom they can mention, and who still hears about them.
+    async fn person(&self, id: &str) -> hazel_cms::Lookup {
+        match id.strip_prefix("host|").and_then(principal) {
+            Some(p) => hazel_cms::Lookup::Found(p),
+            None => hazel_cms::Lookup::Gone,
+        }
+    }
+
+    async fn people(&self, text: &str) -> Vec<hazel_cms::Principal> {
+        let named = USERS.iter().filter(|(_, name, _)| name.to_lowercase().contains(text));
+        named.filter_map(|(id, ..)| principal(id)).collect()
+    }
+
     fn login_url(&self) -> Option<String> {
         Some("/login".into())
     }

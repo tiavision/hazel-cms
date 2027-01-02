@@ -8,7 +8,9 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
 use hazel_cms_core::{CommentRules, Entry, FieldError, Model, SchemaValidator};
-use hazel_cms_store::{Comment, CommentPlace, CommentQuery, CommentWriter, StoreError};
+use hazel_cms_store::{
+    Comment, CommentEdit, CommentPlace, CommentQuery, CommentWriter, Notify, NotifyReason, StoreError,
+};
 use http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,6 +21,7 @@ use crate::auth::{Access, Action, Via};
 use crate::body::json_body;
 use crate::error::ApiError;
 use crate::locales::LocaleParams;
+use crate::notifications::{Person, PersonList, Place};
 use crate::state::AppState;
 
 const DEFAULT_LIMIT: u32 = 50;
@@ -58,6 +61,8 @@ pub struct CommentItem {
     /// Whether the caller may change its text.
     pub can_edit: bool,
     pub can_delete: bool,
+    /// Who it mentions, by the names they had then.
+    pub mentions: Vec<Person>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -120,9 +125,13 @@ pub struct NewCommentBody {
     #[serde(default)]
     #[schema(nullable)]
     pub on: Option<CommentsOn>,
+    /// The ids of the people it mentions, who are told (see `…/mentionable`). What the text says does not count.
+    #[serde(default)]
+    #[schema(max_items = 50)]
+    pub mentions: Vec<String>,
 }
 
-/// Body of `PATCH …/comments/{comment}`: one of the two.
+/// Body of `PATCH …/comments/{comment}`: either `body` or `resolved`.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EditCommentBody {
@@ -134,6 +143,10 @@ pub struct EditCommentBody {
     #[serde(default)]
     #[schema(nullable)]
     pub resolved: Option<bool>,
+    /// With `body`: who it mentions now. Left out, that stays as it is.
+    #[serde(default)]
+    #[schema(nullable, max_items = 50)]
+    pub mentions: Option<Vec<String>>,
 }
 
 fn body_schema() -> utoipa::openapi::schema::Schema {
@@ -289,6 +302,7 @@ impl<'a> Target<'a> {
                         deleted: !there,
                         can_edit: wrote,
                         can_delete: wrote || (there && moderates),
+                        mentions: c.mentions.into_iter().map(Person::from).collect(),
                         id: c.id,
                     }
                 })
@@ -300,6 +314,39 @@ impl<'a> Target<'a> {
     async fn thread(&self, id: &str) -> Result<CommentThread, ApiError> {
         let thread = self.state.store().comment_thread(&self.place(), id).await?;
         thread.map(|t| self.show(t)).ok_or_else(no_comment)
+    }
+
+    fn about(&self, on_draft: bool) -> Place<'_> {
+        Place {
+            state: self.state,
+            model: self.m,
+            on_draft,
+        }
+    }
+
+    async fn people(&self, query: Option<&str>) -> Result<Json<PersonList>, ApiError> {
+        self.access.require(Action::Comment {
+            collection: &self.m.name,
+        })?;
+        let (mut text, mut on) = (String::new(), None);
+        for (k, v) in pairs(query)? {
+            match (k.as_str(), v.as_str()) {
+                ("q", _) => text = v,
+                ("on", "draft") => on = Some(CommentsOn::Draft),
+                ("on", "published") => on = Some(CommentsOn::Published),
+                ("on", _) => return Err(ApiError::bad_request("`on` is draft or published")),
+                _ => {}
+            }
+        }
+        let on_draft = match on {
+            _ if !self.access.sees_drafts() => false,
+            Some(on) => on == CommentsOn::Draft,
+            None => self.on_draft(None)?,
+        };
+        let found = self.about(on_draft).people(&text, &self.access.id).await?;
+        Ok(Json(PersonList {
+            items: found.into_iter().map(Person::from).collect(),
+        }))
     }
 
     fn tell(&self, first: &Comment) {
@@ -385,7 +432,9 @@ impl<'a> Target<'a> {
             created_at: hazel_cms_core::time::now(),
             edited_at: None,
             deleted_at: None,
+            mentions: Vec::new(),
         };
+        let mut before = Vec::new();
         let mut first = comment.clone();
         if let Some(thread) = &body.thread {
             let only_new = "only for a new thread, not for an answer";
@@ -400,7 +449,8 @@ impl<'a> Target<'a> {
             if found[0].id != *thread {
                 return Err(gone());
             }
-            first = found.into_iter().next().ok_or_else(gone)?;
+            first = found[0].clone();
+            before = found;
             comment.thread_id.clone_from(thread);
         } else {
             if let Some(f) = &body.field
@@ -421,12 +471,21 @@ impl<'a> Target<'a> {
             };
             first.on_draft = comment.on_draft;
         }
+        let place = self.about(first.on_draft);
+        comment.mentions = place.mentioned(&body.mentions, &[]).await?;
+        let listeners = place.listeners(&comment, &before, &self.e.created_by).await?;
         self.state
             .store()
-            .add_comment(&comment, MAX_COMMENTS)
+            .add_comment(&comment, MAX_COMMENTS, &listeners)
             .await
             .map_err(store_error)?;
         self.tell(&first);
+        // Who answers has read the thread.
+        let writer = (!before.is_empty() && !comment.agent).then(|| comment.created_by.clone());
+        self.state.notified(listeners.into_iter().map(|n| n.user).chain(writer));
+        if !self.m.is_scoped() {
+            crate::webhooks::comment_added(self.state, &self.m.name, &comment).await;
+        }
         let thread = self.thread(&comment.thread_id).await?;
         let to = format!("{}/{}", self.path(), comment.id);
         Ok((
@@ -484,13 +543,33 @@ impl<'a> Target<'a> {
                     ));
                 }
                 self.check_text(&text)?;
-                if text != comment.body {
+                let mentions = match &body.mentions {
+                    Some(ids) => Some(self.about(first.on_draft).mentioned(ids, &comment.mentions).await?),
+                    None => None,
+                };
+                if text != comment.body || mentions.as_ref().is_some_and(|m| *m != comment.mentions) {
+                    let own = |id: &str| id == comment.created_by && !comment.agent;
+                    let new = mentions.iter().flatten().filter(|m| !comment.mentions.contains(m));
+                    let notify: Vec<Notify> = new
+                        .filter(|m| !own(&m.id))
+                        .map(|m| Notify {
+                            user: m.id.clone(),
+                            reason: NotifyReason::Mention,
+                        })
+                        .collect();
+                    let edit = CommentEdit {
+                        body: &text,
+                        mentions: mentions.as_deref(),
+                        notify: &notify,
+                        at: &now,
+                    };
+                    let gone = self.state.store().edit_comment(id, &edit).await.map_err(store_error)?;
                     self.state
-                        .store()
-                        .edit_comment(id, &text, &now)
-                        .await
-                        .map_err(store_error)?;
+                        .notified(gone.into_iter().chain(notify.into_iter().map(|n| n.user)));
                 }
+            }
+            (None, Some(_)) if body.mentions.is_some() => {
+                return Err(ApiError::field("/mentions", "only with `body`"));
             }
             (None, Some(resolved)) => {
                 if !self.may_resolve(first) {
@@ -531,7 +610,8 @@ impl<'a> Target<'a> {
                     "only who may publish the entry can delete a whole thread",
                 ));
             }
-            store.delete_comment_thread(&first.id).await.map_err(store_error)?;
+            let told = store.delete_comment_thread(&first.id).await.map_err(store_error)?;
+            self.state.notified(told);
         } else {
             if comment.deleted_at.is_some() {
                 return Err(no_comment());
@@ -543,7 +623,8 @@ impl<'a> Target<'a> {
                 ));
             }
             let now = hazel_cms_core::time::now();
-            store.delete_comment(id, &now).await.map_err(store_error)?;
+            let told = store.delete_comment(id, &now).await.map_err(store_error)?;
+            self.state.notified(told);
         }
         self.tell(first);
         if whole || !self.wrote(comment) {
@@ -721,6 +802,30 @@ pub async fn delete_singleton_comment(
     let api = singleton_api(&state, &name)?;
     let target = Target::singleton(&state, &access, &api.model, &lp).await?;
     target.delete(&comment, query.as_deref()).await
+}
+
+pub async fn mentionable_on_entry(
+    State(state): State<AppState>,
+    access: Access,
+    Path((name, id)): Path<(String, String)>,
+    lp: LocaleParams,
+    RawQuery(query): RawQuery,
+) -> Result<Json<PersonList>, ApiError> {
+    let api = collection_api(&state, &access, &name)?;
+    let target = Target::entry(&state, &access, &api.model, &id, &lp).await?;
+    target.people(query.as_deref()).await
+}
+
+pub async fn mentionable_on_singleton(
+    State(state): State<AppState>,
+    access: Access,
+    Path(name): Path<String>,
+    lp: LocaleParams,
+    RawQuery(query): RawQuery,
+) -> Result<Json<PersonList>, ApiError> {
+    let api = singleton_api(&state, &name)?;
+    let target = Target::singleton(&state, &access, &api.model, &lp).await?;
+    target.people(query.as_deref()).await
 }
 
 /// What the admin event stream says about it.

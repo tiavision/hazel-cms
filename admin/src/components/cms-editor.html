@@ -23,7 +23,9 @@
     <sn-resource name="cmsLinks" type="CmsLinks" call="cmsApi.linked(cms.linkedIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft), cms.localeOf(cmsModel, $url.locale), $url.space ?? '')"
                  when="cms.linkedIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft)"></sn-resource>
     <sn-resource name="cmsFormMedia" type="CmsMedia[]" call="cmsApi.mediaByIds(cms.mediaIdsOf(cms.fieldsFor(cmsModel, form.type), form.draft))" when="cmsModel"></sn-resource>
-    <sn-resource name="cmsComments" type="CmsThread[]" call="cmsApi.comments(talk.aboutEntry(cmsModel, form.entry, $url.space))" when="talk.aboutEntry(cmsModel, form.entry, $url.space)"></sn-resource>
+    <sn-resource name="cmsComments" type="CmsThread[]" call="cmsApi.comments(talk.aboutEntry(cmsModel, form.entry, $url.space))" when="talk.aboutEntry(cmsModel, form.entry, $url.space)"
+                 then="$url.thread && run('cms-reveal-thread')"></sn-resource>
+    <span hidden id="cms-reveal-thread" data-sn-call="cmsApi.revealThread($url.thread ?? '')"></span>
     <!-- Live: what someone else saves comes into the form, beside the edits here. This page's own save answers itself. -->
     <sn-sync src="/admin/api/events?collections={model}&space={$url.space || null}" heartbeat="30s">
       <sn-event name="content" type="{ id: string }" resource="cmsEntry" op="refresh" when="$event.id == form.entry?.id && !cms.isSaving()"></sn-event>
@@ -40,6 +42,7 @@
       <sn-event name="models" resource="cmsEntry" op="refresh"></sn-event>
       <sn-event name="models" type="any" resource="cmsSingle" op="merge" value="{}"></sn-event>
       <sn-event name="models" resource="cmsSingle" op="refresh"></sn-event>
+      <sn-event name="notifications" resource="cmsUnread" op="refresh"></sn-event>
     </sn-sync>
     <cms-unsaved data-sn-on-leave="(cms.losesEdits(form) || cms.isUploading()) && $event.preventDefault()"></cms-unsaved>
     <template data-sn-if="cms.liveUrl(cmsModel, form, $url.space) && cms.canEdit(cmsMe, cmsModel, cmsSpaces, $url.space)">

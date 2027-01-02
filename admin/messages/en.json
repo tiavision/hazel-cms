@@ -300,7 +300,7 @@
   "userWasRemoved": "{userName} was removed.",
   "remove": "Remove",
   "nobodyHasSignedInYet": "Nobody has signed in yet.",
-  "noneTickedEveryChange": "None ticked: every change.",
+  "noneTickedEveryChange": "None ticked: every change but new comments.",
   "noneTickedAllCollections": "None ticked: all collections.",
   "alsoChangesToDrafts": "Also changes to drafts",
   "offOnlyChangesThePublic": "Off: only changes the public site sees (publishing, unpublishing, deleting published entries).",
@@ -366,7 +366,26 @@
     "everyoneHere": "Everyone in the space",
     "editorsOnly": "Only who can edit",
     "oneOpen": "1 open comment thread",
-    "manyOpen": "{n} open comment threads"
+    "manyOpen": "{n} open comment threads",
+    "people": "People",
+    "onePerson": "1 person. Press Enter to mention them.",
+    "manyPeople": "{n} people. Choose one with the arrow keys and Enter.",
+    "notifications": "Notifications",
+    "unread": "unread",
+    "show": "Show",
+    "unreadOnes": "Unread",
+    "last30Days": "All of the last 30 days",
+    "markAllRead": "Mark all as read",
+    "markRead": "Mark {title} as read",
+    "new": "New",
+    "nothingNew": "Nothing new. You hear about comments that mention you, replies in threads you wrote in, and comments on pages you created.",
+    "nothingLately": "Nothing in the last 30 days.",
+    "mentionedYou": "{name} mentioned you",
+    "replied": "{name} replied",
+    "startedThread": "{name} commented on your page",
+    "oneMore": "1 more comment",
+    "manyMore": "{n} more comments",
+    "readInApp": "Encrypted: open it in the app it was written in."
   },
   "say": {
     "sameInEveryLanguage": "The same in every language: a change here changes all of them.",
@@ -465,7 +484,8 @@
     "notUploaded": "{name} was not uploaded: {why}",
     "stillUploading": "A file is still being uploaded. Save again when it is there.",
     "noCopy": "This browser does not let the page copy. Select the address and copy it.",
-    "opModel": "Content type"
+    "opModel": "Content type",
+    "opComment": "New comment"
   },
   "error": {
     "commentsOff": "This content type takes no comments.",

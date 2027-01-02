@@ -7,6 +7,9 @@
     <sn-resource name="cmsSpaces" src="/admin/api/spaces" select="items" key="id"
                  when="cmsMe?.role && cmsMe.via != 'api_key' && cms.spaceModels(cmsModels).length"></sn-resource>
   
+    <!-- What is new in the comments for the person. An API key has none. -->
+    <sn-resource name="cmsUnread" src="/admin/api/notifications?limit=100" when="cmsMe?.role && cmsMe.via != 'api_key'"></sn-resource>
+
     <nav data-tm-rail popover id="rail" data-sn-attr="{ 'aria-label': m.content() }">
       <header>
         <a href="/__hazel__/admin/" data-tm-rail-label><strong>hazel-cms</strong></a>
@@ -19,6 +22,10 @@
          data-sn-attr="{ 'aria-current': current == '$search' ? 'page' : null }"><span data-sn-text="m.search()"></span></a>
       <a data-sn-href="/__hazel__/admin/changes?space={$url.space || null}" data-tm-icon="clock"
          data-sn-attr="{ 'aria-current': current == '$changes' ? 'page' : null }"><span data-sn-text="m.recentChanges()"></span></a>
+      <template data-sn-if="cmsMe?.role && cmsMe.via != 'api_key'">
+        <a href="/__hazel__/admin/notifications" data-tm-icon="bell"
+           data-sn-attr="{ 'aria-current': current == '$notifications' ? 'page' : null }"><span data-sn-text="m.talk.notifications()"></span><template data-sn-if="talk.unreadCount(cmsUnread)"><span data-tm-badge data-tm-tone="accent" data-sn-text="talk.unreadCount(cmsUnread)"></span><span data-tm-sr-only data-sn-text="m.talk.unread()"></span></template></a>
+      </template>
       <span data-tm-caption data-tm-rail-label data-sn-text="m.collections()"></span>
       <template data-sn-for="model in cmsModels.filter((x) => x.kind != 'singleton' && !cms.isKept(x))">
         <a data-sn-href="/__hazel__/admin/c/{model.name}" data-tm-icon="folder"

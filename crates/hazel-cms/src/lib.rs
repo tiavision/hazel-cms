@@ -40,11 +40,16 @@ pub use hazel_cms_http::{ExportReport, ImportChange, ImportOptions, ImportProble
 pub use hazel_cms_http::{SecretKey, WebhookEvent, WebhookPayload, signature as webhook_signature};
 
 pub use hazel_cms_http::spaces::SpaceError;
-pub use hazel_cms_store::{ContentEvent, Space, SpaceData, SpaceMember};
+pub use hazel_cms_http::{
+    ApiError, NotificationBody, NotificationComment, NotificationList, NotificationReason, NotificationSpace,
+    NotificationsQuery,
+};
+pub use hazel_cms_store::{ContentEvent, NewNotification, NotifyReason, ReadUpTo, Space, SpaceData, SpaceMember};
 
 pub use hazel_cms_core::{Model, ModelKind, Models, Role, SpaceRole};
 pub use hazel_cms_http::{
-    AuthConfig, BASE_PATH_HEADER, BackLink, CurrentModels, Identity, OidcProviderConfig, Principal, RoleFromClaim,
+    AuthConfig, BASE_PATH_HEADER, BackLink, CurrentModels, Identity, Lookup, OidcProviderConfig, Principal,
+    RoleFromClaim,
 };
 
 /// OpenAPI specs without a running server, as `hazel-cms openapi` writes them.
