@@ -9,13 +9,10 @@ For Rust hosts:
 
 - `SortKey::Field` has the new field `by`: whether the values are in order as text, as they are, or as points in time.
 - `Store` has the new method `index_fields`. A store of your own need not implement it.
-<<<<<<< Updated upstream
 - `Store::delete_live_draft` answers `NotFound` when the row does not hold that language (any more), as `put_live_draft` does.
-=======
 - `SearchMode` has the new case `Languages`, `name()` returns a `String`, and `query_terms()` a list of stems for each word.
 - With a `Store` of your own: `SearchQuery` has `parts`, each with an `expr` and its `collections`, instead of one of both, and a
   `DeriveFn` takes the language of the version first.
->>>>>>> Stashed changes
 
 ### New and fixed
 
