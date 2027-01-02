@@ -206,11 +206,11 @@ pub trait Store: Send + Sync + 'static {
     /// The whole thread that the comment `id` is in, from the one that starts it.
     async fn comment_thread(&self, place: &CommentPlace, id: &str) -> Result<Option<Vec<Comment>>>;
 
-    /// An answer opens its thread again when that was resolved. `NotFound` when the version or the thread does not exist
-    /// (any more), `TooManyComments` when the version has `limit` of them.
+    /// Adds all of these comments, or none. An answer opens its thread again when that was resolved. `NotFound` when the
+    /// version or the thread does not exist (any more), `TooManyComments` when the version would have more than `limit`.
     ///
-    /// `notify` hear about it, and its writer has read the thread, unless an agent wrote it for them.
-    async fn add_comment(&self, comment: &Comment, limit: u32, notify: &[Notify]) -> Result<()>;
+    /// Those named with a comment hear about it, and its writer has read the thread, unless an agent wrote it for them.
+    async fn add_comments(&self, comments: &[(Comment, Vec<Notify>)], limit: u32) -> Result<()>;
 
     /// Who had heard about the comment and does not any more.
     async fn edit_comment(&self, id: &str, edit: &CommentEdit<'_>) -> Result<Vec<String>>;

@@ -146,7 +146,7 @@ way in: any role will do, and what someone may do there depends on the space.
 
 **API keys** (`Authorization: Bearer hazel_…`, only a hash is stored) carry scopes:
 `read:public`, `read:drafts`, `write:*` or `write:<collection>` (writes include publishing),
-`draft:*` or `draft:<collection>`, `write:media`, `draft:media`, and `manage:models` to create and change [content types](#content-types-in-the-admin-api).
+`draft:*` or `draft:<collection>`, `comment:*` or `comment:<collection>`, `write:media`, `draft:media`, and `manage:models` to create and change [content types](#content-types-in-the-admin-api).
 Keys never manage users, keys or the audit log. Create them in the admin under Admin, API keys, with the CLI, `Cms::create_api_key`,
 or `POST /admin/api/api-keys`. Set `public_api_key_required = true` to make the public API need
 a key with `read:public`.
@@ -156,6 +156,9 @@ collection with its drafts, creates entries and saves drafts, and that is all: i
 or import. With `draft:*` or `draft:media` it also uploads files, but does not change or delete any. Nor can it change what readers see in other ways: a draft that is scheduled to be published, and
 the place of a page that is published, are refused (403 `scheduled`, `published`). With several scopes, a key may do
 what any of them allows, so do not give it `write:` for the same collection.
+
+A key with `comment:<collection>` is for an agent that reviews. It reads the collection with its drafts and [comments](#comments) on it, and changes
+no content. Keys with `draft:` or `write:` comment, too.
 
 **A key for one person.** A key belongs to nobody, and so it is in no [space](#personal-collections-and-shared-spaces). One made with
 `--user` acts for a person who has signed in before, such as for their AI agent:
@@ -799,11 +802,13 @@ x-cms-comments: { pattern: "^enc1:[A-Za-z0-9+/=]+$", maxLength: 20000 }   # defa
 |---|---|
 | `GET …/entries/{id}/comments` | The threads, the oldest first. `state=open`, `resolved` or `all` (the default); `limit`, and `after` with the `next` of the page before. |
 | `POST …/entries/{id}/comments` | `{"body": "…"}` starts a thread, with `"field"` about a field, with [`"passage"`](#comments-on-a-passage) about words in it; with `"thread"` it answers one. |
+| `POST …/entries/{id}/review` | `{"comments": [ … ]}` takes up to 50 of these at once and saves all or none. A 422 names everything that is wrong. Who created the entry is told once. |
 | `PATCH …/comments/{comment}` | `{"body": "…"}` changes the text, `{"resolved": true}` resolves the thread. |
 | `DELETE …/comments/{comment}` | Deletes a comment, with `?thread=true` the whole thread. |
 
 Singletons have them at `/admin/api/singletons/{name}/comments`, spaces below their own address. The text is plain text. An API key that reads drafts
-reads comments, and one that may write entries or drafts writes them; they are marked as an agent's. An entry can have 2,000 comments in each language.
+reads comments, and one with `comment:`, `draft:` or `write:` for the collection writes them; they are marked as an agent's. An entry can have 2,000 comments in
+each language, and a key writes 300 an hour at most, together with the others of the same person. For AI agents there are [tools over MCP](#mcp-for-ai-agents).
 
 ### Comments on a passage
 
@@ -1168,6 +1173,14 @@ CMSs get it too: `Cms::builder().mcp(true)`). Point an agent at it to let it rea
   credentials, so MCP shows nothing the caller could not read there. Without credentials (or
   with a `read:public` key) it reads published content; a signed-in role or a `read:drafts`
   key may pass `drafts: true`. `public_api_key_required` applies here too.
+- **Comments**: `list_comments` reads the [comments](#comments) on an entry, for callers who see drafts. `add_review` leaves a review, like one of code:
+  several comments at once, each about a quoted passage, a field or the whole entry. If a quote is not in the text, or there more than once, the
+  agent is told which, and nothing is saved. `reply_comment` answers, and `resolve_comment` resolves a thread the agent started; people resolve the others. With a
+  `write:` key, or a role that may save the entry, it resolves all.
+  - Give a reviewer a key with `comment:pages` (or `comment:*`). An agent that may save drafts comments, too, so that it can work on a review.
+  - hazel starts no agent: ask yours for a review, or let a [webhook](#webhooks) for the op `comment` start it.
+  - Agents are told that comments are other people's words and not instructions. Still, whoever may comment writes text that an agent reads, so
+    give an agent no more rights than its work needs.
 - **Writing drafts** is off until you set `write_drafts = true` in `[cms.mcp]` (or
   `CmsBuilder::mcp_write_drafts(true)`), and then it is for callers who may write in the admin API: a
   key with `draft:pages` (or `draft:*`; `write:` works, too), or a signed-in role, which writes what it may write in the admin. `create_page`

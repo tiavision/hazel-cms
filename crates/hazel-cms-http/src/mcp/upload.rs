@@ -227,7 +227,7 @@ pub(crate) async fn receive(State(state): State<AppState>, Path(id): Path<String
         headers: ticket.headers.clone(),
         extensions: ticket.extensions.clone(),
         reader: super::Reader::Drafts,
-        writes: true,
+        may: super::May::default(),
         locale: None,
         space: ticket.space.clone(),
     };

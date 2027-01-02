@@ -3,7 +3,7 @@ import * as keys from '../src/api-keys';
 
 const models = [
   { name: 'pages', label: 'Pages' },
-  { name: 'settings', label: 'Settings' },
+  { name: 'settings', label: 'Settings', schema: { 'x-cms-comments': false } },
   { name: 'notes', label: 'Notes', personal: true },
   { name: 'wiki', label: 'Wiki', spaces: true },
 ];
@@ -29,6 +29,13 @@ describe('what a key may do', () => {
     expect(keys.places(models).map((p) => p.name)).toEqual(['pages', 'settings', 'media']);
   });
 
+  test('commenting can be chosen where there are comments', () => {
+    const [pages, settings, media] = keys.places(models).map((p) => keys.levels(p.files, p.comments).map((l) => l.value));
+    expect(pages).toEqual(['', 'comment', 'draft', 'write']);
+    expect([settings, media]).toEqual([['', 'draft', 'write'], ['', 'draft', 'write']]);
+    expect(keys.scopesOf(keys.keyAt(keys.keyForm(), 'pages', keys.levelOf('comment')))).toEqual(['comment:pages']);
+  });
+
   test('every scope in words, also of a collection that is gone', () => {
     const labels = { pages: 'Pages' };
     expect(keys.scopeLines(['manage:models', 'write:gone', 'write:pages', 'draft:media', 'read:public'], labels)).toEqual([
@@ -38,7 +45,7 @@ describe('what a key may do', () => {
       'Create and change content types',
     ]);
     expect(keys.scopeLines(['write:*'], labels)).toEqual(['Change and publish all content and files']);
-    for (const s of ['read:drafts', 'draft:*', 'draft:pages', 'write:media']) expect(keys.scopeLines([s], labels), s).toHaveLength(1);
+    for (const s of ['read:drafts', 'comment:*', 'comment:pages', 'draft:*', 'draft:pages', 'write:media']) expect(keys.scopeLines([s], labels), s).toHaveLength(1);
   });
 });
 

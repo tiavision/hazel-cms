@@ -1,4 +1,4 @@
-//! An MCP server at `/mcp`, so AI agents can read the content and, where that is turned on, write drafts.
+//! An MCP server at `/mcp`, so AI agents can read the content, comment on it and, where that is turned on, write drafts.
 //!
 //! Streamable HTTP, stateless: every request is one POST answered with one JSON object. Both
 //! protocol eras are served on the same endpoint: the per-request `_meta` revision (2026-07-28)
@@ -11,11 +11,13 @@
 //! for drafts; everyone else reads published content through the public API. So nothing is
 //! visible here that the caller could not read there.
 //!
-//! The tools that write ([`write`]) exist with [`AppState::mcp_write_drafts`] only. [`upload`] takes files.
+//! The tools that write ([`write`]) exist with [`AppState::mcp_write_drafts`] only. [`upload`] takes files. Those for
+//! [`comments`] are there while some collection takes comments.
 //!
 //! What is kept in spaces is read and written through the admin API only: a tool's `space` is sent along as `?space=`,
 //! and the API decides whether the caller is in it.
 
+mod comments;
 pub(crate) mod upload;
 mod write;
 
@@ -57,6 +59,10 @@ fn instructions(state: &AppState) -> String {
 the caller's, and the other tools take the id as `space`. Without it, such a collection is the caller's personal one. \
 In a space, drafts are always included for those who may edit there.",
         );
+    }
+    if comments::on(state) {
+        out.push(' ');
+        out.push_str(comments::INSTRUCTIONS);
     }
     if state.mcp_write_drafts() {
         out.push(' ');
@@ -138,6 +144,15 @@ enum Reader {
     Public,
 }
 
+/// The tools that the caller is offered, beside those that read content.
+#[derive(Clone, Copy, Default)]
+struct May {
+    /// Those that write: they are turned on, and there is something the caller may write.
+    write: bool,
+    read_comments: bool,
+    comment: bool,
+}
+
 /// What a request carries over to the API calls it makes.
 #[derive(Clone)]
 struct Ctx {
@@ -145,8 +160,7 @@ struct Ctx {
     headers: HeaderMap,
     extensions: http::Extensions,
     reader: Reader,
-    /// Whether the tools that write are offered: they are turned on, and there is something the caller may write.
-    writes: bool,
+    may: May,
     /// The language a tool call asked for: sent as `locale` (with `fallback=true`) on every
     /// API call it makes.
     locale: Option<String>,
@@ -272,19 +286,18 @@ impl Ctx {
     }
 }
 
-/// Who is calling: asks `/admin/api/me` with the caller's headers. Also returns whether there is
-/// something they may write.
+/// Who is calling, and what they may do: asks `/admin/api/me` with the caller's headers.
 async fn reader(
     state: &AppState,
     headers: &HeaderMap,
     extensions: &http::Extensions,
-) -> Result<(Reader, bool), RpcError> {
+) -> Result<(Reader, May), RpcError> {
     let probe = Ctx {
         state: state.clone(),
         headers: headers.clone(),
         extensions: extensions.clone(),
         reader: Reader::Public,
-        writes: false,
+        may: May::default(),
         locale: None,
         space: None,
     };
@@ -295,17 +308,22 @@ async fn reader(
                 .as_array()
                 .map(|s| s.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
-            let drafts = if me["via"] == "api_key" {
+            let key = me["via"] == "api_key";
+            let has = |starts: &[&str]| {
+                let content = || scopes.iter().filter(|s| !s.ends_with(":media"));
+                content().any(|s| starts.iter().any(|p| s.starts_with(p)))
+            };
+            let comments = comments::on(state);
+            let drafts = if key {
                 scopes
                     .iter()
                     .any(|s| *s == "read:drafts" || s.starts_with("write:") || s.starts_with("draft:"))
+                    || has(&["comment:"])
             } else {
                 !me["role"].is_null()
             };
-            let writes = if me["via"] == "api_key" {
-                scopes
-                    .iter()
-                    .any(|s| (s.starts_with("write:") || s.starts_with("draft:")) && !s.ends_with(":media"))
+            let writes = if key {
+                has(&["write:", "draft:"])
             } else {
                 match me["role"].as_str() {
                     None => false,
@@ -315,16 +333,21 @@ async fn reader(
                 }
             };
             if drafts {
-                return Ok((Reader::Drafts, writes));
+                let may = May {
+                    write: writes && state.mcp_write_drafts(),
+                    read_comments: comments,
+                    comment: comments && (!key || has(&["write:", "draft:", "comment:"])),
+                };
+                return Ok((Reader::Drafts, may));
             }
-            if me["via"] == "api_key" && !scopes.contains(&"read:public") {
+            if key && !scopes.contains(&"read:public") {
                 return Err(RpcError::new(
                     StatusCode::FORBIDDEN,
                     -32600,
                     "the API key needs the scope read:public or read:drafts",
                 ));
             }
-            Ok((Reader::Public, false))
+            Ok((Reader::Public, May::default()))
         }
         Err(e) if has_bearer && e.status == StatusCode::UNAUTHORIZED => {
             Err(RpcError::new(StatusCode::UNAUTHORIZED, -32600, e.message))
@@ -334,7 +357,7 @@ async fn reader(
             -32600,
             "this MCP server needs an API key (Authorization: Bearer)",
         )),
-        Err(_) => Ok((Reader::Public, false)),
+        Err(_) => Ok((Reader::Public, May::default())),
     }
 }
 
@@ -457,12 +480,12 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
         return error_response(&id, unsupported(v));
     }
 
-    let (reader, writes) = match reader(&state, &parts.headers, &parts.extensions).await {
+    let (reader, may) = match reader(&state, &parts.headers, &parts.extensions).await {
         Ok(r) => r,
         Err(e) => return error_response(&id, e),
     };
     let ctx = Ctx {
-        writes: writes && state.mcp_write_drafts(),
+        may,
         state,
         headers: parts.headers,
         extensions: parts.extensions,
@@ -487,7 +510,7 @@ pub async fn post(State(state): State<AppState>, req: Request) -> Response {
             }))
         }
         "ping" if !modern => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools(&ctx.state, ctx.writes) })),
+        "tools/list" => Ok(json!({ "tools": tools(&ctx.state, ctx.may) })),
         "tools/call" => call_tool(&ctx, &params).await,
         "resources/list" => list_resources(&ctx, &params).await,
         "resources/templates/list" => Ok(json!({ "resourceTemplates": [{
@@ -621,8 +644,8 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
 }
 
 /// The tools, with a `locale` argument on those that read content when languages are configured.
-/// The tools that write are left out unless `writes`.
-fn tools(state: &AppState, writes: bool) -> Vec<Value> {
+/// Those that the caller may not use are left out.
+fn tools(state: &AppState, may: May) -> Vec<Value> {
     let locales = &*state.locales();
     let mut list = base_tools();
     if !locales.is_empty() {
@@ -640,7 +663,10 @@ fn tools(state: &AppState, writes: bool) -> Vec<Value> {
             });
         }
     }
-    if writes {
+    if may.read_comments {
+        list.extend(comments::tools(locales, may.comment));
+    }
+    if may.write {
         list.extend(write::tools(locales));
     }
     if has_shared_spaces(state) {
@@ -760,13 +786,29 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
         Some(Value::Object(a)) => a.clone(),
         Some(_) => return Err(RpcError::invalid_params("`arguments` must be an object")),
     };
-    let known = tools(&ctx.state, ctx.state.mcp_write_drafts());
+    let comments_on = comments::on(&ctx.state);
+    let all = May {
+        write: ctx.state.mcp_write_drafts(),
+        read_comments: comments_on,
+        comment: comments_on,
+    };
+    let known = tools(&ctx.state, all);
     let Some(def) = known.iter().find(|t| t["name"] == name) else {
         return Err(RpcError::invalid_params(format!("no tool `{name}`")));
     };
-    if !ctx.writes && write::is_write(name) {
+    if !ctx.may.write && write::is_write(name) {
         return Ok(tool_error(
             "not allowed: writing needs a signed-in role that may write, or an API key with a `draft:` or `write:` scope".into(),
+        ));
+    }
+    if !ctx.may.comment && comments::writes(name) {
+        return Ok(tool_error(
+            "not allowed: commenting needs a signed-in role, or an API key with a `comment:`, `draft:` or `write:` scope".into(),
+        ));
+    }
+    if !ctx.may.read_comments && comments::is_comment_tool(name) {
+        return Ok(tool_error(
+            "not allowed: reading comments needs a signed-in role, or an API key with a `comment:` scope or read:drafts".into(),
         ));
     }
     let validator = hazel_cms_core::SchemaValidator::new(&def["inputSchema"]).expect("tool schemas compile");
@@ -792,6 +834,10 @@ async fn call_tool(ctx: &Ctx, params: &Map<String, Value>) -> Result<Value, RpcE
         "upload_file" => upload::upload_file(ctx, &args).await,
         "list_models" => Ok(list_models(ctx).await),
         "describe_model" => describe_model(ctx, &args).await,
+        "list_comments" => comments::list_comments(ctx, &args).await,
+        "add_review" => comments::add_review(ctx, &args).await,
+        "reply_comment" => comments::reply_comment(ctx, &args).await,
+        "resolve_comment" => comments::resolve_comment(ctx, &args).await,
         "create_page" => write::create_page(ctx, &args).await,
         "update_page" => write::update_page(ctx, &args).await,
         "start_translation" => write::start_translation(ctx, &args).await,

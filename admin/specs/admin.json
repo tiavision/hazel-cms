@@ -5481,7 +5481,7 @@
       "post": {
         "operationId": "addEntryComment",
         "summary": "Comment on an entry, or answer a comment",
-        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. With `passage` it is about some words of a field: 422 `passage_not_found` or `passage_ambiguous` when they are not there, or more than once, and nothing is saved then. Answers with the thread. Neither the entry nor its history changes.",
+        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it or comment on it. With `passage` it is about some words of a field: 422 `passage_not_found` or `passage_ambiguous` when they are not there, or more than once, and nothing is saved then. Answers with the thread. Neither the entry nor its history changes.",
         "tags": [
           "Entries"
         ],
@@ -5538,6 +5538,136 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "description": "`too_many_comments_at_once`: API keys write 300 comments an hour at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/api/collections/{collection}/entries/{id}/review": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "reviewEntry",
+        "summary": "Leave several comments on an entry at once",
+        "description": "For who may comment. All of them are saved, or none: a 422 names everything that is wrong, such as `/comments/2/passage`. Who created the entry is told once.",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "comments": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "$ref": "#/components/schemas/NewCommentBody"
+                    }
+                  }
+                },
+                "required": [
+                  "comments"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The threads of these comments, in their order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`too_many_comments`: the entry has as many as it can have",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "description": "`too_many_comments_at_once`: API keys write 300 comments an hour at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -6765,7 +6895,7 @@
       "post": {
         "operationId": "addSingletonComment",
         "summary": "Comment on a singleton, or answer a comment",
-        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it. With `passage` it is about some words of a field: 422 `passage_not_found` or `passage_ambiguous` when they are not there, or more than once, and nothing is saved then. Answers with the thread. Neither the entry nor its history changes.",
+        "description": "For everyone with a role that reads the entry, viewers included, and API keys that may save it or comment on it. With `passage` it is about some words of a field: 422 `passage_not_found` or `passage_ambiguous` when they are not there, or more than once, and nothing is saved then. Answers with the thread. Neither the entry nor its history changes.",
         "tags": [
           "Entries"
         ],
@@ -6822,6 +6952,120 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "description": "`too_many_comments_at_once`: API keys write 300 comments an hour at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/api/singletons/{name}/review": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "reviewSingleton",
+        "summary": "Leave several comments on a singleton at once",
+        "description": "For who may comment. All of them are saved, or none: a 422 names everything that is wrong, such as `/comments/2/passage`. Who created the entry is told once.",
+        "tags": [
+          "Entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "comments": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "$ref": "#/components/schemas/NewCommentBody"
+                    }
+                  }
+                },
+                "required": [
+                  "comments"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The threads of these comments, in their order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`too_many_comments`: the entry has as many as it can have",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "description": "`too_many_comments_at_once`: API keys write 300 comments an hour at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -7691,7 +7935,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media),\n`write:<collection>`, `draft:*`, `draft:<collection>` or `draft:media` (save drafts and add files, but neither publish\nnor delete), or `manage:models`.",
+            "description": "`read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media),\n`write:<collection>`, `draft:*`, `draft:<collection>` or `draft:media` (save drafts and add files, but neither publish\nnor delete), `comment:*` or `comment:<collection>` (read with drafts, and comment), or `manage:models`.",
             "minItems": 1
           }
         },
@@ -9661,6 +9905,21 @@
           }
         },
         "additionalProperties": false
+      },
+      "Review": {
+        "type": "object",
+        "description": "The threads of a review, in its order.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommentThread"
+            }
+          }
+        }
       },
       "RoleName": {
         "type": "string",

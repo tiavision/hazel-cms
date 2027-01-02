@@ -118,12 +118,12 @@ pub(super) fn tools(locales: &[String]) -> Vec<Value> {
     list
 }
 
-fn entries(m: &Model) -> String {
+pub(super) fn entries(m: &Model) -> String {
     format!("/admin/api/collections/{}/entries", segment(&m.name))
 }
 
 /// `?locale=` for a request that writes: exactly that language, without a fallback to another.
-fn locale_query(ctx: &Ctx, m: &Model) -> String {
+pub(super) fn locale_query(ctx: &Ctx, m: &Model) -> String {
     match &ctx.locale {
         Some(l) if m.localized => format!("?locale={}", enc(l)),
         _ => String::new(),
@@ -354,6 +354,27 @@ pub(super) async fn start_translation(ctx: &Ctx, args: &Map<String, Value>) -> T
     Ok(saved(ctx, &m, &e, "Started the translation of"))
 }
 
+/// Where a person finds an entry in the admin, if there is one. `id` is left out for a singleton.
+pub(super) fn edit_url(ctx: &Ctx, m: &Model, id: Option<&str>, locale: Option<&str>) -> Option<String> {
+    if !ctx.state.admin_ui() {
+        return None;
+    }
+    let locale = locale.filter(|_| m.localized).map(|l| format!("locale={}", enc(l)));
+    let space = ctx.space.as_ref().map(|s| format!("space={}", segment(s)));
+    let query: Vec<String> = locale.into_iter().chain(space).collect();
+    let query = if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", query.join("&"))
+    };
+    let origin = ctx.state.public_url().unwrap_or_default().trim_end_matches('/');
+    let path = match id {
+        Some(id) => format!("/admin/c/{}/{}{query}", segment(&m.name), segment(id)),
+        None => format!("/admin/s/{}{query}", segment(&m.name)),
+    };
+    Some(format!("{origin}{}", ctx.state.url(&path)))
+}
+
 /// What a tool that wrote answers: where the draft is, not its whole text again.
 fn saved(ctx: &Ctx, m: &Model, e: &Value, what: &str) -> (String, Value) {
     let title = m
@@ -390,18 +411,7 @@ fn saved(ctx: &Ctx, m: &Model, e: &Value, what: &str) -> (String, Value) {
         text.push_str(&format!("- locale: {l}\n"));
     }
     text.push_str(&format!("- rev: {}\n", e["rev"]));
-    if ctx.state.admin_ui() {
-        let locale = e["locale"].as_str().map(|l| format!("locale={}", enc(l)));
-        let space = ctx.space.as_ref().map(|s| format!("space={}", segment(s)));
-        let query: Vec<String> = locale.into_iter().chain(space).collect();
-        let query = if query.is_empty() {
-            String::new()
-        } else {
-            format!("?{}", query.join("&"))
-        };
-        let origin = ctx.state.public_url().unwrap_or_default().trim_end_matches('/');
-        let path = format!("/admin/c/{}/{}{query}", segment(&m.name), segment(id));
-        let url = format!("{origin}{}", ctx.state.url(&path));
+    if let Some(url) = edit_url(ctx, m, Some(id), e["locale"].as_str()) {
         text.push_str(&format!("- edit_url: {url}\n"));
         out["edit_url"] = json!(url);
     }

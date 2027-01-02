@@ -246,6 +246,7 @@ pub fn router(state: AppState) -> Router {
             "/admin/api/singletons/{name}/comments",
             get(comments::list_singleton_comments).post(comments::add_singleton_comment),
         )
+        .route("/admin/api/singletons/{name}/review", post(comments::review_singleton))
         .route(
             "/admin/api/singletons/{name}/mentionable",
             get(comments::mentionable_on_singleton),
@@ -395,6 +396,10 @@ fn collection_routes() -> Router<AppState> {
         .route(
             "/admin/api/collections/{collection}/entries/{id}/comments",
             get(comments::list_entry_comments).post(comments::add_entry_comment),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/review",
+            post(comments::review_entry),
         )
         .route(
             "/admin/api/collections/{collection}/entries/{id}/mentionable",

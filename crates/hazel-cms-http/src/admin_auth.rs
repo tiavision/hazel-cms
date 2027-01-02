@@ -142,7 +142,7 @@ pub struct ApiKeyCreate {
     pub name: String,
     /// `read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media),
     /// `write:<collection>`, `draft:*`, `draft:<collection>` or `draft:media` (save drafts and add files, but neither publish
-    /// nor delete), or `manage:models`.
+    /// nor delete), `comment:*` or `comment:<collection>` (read with drafts, and comment), or `manage:models`.
     #[schema(min_items = 1)]
     pub scopes: Vec<String>,
 }

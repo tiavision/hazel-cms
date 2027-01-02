@@ -107,6 +107,23 @@ test('an admin makes a key for drafts, uses it and revokes it', async () => {
   done();
 });
 
+test('a key that may only comment', async () => {
+  const { page, done } = await signedIn('ana');
+  await page.goto(`${ORIGIN}/cms/admin/keys`);
+  await page.getByRole('button', { name: 'New API key' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New API key' });
+  await dialog.getByLabel('Name').fill('Reviewer');
+  await dialog.getByRole('combobox', { name: 'Pages', exact: true }).selectOption('Read and comment');
+  await dialog.getByRole('button', { name: 'Create key' }).click();
+  const row = page.getByRole('row', { name: /Reviewer/ });
+  await expect.poll(() => row.count()).toBe(1);
+  expect(await row.innerText()).toContain('Read and comment: Pages');
+  const key = await page.getByLabel('API key', { exact: true }).inputValue();
+  expect((await asKey(key, '/collections/pages/entries')).status).toBe(200);
+  expect((await asKey(key, '/collections/pages/entries', 'POST', { data: { title: 'No' } })).status).toBe(403);
+  done();
+});
+
 test('API keys are for admins only', async () => {
   const { page, done } = await signedIn('eli');
   await expect.poll(() => page.getByRole('navigation').getByRole('link', { name: 'Media' }).count()).toBe(1);

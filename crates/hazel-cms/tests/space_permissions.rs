@@ -359,6 +359,12 @@ fn cases() -> Vec<Case> {
         ),
         c(
             Method::POST,
+            "/admin/api/spaces/{space}/collections/wiki/entries/{page}/review",
+            Some(json!({ "comments": [{ "body": "On Monday" }] })),
+            READ,
+        ),
+        c(
+            Method::POST,
             "/admin/api/spaces/{space}/collections/wiki/entries/{page}/comments",
             Some(json!({ "body": "On Monday" })),
             READ,

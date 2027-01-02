@@ -211,10 +211,17 @@ impl Access {
             || self.has_scope(&format!("draft:{collection}"))
     }
 
-    fn writes_something_with_key(&self) -> bool {
+    /// Whether a key may comment on a collection: it may save drafts there, or only comment (`comment:`).
+    fn can_comment_with_key(&self, collection: &str) -> bool {
+        self.can_draft_with_key(collection)
+            || self.has_scope("comment:*")
+            || self.has_scope(&format!("comment:{collection}"))
+    }
+
+    fn adds_something_with_key(&self) -> bool {
         self.scopes
             .iter()
-            .any(|s| s.starts_with("write:") || s.starts_with("draft:"))
+            .any(|s| ["write:", "draft:", "comment:"].iter().any(|p| s.starts_with(p)))
     }
 
     fn uploads_with_key(&self) -> bool {
@@ -273,15 +280,14 @@ impl Access {
         use Action::*;
         if self.via == Via::ApiKey {
             let ok = match action {
-                // A key that may write a collection may also read it.
-                ReadModels | ReadMedia => self.has_scope("read:drafts") || self.writes_something_with_key(),
-                Read { collection } | Preview { collection } => {
-                    self.has_scope("read:drafts") || self.can_draft_with_key(collection)
+                // A key that may write or comment on a collection may also read it.
+                ReadModels | ReadMedia => self.has_scope("read:drafts") || self.adds_something_with_key(),
+                Read { collection } => self.has_scope("read:drafts") || self.can_comment_with_key(collection),
+                Preview { collection } => self.has_scope("read:drafts") || self.can_draft_with_key(collection),
+                Comment { collection } => self.can_comment_with_key(collection),
+                Create { collection } | Update { collection, .. } | EditSingleton { collection } => {
+                    self.can_draft_with_key(collection)
                 }
-                Create { collection }
-                | Update { collection, .. }
-                | EditSingleton { collection }
-                | Comment { collection } => self.can_draft_with_key(collection),
                 Delete { collection, .. } | Publish { collection } => self.can_write_with_key(collection),
                 ManageUsers | ManageKeys | ReadAudit | ManageWebhooks => false,
                 ManageModels => self.has_scope("manage:models"),
@@ -726,6 +732,20 @@ mod tests {
             (key(&["draft:pages"]), UploadMedia, false),
             (key(&["draft:*"]), DeleteMedia { owner: "me" }, false),
             (key(&["draft:*"]), ManageModels, false),
+            (key(&["comment:pages"]), ReadModels, true),
+            (key(&["comment:pages"]), Read { collection: pages }, true),
+            (key(&["comment:pages"]), Read { collection: "posts" }, false),
+            (key(&["comment:pages"]), Comment { collection: pages }, true),
+            (key(&["comment:pages"]), Comment { collection: "posts" }, false),
+            (key(&["comment:*"]), Comment { collection: "posts" }, true),
+            (key(&["comment:*"]), Preview { collection: pages }, false),
+            (key(&["comment:*"]), Create { collection: pages }, false),
+            (key(&["comment:*"]), own, false),
+            (key(&["comment:*"]), EditSingleton { collection: "settings" }, false),
+            (key(&["comment:*"]), Publish { collection: pages }, false),
+            (key(&["comment:*"]), del_own, false),
+            (key(&["comment:*"]), UploadMedia, false),
+            (key(&["read:drafts"]), Comment { collection: pages }, false),
             // The wider of two scopes counts.
             (key(&["draft:*", "write:pages"]), Publish { collection: pages }, true),
             (key(&["draft:*", "write:pages"]), Publish { collection: "posts" }, false),
@@ -744,6 +764,13 @@ mod tests {
             (for_person(&["draft:*"], Some(Role::Viewer)), own, false),
             (for_person(&["draft:*"], Some(Role::Viewer)), UploadMedia, false),
             (for_person(&["draft:*"], None), own, false),
+            (
+                for_person(&["comment:*"], Some(Role::Viewer)),
+                Comment { collection: pages },
+                true,
+            ),
+            (for_person(&["comment:*"], Some(Role::Admin)), own, false),
+            (for_person(&["comment:*"], None), Comment { collection: pages }, false),
             (for_person(&["read:drafts"], Some(Role::Admin)), own, false),
             (
                 for_person(&["read:drafts", "write:*"], Some(Role::Admin)),
