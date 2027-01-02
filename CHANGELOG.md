@@ -41,7 +41,8 @@ For Rust hosts:
 - **Lists are faster**: they read only what they show, not also the draft, the parsed Markdown and fields that `fields` leaves out. A list of 20
   pages with three fields takes about half the time.
 - **Search is faster**, up to twice as fast after many saves. Every 15 minutes, the pieces that saves add to the index are merged, a few
-  milliseconds at a time. Found pages are no longer read in full, and their texts only as far as the snippet goes.
+  milliseconds at a time. Found pages are no longer read in full, and their texts only as far as the snippet goes. Finding the words
+  for the snippet takes less time, too.
 
 ## 0.11.0
 

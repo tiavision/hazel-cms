@@ -22,7 +22,7 @@ use crate::state::AppState;
 use crate::wiki::{ViewOptions, decorate_for};
 
 /// A JSON response with a strong ETag; 304 when `If-None-Match` matches.
-pub(crate) fn json_with_etag(headers: &HeaderMap, value: &Value) -> Response {
+pub(crate) fn json_with_etag(headers: &HeaderMap, value: &impl serde::Serialize) -> Response {
     let body = serde_json::to_vec(value).expect("JSON serializes");
     let digest = Sha256::digest(&body);
     let etag = format!(

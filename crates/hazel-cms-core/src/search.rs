@@ -304,7 +304,12 @@ impl SearchMode {
             }
             SearchMode::Stemmed(_) | SearchMode::Languages(_) => {
                 let stemmers = self.stemmers();
-                word_hits(text, max, |w| {
+                let any_start = match self {
+                    SearchMode::Stemmed(a) => cuts_starts(*a),
+                    SearchMode::Languages(l) => l.iter().any(|(_, a)| cuts_starts(a)),
+                    _ => false,
+                };
+                word_hits(text, terms, any_start, max, |w| {
                     stems(&stemmers, w)
                         .iter()
                         .any(|s| terms.iter().any(|t| s.starts_with(t.as_str())))
@@ -312,7 +317,7 @@ impl SearchMode {
             }
             SearchMode::Default => {
                 let terms: Vec<String> = terms.iter().map(|t| fold_lower(t).text).collect();
-                word_hits(text, max, |w| {
+                word_hits(text, &terms, false, max, |w| {
                     terms.iter().any(|t| {
                         let mut folded = w.chars().flat_map(char::to_lowercase).map(fold_char);
                         t.chars().all(|c| folded.next() == Some(c))
@@ -356,25 +361,61 @@ impl std::str::FromStr for SearchMode {
 
 /// The words of `text` (runs of letters and digits) with their byte offsets.
 fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    // Most texts are mostly ASCII, whose characters need not be decoded.
+    let bytes = text.as_bytes();
+    let char_at = move |i: usize| match bytes.get(i)? {
+        b if b.is_ascii() => Some((b.is_ascii_alphanumeric(), 1)),
+        _ => text[i..].chars().next().map(|c| (c.is_alphanumeric(), c.len_utf8())),
+    };
     let mut at = 0;
     std::iter::from_fn(move || {
-        let start = at + text[at..].find(char::is_alphanumeric)?;
-        let rest = &text[start..];
-        let word = &rest[..rest.find(|c: char| !c.is_alphanumeric()).unwrap_or(rest.len())];
-        at = start + word.len();
-        Some((start, word))
+        while let (false, len) = char_at(at)? {
+            at += len;
+        }
+        let start = at;
+        while let Some((true, len)) = char_at(at) {
+            at += len;
+        }
+        Some((start, &text[start..at]))
     })
 }
 
-/// The ranges of the words that match, up to `max` characters after the first.
-fn word_hits(text: &str, max: usize, matches: impl Fn(&str) -> bool) -> Vec<std::ops::Range<usize>> {
+/// Whether the stems of a language can lack the start of a word, if that is an ASCII letter.
+fn cuts_starts(a: Algorithm) -> bool {
+    // (`ge-` in Dutch. In Turkish, short words made of endings only.)
+    matches!(a, Algorithm::Dutch | Algorithm::Turkish)
+}
+
+/// The ranges of the words that match, up to `max` characters after the first. Only words that can start like one of the
+/// `terms` are asked about.
+fn word_hits(
+    text: &str,
+    terms: &[String],
+    any_start: bool,
+    max: usize,
+    matches: impl Fn(&str) -> bool,
+) -> Vec<std::ops::Range<usize>> {
+    // An ASCII letter at the start stays what it is, but for its case: stemming changes the end of such words, and in a few
+    // languages the start (`any_start`).
+    let mut starts = [any_start; 128];
+    for t in terms {
+        match t.bytes().next() {
+            Some(b) if b.is_ascii() => starts[usize::from(b)] = true,
+            Some(_) => {}
+            None => starts = [true; 128],
+        }
+    }
+    let can_match = |w: &str| {
+        let first = w.as_bytes()[0].to_ascii_lowercase();
+        starts.get(usize::from(first)).is_none_or(|s| *s)
+    };
     let mut out = Vec::new();
     let mut end = text.len();
     for (i, w) in words(text) {
         if i >= end {
             break;
         }
-        if matches(w) {
+        if can_match(w) && matches(w) {
             if out.is_empty() {
                 // (No character has more than 4 bytes.)
                 end = i + 4 * max;
@@ -521,6 +562,44 @@ pub fn describe(mode: SearchMode) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What [`word_hits`] relies on to skip words.
+    #[test]
+    fn stemming_keeps_an_ascii_letter_at_the_start() {
+        let sounds = [
+            "a", "e", "i", "o", "u", "y", "ä", "é", "b", "ch", "d", "g", "ge", "h", "j", "k", "l", "m", "n", "qu", "r",
+            "s", "st", "t", "v", "ing", "en", "er", "lich", "heid", "ment", "’", "un", "al", "be", "ver",
+        ];
+        for (name, a) in LANGUAGES {
+            let stemmer = [Stemmer::create(*a)];
+            let mut moved = Vec::new();
+            for n in 0..sounds.len().pow(3) {
+                let at = |d: usize| sounds[n / sounds.len().pow(d as u32) % sounds.len()];
+                let word = format!("{}{}{}{}", at(0), at(1), at(2), at(1));
+                let Some((_, w)) = words(&word).next().filter(|(_, w)| w.as_bytes()[0].is_ascii()) else {
+                    continue;
+                };
+                moved.extend(
+                    stems(&stemmer, w)
+                        .into_iter()
+                        .filter(|s| s.as_bytes()[0] != w.as_bytes()[0]),
+                );
+            }
+            assert_eq!(!moved.is_empty(), cuts_starts(*a), "{name}: {moved:?}");
+        }
+    }
+
+    #[test]
+    fn words_are_runs_of_letters_and_digits() {
+        let text = "— Ein Haus, größer als 2 Häuser; 東京 und naïve\u{301}x… Ende";
+        let found: Vec<(usize, &str)> = words(text).collect();
+        let expected = text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(|w| (w.as_ptr() as usize - text.as_ptr() as usize, w));
+        assert_eq!(found, expected.collect::<Vec<_>>());
+        assert_eq!(words("").count() + words(" …").count(), 0);
+    }
 
     #[test]
     fn queries_are_quoted_words() {
