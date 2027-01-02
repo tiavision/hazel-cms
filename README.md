@@ -568,6 +568,10 @@ Every route that returns entries takes `related=author,topics` ([Related entries
 | `GET /admin/api/collections/{c}/trash` (`limit`, `before`), `POST …/trash/{id}/restore`, `DELETE …/trash/{id}` | [Deleted entries](#trash), last deleted first; bring one back, delete one for good. |
 | `GET …/revisions/{rev}`, `POST …/revisions/{rev}/restore` | One revision with its data; restore it as a new draft revision. Singletons have the same under `/admin/api/singletons/{name}/revisions`. |
 
+With `?publish=true`, creating or changing an entry (or a singleton) publishes it in the same step, for scripts and apps that
+send finished content. It needs the right to publish. When publishing is refused, nothing is saved either. Without it, a save only
+changes the draft.
+
 Writes may carry an edit summary, `"message"`, stored with the revision. Deleting an entry
 that others link to answers 409 `entry_linked` with the list, unless `?force=true`. It goes to the [trash](#trash).
 

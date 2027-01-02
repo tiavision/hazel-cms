@@ -4208,6 +4208,28 @@
         "tags": [
           "Entries"
         ],
+        "parameters": [
+          {
+            "name": "publish",
+            "in": "query",
+            "description": "`true` also publishes what is saved, for those who may publish. If that is refused, nothing is saved.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4255,17 +4277,7 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           }
-        },
-        "parameters": [
-          {
-            "name": "locale",
-            "in": "query",
-            "description": "Localized models: the language version (default: the default language).",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
+        }
       }
     },
     "/admin/api/collections/{collection}/entries/{id}": {
@@ -4350,6 +4362,18 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "publish",
+            "in": "query",
+            "description": "`true` also publishes what is saved, for those who may publish. If that is refused, nothing is saved.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
           },
           {
             "name": "locale",
@@ -5656,6 +5680,18 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "publish",
+            "in": "query",
+            "description": "`true` also publishes what is saved, for those who may publish. If that is refused, nothing is saved.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
           },
           {
             "name": "locale",

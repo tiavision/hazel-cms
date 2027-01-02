@@ -19,6 +19,8 @@ For Rust hosts:
   deletes what the trash holds of the type.
 - `SortKey::Field` has the new field `by`: whether the values are in order as text, as they are, or as points in time.
 - `Store` has the new method `index_fields`. A store of your own need not implement it.
+- `NewEntry`, `EntryUpdate` and `SingletonPut` have the new field `publish`: with it, the save publishes, too (`PublishWith`). `None` is as
+  before. A `Store` of your own has to do both or neither.
 - `Store::delete_live_draft` answers `NotFound` when the row does not hold that language (any more), as `put_live_draft` does.
 - `SearchMode` has the new case `Languages`, `name()` returns a `String`, and `query_terms()` a list of stems for each word.
 - With a `Store` of your own: `SearchQuery` has `parts`, each with an `expr` and its `collections`, instead of one of both, and a
@@ -58,6 +60,9 @@ For Rust hosts:
   first part.
 - **Creating a page no longer takes longer the more pages there are.** Each new or moved page, and each changed address, read the addresses of
   all pages of the collection; now only those above and below it. In a wiki of 11,000 pages, creating and publishing one takes a fifth of the time.
+- **A save can publish at once**: `?publish=true` on creating or changing an entry or a singleton. For scripts and apps that send finished
+  content, it is one request instead of two, and nothing is left behind as a draft when the second one fails. It needs the right to
+  publish, and is off unless asked for. [More](https://github.com/tiavision/hazel-cms#apis).
 - **A field can have an index.** With `x-cms-index: true`, lists sorted, compared or filtered by the field take a few milliseconds
   however many entries there are: event archives, catalogues, imported data. Worth it from roughly 10,000 entries in a collection.
   [More](https://github.com/tiavision/hazel-cms#long-lists).

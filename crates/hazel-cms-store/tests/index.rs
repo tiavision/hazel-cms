@@ -50,6 +50,7 @@ async fn page(store: &SqliteStore, collection: &str, slug: &str, body: &str, par
             by: "ann".into(),
             at: hazel_cms_core::time::now(),
             revision: RevisionMeta::default(),
+            publish: None,
         })
         .await
         .unwrap();

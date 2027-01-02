@@ -1070,6 +1070,7 @@ async fn save_now(
             page_type: content.page_type.clone(),
             message: message.clone(),
             also_by,
+            publish: false,
         };
         match save_draft(state, access, &m, &e, save).await {
             Ok(saved) => {

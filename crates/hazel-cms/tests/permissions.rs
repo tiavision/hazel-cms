@@ -1031,3 +1031,35 @@ async fn a_key_for_drafts_changes_nothing_readers_see() {
         assert_eq!(r.status, status, "{}", r.body);
     }
 }
+
+#[tokio::test]
+async fn who_may_not_publish_cannot_save_and_publish() {
+    let f = fixture().await;
+    let pages = "/admin/api/collections/pages/entries";
+    let change = json!({ "data": { "title": "Changed" } });
+    let all = async || as_admin(&f.app, Method::GET, pages, None).await.body;
+    let before = all().await;
+    for who in [Author, KeyDrafts] {
+        let may = call(&f, who, Method::POST, pages, Some(change.clone())).await;
+        assert_eq!(may.status, StatusCode::CREATED, "{who:?}: {}", may.body);
+        let own = format!("{pages}/{}", may.body["id"].as_str().unwrap());
+        for (method, uri) in [(Method::POST, pages), (Method::PATCH, own.as_str())] {
+            let r = call(&f, who, method, &format!("{uri}?publish=true"), Some(change.clone())).await;
+            assert_eq!(r.status, StatusCode::FORBIDDEN, "{who:?} {uri}: {}", r.body);
+        }
+        let e = as_admin(&f.app, Method::GET, &own, None).await.body;
+        assert_eq!((&e["rev"], &e["status"]), (&json!(1), &json!("draft")), "{who:?}");
+        as_admin(&f.app, Method::DELETE, &own, None).await;
+    }
+    assert_eq!(all().await, before);
+    let settings = "/admin/api/singletons/settings?publish=true";
+    let r = call(
+        &f,
+        KeyDrafts,
+        Method::PUT,
+        settings,
+        Some(json!({ "data": { "site_title": "X" } })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+}
