@@ -5,7 +5,7 @@ section here says what to do. Patch versions do not.
 
 ## Unreleased
 
-The first start adds a migration (comments).
+The first start adds two migrations (comments, and notifications about them).
 
 - **Everyone with a role can comment, viewers included, on every collection.** To leave one out, set `x-cms-comments: false` in its model file,
   or turn off "People can comment" on the Content types page.
@@ -14,8 +14,11 @@ The first start adds a migration (comments).
 
 For Rust hosts:
 
+- **Implement `Identity::person` and `Identity::people` if your app gives people their roles**, so that comments can mention them. Otherwise only
+  members of a space can be mentioned. `Cms::subscribe_notifications`, `notifications`, `read_notifications` and `notifications_after` let
+  your app show what is new among its own notifications.
 - `Store` has new methods for comments (`comments`, `comment_thread`, `add_comment`, `edit_comment`, `resolve_comments`, `delete_comment`,
-  `delete_comment_thread`), and `StoreError` the new case `TooManyComments`.
+  `delete_comment_thread`) and notifications (`notifications`, `read_notifications`, `notifications_after`, `prune_notifications`), and `StoreError` the new case `TooManyComments`.
 - `ModelMigration` has the new field `renamed`, the renamed fields, so that comments follow them. A `Store` of your own also has to move
   comments to the trash and back with their entry.
 - `AuthConfig` has the new field `local_sign_in`. An app with an `Identity` of its own leaves it off.
@@ -28,6 +31,9 @@ For Rust hosts:
 
 - **Comments on entries and their fields**, in threads that can be resolved, in the admin and the admin API. They are never public.
   [More](https://github.com/tiavision/hazel-cms#comments).
+- **Mentions and notifications**: `@` in a comment mentions someone who can read it, and a list in the admin shows mentions, answers and comments on
+  one's own entries. Webhooks can hear of new comments with the new op `comment`, when they name it.
+  [More](https://github.com/tiavision/hazel-cms#mentions-and-notifications).
 - A search no longer fails when it finds a single word of more than about 160 characters, such as a long address or encoded data.
 - **A starter for websites with sinter**: [examples/starter](https://github.com/tiavision/hazel-cms/tree/main/examples/starter) is a small
   site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a

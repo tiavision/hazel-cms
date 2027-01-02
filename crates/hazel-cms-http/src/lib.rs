@@ -24,6 +24,7 @@ mod live;
 mod locales;
 mod mcp;
 mod media;
+mod notifications;
 pub mod openapi;
 mod page_types;
 mod public;
@@ -48,13 +49,17 @@ pub use auth::{AuthConfig, OidcProviderConfig, RoleFromClaim};
 pub use error::{ApiError, ConflictBody, ErrorBody, FieldErrorBody, UnauthenticatedBody, ValidationErrorBody};
 pub use events::{ContentEventBody, HEARTBEAT};
 pub use export::{ExportError, ExportReport, export};
-pub use identity::{BackLink, Identity, Principal};
+pub use identity::{BackLink, Identity, Lookup, Principal};
 pub use import::{ImportChange, ImportError, ImportOptions, ImportProblem, ImportReport, ImportedEntry, import};
 pub use listing::index_fields;
 pub use live::{LiveSaveBody, keep_live_drafts};
 pub use media::{
     DEFAULT_ALLOWED_TYPES, MediaBody, MediaSettings, OPAQUE_TYPE, delete_unused as delete_unused_media,
     run_cleanup as run_media_cleanup,
+};
+pub use notifications::{
+    NotificationBody, NotificationComment, NotificationList, NotificationSpace, NotificationsQuery,
+    Reason as NotificationReason, notifications_of, read_notifications,
 };
 pub use schedule::{CHECK_EVERY, PREVIEW_SECONDS, publish_due, run as run_schedules};
 pub use state::{AppState, CurrentModels, StateConfig, server_url as state_server_url};
@@ -134,6 +139,8 @@ pub fn router(state: AppState) -> Router {
             get(changes::list_changes).layer(for_space.clone()),
         )
         .route("/admin/api/events", get(events::admin_events).layer(for_space.clone()))
+        .route("/admin/api/notifications", get(notifications::list_notifications))
+        .route("/admin/api/notifications/read", post(notifications::mark_read))
         .route(
             "/admin/api/webhooks",
             get(webhooks::list_webhooks).post(webhooks::create_webhook),
@@ -237,6 +244,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/admin/api/singletons/{name}/comments",
             get(comments::list_singleton_comments).post(comments::add_singleton_comment),
+        )
+        .route(
+            "/admin/api/singletons/{name}/mentionable",
+            get(comments::mentionable_on_singleton),
         )
         .route(
             "/admin/api/singletons/{name}/comments/{comment}",
@@ -383,6 +394,10 @@ fn collection_routes() -> Router<AppState> {
         .route(
             "/admin/api/collections/{collection}/entries/{id}/comments",
             get(comments::list_entry_comments).post(comments::add_entry_comment),
+        )
+        .route(
+            "/admin/api/collections/{collection}/entries/{id}/mentionable",
+            get(comments::mentionable_on_entry),
         )
         .route(
             "/admin/api/collections/{collection}/entries/{id}/comments/{comment}",

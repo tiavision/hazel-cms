@@ -1,9 +1,10 @@
 <!-- One thread of comments: who wrote what and when, with a reply, Resolve, and changing or deleting what one may. Each
      request answers with what the server made of it, and all of the page's comments are then read again. `label` is
-     the field that it is about, where the list shows those of several (else ''). -->
-<template data-sn-props="{ thread: CmsThread; about: CmsAbout; label: string }">
-  <article class="cms-thread" data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ 'aria-label': talk.writerOf(thread.comments[0]) + ', ' + talk.whenOf(thread.comments[0]) }"
-           data-sn-state="{ answer: '', answering: false, editing: '', text: '', error: '' }">
+     the field that it is about, where the list shows those of several (else ''). `named` gives it the id that a
+     notification's link leads to, once on a page. Who has seen its end has read it. -->
+<template data-sn-props="{ thread: CmsThread; about: CmsAbout; label: string; named: boolean }">
+  <article class="cms-thread" tabindex="-1" data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ id: named ? 'cms-thread-' + thread.id : null, 'aria-label': talk.writerOf(thread.comments[0]) + ', ' + talk.whenOf(thread.comments[0]) }"
+           data-sn-state="{ answer: talk.nothing(), answering: false, editing: '', text: talk.nothing(), error: '' }">
     <cms-unsaved data-sn-on-leave="(answering && talk.isText(answer) || editing) && $event.preventDefault()"></cms-unsaved>
     <template data-sn-if="label || (about.readers && thread.on == 'draft')">
       <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="wrap">
@@ -22,7 +23,7 @@
               <small data-tm-muted data-tm-grow data-sn-text="talk.whenOf(c)"></small>
               <template data-sn-if="c.can_edit && editing != c.id">
                 <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="pencil" data-sn-attr="{ 'aria-label': m.talk.editOf({ name: talk.writerOf(c) }) }"
-                        data-sn-on-click="text = c.body ?? ''; error = ''; editing = c.id"></button>
+                        data-sn-on-click="text = talk.typedOf(c); error = ''; editing = c.id"></button>
               </template>
               <template data-sn-if="c.can_delete">
                 <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="trash-2" data-sn-attr="{ 'aria-label': m.talk.deleteOf({ name: talk.writerOf(c) }) }"
@@ -33,29 +34,33 @@
             </div>
             <template data-sn-if="editing == c.id">
               <div data-tm-layout="stack" data-tm-gap="xs">
-                <cms-comment-box data-sn-with="{ label: m.talk.editText(), value: text }" data-sn-on-typed="text = $event.detail"></cms-comment-box>
+                <cms-comment-box data-sn-with="{ label: m.talk.editText(), value: text, about, on: thread.on, grab: true }" data-sn-on-typed="text = $event.detail"></cms-comment-box>
                 <div data-tm-layout="row" data-tm-gap="xs">
                   <button type="button" data-tm-size="sm" data-sn-attr="{ disabled: !talk.isText(text) }"
-                          data-sn-call="cmsApi.changeComment(about, c.id, { body: text.trim() })"
+                          data-sn-call="cmsApi.changeComment(about, c.id, text)"
                           data-sn-then="editing = ''; error = ''; refresh(cmsComments)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.talk.save()"></button>
                   <button type="button" data-tm-size="sm" data-tm-variant="ghost" data-sn-on-click="editing = ''" data-sn-text="m.talk.cancel()"></button>
                 </div>
               </div>
             </template>
-            <template data-sn-else><p class="cms-comment" data-sn-text="c.body"></p></template>
+            <template data-sn-else>
+              <!-- On one line: the text keeps its own spaces (pre-wrap), so the markup must add none. -->
+              <p class="cms-comment"><template data-sn-for="p in talk.partsOf(c.body, c.mentions)"><template data-sn-if="p.name"><strong data-tm-tone="accent" data-sn-text="p.text"></strong></template><template data-sn-else><template data-sn-text="p.text"></template></template></template></p>
+            </template>
           </template>
         </li>
       </template>
     </ol>
+    <template data-sn-if="talk.isNew(cmsUnread, thread.id)"><cms-seen data-sn-trigger="seen" data-sn-call="cmsApi.markRead({ thread: thread.id })" data-sn-then="refresh(cmsUnread)"></cms-seen></template>
     <template data-sn-if="thread.resolved_at"><small data-tm-muted data-sn-text="talk.resolvedText(thread)"></small></template>
     <div role="alert"><template data-sn-if="error"><small data-tm-tone="danger" data-sn-text="error"></small></template></div>
     <template data-sn-if="answering">
       <div data-tm-layout="stack" data-tm-gap="xs">
-        <cms-comment-box data-sn-with="{ label: m.talk.answerTo({ name: talk.writerOf(thread.comments[0]) }), value: answer }" data-sn-on-typed="answer = $event.detail"></cms-comment-box>
+        <cms-comment-box data-sn-with="{ label: m.talk.answerTo({ name: talk.writerOf(thread.comments[0]) }), value: answer, about, on: thread.on, grab: true }" data-sn-on-typed="answer = $event.detail"></cms-comment-box>
         <div data-tm-layout="row" data-tm-gap="xs">
           <button type="button" data-tm-size="sm" data-sn-attr="{ disabled: !talk.isText(answer) }"
                   data-sn-call="cmsApi.answerThread(about, thread.id, answer)"
-                  data-sn-then="answer = ''; answering = false; error = ''; refresh(cmsComments)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.talk.answer()"></button>
+                  data-sn-then="answer = talk.nothing(); answering = false; error = ''; refresh(cmsComments)" data-sn-catch="error = cms.saidError($error)" data-sn-text="m.talk.answer()"></button>
           <button type="button" data-tm-size="sm" data-tm-variant="ghost" data-sn-on-click="answering = false" data-sn-text="m.talk.cancel()"></button>
         </div>
       </div>

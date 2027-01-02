@@ -1,5 +1,6 @@
 // Comments on an entry and its fields: what the panel (cms-comments) shows, and which requests go where.
 import { m } from '@tiaforge-ui/sinter/messages';
+import { API } from './base';
 import { fieldsOf, shortDate, type ModelLike } from './model';
 
 /** A comment: the one that starts a thread, or an answer (the spec's `CommentItem`). */
@@ -15,6 +16,19 @@ export interface Comment {
   deleted: boolean;
   can_edit: boolean;
   can_delete: boolean;
+  mentions: Person[];
+}
+
+/** Someone whom a comment mentions, or can mention. */
+export interface Person {
+  id: string;
+  name: string;
+}
+
+/** What is in a box for a comment: the text, and who was picked for the names in it. */
+export interface Typed {
+  body: string;
+  people: Person[];
 }
 
 /** The spec's `CommentThread`. */
@@ -98,7 +112,7 @@ export function fieldLabel(model: ModelLike | null | undefined, field: string | 
 }
 
 /** Who wrote a comment. */
-export function writerOf(c: Comment): string {
+export function writerOf(c: Pick<Comment, 'by_name' | 'created_by'>): string {
   if (c.by_name) return c.by_name;
   if (!c.created_by) return m.talk.deletedPerson();
   return c.created_by.startsWith('key:') ? m.say.apiKey() : c.created_by;
@@ -120,4 +134,113 @@ export function resolvedText(t: Thread): string {
 export const deleteQuestion = (t: Thread, c: Comment): string => (t.comments.at(-1)?.id == c.id ? m.talk.deleteIt() : m.talk.deleteAnswered());
 
 /** Whether there is something to send. */
-export const isText = (text: string): boolean => text.trim() != '';
+export const isText = (typed: Typed): boolean => typed.body.trim() != '';
+
+// --- Mentions ---
+
+export const nobody = (): Person[] => [];
+export const nothing = (): Typed => ({ body: '', people: [] });
+
+/** What changing a comment starts with. */
+export const typedOf = (c: Comment): Typed => ({ body: c.body ?? '', people: c.mentions });
+
+const MORE = '[\\p{L}\\p{N}_]';
+
+/** Finds `@Name` for each of `people`, the longest name first: `@Ana Li` is not about Ana. */
+function names(people: readonly Person[]): RegExp | null {
+  const all = [...new Set(people.map((p) => p.name))].sort((a, b) => b.length - a.length);
+  const quoted = all.map((n) => n.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&'));
+  return all.length ? new RegExp(`(@(?:${quoted.join('|')})(?!${MORE}))`, 'u') : null;
+}
+
+/** A text in pieces, those that name one of `people` marked. */
+export function partsOf(text: string | null, people: readonly Person[] | null | undefined): { text: string; name: boolean }[] {
+  const find = names(people ?? []);
+  const all = find ? (text ?? '').split(find).map((t, i) => ({ text: t, name: i % 2 == 1 })) : [{ text: text ?? '', name: false }];
+  return all.filter((p) => p.text);
+}
+
+/** The ids of those of the picked `people` whose name is still in the text. */
+export function mentionedIn(text: string, people: readonly Person[]): string[] {
+  const named = new Set(partsOf(text, people).filter((p) => p.name).map((p) => p.text.slice(1)));
+  return people.filter((p) => named.has(p.name)).map((p) => p.id);
+}
+
+/** The name that is being written before the cursor, after an `@`; null when none is, or when one was picked already. */
+export function beingNamed(text: string, cursor: number, people: readonly Person[]): { from: number; q: string } | null {
+  const before = text.slice(0, cursor);
+  const q = new RegExp(`(?<!${MORE})@([^\\s@][^@\\n]{0,59})?$`, 'u').exec(before);
+  if (!q || (q[1] && partsOf(q[0], people)[0]?.name)) return null;
+  return { from: q.index, q: q[1] ?? '' };
+}
+
+/** The text with the name from `from` to the cursor written out, and where the cursor goes. */
+export function withName(text: string, from: number, cursor: number, name: string): { body: string; cursor: number } {
+  const rest = text.slice(cursor);
+  const head = `${text.slice(0, from)}@${name} `;
+  return { body: head + rest.replace(/^ /, ''), cursor: head.length };
+}
+
+/** `people` with `p`. */
+export const withPerson = (people: readonly Person[], p: Person): Person[] => [...people.filter((x) => x.id != p.id), p];
+
+/** Where to look for people to mention in a comment on `on`. */
+export function peopleUrl(a: About, on: string, q: string): string {
+  const entry = a.singleton ? `${API}/singletons/${encodeURIComponent(a.model)}` : `${API}/collections/${encodeURIComponent(a.model)}/entries/${encodeURIComponent(a.id)}`;
+  const params = Object.entries({ q, on, locale: a.locale, space: a.space }).filter(([, v]) => v);
+  return `${entry}/mentionable?${new URLSearchParams(params)}`;
+}
+
+/** What a screen reader hears when the list of people opens. */
+export const offered = (n: number): string => (n == 0 ? '' : n == 1 ? m.talk.onePerson() : m.talk.manyPeople({ n }));
+
+// --- What is new for the person ---
+
+/** A thread with something new (the spec's `Notification`). */
+export interface Notice {
+  seq: number;
+  thread: string;
+  collection: string;
+  space: { id: string; name: string } | null;
+  id: string;
+  locale?: string;
+  title: string | null;
+  field: string | null;
+  reason: 'mention' | 'reply' | 'thread';
+  count: number;
+  read: boolean;
+  comment: { body: string; created_by: string | null; by_name: string | null; agent: boolean; created_at: string };
+}
+
+/** Whether `thread` has something that the person has not read. */
+export function isNew(unread: { items: readonly { thread: string }[] } | null | undefined, thread: string): boolean {
+  return !!unread?.items.some((n) => n.thread == thread);
+}
+
+/** How many threads have something new, for the rail: `''` for none. */
+export const unreadCount = (unread: { unread: number } | null | undefined): string => (unread?.unread ? (unread.unread > 99 ? '99+' : String(unread.unread)) : '');
+
+const modelOf = (n: Notice, models: readonly ModelLike[] | null | undefined) => (models ?? []).find((x) => x.name == n.collection);
+
+export const isSingle = (n: Notice, models: readonly ModelLike[] | null | undefined): boolean => modelOf(n, models)?.kind == 'singleton';
+
+/** The title of the entry, else what it is. */
+export function noticeTitle(n: Notice, models: readonly ModelLike[] | null | undefined): string {
+  return n.title ?? modelOf(n, models)?.label ?? n.id;
+}
+
+/** `Ana mentioned you · Text · 2 more comments` */
+export function noticeText(n: Notice, models: readonly ModelLike[] | null | undefined): string {
+  const what = { name: writerOf(n.comment), field: n.field == null ? '' : fieldLabel(modelOf(n, models), n.field) };
+  const said = n.reason == 'mention' ? m.talk.mentionedYou(what) : n.reason == 'reply' ? m.talk.replied(what) : m.talk.startedThread(what);
+  const more = n.count - 1;
+  return (said + (what.field ? ` · ${what.field}` : '')) + (more < 1 ? '' : ` · ${more == 1 ? m.talk.oneMore() : m.talk.manyMore({ n: more })}`);
+}
+
+/** What was written. Encrypted text is for the app that has the keys. */
+export function noticeBody(n: Notice, models: readonly ModelLike[] | null | undefined): string {
+  const model = modelOf(n, models);
+  return model && !takesComments(model) ? m.talk.readInApp() : n.comment.body;
+}
+
+export const noticeTime = (n: Notice): string => shortDate(n.comment.created_at);

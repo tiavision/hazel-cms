@@ -2143,16 +2143,27 @@ impl Store for SqliteStore {
         crate::sqlite_comments::thread(&self.pool, place, id).await
     }
 
-    async fn add_comment(&self, comment: &Comment, limit: u32) -> Result<()> {
+    async fn add_comment(&self, comment: &Comment, limit: u32, notify: &[Notify]) -> Result<()> {
         let mut tx = self.begin_write().await?;
         crate::sqlite_comments::add(&mut tx, comment, limit).await?;
+        if !comment.agent {
+            let thread = ReadUpTo::Thread(comment.thread_id.clone());
+            crate::sqlite_notifications::read(&mut tx, &comment.created_by, &thread, &comment.created_at).await?;
+        }
+        crate::sqlite_notifications::add(&mut tx, &comment.id, notify).await?;
         tx.commit().await
     }
 
-    async fn edit_comment(&self, id: &str, body: &str, at: &str) -> Result<()> {
+    async fn edit_comment(&self, id: &str, edit: &CommentEdit<'_>) -> Result<Vec<String>> {
         let mut tx = self.begin_write().await?;
-        crate::sqlite_comments::edit(&mut tx, id, body, at).await?;
-        tx.commit().await
+        crate::sqlite_comments::edit(&mut tx, id, edit).await?;
+        let gone = match edit.mentions {
+            Some(mentions) => crate::sqlite_notifications::keep_mentioned(&mut tx, id, mentions).await?,
+            None => vec![],
+        };
+        crate::sqlite_notifications::add(&mut tx, id, edit.notify).await?;
+        tx.commit().await?;
+        Ok(gone)
     }
 
     async fn resolve_comments(&self, thread: &str, by: Option<&CommentWriter>, at: &str) -> Result<()> {
@@ -2161,16 +2172,39 @@ impl Store for SqliteStore {
         tx.commit().await
     }
 
-    async fn delete_comment(&self, id: &str, at: &str) -> Result<()> {
+    async fn delete_comment(&self, id: &str, at: &str) -> Result<Vec<String>> {
         let mut tx = self.begin_write().await?;
+        let told = crate::sqlite_notifications::forget(&mut tx, "id = ?", id).await?;
         crate::sqlite_comments::delete(&mut tx, id, at).await?;
-        tx.commit().await
+        tx.commit().await?;
+        Ok(told)
     }
 
-    async fn delete_comment_thread(&self, thread: &str) -> Result<()> {
+    async fn delete_comment_thread(&self, thread: &str) -> Result<Vec<String>> {
         let mut tx = self.begin_write().await?;
+        let told = crate::sqlite_notifications::forget(&mut tx, "thread_id = ?", thread).await?;
         crate::sqlite_comments::delete_thread(&mut tx, thread).await?;
-        tx.commit().await
+        tx.commit().await?;
+        Ok(told)
+    }
+
+    async fn notifications(&self, query: &NotificationQuery<'_>) -> Result<(Vec<Notification>, u64)> {
+        crate::sqlite_notifications::list(&self.pool, query).await
+    }
+
+    async fn read_notifications(&self, user: &str, what: &ReadUpTo, at: &str) -> Result<bool> {
+        let mut tx = self.begin_write().await?;
+        let read = crate::sqlite_notifications::read(&mut tx, user, what, at).await?;
+        tx.commit().await?;
+        Ok(read)
+    }
+
+    async fn notifications_after(&self, seq: i64, limit: u32) -> Result<Vec<NewNotification>> {
+        crate::sqlite_notifications::after(&self.pool, seq, limit).await
+    }
+
+    async fn prune_notifications(&self, read_before: &str) -> Result<u64> {
+        crate::sqlite_notifications::prune(&self.pool, read_before).await
     }
 
     async fn publish(&self, p: Publish) -> Result<Entry> {

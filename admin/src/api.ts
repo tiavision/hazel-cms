@@ -8,7 +8,7 @@ import { sessionOf } from './live';
 import { compareFields, type DiffField } from './diff';
 import { conflictOf, contentOf, copyOf, createData, fieldsOf, formDirty, fromLocalInput, isUploading, liveUrl, mediaIdsOf, mediaMarkdown, mergeForm, patchBody, putData, refTargets, saidError, typedForm, whileSaving, whileUploading, type Failure, type Form, type Links, type ModelLike, type PublishResult, type SavedLike, type SaveResult, type Variant, type MediaItem, type Ref, type RevisionFull, type RevisionInfo, type ScheduleFailed, type Titles, type TreeNode } from './model';
 import { noReview, putBody, reviewOf, settledForm, typeProblem, type Review, type TypeForm } from './content-types';
-import type { About, Thread } from './comments';
+import { mentionedIn, type About, type Thread, type Typed } from './comments';
 import { scopesOf, type KeyForm, type KeyLike } from './api-keys';
 export type { Ref, Titles };
 
@@ -172,18 +172,27 @@ export async function comments(about: About | null, ctx: Ctx): Promise<Thread[]>
   return all;
 }
 
+/** A comment as it is sent: whom it mentions goes as ids, as names say nothing for sure. */
+const sent = ({ body, people }: Typed) => ({ body: body.trim(), mentions: mentionedIn(body, people) });
+
 /** Starts a thread about `field`, or about the whole entry for null. */
-export async function startThread(about: About, field: string | null, on: string, body: string, ctx: Ctx): Promise<Thread> {
-  return (await ctx.request(commentsUrl(about), { method: 'POST', body: { body: body.trim(), field, on: on || null }, headers: csrf })) as Thread;
+export async function startThread(about: About, field: string | null, on: string, typed: Typed, ctx: Ctx): Promise<Thread> {
+  return (await ctx.request(commentsUrl(about), { method: 'POST', body: { ...sent(typed), field, on: on || null }, headers: csrf })) as Thread;
 }
 
-export async function answerThread(about: About, thread: string, body: string, ctx: Ctx): Promise<Thread> {
-  return (await ctx.request(commentsUrl(about), { method: 'POST', body: { body: body.trim(), thread }, headers: csrf })) as Thread;
+export async function answerThread(about: About, thread: string, typed: Typed, ctx: Ctx): Promise<Thread> {
+  return (await ctx.request(commentsUrl(about), { method: 'POST', body: { ...sent(typed), thread }, headers: csrf })) as Thread;
 }
 
-/** Changes the text of a comment (`{ body }`), or resolves its thread and opens it again (`{ resolved }`). */
-export async function changeComment(about: About, comment: string, change: { body: string } | { resolved: boolean }, ctx: Ctx): Promise<Thread> {
-  return (await ctx.request(commentsUrl(about, comment), { method: 'PATCH', body: change, headers: csrf })) as Thread;
+/** Changes the text of a comment and whom it mentions, or resolves its thread and opens it again (`{ resolved }`). */
+export async function changeComment(about: About, comment: string, change: Typed | { resolved: boolean }, ctx: Ctx): Promise<Thread> {
+  return (await ctx.request(commentsUrl(about, comment), { method: 'PATCH', body: 'body' in change ? sent(change) : change, headers: csrf })) as Thread;
+}
+
+/** Marks a thread as read, or everything up to the notification `until`. */
+export async function markRead(what: { thread: string } | { until: number }, ctx: Ctx): Promise<null> {
+  await ctx.request(`${API}/notifications/read`, { method: 'POST', body: what, headers: csrf });
+  return null;
 }
 
 /** Deletes a comment, or (`whole`) the thread that it is in. */
@@ -229,6 +238,24 @@ export async function reveal(id: string, _ctx: Ctx): Promise<null> {
   if (!el || el.contains(document.activeElement)) return null;
   el.scrollIntoView({ block: 'start' });
   el.querySelector<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
+  return null;
+}
+
+let revealed = '';
+
+/** Scrolls to a thread and focuses it, when someone comes from a notification. Only once: its comments are read again and again. */
+export async function revealThread(thread: string, _ctx: Ctx): Promise<null> {
+  if (revealed == thread) return null;
+  revealed = thread;
+  // The comments are here, but drawn a moment later.
+  let el = document.getElementById(`cms-thread-${thread}`);
+  for (let frames = 0; !el && frames < 60; frames++) {
+    await new Promise(requestAnimationFrame);
+    el = document.getElementById(`cms-thread-${thread}`);
+  }
+  if (!el) return null;
+  el.scrollIntoView({ block: 'center' });
+  el.focus({ preventScroll: true });
   return null;
 }
 

@@ -332,8 +332,9 @@ value, so two people who both change it are asked which one to keep.
 ## Comments
 
 Asked for by Tia. **Step 1, built**: threads on entries and their fields (README, "Comments").
+**Step 2, built**: mentions and notifications, which a host app can show as its own.
 
-Next, each on its own: mentions and notifications, which a host app can show as its own; comments on a passage of a text;
+Next, each on its own: comments on a passage of a text;
 tools for AI agents over MCP that read comments and leave a review; suggested changes that a person accepts; comments in exports when asked for.
 
 ## Left out on purpose

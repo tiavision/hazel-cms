@@ -4,9 +4,13 @@ use std::sync::Arc;
 use axum::Router;
 use hazel_cms_core::{Model, Models, Role, SpaceRole};
 use hazel_cms_http::spaces::{self, SpaceError};
-use hazel_cms_http::{AppState, AuthConfig, BASE_PATH_HEADER, Identity, SecretKey, StateConfig};
+use hazel_cms_http::{
+    ApiError, AppState, AuthConfig, BASE_PATH_HEADER, Identity, NotificationList, NotificationsQuery, Principal,
+    SecretKey, StateConfig,
+};
 use hazel_cms_store::{
-    Content, ContentEvent, ListQuery, Sort, SortKey, Source, Space, SpaceData, SpaceMember, SqliteStore, Store,
+    Content, ContentEvent, ListQuery, NewNotification, ReadUpTo, Sort, SortKey, Source, Space, SpaceData, SpaceMember,
+    SqliteStore, Store,
 };
 use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
@@ -671,6 +675,8 @@ struct Inner {
 
 /// Days finished webhook deliveries stay in the log.
 const WEBHOOK_LOG_DAYS: i64 = 30;
+/// How long a notification is kept after it was read.
+const READ_NOTIFICATION_DAYS: i64 = 30;
 
 /// Events a [`Cms::subscribe`] receiver can fall behind by before it sees `Lagged`.
 const EVENT_CAPACITY: usize = 1024;
@@ -815,6 +821,34 @@ impl Cms {
         self.inner.events.subscribe()
     }
 
+    /// Whose notifications changed: the id of a person ([`Principal::id`]) for whom there is a new comment, or who has
+    /// read something. Show them [`Cms::notifications`] again. A receiver that falls behind gets `RecvError::Lagged`.
+    pub fn subscribe_notifications(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.inner.state.notified_people()
+    }
+
+    /// What `principal` hears about comments, as `GET /admin/api/notifications` gives it: one item for each thread, and
+    /// only where they may read now.
+    pub async fn notifications(
+        &self,
+        principal: Principal,
+        query: &NotificationsQuery,
+    ) -> Result<NotificationList, ApiError> {
+        hazel_cms_http::notifications_of(&self.inner.state, principal, query).await
+    }
+
+    /// Marks what the person `user` has read.
+    pub async fn read_notifications(&self, user: &str, what: &ReadUpTo) -> Result<(), Error> {
+        Ok(hazel_cms_http::read_notifications(&self.inner.state, user, what).await?)
+    }
+
+    /// That people heard about comments, the oldest first, after the one with this `seq`: to send each of them on once,
+    /// such as to phones, also after a restart. Keep the `seq` of the last one. Whether someone may still read it, and
+    /// what it says, is in [`Cms::notifications`].
+    pub async fn notifications_after(&self, seq: i64, limit: u32) -> Result<Vec<NewNotification>, Error> {
+        Ok(self.store().notifications_after(seq, limit).await?)
+    }
+
     async fn prune(&self) {
         hazel_cms_http::forget_idle_uploads(&self.inner.state);
         let store = self.store();
@@ -839,6 +873,10 @@ impl Cms {
         let before = hazel_cms_core::time::from_now(-(WEBHOOK_LOG_DAYS * 86_400));
         if let Err(e) = store.prune_webhook_deliveries(&before).await {
             tracing::warn!(error = %e, "could not prune the webhook delivery log");
+        }
+        let before = hazel_cms_core::time::from_now(-(READ_NOTIFICATION_DAYS * 86_400));
+        if let Err(e) = store.prune_notifications(&before).await {
+            tracing::warn!(error = %e, "could not prune read notifications");
         }
         if let Err(e) = store.prune_previews(&now).await {
             tracing::warn!(error = %e, "could not prune preview links");

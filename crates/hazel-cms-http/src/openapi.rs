@@ -64,6 +64,8 @@ struct PublicFixed;
         crate::admin_auth::list_audit,
         crate::events::admin_events,
         crate::changes::list_changes,
+        crate::notifications::list_notifications,
+        crate::notifications::mark_read,
         crate::media::upload_media,
         crate::uploads::start_upload,
         crate::uploads::get_upload,
@@ -166,6 +168,14 @@ struct PublicFixed;
         crate::comments::NewCommentBody,
         crate::comments::EditCommentBody,
         crate::comments::CommentEventBody,
+        crate::notifications::Person,
+        crate::notifications::PersonList,
+        crate::notifications::Reason,
+        crate::notifications::NotificationSpace,
+        crate::notifications::NotificationComment,
+        crate::notifications::NotificationBody,
+        crate::notifications::NotificationList,
+        crate::notifications::NotificationsRead,
         crate::spaces::SpaceBody,
         crate::spaces::SpaceSize,
         crate::spaces::SpaceList,
@@ -2129,6 +2139,26 @@ fn comment_ops(
             "409": { "description": "`too_many_comments`: the entry has as many as it can have", "content": json_content(schema_ref("ErrorBody")) },
             "415": resp_ref("UnsupportedMediaType"),
             "422": resp_ref("ValidationFailed"),
+        },
+    });
+    let people = format!("{base}/mentionable");
+    if !params.is_empty() {
+        paths[&people]["parameters"] = json!(params);
+    }
+    paths[&people]["get"] = json!({
+        "operationId": format!("list{t}Mentionable"),
+        "summary": format!("Whom a comment on {label} can mention"),
+        "description": "The people who can read the comment, without the caller: in a space its members, else who has a role that reads the collection. People without a name are left out.",
+        "tags": tags,
+        "parameters": [
+            { "name": "q", "in": "query", "description": "Only people with this in their name.", "schema": { "type": "string" } },
+            { "name": "on", "in": "query", "description": "What the comment is about (the thread's `on`): who sees no drafts cannot be mentioned on them. Default: as for a new thread.", "schema": { "type": "string", "enum": ["draft", "published"] } },
+        ],
+        "responses": {
+            "200": ok_json("By name, 20 at most", schema_ref("PersonList"), false),
+            "400": resp_ref("BadRequest"),
+            "401": resp_ref("Unauthenticated"),
+            "404": resp_ref("NotFound"),
         },
     });
     let mut params = params;

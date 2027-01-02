@@ -479,7 +479,7 @@
           "Events"
         ],
         "summary": "Changes to content, drafts included, as server-sent events.",
-        "description": "Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made\neach change, for the collections the caller may read. Comments come as events named `comment` whose data is a\n`CommentEvent` and which have no id: they are not kept, so read the comments you show again after a reconnect. When a content type was created, changed\nor deleted, it sends an event named `models` (`{\"seq\", \"at\"}`) and ends: read\n`/admin/api/models` again, and reconnect.",
+        "description": "Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made\neach change, for the collections the caller may read. Comments come as events named `comment` whose data is a\n`CommentEvent` and which have no id: they are not kept, so read the comments you show again after a reconnect. An event named `notifications` says the same of the\ncaller's own notifications. When a content type was created, changed\nor deleted, it sends an event named `models` (`{\"seq\", \"at\"}`) and ends: read\n`/admin/api/models` again, and reconnect.",
         "operationId": "streamEvents",
         "parameters": [
           {
@@ -525,7 +525,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A stream of `content`, `comment`, `models`, `heartbeat` and `reset` events",
+            "description": "A stream of `content`, `comment`, `notifications`, `models`, `heartbeat` and `reset` events",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -2237,6 +2237,178 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/api/notifications": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "What the caller hears about comments, the newest first: one item for each thread.",
+        "description": "Someone hears about comments that mention them, answers in threads they wrote in, and new threads on entries they\ncreated, but not about their own. Threads that are read stay in `state=all` for 30 days.",
+        "operationId": "listNotifications",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only threads with something unread (the default), or all.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(unread|all)$"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only older ones than this `seq` (the `next` of the previous page).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sent by the admin UI's pager; the list only goes back, by `before`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(first|next)$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notifications, the newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No role, or an API key (`personal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/api/notifications/read": {
+      "post": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Mark notifications as read: a thread, or everything up to a `seq`.",
+        "description": "Writing in a thread marks it, too.",
+        "operationId": "readNotifications",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationsRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Read; also when nothing of it was unread"
+          },
+          "400": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No role, or an API key (`personal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
                 }
               }
             }
@@ -5383,6 +5555,96 @@
         ]
       }
     },
+    "/admin/api/collections/{collection}/entries/{id}/mentionable": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "space",
+          "in": "query",
+          "description": "Collections kept in spaces: the space (default: the caller's personal space).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listEntryMentionable",
+        "summary": "Whom a comment on an entry can mention",
+        "description": "The people who can read the comment, without the caller: in a space its members, else who has a role that reads the collection. People without a name are left out.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only people with this in their name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "description": "What the comment is about (the thread's `on`): who sees no drafts cannot be mentioned on them. Default: as for a new thread.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "published"
+              ]
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By name, 20 at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/admin/api/collections/{collection}/entries/{id}/comments/{comment}": {
       "parameters": [
         {
@@ -6577,6 +6839,80 @@
         ]
       }
     },
+    "/admin/api/singletons/{name}/mentionable": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listSingletonMentionable",
+        "summary": "Whom a comment on a singleton can mention",
+        "description": "The people who can read the comment, without the caller: in a space its members, else who has a role that reads the collection. People without a name are left out.",
+        "tags": [
+          "Entries"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only people with this in their name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "description": "What the comment is about (the thread's `on`): who sees no drafts cannot be mentioned on them. Default: as for a new thread.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "published"
+              ]
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "description": "Localized models: the language version (default: the default language).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By name, 20 at most",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/admin/api/singletons/{name}/comments/{comment}": {
       "parameters": [
         {
@@ -7623,7 +7959,8 @@
           "created_at",
           "deleted",
           "can_edit",
-          "can_delete"
+          "can_delete",
+          "mentions"
         ],
         "properties": {
           "id": {
@@ -7673,6 +8010,13 @@
           },
           "can_delete": {
             "type": "boolean"
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "description": "Who it mentions, by the names they had then."
           }
         }
       },
@@ -7996,7 +8340,7 @@
       },
       "EditCommentBody": {
         "type": "object",
-        "description": "Body of `PATCH …/comments/{comment}`: one of the two.",
+        "description": "Body of `PATCH …/comments/{comment}`: either `body` or `resolved`.",
         "properties": {
           "body": {
             "type": "string",
@@ -8010,6 +8354,17 @@
               "null"
             ],
             "description": "Resolves the thread that the comment is in, or opens it again."
+          },
+          "mentions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "With `body`: who it mentions now. Left out, that stays as it is.",
+            "maxItems": 50
           }
         },
         "additionalProperties": false
@@ -8949,9 +9304,247 @@
                 "type": "null"
               }
             ]
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the people it mentions, who are told (see `…/mentionable`). What the text says does not count.",
+            "maxItems": 50
           }
         },
         "additionalProperties": false
+      },
+      "Notification": {
+        "type": "object",
+        "description": "A thread with comments that the caller hears about.",
+        "required": [
+          "seq",
+          "thread",
+          "collection",
+          "id",
+          "on",
+          "reason",
+          "count",
+          "read",
+          "comment"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Grows with every comment that the caller hears about."
+          },
+          "thread": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "space": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationSpace",
+                "description": "The shared space the entry is in; null outside of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "The entry's id."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Localized models: the language. Left out otherwise."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entry's title. Null when it has none."
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The field that the thread is about; null for the whole entry."
+          },
+          "on": {
+            "$ref": "#/components/schemas/CommentsOn"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/NotificationReason",
+            "description": "`mention`: one of the comments mentions the caller. `reply`: an answer in a thread they wrote in. `thread`: a\nnew thread on an entry they created."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of the comments are unread; when all are read, how many there are.",
+            "minimum": 0
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "comment": {
+            "$ref": "#/components/schemas/NotificationComment",
+            "description": "The newest of them."
+          }
+        }
+      },
+      "NotificationComment": {
+        "type": "object",
+        "required": [
+          "id",
+          "body",
+          "agent",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "The start of it, up to 300 characters. Where `x-cms-comments` has a `pattern`, all of it."
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when the person was deleted."
+          },
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent": {
+            "type": "boolean",
+            "description": "Whether it was written with an API key, such as by an AI agent."
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "NotificationList": {
+        "type": "object",
+        "required": [
+          "items",
+          "unread"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            },
+            "description": "The newest first, one for each thread."
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Pass as `before` for older ones; null when there are none."
+          },
+          "unread": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many threads have something unread, in all.",
+            "minimum": 0
+          }
+        }
+      },
+      "NotificationReason": {
+        "type": "string",
+        "enum": [
+          "mention",
+          "reply",
+          "thread"
+        ]
+      },
+      "NotificationSpace": {
+        "type": "object",
+        "description": "The space that an entry is in.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "NotificationsRead": {
+        "type": "object",
+        "description": "Body of `POST /admin/api/notifications/read`: one of the two.",
+        "properties": {
+          "thread": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A thread that the caller has read."
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Everything up to this `seq` is read.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "Person": {
+        "type": "object",
+        "description": "Someone a comment mentions or can mention.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PersonList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "description": "By name, 20 at most."
+          }
+        }
       },
       "RestoreBody": {
         "type": "object",
@@ -9548,7 +10141,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Ops it hears; empty for all."
+            "description": "Ops it hears; empty for all but `comment`."
           },
           "drafts": {
             "type": "boolean",
@@ -9647,15 +10240,16 @@
         "properties": {
           "seq": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "0 for `comment`."
           },
           "at": {
             "type": "string"
           },
           "op": {
             "type": "string",
-            "description": "`model` says that the content type `collection` itself was created, changed or deleted: what\nis read from it may look different, and both OpenAPI specs are new.",
-            "pattern": "^(create|update|move|publish|unpublish|delete|model)$"
+            "description": "`comment` says that someone commented on the entry; `drafts` does not matter for it. `model` says that the content type `collection` itself was created, changed or deleted: what\nis read from it may look different, and both OpenAPI specs are new.",
+            "pattern": "^(create|update|move|publish|unpublish|delete|model|comment)$"
           },
           "collection": {
             "type": "string"
@@ -9721,6 +10315,19 @@
               "null"
             ],
             "description": "Trees with page types: the page's type. Left out otherwise."
+          },
+          "thread": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for `comment`: the thread it is in, and the comment itself. Left out otherwise."
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

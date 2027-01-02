@@ -24,7 +24,7 @@ use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 use utoipa::ToSchema;
 
-use crate::auth::{Access, Action, PublicAccess};
+use crate::auth::{Access, Action, PublicAccess, Via};
 use crate::comments::{CommentChange, CommentEventBody};
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -220,14 +220,15 @@ pub async fn public_events(
             .collect(),
     };
     let allowed = allowed.into_iter().map(|n| (n.clone(), n)).collect();
-    stream(&state, allowed, false, false, q.after).await
+    stream(&state, allowed, false, false, None, q.after).await
 }
 
 /// Changes to content, drafts included, as server-sent events.
 ///
 /// Like `/api/v1/events`, but also sends draft saves (`create`, `update`, `move`) and who made
 /// each change, for the collections the caller may read. Comments come as events named `comment` whose data is a
-/// `CommentEvent` and which have no id: they are not kept, so read the comments you show again after a reconnect. When a content type was created, changed
+/// `CommentEvent` and which have no id: they are not kept, so read the comments you show again after a reconnect. An event named `notifications` says the same of the
+/// caller's own notifications. When a content type was created, changed
 /// or deleted, it sends an event named `models` (`{"seq", "at"}`) and ends: read
 /// `/admin/api/models` again, and reconnect.
 #[utoipa::path(
@@ -242,7 +243,7 @@ pub async fn public_events(
         ("Last-Event-ID" = Option<String>, Header, description = "Resume after this `seq`; browsers send it when they reconnect."),
     ),
     responses(
-        (status = 200, description = "A stream of `content`, `comment`, `models`, `heartbeat` and `reset` events", content_type = "text/event-stream", body = ContentEventBody),
+        (status = 200, description = "A stream of `content`, `comment`, `notifications`, `models`, `heartbeat` and `reset` events", content_type = "text/event-stream", body = ContentEventBody),
         (status = 400, description = "Bad query", body = crate::error::ErrorBody),
         (status = 401, description = "Not signed in", body = crate::error::UnauthenticatedBody),
         (status = 403, description = "A named collection is not readable for the caller", body = crate::error::ErrorBody),
@@ -261,7 +262,8 @@ pub async fn admin_events(
     if allowed.is_empty() {
         access.require(Action::ReadModels)?;
     }
-    stream(&state, allowed, true, access.sees_drafts(), q.after).await
+    let person = (access.via != Via::ApiKey).then(|| access.id.clone());
+    stream(&state, allowed, true, access.sees_drafts(), person, q.after).await
 }
 
 /// The names in a `collections=a,b` parameter.
@@ -344,6 +346,7 @@ async fn stream(
     allowed: HashMap<String, String>,
     admin: bool,
     drafts: bool,
+    person: Option<String>,
     after: Option<i64>,
 ) -> Result<impl IntoResponse + use<>, ApiError> {
     let store = state.store().clone();
@@ -382,6 +385,7 @@ async fn stream(
         admin,
         drafts,
         comments: admin.then(|| state.comment_changes()),
+        notified: person.map(|id| (id, state.notified_people())),
         cursor,
         changes,
         queue,
@@ -407,6 +411,8 @@ struct Feed {
     /// Also what happens to drafts, not only what those notice who read the published copies.
     drafts: bool,
     comments: Option<broadcast::Receiver<CommentChange>>,
+    /// The caller, and whose notifications changed.
+    notified: Option<(String, broadcast::Receiver<String>)>,
     cursor: i64,
     changes: watch::Receiver<i64>,
     queue: VecDeque<Event>,
@@ -479,6 +485,10 @@ impl Feed {
                     // Some were missed: whoever comes back reads the comments again.
                     Err(_) => self.close(),
                 },
+                user = next_notified(&mut self.notified) => match user {
+                    Ok(()) => self.queue.push_back(Event::default().event("notifications").data("{}")),
+                    Err(_) => self.close(),
+                },
                 // Also reads the log again: picks up changes another process wrote.
                 _ = self.heartbeat.tick() => {
                     self.look = true;
@@ -512,6 +522,17 @@ async fn next_comment(
         Some(c) => c.recv().await,
         None => std::future::pending().await,
     }
+}
+
+/// Waits until the notifications of the caller change.
+async fn next_notified(
+    notified: &mut Option<(String, broadcast::Receiver<String>)>,
+) -> Result<(), broadcast::error::RecvError> {
+    let Some((me, changes)) = notified else {
+        return std::future::pending().await;
+    };
+    while changes.recv().await? != *me {}
+    Ok(())
 }
 
 /// The op in the log of a change to a content type.
@@ -550,6 +571,7 @@ mod tests {
             admin: true,
             drafts: true,
             comments: None,
+            notified: None,
             cursor: 0,
             queue: VecDeque::new(),
             heartbeat: tokio::time::interval(HEARTBEAT),

@@ -1,12 +1,110 @@
-<!-- The box to answer a comment or to change one. It comes when asked for, and then has the focus. -->
-<template data-sn-props="{ label: string; value: string }" data-sn-emits="{ typed: string }">
-  <textarea rows="2" maxlength="10000" data-sn-attr="{ 'aria-label': label, value }" data-sn-on-input="emit('typed', $el.value)"></textarea>
+<!-- The box for a comment. After an `@` it offers the people who can read it (`on` the draft or what is published); who is
+     picked goes into the value's `people`, and is told. One that is asked for (`grab`) takes the focus when it comes. -->
+<template data-sn-props="{ label: string; value: CmsTyped; about: CmsAbout; on: string; hint?: string; grab?: boolean }" data-sn-emits="{ typed: CmsTyped }">
+  <div class="cms-box" data-sn-state="{ key: 0, found: talk.nobody(), at: 0 }">
+    <textarea data-sn-ref="box" rows="2" maxlength="10000" aria-autocomplete="list"
+              data-sn-attr="{ 'aria-label': label, placeholder: hint ?? null, value: value.body, 'aria-controls': found.length ? 'cms-box-' + key : null, 'aria-activedescendant': found.length ? 'cms-box-' + key + '-' + at : null }"></textarea>
+    <template data-sn-if="found.length">
+      <ul role="listbox" data-sn-attr="{ id: 'cms-box-' + key, 'aria-label': m.talk.people() }">
+        <template data-sn-for="(p, i) in found" data-sn-key="p.id">
+          <li role="option" data-sn-attr="{ id: 'cms-box-' + key + '-' + i, 'aria-selected': i == at ? 'true' : 'false', 'data-at': i }" data-sn-text="p.name"></li>
+        </template>
+      </ul>
+    </template>
+    <span data-tm-sr-only role="status" data-sn-text="talk.offered(found.length)"></span>
+  </div>
 </template>
+<style>
+  .cms-box { position: relative; }
+  textarea { inline-size: 100%; }
+  ul { position: absolute; z-index: 20; inset-block-start: 100%; inset-inline-start: 0; inline-size: min(20rem, 100%); max-block-size: 14rem; overflow-y: auto;
+       margin: var(--tm-space-xs) 0 0; padding: var(--tm-space-xs); list-style: none; background: var(--tm-surface-raised); border: 1px solid var(--tm-border);
+       border-radius: var(--tm-radius); box-shadow: var(--tm-shadow-lg); }
+</style>
 
 <script lang="ts">
+  import { beingNamed, peopleUrl, withName, withPerson, type Person } from '../comments';
   import { CmsCommentBoxComponent } from './cms-comment-box.html';
 
+  let boxes = 0;
+
   export class CmsCommentBox extends CmsCommentBoxComponent {
-    connected() { requestAnimationFrame(() => this.root?.focus()); }
+    /** What was looked for last. */
+    #asked = '';
+    /** Looked for, and nobody has it in their name: nobody has more of it either. */
+    #nobody: string | null = null;
+    #wait = 0;
+
+    connected() {
+      this.state.key = ++boxes;
+      const box = this.refs.box;
+      if (!box) return;
+      box.addEventListener('input', () => {
+        this.emit('typed', { body: box.value, people: this.props.value.people });
+        this.#look();
+      });
+      box.addEventListener('keydown', (e) => this.#key(e));
+      box.addEventListener('click', () => this.#look());
+      box.addEventListener('blur', () => this.#close());
+      // The list must not take the focus from the box.
+      this.root?.addEventListener('mousedown', (e) => void (e.target != box && e.preventDefault()));
+      this.root?.addEventListener('click', (e) => {
+        const at = (e.target as Element).closest<HTMLElement>('[data-at]')?.dataset.at;
+        if (at) this.#pick(this.state.found[Number(at)]);
+      });
+      if (this.props.grab) requestAnimationFrame(() => box.focus());
+    }
+    disconnected() { clearTimeout(this.#wait); }
+
+    #named() {
+      const box = this.refs.box;
+      return box && box.selectionStart == box.selectionEnd ? beingNamed(box.value, box.selectionStart, this.props.value.people) : null;
+    }
+    #close() {
+      clearTimeout(this.#wait);
+      this.#asked = '';
+      this.state.found = [];
+    }
+    #look() {
+      const named = this.#named();
+      if (!named || (this.#nobody != null && named.q.startsWith(this.#nobody))) return this.#close();
+      const url = peopleUrl(this.props.about, this.props.on, named.q);
+      if (url == this.#asked) return;
+      clearTimeout(this.#wait);
+      this.#asked = url;
+      this.#wait = window.setTimeout(async () => {
+        let found: Person[] = [];
+        try {
+          const r = await fetch(url);
+          if (r.ok) found = ((await r.json()) as { items: Person[] }).items;
+          if (r.ok && !found.length) this.#nobody = named.q;
+        } catch { /* Offline: nobody to offer. */ }
+        if (this.#asked != url) return;
+        this.state.at = 0;
+        this.state.found = found;
+      }, 120);
+    }
+    #key(e: KeyboardEvent) {
+      const n = this.state.found.length;
+      if (!n || e.isComposing) return;
+      if (e.key == 'ArrowDown') this.state.at = (this.state.at + 1) % n;
+      else if (e.key == 'ArrowUp') this.state.at = (this.state.at + n - 1) % n;
+      else if (e.key == 'Enter' || e.key == 'Tab') this.#pick(this.state.found[this.state.at]);
+      else if (e.key == 'Escape') this.#close();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      requestAnimationFrame(() => document.getElementById(`cms-box-${this.state.key}-${this.state.at}`)?.scrollIntoView({ block: 'nearest' }));
+    }
+    #pick(p: Person | undefined) {
+      const box = this.refs.box;
+      const named = this.#named();
+      this.#close();
+      if (!box || !named || !p) return;
+      const { body, cursor } = withName(box.value, named.from, box.selectionStart, p.name);
+      box.value = body;
+      box.setSelectionRange(cursor, cursor);
+      this.emit('typed', { body, people: withPerson(this.props.value.people, p) });
+    }
   }
 </script>

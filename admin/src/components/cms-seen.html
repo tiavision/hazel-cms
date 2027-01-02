@@ -1,0 +1,34 @@
+<!-- Says `seen` once it is on the screen for a moment, in a page that someone looks at. -->
+<template data-sn-props="{}" data-sn-emits="{ seen: null }">
+  <span class="cms-seen" aria-hidden="true"></span>
+</template>
+<style>
+  .cms-seen { display: block; block-size: 1px; margin-block-start: -1px; }
+</style>
+
+<script lang="ts">
+  import { CmsSeenComponent } from './cms-seen.html';
+
+  export class CmsSeen extends CmsSeenComponent {
+    #watch: IntersectionObserver | null = null;
+    #shown = false;
+    #wait = 0;
+    #check = () => {
+      clearTimeout(this.#wait);
+      if (this.#shown && document.visibilityState == 'visible') this.#wait = window.setTimeout(() => this.emit('seen', null), 600);
+    };
+    connected() {
+      this.#watch = new IntersectionObserver((all) => {
+        this.#shown = all.at(-1)?.isIntersecting ?? false;
+        this.#check();
+      });
+      if (this.root) this.#watch.observe(this.root);
+      document.addEventListener('visibilitychange', this.#check);
+    }
+    disconnected() {
+      clearTimeout(this.#wait);
+      this.#watch?.disconnect();
+      document.removeEventListener('visibilitychange', this.#check);
+    }
+  }
+</script>

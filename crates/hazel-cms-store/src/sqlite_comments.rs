@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::types::{Comment, CommentPage, CommentPlace, CommentQuery, CommentWriter};
+use crate::types::{Comment, CommentEdit, CommentPage, CommentPlace, CommentQuery, CommentWriter, Mention};
 use crate::{Result, StoreError};
 
 const COLUMNS: &str = "id, thread_id, collection, entry_id, locale, field, on_draft, rev, resolved_at, resolved_by, \
-                       resolved_by_name, body, created_by, by_name, agent, created_at, edited_at, deleted_at";
+                       resolved_by_name, body, created_by, by_name, agent, created_at, edited_at, deleted_at, mentions";
 
 /// The threads of a version: `?1` to `?3` are its place, `?4` is whether those on the draft count.
 const THREADS: &str = "collection = ?1 AND entry_id = ?2 AND locale = ?3 AND trash_id IS NULL AND id = thread_id \
@@ -112,7 +112,7 @@ pub(crate) async fn add(conn: &mut SqliteConnection, c: &Comment, limit: u32) ->
     }
     sqlx::query(
         "INSERT INTO hazel_comments (id, thread_id, collection, entry_id, locale, field, on_draft, rev, body, \
-           created_by, by_name, agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+           created_by, by_name, agent, created_at, mentions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&c.id)
     .bind(&c.thread_id)
@@ -127,17 +127,20 @@ pub(crate) async fn add(conn: &mut SqliteConnection, c: &Comment, limit: u32) ->
     .bind(&c.by_name)
     .bind(c.agent)
     .bind(&c.created_at)
+    .bind(json(&c.mentions))
     .execute(&mut *conn)
     .await?;
     Ok(())
 }
 
-pub(crate) async fn edit(conn: &mut SqliteConnection, id: &str, body: &str, at: &str) -> Result<()> {
+pub(crate) async fn edit(conn: &mut SqliteConnection, id: &str, e: &CommentEdit<'_>) -> Result<()> {
     let done = sqlx::query(
-        "UPDATE hazel_comments SET body = ?, edited_at = ? WHERE id = ? AND deleted_at IS NULL AND trash_id IS NULL",
+        "UPDATE hazel_comments SET body = ?, mentions = COALESCE(?, mentions), edited_at = ? \
+         WHERE id = ? AND deleted_at IS NULL AND trash_id IS NULL",
     )
-    .bind(body)
-    .bind(at)
+    .bind(e.body)
+    .bind(e.mentions.map(json))
+    .bind(e.at)
     .bind(id)
     .execute(conn)
     .await?;
@@ -172,7 +175,7 @@ pub(crate) async fn resolve(
 
 pub(crate) async fn delete(conn: &mut SqliteConnection, id: &str, at: &str) -> Result<()> {
     let thread: Option<String> = sqlx::query_scalar(
-        "UPDATE hazel_comments SET body = '', created_by = '', by_name = NULL, edited_at = NULL, deleted_at = ? \
+        "UPDATE hazel_comments SET body = '', created_by = '', by_name = NULL, edited_at = NULL, mentions = '[]', deleted_at = ? \
          WHERE id = ? AND deleted_at IS NULL AND trash_id IS NULL RETURNING thread_id",
     )
     .bind(at)
@@ -198,6 +201,10 @@ pub(crate) async fn delete_thread(conn: &mut SqliteConnection, thread: &str) -> 
         .execute(conn)
         .await?;
     found(done.rows_affected())
+}
+
+fn json(mentions: &[Mention]) -> String {
+    serde_json::to_string(mentions).expect("JSON serializes")
 }
 
 fn found(rows: u64) -> Result<()> {
@@ -265,5 +272,5 @@ pub(crate) async fn forget_person(conn: &mut SqliteConnection, user: &str) -> Re
     ] {
         sqlx::query(sql).bind(user).execute(&mut *conn).await?;
     }
-    Ok(())
+    crate::sqlite_notifications::forget_person(conn, user).await
 }

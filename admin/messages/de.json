@@ -302,7 +302,7 @@
   "userWasRemoved": "{userName} wurde entfernt.",
   "remove": "Entfernen",
   "nobodyHasSignedInYet": "Noch hat sich niemand angemeldet.",
-  "noneTickedEveryChange": "Nichts angekreuzt: jede Änderung.",
+  "noneTickedEveryChange": "Nichts angekreuzt: jede Änderung, aber keine neuen Kommentare.",
   "noneTickedAllCollections": "Nichts angekreuzt: alle Sammlungen.",
   "alsoChangesToDrafts": "Auch Änderungen an Entwürfen",
   "offOnlyChangesThePublic": "Aus: nur Änderungen, die man auf der Website sieht (veröffentlichen, nicht mehr veröffentlichen, veröffentlichte Einträge löschen).",
@@ -368,7 +368,26 @@
     "everyoneHere": "Alle im Bereich",
     "editorsOnly": "Nur wer bearbeiten kann",
     "oneOpen": "1 offener Kommentarthread",
-    "manyOpen": "{n} offene Kommentarthreads"
+    "manyOpen": "{n} offene Kommentarthreads",
+    "people": "Personen",
+    "onePerson": "1 Person. Mit der Eingabetaste erwähnen.",
+    "manyPeople": "{n} Personen. Mit den Pfeiltasten und der Eingabetaste wählen.",
+    "notifications": "Benachrichtigungen",
+    "unread": "ungelesen",
+    "show": "Anzeigen",
+    "unreadOnes": "Ungelesene",
+    "last30Days": "Alle der letzten 30 Tage",
+    "markAllRead": "Alle als gelesen markieren",
+    "markRead": "{title} als gelesen markieren",
+    "new": "Neu",
+    "nothingNew": "Nichts Neues. Hier steht, wenn jemand Sie erwähnt, in einem Thread antwortet, in dem Sie geschrieben haben, oder eine Seite von Ihnen kommentiert.",
+    "nothingLately": "Nichts in den letzten 30 Tagen.",
+    "mentionedYou": "{name} hat Sie erwähnt",
+    "replied": "{name} hat geantwortet",
+    "startedThread": "{name} hat Ihre Seite kommentiert",
+    "oneMore": "1 weiterer Kommentar",
+    "manyMore": "{n} weitere Kommentare",
+    "readInApp": "Verschlüsselt: in der App öffnen, in der es geschrieben wurde."
   },
   "say": {
     "sameInEveryLanguage": "In jeder Sprache gleich: Eine Änderung hier ändert alle.",
@@ -467,7 +486,8 @@
     "notUploaded": "{name} wurde nicht hochgeladen: {why}",
     "stillUploading": "Eine Datei wird noch hochgeladen. Speichern Sie noch einmal, wenn sie da ist.",
     "noCopy": "Dieser Browser erlaubt das Kopieren nicht. Markieren Sie die Adresse und kopieren Sie sie.",
-    "opModel": "Inhaltstyp"
+    "opModel": "Inhaltstyp",
+    "opComment": "Neuer Kommentar"
   },
   "error": {
     "commentsOff": "Dieser Inhaltstyp nimmt keine Kommentare an.",

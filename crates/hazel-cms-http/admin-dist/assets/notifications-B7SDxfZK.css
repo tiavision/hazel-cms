@@ -1,0 +1,1 @@
+@scope([data-sn-c=cms-notifications],[data-sn-s=cms-notifications]) to ([data-sn-c],[data-sn-s]){.cms-said,:where(:scope).cms-said{white-space:pre-wrap;overflow-wrap:anywhere}}

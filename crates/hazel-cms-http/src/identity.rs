@@ -22,6 +22,16 @@ pub struct BackLink {
     pub url: String,
 }
 
+/// What [`Identity::person`] knows about an id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    Found(Principal),
+    /// Nobody has this id any more.
+    Gone,
+    /// The host does not say.
+    Unknown,
+}
+
 impl Principal {
     pub fn new(id: impl Into<String>) -> Self {
         Self {
@@ -61,6 +71,22 @@ pub trait Identity: Send + Sync + 'static {
     async fn find_person(&self, email: &str) -> Option<Principal> {
         let _ = email;
         None
+    }
+
+    /// The person with this id, with the name and the roles that [`Identity::principal`] would give them. It decides
+    /// whether someone can be mentioned in a comment, and hears about one. With [`Lookup::Unknown`] (the default), the CMS
+    /// goes by its own role table and by who is in a space.
+    async fn person(&self, id: &str) -> Lookup {
+        let _ = id;
+        Lookup::Unknown
+    }
+
+    /// Some people whose names contain `text` (lower case; empty for anyone), to mention them in comments on what is not
+    /// kept in spaces. Only those with `roles` count: the CMS adds the people of its own role table, and leaves
+    /// out who may not read the comment. None by default.
+    async fn people(&self, text: &str) -> Vec<Principal> {
+        let _ = text;
+        Vec::new()
     }
 
     /// A link at the top of the admin's menu, back to the app that embeds it. `role` is the
