@@ -31,7 +31,7 @@ The settings a production server needs:
 | `cms.public_url` | The origin people use, e.g. `https://cms.example.com`. Needed for the OIDC login and absolute URLs in the specs. |
 | `cms.data_dir` | Where the database, media and `hazel-cms.key` live (`/data` in the image). |
 | `cms.models_dir` | Your model files (`/models` in the image: mount yours over it). |
-| `[[cms.auth.providers]]` and `cms.auth.bootstrap_admins` | Sign-in for people (see the README). Without a provider, only API keys reach the admin API. |
+| `[[cms.auth.providers]]` and `cms.auth.bootstrap_admins` | Sign-in for people (see the README). Without a provider, only API keys reach the admin API. Never `local_sign_in`, which lets everyone in. |
 | `cms.secret_key` | Optional. The webhook secret key as base64, e.g. from a secret store (`HAZEL_CMS__SECRET_KEY`). Otherwise it is the file `hazel-cms.key` in the data directory. |
 | `cms.media.s3` | Optional. Media in S3 or an S3-compatible store instead of `data_dir/media`. |
 

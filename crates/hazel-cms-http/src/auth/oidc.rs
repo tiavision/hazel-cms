@@ -1,5 +1,6 @@
 //! The built-in OIDC login (Authorization Code flow with PKCE, done server-side), sessions in
-//! the CMS's tables, and logout with RP-initiated logout where the provider supports it.
+//! the CMS's tables, and logout with RP-initiated logout where the provider supports it. The sign-in for your own
+//! computer ([`local`]) starts the same sessions.
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -10,7 +11,8 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hazel_cms_core::Role;
-use hazel_cms_store::{LoginState, NewSession};
+use hazel_cms_store::{LoginState, NewSession, User};
+use http::request::Parts;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use openidconnect::core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata};
 use openidconnect::{
@@ -20,7 +22,7 @@ use openidconnect::{
 };
 use serde_json::{Value, json};
 
-use super::{CSRF_HEADER, OidcProviderConfig, cookie, highest, keys};
+use super::{CSRF_HEADER, OidcProviderConfig, cookie, highest, keys, local};
 use crate::admin_ui::AdminUi;
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -220,11 +222,83 @@ fn http_only_cookie(state: &AppState, name: &str, value: &str, max_age: i64) -> 
 pub async fn login(
     State(state): State<AppState>,
     RawQuery(query): RawQuery,
-    headers: HeaderMap,
+    parts: Parts,
 ) -> Result<Response, ApiError> {
     let pairs = query_pairs(query.as_deref());
-    let started = start(&state, &pairs).await;
-    started.or_else(|e| on_sign_in_page(&state, &headers, "failed", param(&pairs, "return_to"), e))
+    let return_to = param(&pairs, "return_to");
+    let auth = state.auth();
+    let is_local = auth.config.local_sign_in
+        && match param(&pairs, "provider") {
+            Some(id) => id == local::ID,
+            None => auth.providers.is_empty(),
+        };
+    if !is_local {
+        let started = start(&state, &pairs).await;
+        return started.or_else(|e| on_sign_in_page(&state, &parts.headers, "failed", return_to, e));
+    }
+    if !local::is_from_here(&parts) {
+        tracing::warn!("refused a local sign-in that was not sent to localhost");
+        let error = ApiError::forbidden(
+            "not_local",
+            "this sign-in works only at localhost, on hazel's own computer",
+        );
+        return on_sign_in_page(&state, &parts.headers, "elsewhere", return_to, error);
+    }
+    if local::sent_by_another_site(&parts.headers) {
+        let error = ApiError::forbidden("cross_site", "another website cannot start this sign-in");
+        return on_sign_in_page(&state, &parts.headers, "failed", return_to, error);
+    }
+    sign_in_locally(&state, &safe_return_to(&state, return_to)).await
+}
+
+/// Signs in the one person there is on this computer, as an admin whatever role they had.
+async fn sign_in_locally(state: &AppState, return_to: &str) -> Result<Response, ApiError> {
+    let store = state.store();
+    let now = hazel_cms_core::time::now();
+    let mut user = store
+        .upsert_user(local::ID, "admin", None, false, Some(local::PERSON), &now)
+        .await?;
+    if user.role != Some(Role::Admin) {
+        user = store.set_user_role(&user.id, Some(Role::Admin), None).await?;
+    }
+    start_session(state, &user, local::ID, None, return_to).await
+}
+
+/// Starts a session for someone who has just signed in, and sends their browser on with its cookie.
+async fn start_session(
+    state: &AppState,
+    user: &User,
+    provider: &str,
+    id_token: Option<String>,
+    return_to: &str,
+) -> Result<Response, ApiError> {
+    let store = state.store();
+    let now = hazel_cms_core::time::now();
+    let session_token = keys::random_token(32);
+    let max_age = state.auth().config.session_max_hours as i64 * 3600;
+    store
+        .create_session(NewSession {
+            token_hash: keys::sha256_hex(&session_token),
+            user_id: user.id.clone(),
+            provider: provider.to_owned(),
+            id_token,
+            at: now.clone(),
+            expires_at: hazel_cms_core::time::from_now(max_age),
+        })
+        .await?;
+    store
+        .prune_sessions(
+            &now,
+            &hazel_cms_core::time::from_now(-(state.auth().config.session_idle_minutes as i64) * 60),
+        )
+        .await?;
+    state
+        .audit(&user.id, "login", None, None, Some(json!({ "provider": provider })))
+        .await;
+    let mut res = redirect(return_to);
+    res.headers_mut()
+        .append(header::SET_COOKIE, session_cookie(state, &session_token, max_age));
+    Ok(res)
 }
 
 /// A sign-in that failed, for a person: the sign-in page, which says so (`why`) and lets them try again. Others, and
@@ -442,31 +516,8 @@ async fn finish(state: &AppState, pairs: &[(String, String)], headers: &HeaderMa
         }
     }
 
-    let session_token = keys::random_token(32);
-    let max_age = state.auth().config.session_max_hours as i64 * 3600;
-    store
-        .create_session(NewSession {
-            token_hash: keys::sha256_hex(&session_token),
-            user_id: user.id.clone(),
-            provider: p.config.id.clone(),
-            id_token: Some(id_token.to_string()),
-            at: now.clone(),
-            expires_at: hazel_cms_core::time::from_now(max_age),
-        })
-        .await?;
-    store
-        .prune_sessions(
-            &now,
-            &hazel_cms_core::time::from_now(-(state.auth().config.session_idle_minutes as i64) * 60),
-        )
-        .await?;
-    state
-        .audit(&user.id, "login", None, None, Some(json!({ "provider": p.config.id })))
-        .await;
-
-    let mut res = redirect(login.return_to.as_deref().unwrap_or(&state.url("/admin/")));
-    res.headers_mut()
-        .append(header::SET_COOKIE, session_cookie(state, &session_token, max_age));
+    let return_to = login.return_to.unwrap_or_else(|| state.url("/admin/"));
+    let mut res = start_session(state, &user, &p.config.id, Some(id_token.to_string()), &return_to).await?;
     res.headers_mut()
         .append(header::SET_COOKIE, http_only_cookie(state, &login_cookie, "", 0));
     Ok(res)
@@ -520,15 +571,21 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result
 
 /// `GET /auth/providers`: the configured providers, for a login page.
 pub async fn providers(State(state): State<AppState>) -> axum::Json<Value> {
-    let list: Vec<Value> = state
-        .auth()
-        .providers
-        .iter()
-        .map(|p| {
+    let auth = state.auth();
+    let list: Vec<Value> = auth
+        .config
+        .local_sign_in
+        .then_some((local::ID, local::NAME))
+        .into_iter()
+        .chain(auth.providers.iter().map(|p| {
+            let id = p.config.id.as_str();
+            (id, p.config.name.as_deref().unwrap_or(id))
+        }))
+        .map(|(id, name)| {
             json!({
-                "id": p.config.id,
-                "name": p.config.name.clone().unwrap_or_else(|| p.config.id.clone()),
-                "login_url": state.url(&format!("/auth/login?provider={}", p.config.id)),
+                "id": id,
+                "name": name,
+                "login_url": state.url(&format!("/auth/login?provider={id}")),
             })
         })
         .collect();

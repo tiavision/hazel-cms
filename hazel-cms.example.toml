@@ -67,6 +67,10 @@ models_dir = "models"
 # Require an API key with `read:public` for the public API.
 # public_api_key_required = false
 
+# For hazel on your own computer only: a button "This computer" that signs you in as an admin, without a provider. hazel
+# starts with it only if public_url is at localhost, and it works only there. Everyone who reaches the server can use it.
+# local_sign_in = false
+
 # Optional: set the role from an ID token claim on every login.
 # [cms.auth.role_from_claim]
 # claim = "groups"

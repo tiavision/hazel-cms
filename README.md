@@ -18,6 +18,14 @@ at `ghcr.io/tiavision/hazel-cms`:
 docker run -p 8080:8080 -v hazel-cms-data:/data ghcr.io/tiavision/hazel-cms
 ```
 
+To try it on your own computer, admin included, turn on the [sign-in for that](#on-your-own-computer), and open
+http://localhost:8080/admin/. The `127.0.0.1` keeps others in your network out:
+
+```sh
+docker run -p 127.0.0.1:8080:8080 -v hazel-cms-data:/data -e HAZEL_CMS__PUBLIC_URL=http://localhost:8080 \
+  -e HAZEL_CMS__AUTH__LOCAL_SIGN_IN=true ghcr.io/tiavision/hazel-cms
+```
+
 To embed it in a Rust app, `cargo add hazel-cms` (see [Embedding](#embedding-in-a-host-app)).
 
 [docs/deploy.md](docs/deploy.md) covers configuration, a reverse proxy, backups and upgrades.
@@ -86,9 +94,31 @@ and the logout callback URL `{public_url}{base_path}/admin/`, and keep PKCE on. 
 emails as unverified unless the user verified them, so prefer `issuer|subject` (the user's id
 in Pocket ID) for `bootstrap_admins`.
 
+<a id="on-your-own-computer"></a>
+**On your own computer** no provider is needed:
+
+```toml
+[cms]
+public_url = "http://localhost:8080"
+
+[cms.auth]
+local_sign_in = true
+```
+
+The sign-in page then has a button "This computer", which signs in whoever presses it as an admin, without a password. So it
+is never for a server, and hazel-cms keeps it at home as far as it can:
+
+- It does not start with this setting unless `public_url` is at `localhost`, `127.0.0.1` or `[::1]`.
+- The button, and the sessions it starts, work only for requests sent to such an address (`Host`, `X-Forwarded-Host`,
+  `Forwarded`), and not for connections from public addresses. Another website cannot press it for you.
+- Without the setting, those sessions are worth nothing. Its "Local admin" stays in the list of users until you delete it.
+
+It cannot notice a proxy or tunnel that hides the address people use, nor someone in your own network who pretends to ask for
+`localhost`: keep `listen` at `127.0.0.1`, and in Docker publish the port as `127.0.0.1:8080:8080`.
+
 | Route | |
 |---|---|
-| `GET /auth/providers` | The configured providers with their login URLs. |
+| `GET /auth/providers` | The configured providers with their login URLs, and the sign-in for your own computer when it is on (`this-computer`). |
 | `GET /auth/login?provider=<id>&return_to=/path` | Starts a login (authorization code with PKCE and a nonce). |
 | `GET /auth/callback` | Verifies the ID token, signs the user in with an `HttpOnly` `SameSite=Lax` cookie. A person who cancels at the provider, or whose sign-in fails, comes back to the admin's sign-in page, which says so; a client that does not ask for HTML gets the error as JSON. |
 | `POST /auth/logout` | Ends the session; returns `{ "redirect": "<provider end-session URL>" \| null }`. |

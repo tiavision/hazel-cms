@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod keys;
+pub mod local;
 #[cfg(feature = "oidc")]
 pub mod oidc;
 
@@ -475,15 +476,19 @@ async fn host_access(state: &AppState, principal: crate::Principal) -> Result<Ac
     })
 }
 
-async fn session_access(state: &AppState, headers: &HeaderMap) -> Result<Option<Access>, ApiError> {
+async fn session_access(state: &AppState, parts: &Parts) -> Result<Option<Access>, ApiError> {
     let auth = state.auth();
-    let Some(token) = cookie(headers, &auth.config.cookie_name) else {
+    let Some(token) = cookie(&parts.headers, &auth.config.cookie_name) else {
         return Ok(None);
     };
     let hash = keys::sha256_hex(token);
     let Some(session) = state.store().get_session(&hash).await? else {
         return Ok(None);
     };
+    // Such a session ends with the setting: a database that moves online brings none along.
+    if session.provider == local::ID && !(auth.config.local_sign_in && local::is_from_here(parts)) {
+        return Ok(None);
+    }
     let now = hazel_cms_core::time::now();
     let idle_limit = hazel_cms_core::time::from_now(-(auth.config.session_idle_minutes as i64) * 60);
     if session.expires_at < now || session.last_seen_at < idle_limit {
@@ -532,7 +537,7 @@ impl FromRequestParts<AppState> for Access {
                 None => return Err(ApiError::unauthenticated(state.login_url())),
             }
         } else {
-            match session_access(state, &parts.headers).await? {
+            match session_access(state, parts).await? {
                 Some(a) => a,
                 None => return Err(ApiError::unauthenticated(state.login_url())),
             }

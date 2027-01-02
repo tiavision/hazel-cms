@@ -9,6 +9,15 @@ section here says what to do. Patch versions do not.
   site to copy. One command starts hazel in Docker with a sign-in for your own computer and a few posts, and its guide goes from a
   content type clicked together in the admin to a page that is checked against its fields.
 
+- **Sign in on your own computer without a provider**: with `local_sign_in = true` under `[cms.auth]`, the sign-in page has a button "This
+  computer" that signs you in as an admin. It is off by default, hazel-cms starts with it only if `public_url` is at `localhost`, and it
+  works only for requests sent there. [More](https://github.com/tiavision/hazel-cms#on-your-own-computer).
+
+For Rust hosts:
+
+- `AuthConfig` has the new field `local_sign_in`. An app with an `Identity` of its own leaves it off.
+- `this-computer` is no longer free as the id of a provider.
+
 ## 0.11.0
 
 The first start adds two migrations (the event log takes changed content types, and an index for page trees); the config and the model files need no change.

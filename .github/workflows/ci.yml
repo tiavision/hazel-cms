@@ -87,6 +87,7 @@ jobs:
           git status --porcelain -- ../crates/hazel-cms-http/admin-dist
           test -z "$(git status --porcelain -- ../crates/hazel-cms-http/admin-dist)"
       - run: cargo build -p hazel-cms --example host
+      - run: cargo build -p hazel-cms-server # its own sign-in
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
 
